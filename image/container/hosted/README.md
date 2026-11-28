@@ -130,20 +130,21 @@ This clears the live Ubuntu tool-worker fixture gap for PR 24. P0-05 remains
 open: the selected signed Fedora deployment, managed-CLI broker and escape-suite
 acceptance, plus required reviews, are not established by these six drivers.
 
-## Native fixture OCI export remains blocked
+## Native fixture OCI export is run-ready
 
 The prepared exporter is not an extension of the passing evidence above.
 Package production run 46142528811 emitted an exact unselected package
-candidate, but no reviewer has selected it for consumption. The public package
-lock and `native-fixture-build.lock.json` prerequisite slot remain pending; the
-native fixture export remains blocked and artifact upload is absent. Native
-preflight runs before artifact transfer and reports
-`offline-ubuntu-package-selection` while that remains true.
+candidate. A separate reviewed public lock now selects its exact package and
+evidence bytes for consumption. The schema-2
+`native-fixture-build.lock.json` prerequisite binds that lock at SHA-256
+`dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4`
+and binds the exact fixture source. Native preflight validates both bindings
+before artifact transfer; an invalid or non-selected package lock retains the
+`offline-ubuntu-package-selection` blocker.
 
-After a reviewed selection binds the exact run, artifact API records, archive
-digests, manifest, producer result and every retained member, the consumer can
-stage the packages in the retained order. The Docker build has no network and
-runs real `dpkg --unpack` operations. It configures the earlier package set
+The consumer can stage only the selected packages in retained order. The
+Docker build has no network and runs real `dpkg --unpack` operations. It
+configures the earlier package set
 before each of the two reviewed `python3-minimal` and `python3` Pre-Depends
 boundaries, then runs a final `dpkg --configure -a`. That is the first gate that
 can execute pre-install, post-install and trigger behavior. It has not run.
@@ -155,15 +156,17 @@ plus exactly `noble_main_binary-amd64_Packages.xz`,
 `noble-updates_main_binary-amd64_Packages.xz` and
 `noble-security_main_binary-amd64_Packages.xz`; every other `.xz` is rejected.
 
-The same producer run must next exercise all six profiles from merge
+The authorized evidence run must next exercise all six profiles from merge
 `cd4b34282ade880c8ac3d5136d31ff80cde92794`, export the tested image, remove it,
 cold-load the generated OCI and resolve
-`localhost/symbi-ci/native-fixture@<manifest digest>`.
+`localhost/symbi-ci/native-fixture@<manifest digest>`. Cold load must succeed in
+that same run before its pass is recorded; the prerequisite does not claim it
+has already happened.
 
-The wired exporter remains unreachable while those gates are pending. It uses
-only Python's standard library, fixes gzip and tar metadata, caps compressed
-output at 512 MiB and expanded verification at 1 GiB, deletes partial output on
-failure and completes consumer-format verification before retaining output.
+The wired exporter is reachable only through that exact preflight. It uses only
+Python's standard library, fixes gzip and tar metadata, caps compressed output
+at 512 MiB and expanded verification at 1 GiB, deletes partial output on failure
+and completes consumer-format verification before retaining output.
 It binds three pairwise-distinct digests. `D0`, recorded as
 `initial_target_digest`, comes from `--iidfile` and must equal the initial
 Docker inspect `Id` and `Descriptor.digest`. `C`, recorded as `config_digest`,
@@ -171,8 +174,9 @@ is the selected source manifest's config digest. `G`, recorded as
 `generated_target_digest`, is the deterministic generated manifest digest and
 carries a source-target annotation for `D0`. A cold load must resolve both
 Docker inspect `Id` and `Descriptor.digest` to `G`, with the exact repository
-digest `localhost/symbi-ci/native-fixture@G`. No artifact upload step is
-enabled.
+digest `localhost/symbi-ci/native-fixture@G`. Artifact upload is disabled for
+this run and is not an execution blocker. Every build, verification and
+qualification claim remains false.
 
 ## Unselected Ubuntu package candidate preparation
 
@@ -229,11 +233,13 @@ the ephemeral runner. It performs no recursive pathname cleanup or ownership
 change.
 
 The fail-closed consumer is wired to the manual `container-fixtures.yml`
-workflow, but its public lock remains pending and empty. Native preflight runs
-before any artifact API or archive request and rejects both the package
-selection and the separate source-alignment, cold-load and upload-approval
-prerequisites. No image build, package or maintainer-script execution, OCI
-export, cold load, selection or qualification is enabled by this source slice.
+workflow. Its reviewed public lock now selects the exact package and evidence
+archives from run 46142528811. Native preflight runs before any artifact API or
+archive request, validates that complete selection, requires its exact lock
+SHA-256 and binds the reviewed fixture source. The schema-2 prerequisite
+authorizes an evidence-only offline install, six-profile run, deterministic
+export, removal and same-run cold load. Native OCI upload stays disabled, and
+no verification or qualification claim is enabled by this source slice.
 
 The manual ubuntu-fixture-packages.yml workflow remains workflow_dispatch only.
 Before the schema-3 retained-metadata handoff, its contract was promoted to
@@ -307,10 +313,10 @@ offline APT source rows independently impose exact per-source
 and noble-security, with `Check-Valid-Until` enabled. Production revalidates
 the complete exact row set before writing the private source list or running
 APT. Each exact discovery artifact must be inspected before pins are copied
-into the contract. A later `produce` dispatch remains
-unselected; selecting its real run, artifact and byte identities is a separate
-committed review, and only that can unblock the already-wired offline image
-consumer.
+into the contract. A `produce` result remains unselected by its own manifest.
+The separate committed lock now selects run 46142528811 and its exact artifact
+and evidence bytes, which authorizes the offline consumer without changing the
+producer's claims.
 
 ## Retained metadata handoff
 
@@ -362,7 +368,7 @@ The candidate remains `candidate-unselected`; its manifest keeps
 `producer_passed`, selection and every qualification field false. It proves
 signed metadata, exact package download and order, and native dry-run
 parse/prepare only. It does not prove installed or configured state, maintainer
-scripts, container isolation, selection, OS qualification or release
-qualification. The pending public package lock remains unchanged because a
-separate reviewed selection is required before any offline image consumer can
-use the candidate.
+scripts, container isolation, verification, OS qualification or release
+qualification. A separate reviewed public lock now selects its exact retained
+candidate and evidence bytes for the offline image consumer. That selection
+does not change the producer manifest or make a qualification claim.

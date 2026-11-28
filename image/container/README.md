@@ -224,8 +224,9 @@ and repository digest against the OCI layout. The consumer run has its own exact
 identity and need not equal the earlier producer commit. The existing producer
 workflow has not emitted this OCI, so the gate remains closed.
 
-A standard-library streaming exporter is wired behind the pending public
-package selector and `native-fixture-build.lock.json` prerequisite gate. It
+A standard-library streaming exporter is wired behind the reviewed public
+package selection and the schema-2 `native-fixture-build.lock.json` run-ready
+gate. It
 converts one Docker-save image only after checking the ordered uncompressed
 layer `diff_id` values, Linux/amd64 configuration, current manual-run identity
 and output cleanup. It writes byte-stable gzip/tar output for identical
@@ -243,14 +244,17 @@ Docker inspect `Id` and `Descriptor.digest` to `G`, with the exact repository
 digest `localhost/symbi-ci/native-fixture@G`.
 
 The fixture Dockerfile consumes only the exact selected package archives and
-builds with `--network=none`. The hosted source lock selects the native
-contract's merge `cd4b34282ade880c8ac3d5136d31ff80cde92794`, exact tree and
-driver hashes, and current-source execution has passing evidence; the separate
-source-alignment prerequisite remains a blocker. After package selection, the
-same run must build the image offline, pass all six profiles from the required
-merge, export and remove the tested image, and cold-load the generated OCI by
-`G`. Artifact upload remains withheld. The committed prerequisite slot records
-all four blockers and keeps every qualification claim false.
+builds with `--network=none`. The run-ready prerequisite binds the selected
+package lock at SHA-256
+`dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4`
+and the native contract's merge
+`cd4b34282ade880c8ac3d5136d31ff80cde92794`, exact tree and driver hashes.
+Preflight first validates the complete selected package lock and then requires
+those exact lock bytes. It authorizes one evidence-only run to install offline,
+pass all six profiles, export deterministically, remove the tested image and
+cold-load the generated OCI by `G`. Cold-load success is required later in that
+same run; it is not pre-existing evidence. Native OCI upload is disabled for
+this run, and every build, verification and qualification claim remains false.
 
 The manual `containers` choice in the shared Fedora runtime workflow is a
 preflight skeleton. It verifies the retained signed gVisor Debian repository
@@ -415,26 +419,27 @@ This proves signed metadata, exact package download and order, and native
 `dpkg --no-act` parse/prepare only. It does not prove installed or configured
 state, maintainer scripts, container isolation, selection, OS qualification or
 release qualification. The manifest remains `candidate-unselected` with
-`producer_passed` and every selection or qualification field false. The public
-pending lock is unchanged because it requires a separate reviewed selection;
-the unselected candidate cannot authorize its own consumption. Exact run,
+`producer_passed` and every selection or qualification field false. The
+separate public lock now selects the exact candidate and evidence bytes for
+consumption; the unselected candidate cannot authorize itself. Exact run,
 artifact, resource and proof-limit details are retained in
 [the compact record](../../docs/security/reports/P0-05-ubuntu-packages/46142528811/record.json).
 
-## Prepared offline package consumer gate
+## Reviewed offline package consumer gate
 
-The manual hosted fixture workflow now fails before artifact transfer unless a
+The manual hosted fixture workflow fails before artifact transfer unless the
 reviewed schema-2 selection binds the exact successful producer run, both
 artifact API records and archive digests, the candidate manifest, producer
 result, signed metadata, every package row and every retained member. The
-committed selector remains `pending`; its package inventory is empty and all
-selection, verification and qualification claims remain false.
+committed selector now binds run 46142528811 and the exact retained inventory.
+The producer manifest remains unselected, while verification and every
+qualification claim remain false.
 
-After that separate review, the consumer can materialize only those exact
-bytes. It stages the packages with sequence prefixes derived from the retained
-download order and refuses missing, repeated, renamed, linked or changed
-archives. The image build uses `--network=none`, unpacks each package in that
-order, configures the already unpacked set before the two exact Python
+With that separate review committed, the consumer can materialize only those
+exact bytes. It stages the packages with sequence prefixes derived from the
+retained download order and refuses missing, repeated, renamed, linked or
+changed archives. The image build uses `--network=none`, unpacks each package
+in that order, configures the already unpacked set before the two exact Python
 Pre-Depends boundaries, and finishes with `dpkg --configure -a`. A successful
 run would provide native install, configuration, maintainer-script and trigger
 evidence for this development fixture only.
@@ -447,9 +452,10 @@ plus exactly `noble_main_binary-amd64_Packages.xz`,
 `noble-updates_main_binary-amd64_Packages.xz` and
 `noble-security_main_binary-amd64_Packages.xz`; every other `.xz` is rejected.
 
-The same run must still pass all six runc/runsc fixture profiles against the
-required source merge, export the tested image, remove it and cold-load the OCI
-by its manifest digest. Source alignment, cold-load evidence and explicit
-artifact-upload approval remain separate pending prerequisites. The workflow
-has no native OCI upload step, and none of these source changes selects or
-qualifies the retained candidate.
+The run-ready prerequisite now binds the required source merge and selected
+package-lock bytes before any transfer. The authorized run must pass all six
+runc/runsc fixture profiles, export the tested image, remove it and cold-load
+the OCI by its manifest digest before success is recorded. Artifact upload is
+disabled for this evidence run, so no upload approval blocks execution. The
+workflow has no native OCI upload step, and none of these source changes
+verifies or qualifies the retained candidate.

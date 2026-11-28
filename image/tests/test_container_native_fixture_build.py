@@ -424,19 +424,87 @@ class NativeFixtureBuild(unittest.TestCase):
                 build.write_oci_archive(archive, target, inspected)
             self.assertFalse(target.exists())
 
-    def test_committed_prerequisite_slot_blocks_public_producer(self):
+    def test_committed_run_ready_preflight_binds_selected_packages(self):
         with tempfile.TemporaryDirectory() as directory:
-            root, archive, image_id = self.root(directory)
-            archive.unlink()
-            archive.with_name("fixture-image-inspect.json").unlink()
-            (root / ".cache/container-fixture-producer-run.json").unlink()
+            root, _, _ = self.root(directory)
+            result = build.preflight_fixture_output(root)
+            self.assertEqual(result, {
+                "ready": True,
+                "execution": {
+                    "authorized": True,
+                    "network": "none",
+                    "offline_install": True,
+                    "fixture_profiles": 6,
+                    "deterministic_export": True,
+                    "remove_before_cold_load": True,
+                },
+                "cold_load": {
+                    "required": True,
+                    "timing": "same-run",
+                    "network": "none",
+                    "reference": "manifest-digest",
+                    "repository": inputs.IMAGE_REPOSITORY,
+                },
+                "artifact_upload": {
+                    "enabled": False,
+                    "approval": "pending-evidence-review",
+                    "name": inputs.ARTIFACT_NAME,
+                },
+            })
+
+    def test_run_ready_preflight_requires_the_exact_selected_package_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, _ = self.root(directory)
+            package_lock = (
+                root / "image/container/ubuntu-fixture-packages.lock.json")
+            package_lock.write_bytes(package_lock.read_bytes() + b"\n")
+            with self.assertRaisesRegex(
+                    ValueError, "selected package lock differs"):
+                build.preflight_fixture_output(root)
+
+            package_lock.write_bytes(
+                (ROOT / "image/container/ubuntu-fixture-packages.lock.json")
+                .read_bytes())
+            record = json.loads(package_lock.read_text())
+            record["selected"] = False
+            package_lock.write_text(json.dumps(record, indent=2) + "\n")
             with self.assertRaisesRegex(
                     ValueError, "offline-ubuntu-package-selection"):
-                build.build_fixture_output(
-                    root, image_id, self.environment,
-                    available_bytes=build.MIN_FREE_AFTER_SAVE)
-            self.assertFalse(
-                (root / ".cache/container-native-fixture-output").exists())
+                build.preflight_fixture_output(root)
+
+    def test_run_ready_prerequisite_rejects_claims_or_upload_enablement(self):
+        mutations = (
+            (("selected",), True),
+            (("built",), True),
+            (("qualified",), True),
+            (("container_qualified",), True),
+            (("signature_qualified",), True),
+            (("os_qualified",), True),
+            (("release_qualified",), True),
+            (("artifact_upload", "enabled"), True),
+            (("artifact_upload", "enabled"), 0),
+            (("artifact_upload", "approval"), "approved"),
+            (("cold_load", "required"), 1),
+            (("cold_load", "timing"), "pre-existing"),
+            (("execution", "authorized"), 1),
+            (("execution", "fixture_profiles"), 6.0),
+            (("execution", "network"), "default"),
+            (("limits", "producer_cpu"), True),
+        )
+        for path, value in mutations:
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
+                root, _, _ = self.root(directory)
+                prerequisite = (
+                    root / "image/container/native-fixture-build.lock.json")
+                record = json.loads(prerequisite.read_text())
+                target = record
+                for name in path[:-1]:
+                    target = target[name]
+                target[path[-1]] = value
+                prerequisite.write_text(json.dumps(record, indent=2) + "\n")
+                with self.assertRaisesRegex(
+                        ValueError, "prerequisite.*changed|made a claim"):
+                    build.preflight_fixture_output(root)
 
     def test_hosted_producer_preflight_and_cold_load_are_wired_without_upload(self):
         check = (ROOT / "image/container/hosted/check.py").read_text()
@@ -452,6 +520,17 @@ class NativeFixtureBuild(unittest.TestCase):
         self.assertNotIn("PRODUCE_NATIVE_FIXTURE=", wrapper)
         self.assertIn("native_fixture_build --root . preflight", workflow)
         self.assertNotIn(inputs.ARTIFACT_NAME, workflow)
+        self.assertIn("for backend in ('runc', 'runsc'):", check)
+        ordered_gates = (
+            "exported = native_fixture_build.build_fixture_output(",
+            "run('cold-remove-fixture-image'",
+            "'cold-prove-fixture-image-absent'",
+            "run('cold-load-fixture-image'",
+            "'cold-inspect-fixture-image'",
+            "record['passed'] = True",
+        )
+        positions = [check.index(gate) for gate in ordered_gates]
+        self.assertEqual(positions, sorted(positions))
 
     def test_hosted_daemon_uses_attempt_namespaces_and_containerd_store(self):
         environment = {

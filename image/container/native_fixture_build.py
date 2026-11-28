@@ -22,6 +22,7 @@ import tarfile
 from image.atomic.contract import unpack_oci
 from image.container.native_fixture_inputs import (
     ARCHIVE_NAME,
+    ARTIFACT_NAME,
     IMAGE_REPOSITORY,
     MANIFEST_SCOPE,
     MAX_MANIFEST_BYTES,
@@ -59,8 +60,13 @@ MIN_FREE_AFTER_SAVE = (
 PREREQUISITE_FIELDS = {
     "schema", "state", "selected", "built", "qualified",
     "container_qualified", "os_qualified", "release_qualified",
-    "signature_qualified", "fixture_source", "limits", "cold_load", "blockers",
-    "scope",
+    "signature_qualified", "fixture_source", "package_selection", "limits",
+    "execution", "cold_load", "artifact_upload", "scope",
+}
+PACKAGE_SELECTION_POLICY = {
+    "path": "image/container/ubuntu-fixture-packages.lock.json",
+    "sha256": "dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4",
+    "state": "selected",
 }
 PREREQUISITE_LIMITS = {
     "compressed_oci_bytes": MAX_PRODUCED_ARCHIVE_BYTES,
@@ -68,22 +74,30 @@ PREREQUISITE_LIMITS = {
     "manifest_bytes": MAX_MANIFEST_BYTES,
     "producer_cpu": 1,
 }
-PREREQUISITE_BLOCKERS = [
-    "offline-ubuntu-package-selection",
-    "fixture-source-alignment",
-    "cold-load-by-manifest-digest",
-    "artifact-upload-approval",
-]
+EXECUTION_POLICY = {
+    "authorized": True,
+    "network": "none",
+    "offline_install": True,
+    "fixture_profiles": 6,
+    "deterministic_export": True,
+    "remove_before_cold_load": True,
+}
 COLD_LOAD_POLICY = {
     "required": True,
+    "timing": "same-run",
     "network": "none",
     "reference": "manifest-digest",
     "repository": IMAGE_REPOSITORY,
-    "verified": False,
+}
+ARTIFACT_UPLOAD_POLICY = {
+    "enabled": False,
+    "approval": "pending-evidence-review",
+    "name": ARTIFACT_NAME,
 }
 PREREQUISITE_SCOPE = (
-    "Native fixture producer remains disabled until authenticated offline "
-    "packages, exact source alignment, cold load and upload approval exist"
+    "Reviewed evidence-only native fixture run; exact offline packages, six "
+    "profiles, deterministic export, removal and same-run cold load are "
+    "authorized; OCI upload and every qualification claim remain disabled"
 )
 OUTPUT_SCOPE = (
     "Hosted development fixture OCI; native container, OS and release "
@@ -94,6 +108,21 @@ OUTPUT_SCOPE = (
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def exact_record(actual, expected):
+    """Compare JSON-shaped policy without bool/number equality aliases."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return (set(actual) == set(expected)
+                and all(exact_record(actual[key], value)
+                        for key, value in expected.items()))
+    if isinstance(expected, list):
+        return (len(actual) == len(expected)
+                and all(exact_record(left, right)
+                        for left, right in zip(actual, expected, strict=True)))
+    return actual == expected
 
 
 def exact_hash(value, length=64):
@@ -213,7 +242,7 @@ def load_image_inspect(path):
 
 
 def load_prerequisites(root, fixture_source):
-    """Validate the committed fail-closed producer slot."""
+    """Validate the reviewed evidence-only producer authorization."""
     path = Path(root) / "image/container/native-fixture-build.lock.json"
     info = _regular(path, MAX_MANIFEST_BYTES, "native fixture build prerequisite")
     raw = path.read_bytes()
@@ -221,8 +250,8 @@ def load_prerequisites(root, fixture_source):
             "native fixture build prerequisite changed while reading")
     value = unique_json_bytes(raw)
     require(isinstance(value, dict) and set(value) == PREREQUISITE_FIELDS
-            and type(value.get("schema")) is int and value["schema"] == 1
-            and value.get("state") == "pending"
+            and type(value.get("schema")) is int and value["schema"] == 2
+            and value.get("state") == "run-ready"
             and value.get("selected") is False
             and value.get("built") is False
             and value.get("qualified") is False
@@ -230,33 +259,46 @@ def load_prerequisites(root, fixture_source):
             and value.get("os_qualified") is False
             and value.get("release_qualified") is False
             and value.get("signature_qualified") is False
-            and value.get("fixture_source") == fixture_source
-            and value.get("limits") == PREREQUISITE_LIMITS
-            and value.get("cold_load") == COLD_LOAD_POLICY
-            and value.get("blockers") == PREREQUISITE_BLOCKERS
+            and exact_record(value.get("fixture_source"), fixture_source)
+            and exact_record(
+                value.get("package_selection"), PACKAGE_SELECTION_POLICY)
+            and exact_record(value.get("limits"), PREREQUISITE_LIMITS)
+            and exact_record(value.get("execution"), EXECUTION_POLICY)
+            and exact_record(value.get("cold_load"), COLD_LOAD_POLICY)
+            and exact_record(
+                value.get("artifact_upload"), ARTIFACT_UPLOAD_POLICY)
             and value.get("scope") == PREREQUISITE_SCOPE,
             "native fixture build prerequisite slot changed or made a claim")
-    return {"ready": False, "blockers": list(value["blockers"])}
+    return {
+        "ready": True,
+        "execution": dict(EXECUTION_POLICY),
+        "cold_load": dict(COLD_LOAD_POLICY),
+        "artifact_upload": dict(ARTIFACT_UPLOAD_POLICY),
+    }
 
 
 def preflight_fixture_output(root):
-    """Fail before image work until package selection and export gates are ready."""
+    """Bind the exact offline inputs before authorizing image work."""
     from image.container import ubuntu_fixture_inputs as package_inputs
 
     root = Path(root).resolve()
-    package_lock = package_inputs.load_lock(root)
-    package_status = package_inputs.validate_lock(root, package_lock)
+    try:
+        package_lock = package_inputs.load_lock(root)
+        package_status = package_inputs.validate_lock(root, package_lock)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            "native fixture producer is blocked: "
+            "offline-ubuntu-package-selection: " + str(error)) from error
+    require(package_status.get("ready") is True
+            and package_status.get("status") == "selected",
+            "native fixture producer is blocked: "
+            "offline-ubuntu-package-selection")
     fixture_source = load_fixture_pin(root)
     prerequisites = load_prerequisites(root, fixture_source)
-    blockers = []
-    if package_status["ready"] is not True:
-        blockers.append(package_status["blocker"])
-    if prerequisites["ready"] is not True:
-        blockers.extend(prerequisites["blockers"])
-    blockers = list(dict.fromkeys(blockers))
-    require(not blockers,
-            "native fixture producer is blocked: " + ",".join(blockers))
-    return {"ready": True, "cold_load": dict(COLD_LOAD_POLICY)}
+    package_path = root / PACKAGE_SELECTION_POLICY["path"]
+    require(sha256(package_path) == PACKAGE_SELECTION_POLICY["sha256"],
+            "selected package lock differs from reviewed prerequisite")
+    return prerequisites
 
 
 def _tar_members(stream):
