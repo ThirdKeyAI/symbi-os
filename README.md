@@ -12,15 +12,18 @@ Fedora Atomic image with Hyprland and the upstream Symbiont runtime.
 are complete. Generic and NVIDIA development OCI images now build with maintained
 Hyprland, Walker, the restricted Elephant application provider, Symbiont 3.0
 and its sandbox supervisor, plus the patched Hyprland portal and share picker.
-Their installed-file, package, loader, CLI and
-configuration checks pass; see the retained [generic evidence](docs/security/reports/P0-03-desktop/45792057599/independent-check.json)
-and [NVIDIA evidence](docs/security/reports/P0-03-desktop/45793771499/independent-check.json).
+Their installed-file, package, loader, CLI and configuration checks pass; see
+the currently selected [generic evidence](docs/security/reports/P0-04-image/46107995231/summary.json)
+and [NVIDIA evidence](docs/security/reports/P0-03-desktop/45908299514/independent-check.json).
 Actual image boot, desktop interaction, Fedora sandbox qualification and signed
 updates/rollback remain open. No OS release has been published. The desktop
 trusted approval surface and OS agent services are planned in later phases.
 
-The requested [Ombuntu desktop profile](docs/desktop-profile.md), including its
-shortcuts, Kitty, Tokyo Night, Nerd Fonts and MPlayer, still needs integration.
+The current generic image includes the initial Tokyo Night defaults and 98
+JetBrains Mono/Symbols Nerd Font faces. The rest of the requested
+[Ombuntu desktop profile](docs/desktop-profile.md), including full shortcut
+parity, Kitty as the default terminal, terminal tweaks and MPlayer/mpv, still
+needs integration and booted-session qualification.
 Tolaria is now the selected default second-brain application: its Git-backed
 Markdown vaults are intended for the human and governed agents. The exact source,
 tool input and fail-closed OS patch are prepared, but the application is not yet
