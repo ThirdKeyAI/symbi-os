@@ -40,6 +40,7 @@ from image.appliance.hosted import (EVIDENCE_FILE_LIMITS,
                                     _remove_producer_container,
                                     consume_appliance_cleanup_receipt,
                                     create_outer_failure_evidence,
+                                    create_uncaptured_outer_failure_evidence,
                                     invalidate_appliance_output, outer_failure_record,
                                     produce_appliance,
                                     validate_public_artifact,
@@ -815,6 +816,116 @@ class InteractiveApplianceContract(unittest.TestCase):
                 CPUUsageNSec="1234567",
             )
             self.assertGreater(validate_outer_failure_fixture(root), 0)
+
+    def test_uncaptured_outer_failure_is_content_free_and_keeps_oom_unknown(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_atomic_outer_failure(
+                root,
+                [
+                    {"name": "load-image", "exit_code": 0},
+                    {"name": "install", "exit_code": 1},
+                ],
+                installation_attempted=True,
+            )
+            cache = root / ".cache"
+            evidence = cache / "interactive-appliance-evidence"
+            stage = cache / "interactive-appliance-stage"
+            artifact = cache / "interactive-appliance-artifact"
+            evidence.mkdir(parents=True)
+            stage.mkdir()
+            artifact.mkdir()
+            (evidence / "result.json").write_text(
+                '{"passed":true,"secret":"PRIVATE KEY-----fixture"}\n')
+            (evidence / "child.log").write_text("PRIVATE KEY-----fixture\n")
+            (stage / "private.log").write_text("bearer fixture-secret\n")
+            (artifact / ARTIFACT_NAME).write_bytes(b"unreviewed appliance")
+            (cache / "interactive-appliance-evidence.ready").write_text(
+                "untrusted receipt\n")
+
+            with mock.patch.dict(os.environ, OUTER_ENVIRONMENT):
+                self.assertTrue(create_uncaptured_outer_failure_evidence(
+                    root, "control-group-empty"))
+                expected = outer_failure_record(
+                    root, systemd_evidence_available=False,
+                    capture_failure="control-group-empty")
+
+            retained = json.loads((evidence / "result.json").read_text())
+            self.assertEqual(retained, expected)
+            self.assertEqual({path.name for path in evidence.iterdir()}, {"result.json"})
+            self.assertIs(retained["systemd_evidence_available"], False)
+            self.assertEqual(retained["capture_failure"], "control-group-empty")
+            self.assertEqual(retained["oom_status"], "unknown")
+            self.assertFalse(retained["inner_evidence_available"])
+            self.assertFalse(stage.exists())
+            self.assertFalse(artifact.exists())
+            self.assertFalse((cache / "interactive-appliance-evidence.ready").exists())
+            retained_bytes = (evidence / "result.json").read_bytes()
+            self.assertNotIn(b"PRIVATE KEY", retained_bytes)
+            self.assertNotIn(b"bearer", retained_bytes)
+            self.assertGreater(validate_outer_failure_fixture(root), 0)
+
+    def test_uncaptured_outer_failure_rejects_any_extra_record(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_atomic_outer_failure(
+                root, [{"name": "install", "exit_code": 1}],
+                installation_attempted=True,
+            )
+            with mock.patch.dict(os.environ, OUTER_ENVIRONMENT):
+                self.assertTrue(create_uncaptured_outer_failure_evidence(
+                    root, "cgroup-resource"))
+            evidence = root / ".cache/interactive-appliance-evidence"
+            write_outer_systemd_result(
+                evidence / "systemd-result.txt",
+                Result="exit-code", ActiveState="failed", SubState="failed",
+                ExecMainStatus="1",
+            )
+            with self.assertRaisesRegex(
+                    ValueError, "retained non-controller evidence"):
+                validate_outer_failure_fixture(root)
+            self.assertFalse(evidence.exists())
+
+    def test_uncaptured_outer_failure_has_a_bounded_capture_reason(self):
+        allowed = {
+            "systemd-show", "systemd-record", "control-group-empty", "cgroup-path",
+            "cgroup-resource", "cgroup-read", "evidence-bounds",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_atomic_outer_failure(
+                root, [{"name": "install", "exit_code": 1}],
+                installation_attempted=True,
+            )
+            with mock.patch.dict(os.environ, OUTER_ENVIRONMENT):
+                for reason in sorted(allowed):
+                    with self.subTest(reason=reason):
+                        record = outer_failure_record(
+                            root, systemd_evidence_available=False,
+                            capture_failure=reason)
+                        self.assertEqual(record["capture_failure"], reason)
+                for reason in (
+                        None, "none", "unit-state", "control-group-mismatch",
+                        "unknown", 1, []):
+                    with self.subTest(reason=reason):
+                        with self.assertRaisesRegex(
+                                ValueError, "Invalid systemd capture failure"):
+                            outer_failure_record(
+                                root, systemd_evidence_available=False,
+                                capture_failure=reason)
+
+    def test_full_outer_failure_still_requires_systemd_and_cgroup_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_atomic_outer_failure(
+                root, [{"name": "install", "exit_code": 1}],
+                installation_attempted=True,
+            )
+            with mock.patch.dict(os.environ, OUTER_ENVIRONMENT):
+                self.assertTrue(create_outer_failure_evidence(root))
+            with self.assertRaisesRegex(
+                    ValueError, "retained non-controller evidence"):
+                validate_outer_failure_fixture(root)
 
     def test_outer_failure_falls_back_without_reading_malformed_atomic_content(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -3425,6 +3536,7 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertNotIn("| tee", script)
         self.assertIn("--sanitize-failure", script)
         self.assertIn("--create-outer-failure", script)
+        self.assertIn("--create-outer-capture-failure", script)
         self.assertIn("--validate-evidence", script)
         self.assertNotIn("validated-small-evidence", script)
         self.assertIn("rm -f -- \"$evidence_ready\"", script)
@@ -3453,10 +3565,24 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("CgroupMemoryEventsBase64", script)
         self.assertIn("CgroupMemoryEventsLocalBase64", script)
         self.assertIn("capture_outer_memory_events || return 1", script)
+        self.assertIn("capture_failure=none", script)
+        self.assertIn("capture_failure=control-group-mismatch", script)
+        hosted_controller = (ROOT / "image/appliance/hosted.py").read_text()
+        self.assertIn('"systemd_evidence_available": False', hosted_controller)
+        self.assertIn('"capture_failure": capture_failure', hosted_controller)
+        self.assertIn('"oom_status": "unknown"', hosted_controller)
         self.assertIn('/usr/bin/sync -f "$resource"', script)
         self.assertIn('cgroup_path="/sys/fs/cgroup${expected_control_group}"', script)
         self.assertIn('[[ -n $value && $value != "$expected_control_group" ]]', script)
-        self.assertIn('! capture_control_group && (( unit_terminal == 0 ))', script)
+        self.assertIn("control_group_probe=unavailable", script)
+        self.assertIn("control_group_probe=empty", script)
+        self.assertIn("control_group_probe=mismatched", script)
+        self.assertIn("control_group_mismatch_seen=0", script)
+        self.assertGreaterEqual(script.count("control_group_mismatch_seen=1"), 3)
+        self.assertIn(
+            "systemd_captured == 0 && control_group_mismatch_seen == 0", script)
+        self.assertIn('[[ -n $control && $control != "$expected_control_group" ]]', script)
+        self.assertIn('[[ $control_group_probe == mismatched ]]', script)
         self.assertIn("if ! discard_appliance_output", script)
         self.assertIn("--property=MemoryMax", script)
         self.assertIn("--property=MemorySwapMax", script)
@@ -3480,8 +3606,15 @@ class InteractiveApplianceContract(unittest.TestCase):
         ownership = script.index(
             'for path in "$cache/atomic-disk-evidence"', consume)
         cleanup = script.index("if ! stop_and_reset_unit", collect)
+        stop_function = script.index("stop_and_reset_unit()")
+        mismatch_guard = script.index(
+            "if (( control_group_mismatch_seen == 1 )); then", stop_function)
+        stop_command = script.index(
+            'timeout 30 sudo systemctl stop "$unit"', mismatch_guard)
+        cleanup_refusal = script.index(
+            "(( cleanup_unprovable == 0 )) || return 1", stop_command)
         create = script.index("if ! create_outer_evidence", cleanup)
-        write = script.index("if ! write_systemd_result", create)
+        write = script.index("! write_systemd_result", create)
         validate = script.index("elif ! validate_evidence", cleanup)
         output = script.index("printf 'evidence_ready=true", validate)
         self.assertLess(cleanup, output)
@@ -3492,6 +3625,8 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertLess(absence, consume)
         self.assertLess(collect, consume)
         self.assertLess(consume, ownership)
+        self.assertLess(mismatch_guard, stop_command)
+        self.assertLess(stop_command, cleanup_refusal)
         self.assertLess(cleanup, create)
         self.assertLess(create, write)
         self.assertLess(write, validate)
@@ -3552,13 +3687,23 @@ class InteractiveApplianceContract(unittest.TestCase):
             self.assertIn("no NIC", text)
         self.assertIn("Hosted runtime evidence is\nstill required", card)
         self.assertIn(
-            "Failures before the unit starts or reaches a captured terminal state",
-            readme,
+            "Failures before the unit starts or reaches an observed terminal failure",
+            readme_flat,
         )
         self.assertIn("content-free outer receipt", readme)
         self.assertIn("`inner_evidence_available=false`", readme)
+        self.assertIn("`systemd_evidence_available=false`", readme)
+        self.assertIn("`oom_status=unknown`", readme)
+        self.assertIn("successful stop/reset and confirmed absence", readme_flat)
+        self.assertIn(
+            "first requires successful stop/reset and confirmed unit and cgroup absence. "
+            "It then removes every inner, stage, public, and marker output",
+            readme_flat)
         self.assertIn("content-free outer receipt", card)
-        self.assertIn("unit start or captured termination", " ".join(card.split()))
+        self.assertIn(
+            "unit start or before a terminal failure is observed",
+            " ".join(card.split()))
+        self.assertIn("confirmed cgroup absence", " ".join(card.split()))
         self.assertIn("Immediately before the successful download upload", readme)
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)

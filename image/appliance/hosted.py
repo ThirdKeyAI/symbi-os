@@ -88,6 +88,15 @@ EVIDENCE_FILE_LIMITS = {
 }
 SUCCESS_EVIDENCE_FILES = frozenset(EVIDENCE_FILE_LIMITS)
 FAILURE_EVIDENCE_FILES = frozenset({"result.json", "systemd-result.txt"})
+UNCAPTURED_OUTER_FAILURE_FILES = frozenset({"result.json"})
+CAPTURE_FAILURE_REASONS = frozenset({
+    "unit-state", "systemd-show", "systemd-record", "control-group-empty",
+    "control-group-mismatch", "cgroup-path", "cgroup-resource", "cgroup-read",
+    "evidence-bounds",
+})
+RETAINABLE_CAPTURE_FAILURE_REASONS = CAPTURE_FAILURE_REASONS - {
+    "unit-state", "control-group-mismatch",
+}
 OUTER_FAILURE_KIND = "outer-systemd-failure"
 OUTER_FAILURE_ATOMIC_RESULT_MAX_BYTES = 256 * 1024
 OUTER_FAILURE_COMMAND_STAGES = {
@@ -262,8 +271,17 @@ def _outer_failure_progress(root, checkout):
     return stage, "unknown"
 
 
-def outer_failure_record(root):
+def outer_failure_record(root, *, systemd_evidence_available=True,
+                         capture_failure=None):
     """Build a content-free negative receipt for failures before appliance evidence."""
+    if type(systemd_evidence_available) is not bool:
+        raise ValueError("Invalid outer systemd-evidence state")
+    if systemd_evidence_available:
+        if capture_failure is not None:
+            raise ValueError("Unexpected systemd capture failure")
+    elif (not isinstance(capture_failure, str)
+          or capture_failure not in RETAINABLE_CAPTURE_FAILURE_REASONS):
+        raise ValueError("Invalid systemd capture failure")
     root = Path(root).resolve()
     checkout = _explicit_checkout_binding()
     stage, command = _outer_failure_progress(root, checkout)
@@ -278,7 +296,7 @@ def outer_failure_record(root):
             root / ".cache/interactive-appliance-evidence/display.ppm"),
         "non_controller_evidence_removed": True,
     }
-    return {
+    record = {
         "schema": 1,
         "evidence_kind": OUTER_FAILURE_KIND,
         **{name: False for name in FAILURE_CLAIMS},
@@ -294,6 +312,13 @@ def outer_failure_record(root):
         "cleanup": cleanup,
         "scope": SCOPE,
     }
+    if not systemd_evidence_available:
+        record.update({
+            "systemd_evidence_available": False,
+            "capture_failure": capture_failure,
+            "oom_status": "unknown",
+        })
+    return record
 
 
 def _bounded_regular(path, maximum):
@@ -970,10 +995,15 @@ def validate_retained_evidence(root, expected_expiry=None):
         raise ValueError("Appliance controller schema changed")
     failure = result.get("passed") is False
     outer_failure = result.get("evidence_kind") == OUTER_FAILURE_KIND
+    uncaptured_outer_failure = (
+        outer_failure and result.get("systemd_evidence_available") is False)
     if outer_failure and not failure:
         raise ValueError("Outer appliance receipt must remain failed")
     if failure:
-        if set(entries) != FAILURE_EVIDENCE_FILES:
+        expected_failure_files = (UNCAPTURED_OUTER_FAILURE_FILES
+                                  if uncaptured_outer_failure
+                                  else FAILURE_EVIDENCE_FILES)
+        if set(entries) != expected_failure_files:
             _discard_failed_appliance_outputs(root)
             raise ValueError("Failed appliance retained non-controller evidence")
         if not _failure_cleanup_complete(root, result):
@@ -988,10 +1018,16 @@ def validate_retained_evidence(root, expected_expiry=None):
         }
         if result.get("source") != expected_source:
             raise ValueError("Outer failure differs from the checkout commit or tree")
-        exact = outer_failure_record(root)
+        exact = outer_failure_record(
+            root,
+            systemd_evidence_available=not uncaptured_outer_failure,
+            capture_failure=(result.get("capture_failure")
+                             if uncaptured_outer_failure else None),
+        )
         if result != exact:
             raise ValueError("Outer appliance failure receipt changed")
-        _systemd_result(entries["systemd-result.txt"], result)
+        if not uncaptured_outer_failure:
+            _systemd_result(entries["systemd-result.txt"], result)
         return total
     source = validate_source_binding(result.get("source_binding"))
     if any(source[name] != value for name, value in checkout.items()):
@@ -1608,6 +1644,26 @@ def create_outer_failure_evidence(root):
         return False
 
 
+def create_uncaptured_outer_failure_evidence(root, capture_failure):
+    """Replace all child output with one no-resource-claim failure receipt."""
+    root = Path(root).resolve()
+    evidence = root / ".cache/interactive-appliance-evidence"
+    if not _discard_failed_appliance_outputs(root) or not _direct_path_absent(evidence):
+        return False
+    try:
+        _new_directory(evidence)
+        record = outer_failure_record(
+            root, systemd_evidence_available=False,
+            capture_failure=capture_failure)
+        if not _failure_cleanup_complete(root, record):
+            raise ValueError("Outer appliance cleanup is incomplete")
+        _write_controller_record(evidence, record)
+        return True
+    except (OSError, TypeError, UnicodeError, ValueError, json.JSONDecodeError):
+        _discard_failed_appliance_outputs(root)
+        return False
+
+
 def main():
     if (os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
@@ -1630,6 +1686,9 @@ def main():
         prepared = finalize_failed_appliance_evidence(Path.cwd().resolve())
     elif sys.argv[1:] == ["--create-outer-failure"]:
         prepared = create_outer_failure_evidence(Path.cwd().resolve())
+    elif len(sys.argv) == 3 and sys.argv[1] == "--create-outer-capture-failure":
+        prepared = create_uncaptured_outer_failure_evidence(
+            Path.cwd().resolve(), sys.argv[2])
     else:
         raise SystemExit("Use only the hosted failed-appliance sanitizer")
     if not prepared:

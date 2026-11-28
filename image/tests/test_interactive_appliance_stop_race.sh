@@ -25,6 +25,7 @@ cat > "$fixture/image/appliance/hosted.py" <<'PY'
 from pathlib import Path
 import base64
 import os
+import shutil
 import stat
 import sys
 
@@ -51,11 +52,43 @@ if sys.argv[1:] == ["--create-outer-failure"]:
     evidence.mkdir(parents=True)
     (evidence / "result.json").write_bytes(b'{"passed":false}\n')
     raise SystemExit(0)
+if len(sys.argv) == 3 and sys.argv[1] == "--create-outer-capture-failure":
+    capture_failure = sys.argv[2]
+    if capture_failure not in {
+            "systemd-show", "systemd-record", "control-group-empty", "cgroup-path",
+            "cgroup-resource", "cgroup-read", "evidence-bounds"}:
+        raise SystemExit(2)
+    for path in (
+            root / ".cache/interactive-appliance-evidence",
+            root / ".cache/interactive-appliance-stage",
+            root / ".cache/interactive-appliance-artifact"):
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+    ready = root / ".cache/interactive-appliance-evidence.ready"
+    if ready.exists() or ready.is_symlink():
+        ready.unlink()
+    evidence.mkdir(parents=True)
+    (evidence / "result.json").write_bytes(
+        ('{"passed":false,"systemd_evidence_available":false,'
+         f'"capture_failure":"{capture_failure}",'
+         '"oom_status":"unknown"}\n').encode())
+    raise SystemExit(0)
 if sys.argv[1:] != ["--validate-evidence"]:
     raise SystemExit(2)
 
 names = {path.name for path in evidence.iterdir()}
 receipt = (evidence / "result.json").read_bytes()
+uncaptured_prefix = (
+    b'{"passed":false,"systemd_evidence_available":false,'
+    b'"capture_failure":"'
+)
+if receipt.startswith(uncaptured_prefix) and receipt.endswith(
+        b'","oom_status":"unknown"}\n'):
+    if names != {"result.json"}:
+        raise SystemExit(1)
+    raise SystemExit(0)
 systemd = (evidence / "systemd-result.txt").read_bytes()
 mutated = receipt not in {b'{"passed":true}\n', b'{"passed":false}\n'}
 added = "stop-time-extra.txt" in names
@@ -105,6 +138,7 @@ set -euo pipefail
 expected=/sys/fs/cgroup/system.slice/symbi-appliance-1-1.service
 if [[ ${1:-} == /usr/bin/test ]]; then
   if [[ ${2:-} == -d && ${3:-} == "$expected" ]]; then
+    [[ $RACE_MODE != capture-cgroup-path ]]
     exit 0
   fi
   if [[ ${2:-} == '!' && ${3:-} == -L && ${4:-} == "$expected" ]]; then
@@ -119,12 +153,26 @@ if [[ ${1:-} == /usr/bin/test ]]; then
   case "$resource" in
     "$expected/cgroup.events"|"$expected/memory.events"|\
       "$expected/memory.events.local")
+      if [[ $RACE_MODE == capture-cgroup-resource \
+          && $resource == "$expected/memory.events" ]]; then
+        exit 1
+      fi
+      if [[ $RACE_MODE == capture-cgroup-resource-linked \
+          && ${2:-} == '!' && $resource == "$expected/memory.events" ]]; then
+        exit 1
+      fi
       exit 0
       ;;
   esac
   exit 1
 fi
 if [[ ${1:-} == /usr/bin/base64 && ${2:-} == --wrap=0 && ${3:-} == -- ]]; then
+  if [[ $RACE_MODE == capture-cgroup-read ]]; then
+    exit 1
+  fi
+  if [[ $RACE_MODE == capture-evidence-bounds ]]; then
+    exit 0
+  fi
   case "${4:-}" in
     "$expected/cgroup.events")
       if [[ $RACE_MODE == late-inner-no-receipt \
@@ -155,6 +203,9 @@ cat > "$commands/systemd-run" <<'SH'
 set -euo pipefail
 evidence="$FIXTURE_ROOT/.cache/interactive-appliance-evidence"
 artifact="$FIXTURE_ROOT/.cache/interactive-appliance-artifact"
+if [[ $RACE_MODE == capture-unit-state ]]; then
+  exit 12
+fi
 mkdir -p "$evidence" "$artifact"
 if [[ $RACE_MODE == terminal-empty-failure || $RACE_MODE == terminal-no-inner \
     || $RACE_MODE == terminal-mismatched-cgroup ]]; then
@@ -169,6 +220,12 @@ if [[ $RACE_MODE == late-inner-no-receipt ]]; then
 fi
 printf '{"passed":true}\n' > "$evidence/result.json"
 printf 'public appliance bytes\n' > "$artifact/fixture.qcow2"
+if [[ $RACE_MODE == capture-control-empty ]]; then
+  mkdir -p "$FIXTURE_ROOT/.cache/interactive-appliance-stage"
+  printf 'PRIVATE KEY-----must-be-discarded\n' > "$evidence/child.log"
+  printf 'bearer must-be-discarded\n' \
+    > "$FIXTURE_ROOT/.cache/interactive-appliance-stage/private.log"
+fi
 if [[ $RACE_MODE != missing-cleanup-receipt ]]; then
   cat > "$FIXTURE_ROOT/.cache/interactive-appliance-evidence.ready" <<'EOF'
 source_commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -221,18 +278,37 @@ cat > "$commands/systemctl" <<'SH'
 set -euo pipefail
 operation=${1:-}
 shift || true
+terminal_failure=0
+case "$RACE_MODE" in
+  cleanup-survival|terminal-*|capture-*) terminal_failure=1 ;;
+esac
+if [[ $RACE_MODE == capture-control-empty-success ]]; then
+  terminal_failure=0
+fi
 case "$operation" in
   show)
     if [[ -e $FIXTURE_STATE/unit-cleaned ]]; then
+      if [[ $RACE_MODE == capture-cleanup-error-mismatch ]]; then
+        printf 'LoadState=not-found\nControlGroup=/system.slice/unexpected.service\n'
+        exit 1
+      fi
       if [[ " $* " == *" --value "* ]]; then
         printf 'not-found\n'
       else
         printf 'LoadState=not-found\nControlGroup=\n'
       fi
     elif [[ " $* " == *" --property=MemoryPeak "* ]]; then
-      if [[ $RACE_MODE == cleanup-survival || $RACE_MODE == terminal-empty-failure \
-          || $RACE_MODE == terminal-no-inner \
-          || $RACE_MODE == terminal-mismatched-cgroup ]]; then
+      if [[ $RACE_MODE == capture-systemd-show-output-mismatch ]]; then
+        printf 'ControlGroup=/system.slice/unexpected.service\n'
+        exit 1
+      fi
+      if [[ $RACE_MODE == capture-systemd-show \
+          || $RACE_MODE == capture-systemd-show-cleanup-mismatch \
+          || $RACE_MODE == capture-systemd-show-cleanup-malformed-mismatch \
+          || $RACE_MODE == capture-systemd-show-cleanup-error-mismatch ]]; then
+        exit 1
+      fi
+      if (( terminal_failure == 1 )); then
         active=failed
         sub=failed
         result=exit-code
@@ -243,16 +319,25 @@ case "$operation" in
         result=success
         status=0
       fi
-      if [[ $RACE_MODE == terminal-empty-failure ]]; then
+      if [[ $RACE_MODE == terminal-empty-failure \
+          || $RACE_MODE == capture-control-empty \
+          || $RACE_MODE == capture-control-empty-success \
+          || $RACE_MODE == capture-control-empty-survival ]]; then
         control_group=
-      elif [[ $RACE_MODE == terminal-mismatched-cgroup ]]; then
+      elif [[ $RACE_MODE == terminal-mismatched-cgroup \
+          || $RACE_MODE == capture-control-mismatch \
+          || $RACE_MODE == capture-systemd-show-cleanup-mismatch ]]; then
         control_group=/system.slice/unexpected.service
       else
         control_group=/system.slice/symbi-appliance-1-1.service
       fi
+      type=oneshot
+      if [[ $RACE_MODE == capture-systemd-record ]]; then
+        type=
+      fi
       cat <<EOF
 LoadState=loaded
-Type=oneshot
+Type=$type
 RemainAfterExit=yes
 ActiveState=$active
 SubState=$sub
@@ -267,17 +352,28 @@ ExecMainCode=1
 ExecMainStatus=$status
 ControlGroup=$control_group
 EOF
+      if [[ $RACE_MODE == capture-systemd-record-duplicate-mismatch ]]; then
+        printf 'ControlGroup=/system.slice/unexpected.service\n'
+      fi
     elif [[ " $* " == *" --property=ControlGroup "* ]]; then
-      if [[ $RACE_MODE == terminal-empty-failure ]]; then
+      if [[ $RACE_MODE == capture-systemd-show-cleanup-error-mismatch ]]; then
+        printf 'LoadState=loaded\nControlGroup=/system.slice/unexpected.service\n'
+        exit 1
+      elif [[ $RACE_MODE == capture-systemd-show-cleanup-malformed-mismatch ]]; then
+        printf 'Unexpected=ignored\nControlGroup=/system.slice/unexpected.service\nLoadState=loaded\n'
+      elif [[ $RACE_MODE == terminal-empty-failure \
+          || $RACE_MODE == capture-control-empty \
+          || $RACE_MODE == capture-control-empty-success \
+          || $RACE_MODE == capture-control-empty-survival ]]; then
         printf 'LoadState=loaded\nControlGroup=\n'
-      elif [[ $RACE_MODE == terminal-mismatched-cgroup ]]; then
+      elif [[ $RACE_MODE == terminal-mismatched-cgroup \
+          || $RACE_MODE == capture-control-mismatch \
+          || $RACE_MODE == capture-systemd-show-cleanup-mismatch ]]; then
         printf 'LoadState=loaded\nControlGroup=/system.slice/unexpected.service\n'
       else
         printf 'LoadState=loaded\nControlGroup=/system.slice/symbi-appliance-1-1.service\n'
       fi
-    elif [[ $RACE_MODE == cleanup-survival || $RACE_MODE == terminal-empty-failure \
-        || $RACE_MODE == terminal-no-inner \
-        || $RACE_MODE == terminal-mismatched-cgroup ]]; then
+    elif (( terminal_failure == 1 )); then
       printf 'LoadState=loaded\nActiveState=failed\nSubState=failed\n'
     else
       printf 'LoadState=loaded\nActiveState=active\nSubState=exited\n'
@@ -293,7 +389,9 @@ EOF
     ;;
   reset-failed)
     [[ -e $FIXTURE_STATE/writer-done ]]
-    touch "$FIXTURE_STATE/unit-cleaned"
+    if [[ $RACE_MODE != capture-control-empty-survival ]]; then
+      touch "$FIXTURE_STATE/unit-cleaned"
+    fi
     ;;
   *)
     exit 2
@@ -329,6 +427,9 @@ set -e
 [[ ! -s $temporary/github-output ]]
 [[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
 [[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+[[ -e $temporary/stop-writer ]]
+[[ -e $temporary/writer-done ]]
+[[ -e $temporary/unit-cleaned ]]
 if grep -qx 'evidence_ready=true' "$temporary/github-output"; then
   touch "$temporary/uploaded"
 fi
@@ -350,13 +451,20 @@ rm -f -- "$temporary/stop-writer" "$temporary/writer-done" \
   "$temporary/unit-cleaned" "$temporary/writer.pid"
 printf '' > "$temporary/github-output"
 set +e
-run_wrapper terminal-empty-failure
+run_wrapper terminal-empty-failure 2> "$temporary/terminal-empty.stderr"
 status=$?
 set -e
 [[ $status -ne 0 ]]
-[[ ! -s $temporary/github-output ]]
-[[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+grep -qx 'evidence_ready=true' "$temporary/github-output"
+grep -q 'capture_failure=control-group-empty' "$temporary/terminal-empty.stderr"
+[[ -d $fixture/.cache/interactive-appliance-evidence ]]
+[[ $(find "$fixture/.cache/interactive-appliance-evidence" -mindepth 1 \
+  -maxdepth 1 -type f -printf '%f\n') == result.json ]]
+grep -qx '{"passed":false,"systemd_evidence_available":false,"capture_failure":"control-group-empty","oom_status":"unknown"}' \
+  "$fixture/.cache/interactive-appliance-evidence/result.json"
 [[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+[[ ! -e $fixture/.cache/interactive-appliance-evidence/systemd-result.txt ]]
+rm -rf -- "$fixture/.cache/interactive-appliance-evidence"
 
 rm -f -- "$temporary/stop-writer" "$temporary/writer-done" \
   "$temporary/unit-cleaned" "$temporary/writer.pid"
@@ -377,10 +485,182 @@ rm -f -- "$temporary/stop-writer" "$temporary/writer-done" \
   "$temporary/unit-cleaned" "$temporary/writer.pid"
 printf '' > "$temporary/github-output"
 set +e
-run_wrapper terminal-mismatched-cgroup
+run_wrapper terminal-mismatched-cgroup 2> "$temporary/terminal-mismatch.stderr"
 status=$?
 set -e
 [[ $status -ne 0 ]]
+grep -q 'capture_failure=control-group-mismatch' \
+  "$temporary/terminal-mismatch.stderr"
+[[ ! -s $temporary/github-output ]]
+[[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+[[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+[[ -e $temporary/stop-writer ]]
+[[ -e $temporary/writer-done ]]
+[[ -e $temporary/unit-cleaned ]]
+
+reset_capture_case() {
+  rm -f -- "$temporary/stop-writer" "$temporary/writer-done" \
+    "$temporary/unit-cleaned" "$temporary/writer.pid" \
+    "$fixture/.cache/interactive-appliance-evidence.ready"
+  rm -rf -- "$fixture/.cache/interactive-appliance-evidence" \
+    "$fixture/.cache/interactive-appliance-stage" \
+    "$fixture/.cache/interactive-appliance-artifact"
+  printf '' > "$temporary/github-output"
+}
+
+assert_uncaptured_failure() {
+  local mode=$1
+  local reason=$2
+  local stderr="$temporary/$mode.stderr"
+  reset_capture_case
+  set +e
+  run_wrapper "$mode" 2> "$stderr"
+  local status=$?
+  set -e
+  [[ $status -ne 0 ]]
+  grep -qx 'evidence_ready=true' "$temporary/github-output"
+  grep -q "capture_failure=$reason" "$stderr"
+  [[ -d $fixture/.cache/interactive-appliance-evidence ]]
+  [[ $(find "$fixture/.cache/interactive-appliance-evidence" -mindepth 1 \
+    -maxdepth 1 -type f -printf '%f\n') == result.json ]]
+  grep -qx "{\"passed\":false,\"systemd_evidence_available\":false,\"capture_failure\":\"$reason\",\"oom_status\":\"unknown\"}" \
+    "$fixture/.cache/interactive-appliance-evidence/result.json"
+  [[ ! -e $fixture/.cache/interactive-appliance-evidence/systemd-result.txt ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-stage ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-evidence.ready ]]
+}
+
+for case_and_reason in \
+    capture-systemd-show:systemd-show \
+    capture-systemd-record:systemd-record \
+    capture-control-empty:control-group-empty \
+    capture-cgroup-path:cgroup-path \
+    capture-cgroup-resource:cgroup-resource \
+    capture-cgroup-resource-linked:cgroup-resource \
+    capture-cgroup-read:cgroup-read \
+    capture-evidence-bounds:evidence-bounds; do
+  assert_uncaptured_failure "${case_and_reason%%:*}" "${case_and_reason#*:}"
+done
+! grep -R -q -e 'PRIVATE KEY-----' -e 'bearer must-be-discarded' \
+  "$fixture/.cache/interactive-appliance-evidence"
+
+reset_capture_case
+set +e
+run_wrapper capture-unit-state 2> "$temporary/capture-unit-state.stderr"
+status=$?
+set -e
+[[ $status -ne 0 ]]
+grep -q 'capture_failure=unit-state' "$temporary/capture-unit-state.stderr"
+[[ ! -s $temporary/github-output ]]
+[[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+[[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+
+reset_capture_case
+set +e
+run_wrapper capture-systemd-show-cleanup-mismatch \
+  2> "$temporary/capture-systemd-show-cleanup-mismatch.stderr"
+status=$?
+set -e
+[[ $status -ne 0 ]]
+grep -q 'capture_failure=systemd-show' \
+  "$temporary/capture-systemd-show-cleanup-mismatch.stderr"
+grep -q 'cleanup=9' \
+  "$temporary/capture-systemd-show-cleanup-mismatch.stderr"
+[[ ! -s $temporary/github-output ]]
+[[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+[[ ! -e $fixture/.cache/interactive-appliance-stage ]]
+[[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+[[ -e $temporary/stop-writer ]]
+[[ -e $temporary/writer-done ]]
+[[ -e $temporary/unit-cleaned ]]
+
+reset_capture_case
+set +e
+run_wrapper capture-systemd-show-cleanup-malformed-mismatch \
+  2> "$temporary/capture-systemd-show-cleanup-malformed-mismatch.stderr"
+status=$?
+set -e
+[[ $status -ne 0 ]]
+grep -q 'capture_failure=systemd-show' \
+  "$temporary/capture-systemd-show-cleanup-malformed-mismatch.stderr"
+grep -q 'cleanup=9' \
+  "$temporary/capture-systemd-show-cleanup-malformed-mismatch.stderr"
+[[ ! -s $temporary/github-output ]]
+[[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+[[ ! -e $fixture/.cache/interactive-appliance-stage ]]
+[[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+[[ -e $temporary/stop-writer ]]
+[[ -e $temporary/writer-done ]]
+[[ -e $temporary/unit-cleaned ]]
+
+reset_capture_case
+set +e
+run_wrapper capture-systemd-record-duplicate-mismatch \
+  2> "$temporary/capture-systemd-record-duplicate-mismatch.stderr"
+status=$?
+set -e
+[[ $status -ne 0 ]]
+grep -q 'capture_failure=control-group-mismatch' \
+  "$temporary/capture-systemd-record-duplicate-mismatch.stderr"
+grep -q 'cleanup=9' \
+  "$temporary/capture-systemd-record-duplicate-mismatch.stderr"
+[[ ! -s $temporary/github-output ]]
+[[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+[[ ! -e $fixture/.cache/interactive-appliance-stage ]]
+[[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+[[ -e $temporary/stop-writer ]]
+[[ -e $temporary/writer-done ]]
+[[ -e $temporary/unit-cleaned ]]
+
+assert_nonzero_mismatch_refusal() {
+  local mode=$1
+  local stderr="$temporary/$mode.stderr"
+  reset_capture_case
+  set +e
+  run_wrapper "$mode" 2> "$stderr"
+  local status=$?
+  set -e
+  [[ $status -ne 0 ]]
+  grep -q 'capture_failure=control-group-mismatch' "$stderr"
+  grep -q 'cleanup=9' "$stderr"
+  [[ ! -s $temporary/github-output ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-stage ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+  [[ -e $temporary/stop-writer ]]
+  [[ -e $temporary/writer-done ]]
+  [[ -e $temporary/unit-cleaned ]]
+}
+
+for mode in capture-systemd-show-output-mismatch \
+            capture-systemd-show-cleanup-error-mismatch \
+            capture-cleanup-error-mismatch; do
+  assert_nonzero_mismatch_refusal "$mode"
+done
+
+reset_capture_case
+set +e
+run_wrapper capture-control-empty-success \
+  2> "$temporary/capture-control-empty-success.stderr"
+status=$?
+set -e
+[[ $status -ne 0 ]]
+grep -q 'capture_failure=control-group-empty' \
+  "$temporary/capture-control-empty-success.stderr"
+[[ ! -s $temporary/github-output ]]
+[[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+[[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+
+reset_capture_case
+set +e
+run_wrapper capture-control-empty-survival \
+  2> "$temporary/capture-control-empty-survival.stderr"
+status=$?
+set -e
+[[ $status -ne 0 ]]
+grep -q 'capture_failure=control-group-empty' \
+  "$temporary/capture-control-empty-survival.stderr"
 [[ ! -s $temporary/github-output ]]
 [[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
 [[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
