@@ -2,19 +2,24 @@
 import copy
 from datetime import datetime, timedelta, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import warnings
 import zipfile
 
 from image.container import ubuntu_fixture_inputs as inputs
 from image.container import ubuntu_fixture_package_build as build
+from image.container import ubuntu_fixture_package_hosted as hosted
 from image.container import ubuntu_fixture_packages as packages
 
 
@@ -184,6 +189,22 @@ class UbuntuFixtureInputContract(unittest.TestCase):
                 ("apt_simulation", "3"), ("dpkg_plan", "4"),
             )},
             download_order=[row["sha256"] for row in package_rows],
+            metadata_provenance={
+                "producer_run_id": 123,
+                "producer_run_attempt": 1,
+                "producer_head_sha": "e" * 40,
+                "producer_head_tree": "d" * 40,
+                "producer_branch": "card/P0-05-retained-metadata",
+                "artifact_id": 456,
+                "artifact_name": "container-ubuntu-fixture-metadata",
+                "artifact_bytes": 789,
+                "artifact_api_sha256": "f" * 64,
+                "artifact_zip_sha256": "f" * 64,
+                "manifest_sha256": "0" * 64,
+                "discovery_contract_sha256": "1" * 64,
+                "selection_contract_sha256": "3" * 64,
+                "metadata_lock_sha256": "2" * 64,
+            },
         )
         manifest_raw = (json.dumps(manifest, indent=2) + "\n").encode()
 
@@ -226,6 +247,9 @@ class UbuntuFixtureInputContract(unittest.TestCase):
             "qualified": False, "container_qualified": False,
             "signature_qualified": False, "os_qualified": False,
             "release_qualified": False, "repository": packages.REPOSITORY,
+            "contract_sha256": "6" * 64, "lock_sha256": "7" * 64,
+            "verified_at": "2026-11-27T12:00:00Z",
+            "rootfs": {}, "metadata": [], "commands": [], "download": {},
             "run": {
                 "id": 812, "attempt": 2, "head_sha": "4" * 40,
                 "head_tree": "5" * 40, "workflow": inputs.WORKFLOW_PATH,
@@ -235,9 +259,11 @@ class UbuntuFixtureInputContract(unittest.TestCase):
                 "created": True, "manifest_sha256": digest(manifest_raw),
                 "state": "candidate-unselected",
             },
+            "phase_ledger": {}, "scope": hosted.RESULT_SCOPE,
         }
         producer_raw = (json.dumps(producer_result, indent=2) + "\n").encode()
         evidence_payloads = {
+            "logs/empty.stderr": b"",
             "logs/phase.txt": b"bounded retained evidence\n",
             "producer-result.json": producer_raw,
         }
@@ -281,7 +307,7 @@ class UbuntuFixtureInputContract(unittest.TestCase):
             lock["artifacts"]["evidence"]["api"],
             fixture["candidate_zip"] if candidate_zip is None else candidate_zip,
             fixture["evidence_zip"] if evidence_zip is None else evidence_zip,
-            destination)
+            destination, available_bytes=16 * 1024**3)
 
     def test_committed_schema_two_slot_is_exactly_pending_and_all_false(self):
         self.assertEqual(inputs.validate_pending_lock(
@@ -351,6 +377,9 @@ class UbuntuFixtureInputContract(unittest.TestCase):
             self.assertEqual(actual, {
                 name for name, *_ in fixture["candidate_members"]
             })
+            empty_evidence = destination / "evidence/logs/empty.stderr"
+            self.assertTrue(empty_evidence.is_file())
+            self.assertEqual(empty_evidence.read_bytes(), b"")
 
     def test_selected_metadata_and_every_exact_binding_mutation_fail(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -380,6 +409,147 @@ class UbuntuFixtureInputContract(unittest.TestCase):
             for changed in mutations:
                 with self.subTest(changed=changed), self.assertRaises(ValueError):
                     inputs.validate_selected_lock(fixture["root"], changed)
+
+    def test_selected_artifact_limits_match_each_transfer_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.fixture(directory)
+            for kind, maximum in (
+                    ("candidate", packages.MAX_ARTIFACT_BYTES),
+                    ("evidence", inputs.MAX_EVIDENCE_ARTIFACT_BYTES)):
+                changed = copy.deepcopy(fixture["lock"])
+                changed["artifacts"][kind]["api"]["size_in_bytes"] = maximum + 1
+                changed["artifacts"][kind]["zip"]["bytes"] = maximum + 1
+                with self.subTest(kind=kind), self.assertRaises(ValueError):
+                    inputs.validate_selected_lock(fixture["root"], changed)
+
+    def test_install_plan_preserves_order_and_preconfigures_exact_predepends(self):
+        def package(name, marker):
+            return {
+                "package": name,
+                "filename": "pool/main/x/" + name + "/" + name + "_1_amd64.deb",
+                "sha256": marker * 64,
+            }
+
+        rows = [
+            package("base", "1"),
+            package("python3.12-minimal", "2"),
+            package("python3-minimal", "3"),
+            package("python3", "4"),
+        ]
+        manifest = {
+            "packages": rows,
+            "download_order": [row["sha256"] for row in rows],
+        }
+        plan = inputs.install_plan(manifest)
+        self.assertEqual(
+            [row["package"] for row in plan],
+            ["base", "python3.12-minimal", "python3-minimal", "python3"],
+        )
+        self.assertEqual(
+            [row["preconfigure_before"] for row in plan],
+            [False, False, True, True],
+        )
+        self.assertEqual(
+            [row["target"] for row in plan],
+            [
+                "0000-install-base.deb",
+                "0001-install-python3.12-minimal.deb",
+                "0002-preconfigure-python3-minimal.deb",
+                "0003-preconfigure-python3.deb",
+            ],
+        )
+
+        mutations = []
+        changed = copy.deepcopy(manifest)
+        changed["download_order"][1:3] = reversed(changed["download_order"][1:3])
+        mutations.append(changed)
+        changed = copy.deepcopy(manifest)
+        changed["packages"][1]["package"] = "renamed-target"
+        mutations.append(changed)
+        changed = copy.deepcopy(manifest)
+        changed["download_order"][0] = changed["download_order"][1]
+        mutations.append(changed)
+        for changed in mutations:
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                inputs.install_plan(changed)
+
+    def test_install_staging_is_exact_and_rejects_source_links_or_changes(self):
+        def package(name, marker, raw):
+            return {
+                "package": name,
+                "filename": "pool/main/x/" + name + "/" + name + "_1_amd64.deb",
+                "bytes": len(raw),
+                "sha256": digest(raw),
+            }
+
+        payloads = {
+            "base": b"base package",
+            "python3.12-minimal": b"python 3.12 minimal package",
+            "python3-minimal": b"python 3 minimal package",
+            "python3": b"python package",
+        }
+        rows = [package(name, str(index), raw) for index, (name, raw) in
+                enumerate(payloads.items(), start=1)]
+        manifest = {
+            "packages": rows,
+            "download_order": [row["sha256"] for row in rows],
+        }
+
+        def prepare(directory):
+            candidate = Path(directory).resolve() / "candidate"
+            packages_dir = candidate / "packages"
+            packages_dir.mkdir(parents=True)
+            for row in rows:
+                (packages_dir / Path(row["filename"]).name).write_bytes(
+                    payloads[row["package"]])
+            return candidate
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            candidate = prepare(directory)
+            destination = root / "staged"
+            with mock.patch.object(
+                    inputs, "validate_materialized_candidate",
+                    return_value={"manifest": manifest, "root": candidate}):
+                plan = inputs.stage_install_packages(
+                    root, candidate, destination)
+            self.assertEqual(
+                sorted(path.name for path in destination.iterdir()),
+                [row["target"] for row in plan],
+            )
+            for row in plan:
+                self.assertEqual(
+                    (destination / row["target"]).read_bytes(),
+                    payloads[row["package"]],
+                )
+
+        for mutation in (
+                "symlink", "fifo", "hardlink", "bytes", "destination"):
+            with self.subTest(mutation=mutation), \
+                    tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                candidate = prepare(directory)
+                source = candidate / "packages" / Path(rows[0]["filename"]).name
+                destination = root / "staged"
+                if mutation == "symlink":
+                    original = source.with_name("original.deb")
+                    source.rename(original)
+                    source.symlink_to(original.name)
+                elif mutation == "fifo":
+                    source.unlink()
+                    os.mkfifo(source)
+                elif mutation == "hardlink":
+                    os.link(source, source.with_name("alias.deb"))
+                elif mutation == "bytes":
+                    source.write_bytes(b"changed")
+                else:
+                    destination.mkdir()
+                with mock.patch.object(
+                        inputs, "validate_materialized_candidate",
+                        return_value={"manifest": manifest, "root": candidate}), \
+                        self.assertRaises((OSError, ValueError)):
+                    inputs.stage_install_packages(
+                        root, candidate, destination)
 
     def test_downloaded_metadata_manifest_and_row_bindings_fail_on_use(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -416,6 +586,102 @@ class UbuntuFixtureInputContract(unittest.TestCase):
                     self.consume(fixture, fixture["root"] / ("wrong-" + label))
             fixture["lock"] = lock
             self._write_lock(fixture["root"], lock)
+
+    def test_complete_candidate_staging_descriptor_copies_exact_members(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            candidate = root / "candidate"
+            metadata_dir = candidate / "metadata"
+            packages_dir = candidate / "packages"
+            metadata_dir.mkdir(parents=True)
+            packages_dir.mkdir()
+            manifest_raw = b'{"candidate":"selected"}\n'
+            (candidate / "manifest.json").write_bytes(manifest_raw)
+
+            metadata = {}
+            releases = []
+            indexes = []
+            for index, suite in enumerate(
+                    ("noble", "noble-updates", "noble-security"), start=1):
+                release_name = suite + "_InRelease"
+                release_raw = (suite + " release\n").encode()
+                index_name = suite + "_Packages.xz"
+                index_raw = (suite + " packages\n").encode()
+                metadata[release_name] = release_raw
+                metadata[index_name] = index_raw
+                releases.append({"inrelease": {
+                    **identity(release_name, release_raw),
+                    "filename": release_name,
+                }})
+                indexes.append({**identity(index_name, index_raw),
+                                "filename": index_name})
+            for name, raw in metadata.items():
+                (metadata_dir / name).write_bytes(raw)
+
+            package_payloads = {
+                "base": b"base package",
+                "python3.12-minimal": b"python 3.12 minimal package",
+                "python3-minimal": b"python 3 minimal package",
+                "python3": b"python package",
+            }
+            package_rows = []
+            for name, raw in package_payloads.items():
+                filename = name + "_1_amd64.deb"
+                (packages_dir / filename).write_bytes(raw)
+                package_rows.append({
+                    "package": name, "version": "1",
+                    "architecture": "amd64", "filename": filename,
+                    "bytes": len(raw), "sha256": digest(raw),
+                })
+            manifest = {
+                "packages": package_rows,
+                "download_order": [row["sha256"] for row in package_rows],
+            }
+            lock = {"candidate": {
+                "manifest": identity("manifest.json", manifest_raw),
+                "release_metadata": releases,
+                "package_indexes": indexes,
+                "packages": package_rows,
+            }}
+            context = root / "context"
+            context.mkdir()
+            with mock.patch.object(inputs, "load_lock", return_value=lock), \
+                    mock.patch.object(inputs, "validate_selected_lock"), \
+                    mock.patch.object(
+                        inputs, "validate_candidate_manifest",
+                        return_value=manifest):
+                staged = inputs.stage_install_candidate(
+                    root, candidate, context)
+            self.assertEqual(
+                digest((context / "manifest.json").read_bytes()),
+                staged["manifest_sha256"])
+            self.assertEqual(
+                {path.name for path in (context / "metadata").iterdir()},
+                set(metadata))
+            self.assertEqual(
+                {path.name for path in (context / "packages").iterdir()},
+                {row["target"] for row in staged["plan"]})
+
+    def test_selected_expansion_reserves_snapshot_and_context_space(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.fixture(directory)
+            lock = fixture["lock"]
+            candidate_bytes = sum(
+                row["bytes"] for row in inputs._candidate_bindings(lock).values())
+            evidence_bytes = sum(
+                row["bytes"] for row in lock["evidence"]["members"])
+            required = (
+                3 * candidate_bytes + evidence_bytes
+                + inputs.MATERIALIZATION_FREE_RESERVE)
+            destination = fixture["root"] / "space-rejected"
+            with self.assertRaisesRegex(ValueError, "bounded staging space"):
+                inputs.consume_selected_inputs(
+                    fixture["root"], self._run_metadata(lock),
+                    lock["artifacts"]["candidate"]["api"],
+                    lock["artifacts"]["evidence"]["api"],
+                    fixture["candidate_zip"], fixture["evidence_zip"],
+                    destination, available_bytes=required - 1)
+            self.assertFalse(destination.exists())
 
     def _reject_candidate_members(self, fixture, members):
         changed_zip = fixture["root"] / "changed-candidate.zip"
@@ -487,31 +753,180 @@ class UbuntuFixtureInputContract(unittest.TestCase):
                 self.consume(fixture, destination, candidate_zip=changed)
             self.assertFalse(destination.exists())
 
-    def test_evidence_zip_and_result_false_claims_are_enforced(self):
+    def test_zip_directory_is_bounded_before_zipfile_materializes_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "hostile.zip"
+            archive.write_bytes(struct.pack(
+                "<4s4H2LH", b"PK\x05\x06", 0, 0, 65534, 65534,
+                65534 * 46, 0, 0))
+            destination = root / "output"
+            destination.mkdir()
+            expected = {"expected": {
+                "path": "expected", "bytes": 1, "sha256": digest(b"x")}}
+            with mock.patch.object(
+                    zipfile, "ZipFile",
+                    side_effect=AssertionError("ZipFile must not be reached")):
+                with self.assertRaisesRegex(ValueError, "member count"):
+                    inputs._extract_bundle(
+                        archive, expected, destination, 1, "hostile artifact")
+
+    def test_zip_preflight_rejects_last_fake_eocd_inside_comment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "comment-hostile.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("expected", b"x")
+                bundle.comment = (
+                    b"comment-prefix"
+                    + struct.pack(
+                        "<4s4H2LH", b"PK\x05\x06", 0, 0, 1, 1,
+                        0x7fffffff, 0, 0))
+            destination = root / "output"
+            destination.mkdir()
+            expected = {"expected": {
+                "path": "expected", "bytes": 1, "sha256": digest(b"x")}}
+            with mock.patch.object(
+                    zipfile, "ZipFile",
+                    side_effect=AssertionError("ZipFile must not be reached")):
+                with self.assertRaisesRegex(
+                        ValueError, "central directory is oversized"):
+                    inputs._extract_bundle(
+                        archive, expected, destination, 1, "hostile artifact")
+
+    def test_zip_preflight_honors_zip64_locator_without_legacy_sentinels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "zip64-hostile.zip"
+            zip64 = struct.pack(
+                "<4sQ2H2L4Q", b"PK\x06\x06", 44, 45, 45, 0, 0, 1, 1,
+                inputs.MAX_ZIP_CENTRAL_DIRECTORY_BYTES + 1, 0)
+            locator = struct.pack("<4sLQL", b"PK\x06\x07", 0, 0, 1)
+            legacy = struct.pack(
+                "<4s4H2LH", b"PK\x05\x06", 0, 0, 1, 1, 46, 10, 0)
+            archive.write_bytes(zip64 + locator + legacy)
+            destination = root / "output"
+            destination.mkdir()
+            expected = {"expected": {
+                "path": "expected", "bytes": 1, "sha256": digest(b"x")}}
+            with mock.patch.object(
+                    zipfile, "ZipFile",
+                    side_effect=AssertionError("ZipFile must not be reached")):
+                with self.assertRaisesRegex(
+                        ValueError, "central directory is oversized"):
+                    inputs._extract_bundle(
+                        archive, expected, destination, 1, "hostile artifact")
+
+    def test_zip_preflight_rejects_records_hidden_by_understated_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "hidden-record.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("expected", b"x")
+                bundle.writestr("hidden", b"y")
+            raw = bytearray(archive.read_bytes())
+            end = raw.rfind(b"PK\x05\x06")
+            self.assertGreaterEqual(end, 0)
+            struct.pack_into("<HH", raw, end + 8, 1, 1)
+            archive.write_bytes(raw)
+            destination = root / "output"
+            destination.mkdir()
+            expected = {"expected": {
+                "path": "expected", "bytes": 1, "sha256": digest(b"x")}}
+            with mock.patch.object(
+                    zipfile, "ZipFile",
+                    side_effect=AssertionError("ZipFile must not be reached")):
+                with self.assertRaisesRegex(ValueError, "hidden records"):
+                    inputs._extract_bundle(
+                        archive, expected, destination, 1, "hostile artifact")
+
+    def test_zip_preflight_rejects_malformed_central_record_lengths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "malformed-record.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("expected", b"x")
+            raw = bytearray(archive.read_bytes())
+            central = raw.find(b"PK\x01\x02")
+            self.assertGreaterEqual(central, 0)
+            struct.pack_into("<H", raw, central + 28, 0xffff)
+            archive.write_bytes(raw)
+            destination = root / "output"
+            destination.mkdir()
+            expected = {"expected": {
+                "path": "expected", "bytes": 1, "sha256": digest(b"x")}}
+            with mock.patch.object(
+                    zipfile, "ZipFile",
+                    side_effect=AssertionError("ZipFile must not be reached")):
+                with self.assertRaisesRegex(ValueError, "record is invalid"):
+                    inputs._extract_bundle(
+                        archive, expected, destination, 1, "hostile artifact")
+
+    def test_api_and_producer_result_integer_fields_reject_bool_aliases(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = self.fixture(directory)
-            members = list(fixture["evidence_members"])
-            index = next(i for i, row in enumerate(members)
-                         if row[0] == "producer-result.json")
-            name, raw, mode, compression = members[index]
-            result = json.loads(raw)
-            result["signature_qualified"] = True
-            changed_raw = (json.dumps(result, indent=2) + "\n").encode()
-            members[index] = (name, changed_raw, mode, compression)
-            changed = fixture["root"] / "changed-evidence.zip"
-            write_zip(changed, members)
-            fixture["lock"]["evidence"]["producer_result"] = identity(
-                name, changed_raw)
-            fixture["lock"]["evidence"]["members"] = [
-                identity(member_name, member_raw)
-                for member_name, member_raw, *_ in sorted(members)
-            ]
-            self._bind_zip(fixture["lock"], "evidence", changed)
-            self._write_lock(fixture["root"], fixture["lock"])
-            destination = fixture["root"] / "evidence-rejected"
+            lock = fixture["lock"]
+            strict_lock = copy.deepcopy(lock)
+            strict_lock["run"]["attempt"] = 1
+            run = self._run_metadata(strict_lock)
+            run["run_attempt"] = True
             with self.assertRaises(ValueError):
-                self.consume(fixture, destination, evidence_zip=changed)
-            self.assertFalse(destination.exists())
+                inputs.validate_run_metadata_unchecked(run, strict_lock)
+
+            metadata = copy.deepcopy(lock["artifacts"]["candidate"]["api"])
+            metadata["expired"] = 0
+            with self.assertRaises(ValueError):
+                inputs.validate_artifact_metadata(metadata, lock, "candidate")
+
+            producer_row = next(
+                row for row in fixture["evidence_members"]
+                if row[0] == "producer-result.json")
+            result = json.loads(producer_row[1])
+            result["run"]["attempt"] = True
+            strict_lock["evidence"]["producer_result"] = identity(
+                "producer-result.json",
+                (json.dumps(result, indent=2) + "\n").encode())
+            raw = (json.dumps(result, indent=2) + "\n").encode()
+            with self.assertRaises(ValueError):
+                inputs.validate_producer_result(strict_lock, raw)
+
+    def test_evidence_zip_and_result_false_claims_are_enforced(self):
+        mutations = {
+            "true claim": lambda result: result.update(
+                signature_qualified=True),
+            "invented verified claim": lambda result: result.update(
+                verified=True),
+            "unknown claim": lambda result: result.update(
+                third_party_qualified=False),
+            "misleading scope": lambda result: result.update(
+                scope="Qualified package evidence"),
+        }
+        for description, mutate in mutations.items():
+            with self.subTest(description=description), \
+                    tempfile.TemporaryDirectory() as directory:
+                fixture = self.fixture(directory)
+                members = list(fixture["evidence_members"])
+                index = next(i for i, row in enumerate(members)
+                             if row[0] == "producer-result.json")
+                name, raw, mode, compression = members[index]
+                result = json.loads(raw)
+                mutate(result)
+                changed_raw = (json.dumps(result, indent=2) + "\n").encode()
+                members[index] = (name, changed_raw, mode, compression)
+                changed = fixture["root"] / "changed-evidence.zip"
+                write_zip(changed, members)
+                fixture["lock"]["evidence"]["producer_result"] = identity(
+                    name, changed_raw)
+                fixture["lock"]["evidence"]["members"] = [
+                    identity(member_name, member_raw)
+                    for member_name, member_raw, *_ in sorted(members)
+                ]
+                self._bind_zip(fixture["lock"], "evidence", changed)
+                self._write_lock(fixture["root"], fixture["lock"])
+                destination = fixture["root"] / "evidence-rejected"
+                with self.assertRaises(ValueError):
+                    self.consume(fixture, destination, evidence_zip=changed)
+                self.assertFalse(destination.exists())
 
     def test_outer_zip_and_destination_links_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -525,6 +940,43 @@ class UbuntuFixtureInputContract(unittest.TestCase):
             destination.mkdir()
             with self.assertRaises(ValueError):
                 self.consume(fixture, destination)
+
+    def test_stream_receiver_bounds_bytes_hash_space_and_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cache = root / ".cache"
+            cache.mkdir()
+            raw = b"selected artifact bytes"
+            target = cache / "selected.zip"
+            received = inputs.receive_stream(
+                root, io.BytesIO(raw), target, len(raw), len(raw), digest(raw),
+                available_bytes=len(raw) + inputs.TRANSFER_FREE_RESERVE)
+            self.assertEqual(received, {
+                "bytes": len(raw), "sha256": digest(raw)})
+            self.assertEqual(target.read_bytes(), raw)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+
+            oversized = cache / "oversized.zip"
+            with self.assertRaises(ValueError):
+                inputs.receive_stream(
+                    root, io.BytesIO(raw + b"x"), oversized, len(raw),
+                    available_bytes=len(raw) + inputs.TRANSFER_FREE_RESERVE)
+            self.assertFalse(oversized.exists())
+
+            changed = cache / "changed.zip"
+            with self.assertRaises(ValueError):
+                inputs.receive_stream(
+                    root, io.BytesIO(raw), changed, len(raw), len(raw), "0" * 64,
+                    available_bytes=len(raw) + inputs.TRANSFER_FREE_RESERVE)
+            self.assertFalse(changed.exists())
+
+            no_space = cache / "no-space.zip"
+            with self.assertRaises(ValueError):
+                inputs.receive_stream(
+                    root, io.BytesIO(raw), no_space, len(raw),
+                    available_bytes=(
+                        len(raw) + inputs.TRANSFER_FREE_RESERVE - 1))
+            self.assertFalse(no_space.exists())
 
     def test_public_check_and_transfer_order_fail_closed_while_pending(self):
         script = ROOT / "scripts/check-container-ubuntu-packages.sh"
@@ -544,6 +996,46 @@ class UbuntuFixtureInputContract(unittest.TestCase):
         transfer = (ROOT / "scripts/check-container-ubuntu-package-input.sh").read_text()
         self.assertLess(transfer.index("pre-transfer"), transfer.index("gh api"))
         self.assertLess(transfer.index(" metadata "), transfer.index("/zip\""))
+        self.assertIn("${#selected[@]} == 8", transfer)
+        self.assertIn("ubuntu_fixture_inputs --root \"$root\" receive", transfer)
+        self.assertNotIn('gh api "$endpoint" >', transfer)
+        self.assertNotIn("readarray -t selected < <(", transfer)
+        self.assertIn("selection=$(\n", transfer)
+        self.assertIn("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN", transfer)
+        self.assertIn('env GH_TOKEN="$github_token" gh api', transfer)
+        self.assertIn('"$evidence_zip" 553648128', transfer)
+
+        fixture_check = (ROOT / "scripts/check-container-fixtures.sh").read_text()
+        workflow = (ROOT / ".github/workflows/container-fixtures.yml").read_text()
+        transfer_seconds = sum(
+            int(value) for value in re.findall(r"^download (\d+) ", transfer,
+                                               flags=re.MULTILINE))
+        runtime_minutes = int(re.search(
+            r"RuntimeMaxSec=(\d+)min", fixture_check).group(1))
+        job_minutes = int(re.search(
+            r"timeout-minutes: (\d+)", workflow).group(1))
+        self.assertEqual(transfer_seconds, 990)
+        self.assertEqual(runtime_minutes, 75)
+        self.assertIn("--kill-after=5s 300s", transfer)
+        explicit_seconds = (
+            transfer_seconds + 300 + 30 + 600 + runtime_minutes * 60)
+        self.assertGreaterEqual(job_minutes * 60 - explicit_seconds, 600)
+        self.assertIn("SYMBI_GITHUB_TOKEN: ${{ github.token }}", workflow)
+        self.assertIn('mkdir -m 0700 -- "$staging"', fixture_check)
+        self.assertIn('entries=("$staging"/*)', fixture_check)
+        self.assertIn('Container fixture evidence paths must be new.',
+                      fixture_check)
+        self.assertIn('if (( status == 0 )); then', fixture_check)
+        self.assertIn('public_seen == 1', fixture_check)
+        self.assertIn('mv --no-clobber -- "$staging" "$evidence"',
+                      fixture_check)
+        self.assertIn("printf 'evidence_ready=true\\n'", fixture_check)
+        self.assertIn(
+            "steps.fixture_run.outputs.evidence_ready == 'true'", workflow)
+        self.assertNotIn('if: always()\n', workflow)
+        self.assertNotIn(
+            'mkdir -p "$root/.cache/container-fixture-evidence"',
+            fixture_check)
 
     def test_docker_workflow_and_native_export_route_are_static_and_offline(self):
         dockerfile = (
@@ -552,17 +1044,41 @@ class UbuntuFixtureInputContract(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/container-fixtures.yml").read_text()
         native = (ROOT / "image/container/native_fixture_build.py").read_text()
         self.assertNotIn("apt-get", dockerfile)
+        self.assertIn("DEBIAN_FRONTEND=noninteractive", dockerfile)
+        self.assertIn(
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            dockerfile,
+        )
         self.assertIn("COPY packages/", dockerfile)
-        self.assertIn("dpkg --unpack", dockerfile)
+        self.assertIn('for archive in "$@"; do', dockerfile)
+        self.assertIn("????-preconfigure-*.deb", dockerfile)
+        self.assertNotIn("????-python3-minimal_", dockerfile)
+        self.assertNotIn("????-python3_", dockerfile)
+        self.assertLess(
+            dockerfile.index("dpkg --configure -a"),
+            dockerfile.index('dpkg --unpack "$archive"'),
+        )
         self.assertIn("dpkg --configure -a", dockerfile)
+        self.assertIn("ubuntu_fixture_inputs.stage_install_candidate", check)
+        self.assertIn("expected_public_files = {'result.json'}", check)
+        self.assertIn("bindings, expected_public_files", check)
+        self.assertIn("validate_fixture_output(fixture_output, setup)", check)
+        self.assertLess(
+            check.index("quiesce_fixture_account(account, require_clean=True)"),
+            check.index("validate_fixture_output(fixture_output, setup)"))
+        self.assertLess(
+            check.index("validate_fixture_output(fixture_output, setup)"),
+            check.index("collect_public(\n            fixture_output"))
+        self.assertIn("create_fixture_account(os.environ)", check)
+        self.assertNotIn("FIXTURE_USER", check)
         self.assertIn("'--network=none'", check)
         self.assertIn("cold-load-fixture-image", check)
         self.assertIn("native_fixture_build.build_fixture_output", check)
         self.assertIn("workflow_dispatch:", workflow)
         self.assertNotIn("pull_request:", workflow)
         self.assertLess(
-            workflow.index("check-container-ubuntu-package-input.sh"),
-            workflow.index("native_fixture_build --root . preflight"))
+            workflow.index("native_fixture_build --root . preflight"),
+            workflow.index("check-container-ubuntu-package-input.sh"))
         self.assertNotIn("container-native-fixture-output", workflow)
         self.assertIn("def preflight_fixture_output", native)
         prerequisites = json.loads((

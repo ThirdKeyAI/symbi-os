@@ -13,6 +13,8 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import struct
+import sys
 import tomllib
 import zipfile
 import zlib
@@ -93,15 +95,42 @@ EXPECTED_FIXTURE_SOURCE = {
 }
 MAX_SELECTION_BYTES = 4 * 1024**2
 MAX_MANIFEST_BYTES = packages.MAX_METADATA_BYTES
-MAX_EVIDENCE_ARTIFACT_BYTES = 512 * 1024**2
 MAX_EVIDENCE_EXPANDED_BYTES = 512 * 1024**2
 MAX_EVIDENCE_MEMBERS = 4096
+MAX_ZIP_MEMBERS = max(
+    MAX_EVIDENCE_MEMBERS,
+    packages.MAX_PACKAGE_COUNT + 1 + 2 * len(packages.EXPECTED_SOURCES))
+MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 8 * 1024**2
+MAX_ZIP_END_RECORD_BYTES = 4096
+MAX_EVIDENCE_ARTIFACT_BYTES = (
+    MAX_EVIDENCE_EXPANDED_BYTES + 2 * MAX_ZIP_CENTRAL_DIRECTORY_BYTES)
 COPY_CHUNK_BYTES = 64 * 1024
+TRANSFER_FREE_RESERVE = 1024**3
+MATERIALIZATION_FREE_RESERVE = 5 * 1024**3
+INSTALL_PRE_DEPENDENCIES = (
+    ("python3-minimal", "python3.12-minimal"),
+    ("python3", "python3-minimal"),
+)
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def _exact_record(actual, expected):
+    """Compare contract data without Python's bool/int equality aliases."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return (set(actual) == set(expected)
+                and all(_exact_record(actual[key], value)
+                        for key, value in expected.items()))
+    if isinstance(expected, list):
+        return (len(actual) == len(expected)
+                and all(_exact_record(left, right)
+                        for left, right in zip(actual, expected, strict=True)))
+    return actual == expected
 
 
 def sha256(path):
@@ -122,7 +151,8 @@ def _safe_path(value):
             and all(part not in ("", ".", "..") for part in path.parts))
 
 
-def _identity(value, *, pending=False, expected_path=None, maximum=None):
+def _identity(value, *, pending=False, expected_path=None, maximum=None,
+              allow_empty=False):
     require(isinstance(value, dict) and set(value) == IDENTITY_FIELDS
             and (expected_path is None or value.get("path") == expected_path),
             "offline fixture identity fields changed")
@@ -131,7 +161,8 @@ def _identity(value, *, pending=False, expected_path=None, maximum=None):
                 "pending offline fixture identity contains invented bytes")
     else:
         require(_safe_path(value["path"])
-                and type(value["bytes"]) is int and value["bytes"] > 0
+                and type(value["bytes"]) is int
+                and (value["bytes"] >= 0 if allow_empty else value["bytes"] > 0)
                 and (maximum is None or value["bytes"] <= maximum)
                 and packages.exact_hash(value["sha256"]),
                 "offline fixture identity is malformed or oversized")
@@ -150,7 +181,7 @@ def _validate_native_fixture_pin(source, fixture):
             and fixture["pull_request"] == NATIVE_FIXTURE_PULL_REQUEST
             and fixture.get("reviewed_head") == NATIVE_FIXTURE_REVIEWED_HEAD
             and packages.exact_hash(fixture["reviewed_head"], 40)
-            and fixture.get("drivers") == source["drivers"]
+            and _exact_record(fixture.get("drivers"), source["drivers"])
             and fixture.get("qualified") is False
             and fixture.get("scope") == NATIVE_FIXTURE_SCOPE,
             "reviewed native fixture source pin changed or made a claim")
@@ -159,7 +190,7 @@ def _validate_native_fixture_pin(source, fixture):
 
 def _validate_fixture_source(root, source):
     require(isinstance(source, dict) and set(source) == FIXTURE_SOURCE_FIELDS
-            and source == EXPECTED_FIXTURE_SOURCE,
+            and _exact_record(source, EXPECTED_FIXTURE_SOURCE),
             "offline fixture runtime or reviewed driver source changed")
     runtime_raw = packages.read_bounded_control_file(
         root, "upstream/symbiont.toml", "runtime pin")
@@ -211,7 +242,7 @@ def producer_contract(lock):
 def _validate_common(root, lock):
     require(isinstance(lock, dict) and set(lock) == LOCK_FIELDS
             and type(lock.get("schema")) is int and lock["schema"] == 2
-            and lock.get("repository") == packages.REPOSITORY
+            and _exact_record(lock.get("repository"), packages.REPOSITORY)
             and all(lock.get(field) is False for field in FALSE_CLAIM_FIELDS),
             "offline fixture selection fields or claims changed")
     packages.validate_rootfs(lock.get("rootfs"))
@@ -236,11 +267,12 @@ def _validate_common(root, lock):
 
 def _pending_artifact(value, name):
     require(isinstance(value, dict) and set(value) == ARTIFACT_BINDING_FIELDS
-            and value.get("api") == {
+            and _exact_record(value.get("api"), {
                 "id": None, "name": name, "size_in_bytes": None,
                 "digest": None, "expired": None, "workflow_run": None,
-            }
-            and value.get("zip") == {"bytes": None, "sha256": None},
+            })
+            and _exact_record(
+                value.get("zip"), {"bytes": None, "sha256": None}),
             "pending artifact binding contains invented values")
 
 
@@ -249,12 +281,12 @@ def validate_pending_lock(root, lock):
     _validate_common(root, lock)
     require(lock.get("state") == "pending" and lock.get("selected") is False
             and lock["workflow"]["id"] is None
-            and lock["run"] == {
+            and _exact_record(lock["run"], {
                 "id": None, "attempt": None, "head_sha": None,
                 "head_branch": None, "status": "pending", "conclusion": None,
                 "repository": packages.REPOSITORY,
                 "head_repository": packages.REPOSITORY,
-            }, "pending offline fixture lock contains a run selection")
+            }), "pending offline fixture lock contains a run selection")
     _pending_artifact(lock["artifacts"]["candidate"], packages.ARTIFACT_NAME)
     _pending_artifact(lock["artifacts"]["evidence"], EVIDENCE_ARTIFACT_NAME)
     candidate = lock["candidate"]
@@ -277,7 +309,7 @@ def validate_pending_lock(root, lock):
             "blocker": "offline-ubuntu-package-selection"}
 
 
-def _selected_artifact(value, name, run):
+def _selected_artifact(value, name, run, maximum):
     require(isinstance(value, dict) and set(value) == ARTIFACT_BINDING_FIELDS
             and isinstance(value.get("api"), dict)
             and set(value["api"]) == ARTIFACT_API_FIELDS
@@ -290,18 +322,18 @@ def _selected_artifact(value, name, run):
     require(type(api.get("id")) is int and api["id"] > 0
             and api.get("name") == name
             and type(api.get("size_in_bytes")) is int
-            and 0 < api["size_in_bytes"] <= packages.MAX_ARTIFACT_BYTES
+            and 0 < api["size_in_bytes"] <= maximum
             and isinstance(api.get("digest"), str)
             and api["digest"].startswith("sha256:")
             and packages.exact_hash(api["digest"][7:])
             and api.get("expired") is False
             and isinstance(workflow_run, dict)
             and set(workflow_run) == ARTIFACT_RUN_FIELDS
-            and workflow_run == {
+            and _exact_record(workflow_run, {
                 "id": run["id"], "head_sha": run["head_sha"],
                 "repository_id": packages.REPOSITORY["id"],
                 "head_repository_id": packages.REPOSITORY["id"],
-            }
+            })
             and type(archive.get("bytes")) is int
             and archive["bytes"] == api["size_in_bytes"]
             and packages.exact_hash(archive.get("sha256"))
@@ -353,11 +385,16 @@ def validate_selected_lock(root, lock):
             and not any(character.isspace() for character in run["head_branch"])
             and run.get("status") == "completed"
             and run.get("conclusion") == "success"
-            and run.get("repository") == packages.REPOSITORY
-            and run.get("head_repository") == packages.REPOSITORY,
+            and _exact_record(run.get("repository"), packages.REPOSITORY)
+            and _exact_record(
+                run.get("head_repository"), packages.REPOSITORY),
             "selected producer run is not one exact repository success")
-    _selected_artifact(lock["artifacts"]["candidate"], packages.ARTIFACT_NAME, run)
-    _selected_artifact(lock["artifacts"]["evidence"], EVIDENCE_ARTIFACT_NAME, run)
+    _selected_artifact(
+        lock["artifacts"]["candidate"], packages.ARTIFACT_NAME, run,
+        packages.MAX_ARTIFACT_BYTES)
+    _selected_artifact(
+        lock["artifacts"]["evidence"], EVIDENCE_ARTIFACT_NAME, run,
+        MAX_EVIDENCE_ARTIFACT_BYTES)
     require(lock["artifacts"]["candidate"]["api"]["id"]
             != lock["artifacts"]["evidence"]["api"]["id"],
             "selected candidate and evidence artifact identities overlap")
@@ -388,7 +425,7 @@ def validate_selected_lock(root, lock):
             "selected producer evidence inventory is empty or excessive")
     paths = []
     for row in members:
-        _identity(row, maximum=packages.MAX_ARTIFACT_BYTES)
+        _identity(row, maximum=packages.MAX_ARTIFACT_BYTES, allow_empty=True)
         paths.append(row["path"])
     require(paths == sorted(paths) and len(paths) == len(set(paths))
             and any(row == result for row in members)
@@ -461,7 +498,9 @@ def _normalize_artifact(metadata):
 
 def validate_artifact_metadata(metadata, lock, kind):
     require(kind in ARTIFACT_SET_FIELDS
-            and _normalize_artifact(metadata) == lock["artifacts"][kind]["api"],
+            and _exact_record(
+                _normalize_artifact(metadata),
+                lock["artifacts"][kind]["api"]),
             kind + " artifact API record differs from the selected record")
     return metadata
 
@@ -478,7 +517,127 @@ def _regular_archive(path, binding, maximum, description):
     return path
 
 
-def _zip_members(bundle, expected, maximum_total, description):
+def _preflight_zip_directory(stream, expected_entries, description):
+    """Bound the ZIP directory before zipfile materializes every ZipInfo."""
+    require(type(expected_entries) is int
+            and 0 < expected_entries <= MAX_ZIP_MEMBERS,
+            description + " ZIP expected member count is invalid")
+    size = os.fstat(stream.fileno()).st_size
+    maximum_tail = 22 + 65535
+    require(size >= 22, description + " ZIP end record is absent")
+    tail_size = min(size, maximum_tail)
+    stream.seek(size - tail_size)
+    tail = stream.read(tail_size)
+    require(len(tail) == tail_size,
+            description + " ZIP end record could not be read")
+
+    signature = b"PK\x05\x06"
+    # CPython zipfile selects the last signature in this tail.  Select the
+    # same record and reject it if malformed; never skip backward to a record
+    # that zipfile itself would not use.
+    position = tail.rfind(signature)
+    require(position >= 0 and position + 22 <= len(tail),
+            description + " ZIP end record is invalid")
+    fields = struct.unpack_from("<4s4H2LH", tail, position)
+    require(position + 22 + fields[-1] == len(tail),
+            description + " ZIP end record is invalid")
+    (_, disk, directory_disk, disk_entries, entries,
+     directory_bytes, directory_offset, _) = fields
+    end_offset = size - tail_size + position
+    require(disk == 0 and directory_disk == 0,
+            description + " ZIP spans multiple disks")
+
+    directory_end = end_offset
+    legacy_requires_zip64 = (
+        entries == 0xffff or disk_entries == 0xffff
+        or directory_bytes == 0xffffffff
+        or directory_offset == 0xffffffff)
+    locator_offset = end_offset - 20
+    locator = b""
+    if locator_offset >= 0:
+        stream.seek(locator_offset)
+        locator = stream.read(20)
+    has_zip64_locator = (
+        len(locator) == 20 and locator[:4] == b"PK\x06\x07")
+    require(not legacy_requires_zip64 or has_zip64_locator,
+            description + " ZIP64 locator is absent")
+    if has_zip64_locator:
+        require(len(locator) == 20,
+                description + " ZIP64 locator is truncated")
+        locator_signature, locator_disk, zip64_offset, total_disks = (
+            struct.unpack("<4sLQL", locator))
+        require(locator_signature == b"PK\x06\x07"
+                and locator_disk == 0 and total_disks == 1
+                and zip64_offset < locator_offset,
+                description + " ZIP64 locator is invalid")
+        stream.seek(zip64_offset)
+        zip64_header = stream.read(56)
+        require(len(zip64_header) == 56,
+                description + " ZIP64 end record is truncated")
+        zip64 = struct.unpack("<4sQ2H2L4Q", zip64_header)
+        (zip64_signature, record_bytes, _, _, zip64_disk,
+         zip64_directory_disk, zip64_disk_entries, zip64_entries,
+         zip64_directory_bytes, zip64_directory_offset) = zip64
+        require(zip64_signature == b"PK\x06\x06"
+                and 44 <= record_bytes <= MAX_ZIP_END_RECORD_BYTES - 12
+                and zip64_offset + 12 + record_bytes == locator_offset
+                and zip64_disk == 0 and zip64_directory_disk == 0
+                and zip64_disk_entries == zip64_entries,
+                description + " ZIP64 end record is invalid")
+        entries = zip64_entries
+        disk_entries = zip64_disk_entries
+        directory_bytes = zip64_directory_bytes
+        directory_offset = zip64_directory_offset
+        directory_end = zip64_offset
+
+    require(entries == disk_entries == expected_entries,
+            description + " ZIP directory member count changed")
+    require(46 * entries <= directory_bytes
+            <= MAX_ZIP_CENTRAL_DIRECTORY_BYTES,
+            description + " ZIP central directory is oversized")
+    require(directory_offset + directory_bytes == directory_end,
+            description + " ZIP central directory bounds are invalid")
+    stream.seek(directory_offset)
+    # Parse the entire selected directory as a bounded stream.  The EOCD count
+    # alone is not authoritative: zipfile reads records until directory_bytes
+    # is exhausted, so a forged smaller count must not hide extra records from
+    # this pre-materialization bound.
+    consumed = 0
+    records = 0
+    header_format = "<4s6H3L5H2L"
+    header_bytes = struct.calcsize(header_format)
+    while consumed < directory_bytes:
+        remaining = directory_bytes - consumed
+        require(remaining >= header_bytes,
+                description + " ZIP central directory record is truncated")
+        header = stream.read(header_bytes)
+        require(len(header) == header_bytes,
+                description + " ZIP central directory record is truncated")
+        fields = struct.unpack(header_format, header)
+        require(fields[0] == b"PK\x01\x02",
+                description + " ZIP central directory signature is invalid")
+        name_bytes, extra_bytes, comment_bytes = fields[10:13]
+        variable_bytes = name_bytes + extra_bytes + comment_bytes
+        require(name_bytes > 0
+                and header_bytes + variable_bytes <= remaining,
+                description + " ZIP central directory record is invalid")
+        unread = variable_bytes
+        while unread:
+            block = stream.read(min(COPY_CHUNK_BYTES, unread))
+            require(block,
+                    description + " ZIP central directory record is truncated")
+            unread -= len(block)
+        consumed += header_bytes + variable_bytes
+        records += 1
+        require(records <= expected_entries,
+                description + " ZIP central directory has hidden records")
+    require(consumed == directory_bytes and records == expected_entries,
+            description + " ZIP central directory record count changed")
+    stream.seek(0)
+
+
+def _zip_members(bundle, expected, maximum_total, description, *,
+                 allow_empty=False):
     rows = bundle.infolist()
     require(0 < len(rows) == len(expected)
             and len(rows) == len({row.filename for row in rows})
@@ -496,7 +655,8 @@ def _zip_members(bundle, expected, maximum_total, description):
                 and file_type in (0, stat.S_IFREG)
                 and row.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                 and type(row.file_size) is int and row.file_size == binding["bytes"]
-                and row.file_size > 0 and row.compress_size >= 0,
+                and (row.file_size >= 0 if allow_empty else row.file_size > 0)
+                and row.compress_size >= 0,
                 description + " ZIP contains an unsafe, special or oversized member")
         total += row.file_size
         require(total <= maximum_total,
@@ -550,9 +710,11 @@ def validate_producer_result(lock, raw):
             and hashlib.sha256(raw).hexdigest() == binding["sha256"],
             "producer result differs from its selected identity")
     result = packages.unique_json_bytes(raw, packages.MAX_METADATA_BYTES)
+    from image.container import ubuntu_fixture_package_hosted as hosted
     run = result.get("run") if isinstance(result, dict) else None
     candidate = result.get("candidate") if isinstance(result, dict) else None
-    require(type(result.get("schema")) is int and result["schema"] == 1
+    require(type(result) is dict and set(result) == hosted.RESULT_FIELDS
+            and type(result.get("schema")) is int and result["schema"] == 1
             and result.get("mode") == "produce"
             and result.get("state") == "candidate-unselected"
             and result.get("passed") is True
@@ -560,19 +722,21 @@ def validate_producer_result(lock, raw):
             and all(result.get(field) is False for field in (
                 "selected", "qualified", "container_qualified",
                 "signature_qualified", "os_qualified", "release_qualified"))
-            and result.get("repository") == packages.REPOSITORY
-            and isinstance(run, dict)
-            and run.get("id") == lock["run"]["id"]
-            and run.get("attempt") == lock["run"]["attempt"]
+            and _exact_record(result.get("repository"), packages.REPOSITORY)
+            and type(run) is dict and set(run) == hosted.RUN_FIELDS
+            and _exact_record(run.get("id"), lock["run"]["id"])
+            and _exact_record(run.get("attempt"), lock["run"]["attempt"])
             and run.get("head_sha") == lock["run"]["head_sha"]
             and packages.exact_hash(run.get("head_tree"), 40)
             and run.get("workflow") == lock["workflow"]["path"]
             and run.get("event") == lock["workflow"]["event"]
-            and isinstance(candidate, dict)
+            and type(candidate) is dict
+            and set(candidate) == hosted.RESULT_CANDIDATE_FIELDS
             and candidate.get("created") is True
             and candidate.get("state") == "candidate-unselected"
             and candidate.get("manifest_sha256")
-            == lock["candidate"]["manifest"]["sha256"],
+            == lock["candidate"]["manifest"]["sha256"]
+            and result.get("scope") == hosted.RESULT_SCOPE,
             "selected producer result identity, state or false claims changed")
     return result
 
@@ -589,11 +753,15 @@ def validate_candidate_manifest(lock, raw):
     candidate = lock["candidate"]
     require(manifest["contract_sha256"] == _canonical_sha256(contract)
             == candidate["producer_contract_sha256"]
-            and manifest["release_metadata"] == candidate["release_metadata"]
-            and manifest["package_indexes"] == candidate["package_indexes"]
-            and manifest["package_count"] == candidate["package_count"]
-            and manifest["package_bytes"] == candidate["package_bytes"]
-            and manifest["packages"] == candidate["packages"]
+            and _exact_record(
+                manifest["release_metadata"], candidate["release_metadata"])
+            and _exact_record(
+                manifest["package_indexes"], candidate["package_indexes"])
+            and _exact_record(
+                manifest["package_count"], candidate["package_count"])
+            and _exact_record(
+                manifest["package_bytes"], candidate["package_bytes"])
+            and _exact_record(manifest["packages"], candidate["packages"])
             and manifest.get("selected") is False
             and manifest.get("signature_qualified") is False
             and manifest.get("container_qualified") is False
@@ -648,36 +816,294 @@ def validate_materialized_candidate(root, candidate_root):
     return {"manifest": manifest, "root": candidate_root}
 
 
-def _extract_bundle(path, expected, destination, maximum_total, description,
-                    callbacks=None):
-    with zipfile.ZipFile(path, "r") as bundle:
-        rows = _zip_members(bundle, expected, maximum_total, description)
-        for name, callback in (callbacks or {}).items():
-            require(name in expected, description + " callback member is absent")
-            binding = expected[name]
-            with bundle.open(rows[name]) as stream:
-                raw = stream.read(binding["bytes"] + 1)
-            callback(raw)
-        for name in sorted(expected):
-            target = destination / name
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            descriptor = os.open(
-                target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
-                | os.O_NOFOLLOW, 0o600)
+def install_plan(manifest):
+    """Bind the image install order and its two exact Pre-Depends barriers."""
+    rows = manifest.get("packages") if isinstance(manifest, dict) else None
+    order = manifest.get("download_order") if isinstance(manifest, dict) else None
+    require(isinstance(rows, list) and rows
+            and isinstance(order, list) and len(order) == len(rows),
+            "offline fixture install plan is incomplete")
+    by_hash = {}
+    by_package = {}
+    for row in rows:
+        require(isinstance(row, dict)
+                and re.fullmatch(
+                    r"[a-z0-9][a-z0-9+.-]*", row.get("package", ""))
+                is not None
+                and packages._safe_filename(row.get("filename"), ".deb")
+                and packages.exact_hash(row.get("sha256"))
+                and row["sha256"] not in by_hash
+                and row["package"] not in by_package,
+                "offline fixture package identity is ambiguous")
+        by_hash[row["sha256"]] = row
+        by_package[row["package"]] = row
+    require(len(order) == len(set(order)) and set(order) == set(by_hash),
+            "offline fixture download order changed")
+    ordered = [by_hash[digest] for digest in order]
+    positions = {row["package"]: index for index, row in enumerate(ordered)}
+    for package, target in INSTALL_PRE_DEPENDENCIES:
+        require(package in positions and target in positions
+                and positions[target] < positions[package],
+                "offline fixture Pre-Depends install order changed")
+    barriers = {package for package, _ in INSTALL_PRE_DEPENDENCIES}
+    return [
+        {
+            "sequence": sequence,
+            "package": row["package"],
+            "source": PurePosixPath(row["filename"]).name,
+            "target": (
+                f"{sequence:04d}-"
+                + ("preconfigure-" if row["package"] in barriers else "install-")
+                + row["package"] + ".deb"
+            ),
+            "bytes": row.get("bytes"),
+            "sha256": row["sha256"],
+            "preconfigure_before": row["package"] in barriers,
+        }
+        for sequence, row in enumerate(ordered)
+    ]
+
+
+def stage_install_packages(root, candidate_root, destination):
+    """Copy exact candidate packages into sequence-prefixed install order."""
+    candidate_root = Path(candidate_root)
+    validated = validate_materialized_candidate(root, candidate_root)
+    plan = install_plan(validated["manifest"])
+    destination = Path(destination)
+    require(destination.is_absolute() and destination.resolve() == destination
+            and not destination.exists() and not destination.is_symlink()
+            and destination.parent.is_dir()
+            and not destination.parent.is_symlink()
+            and destination.parent.resolve() == destination.parent,
+            "offline fixture install directory must be a new direct path")
+    destination.mkdir(mode=0o700)
+    source_fd = os.open(
+        candidate_root / "packages",
+        os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    destination_fd = os.open(
+        destination,
+        os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        for row in plan:
+            source = os.open(
+                row["source"], os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+                | os.O_NOFOLLOW,
+                dir_fd=source_fd)
+            output = None
             try:
-                with os.fdopen(descriptor, "wb") as output:
-                    descriptor = -1
-                    _read_member(bundle, rows[name], expected[name], output)
-                    output.flush()
-                    os.fsync(output.fileno())
+                info = os.fstat(source)
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                        and type(row["bytes"]) is int
+                        and info.st_size == row["bytes"],
+                        "offline fixture install source changed")
+                output = os.open(
+                    row["target"],
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                    | os.O_NOFOLLOW,
+                    0o600, dir_fd=destination_fd)
+                digest = hashlib.sha256()
+                count = 0
+                while block := os.read(source, COPY_CHUNK_BYTES):
+                    count += len(block)
+                    require(count <= row["bytes"],
+                            "offline fixture install source grew")
+                    digest.update(block)
+                    view = memoryview(block)
+                    while view:
+                        written = os.write(output, view)
+                        require(written > 0,
+                                "offline fixture install copy stalled")
+                        view = view[written:]
+                os.fsync(output)
+                require(count == row["bytes"]
+                        and digest.hexdigest() == row["sha256"],
+                        "offline fixture install source bytes changed")
             finally:
-                if descriptor >= 0:
-                    os.close(descriptor)
+                if output is not None:
+                    os.close(output)
+                os.close(source)
+        require(set(os.listdir(destination_fd))
+                == {row["target"] for row in plan},
+                "offline fixture staged package set changed")
+        os.fsync(destination_fd)
+    finally:
+        os.close(destination_fd)
+        os.close(source_fd)
+    return plan
+
+
+def stage_install_candidate(root, candidate_root, context):
+    """Descriptor-copy the complete selected candidate into one exact context."""
+    root = Path(root).resolve()
+    candidate_root = Path(candidate_root)
+    context = Path(context)
+    require(candidate_root.is_absolute() and candidate_root.is_dir()
+            and not candidate_root.is_symlink()
+            and candidate_root.resolve() == candidate_root
+            and context.is_absolute() and context.is_dir()
+            and not context.is_symlink() and context.resolve() == context,
+            "offline fixture candidate and context must be direct directories")
+    lock = load_lock(root)
+    validate_selected_lock(root, lock)
+    bindings = _candidate_bindings(lock)
+    metadata_names = {
+        name.removeprefix("metadata/")
+        for name in bindings if name.startswith("metadata/")
+    }
+    package_names = {
+        PurePosixPath(row["filename"]).name
+        for row in lock["candidate"]["packages"]
+    }
+    require(not (context / "manifest.json").exists()
+            and not (context / "metadata").exists()
+            and not (context / "packages").exists(),
+            "offline fixture context already contains candidate inputs")
+
+    source_root_fd = source_metadata_fd = source_packages_fd = None
+    context_fd = output_metadata_fd = output_packages_fd = None
+
+    def copy_bound(source_fd, source_name, output_fd, output_name, binding):
+        descriptor = output = None
+        checksum = hashlib.sha256()
+        count = 0
+        try:
+            descriptor = os.open(
+                source_name, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+                | os.O_NOFOLLOW, dir_fd=source_fd)
+            info = os.fstat(descriptor)
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                    and info.st_size == binding["bytes"],
+                    "offline fixture candidate member changed")
+            output = os.open(
+                output_name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                | os.O_NOFOLLOW, 0o600, dir_fd=output_fd)
+            while block := os.read(descriptor, COPY_CHUNK_BYTES):
+                count += len(block)
+                require(count <= binding["bytes"],
+                        "offline fixture candidate member grew")
+                checksum.update(block)
+                view = memoryview(block)
+                while view:
+                    written = os.write(output, view)
+                    require(written > 0,
+                            "offline fixture candidate copy stalled")
+                    view = view[written:]
+            os.fsync(output)
+            final = os.fstat(descriptor)
+            require(count == binding["bytes"]
+                    and checksum.hexdigest() == binding["sha256"]
+                    and (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+                         info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                    == (final.st_dev, final.st_ino, final.st_mode,
+                        final.st_nlink, final.st_size, final.st_mtime_ns,
+                        final.st_ctime_ns),
+                    "offline fixture candidate member bytes changed")
+        finally:
+            if output is not None:
+                os.close(output)
+            if descriptor is not None:
+                os.close(descriptor)
+
+    try:
+        source_root_fd = os.open(
+            candidate_root,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        source_metadata_fd = os.open(
+            "metadata", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+            | os.O_NOFOLLOW, dir_fd=source_root_fd)
+        source_packages_fd = os.open(
+            "packages", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+            | os.O_NOFOLLOW, dir_fd=source_root_fd)
+        require(set(os.listdir(source_root_fd))
+                == {"manifest.json", "metadata", "packages"}
+                and set(os.listdir(source_metadata_fd)) == metadata_names
+                and set(os.listdir(source_packages_fd)) == package_names,
+                "offline fixture candidate inventory changed")
+
+        context_fd = os.open(
+            context,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        os.mkdir("metadata", mode=0o700, dir_fd=context_fd)
+        os.mkdir("packages", mode=0o700, dir_fd=context_fd)
+        output_metadata_fd = os.open(
+            "metadata", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+            | os.O_NOFOLLOW, dir_fd=context_fd)
+        output_packages_fd = os.open(
+            "packages", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+            | os.O_NOFOLLOW, dir_fd=context_fd)
+
+        copy_bound(source_root_fd, "manifest.json", context_fd,
+                   "manifest.json", bindings["manifest.json"])
+        manifest = validate_candidate_manifest(
+            lock, (context / "manifest.json").read_bytes())
+        plan = install_plan(manifest)
+        for name in sorted(metadata_names):
+            copy_bound(source_metadata_fd, name, output_metadata_fd, name,
+                       bindings["metadata/" + name])
+        for row in plan:
+            copy_bound(source_packages_fd, row["source"], output_packages_fd,
+                       row["target"], row)
+        require(set(os.listdir(source_root_fd))
+                == {"manifest.json", "metadata", "packages"}
+                and set(os.listdir(source_metadata_fd)) == metadata_names
+                and set(os.listdir(source_packages_fd)) == package_names
+                and set(os.listdir(output_metadata_fd)) == metadata_names
+                and set(os.listdir(output_packages_fd))
+                == {row["target"] for row in plan},
+                "offline fixture candidate changed during staging")
+        os.fsync(output_metadata_fd)
+        os.fsync(output_packages_fd)
+        os.fsync(context_fd)
+        return {
+            "manifest": manifest,
+            "manifest_sha256": bindings["manifest.json"]["sha256"],
+            "plan": plan,
+        }
+    finally:
+        for descriptor in (
+                output_packages_fd, output_metadata_fd, context_fd,
+                source_packages_fd, source_metadata_fd, source_root_fd):
+            if descriptor is not None:
+                os.close(descriptor)
+
+
+def _extract_bundle(path, expected, destination, maximum_total, description,
+                    callbacks=None, *, allow_empty=False):
+    with Path(path).open("rb") as archive:
+        _preflight_zip_directory(archive, len(expected), description)
+        with zipfile.ZipFile(archive, "r") as bundle:
+            rows = _zip_members(
+                bundle, expected, maximum_total, description,
+                allow_empty=allow_empty)
+            for name, callback in (callbacks or {}).items():
+                require(name in expected,
+                        description + " callback member is absent")
+                binding = expected[name]
+                with bundle.open(rows[name]) as stream:
+                    raw = stream.read(binding["bytes"] + 1)
+                callback(raw)
+            for name in sorted(expected):
+                target = destination / name
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                descriptor = os.open(
+                    target, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                    | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+                try:
+                    with os.fdopen(descriptor, "wb") as output:
+                        descriptor = -1
+                        _read_member(
+                            bundle, rows[name], expected[name], output)
+                        output.flush()
+                        os.fsync(output.fileno())
+                finally:
+                    if descriptor >= 0:
+                        os.close(descriptor)
 
 
 def consume_selected_inputs(root, run_metadata, candidate_metadata,
                             evidence_metadata, candidate_zip, evidence_zip,
-                            destination):
+                            destination, available_bytes=None):
     root = Path(root).resolve()
     lock = load_lock(root)
     validate_selected_lock(root, lock)
@@ -696,13 +1122,23 @@ def consume_selected_inputs(root, run_metadata, candidate_metadata,
             and destination.parent.is_dir() and not destination.parent.is_symlink()
             and destination.parent.resolve() == destination.parent,
             "offline package destination must be a new direct directory")
+    candidate_bindings = _candidate_bindings(lock)
+    candidate_expanded = sum(row["bytes"] for row in candidate_bindings.values())
+    evidence_expanded = sum(
+        row["bytes"] for row in lock["evidence"]["members"])
+    required_free = (
+        3 * candidate_expanded + evidence_expanded
+        + MATERIALIZATION_FREE_RESERVE)
+    free = (shutil.disk_usage(destination.parent).free
+            if available_bytes is None else available_bytes)
+    require(type(free) is int and free >= required_free,
+            "offline package extraction lacks bounded staging space")
     destination.mkdir(mode=0o700)
     try:
         candidate_output = destination / "candidate"
         evidence_output = destination / "evidence"
         candidate_output.mkdir(mode=0o700)
         evidence_output.mkdir(mode=0o700)
-        candidate_bindings = _candidate_bindings(lock)
         validated_manifest = {}
         _extract_bundle(
             candidate_zip, candidate_bindings, candidate_output,
@@ -717,7 +1153,7 @@ def consume_selected_inputs(root, run_metadata, candidate_metadata,
             MAX_EVIDENCE_EXPANDED_BYTES, "producer evidence artifact", {
                 "producer-result.json": lambda raw: validate_producer_result(
                     lock, raw),
-            })
+            }, allow_empty=True)
         require("value" in validated_manifest,
                 "candidate manifest was not validated")
         return {"ready": True, "selected": True, "verified": False,
@@ -732,10 +1168,11 @@ def consume_selected_inputs(root, run_metadata, candidate_metadata,
 
 def validate_run_metadata_unchecked(metadata, lock):
     require(isinstance(metadata, dict)
-            and _normalized_run(metadata) == lock["run"]
+            and _exact_record(_normalized_run(metadata), lock["run"])
             and metadata.get("event") == lock["workflow"]["event"]
             and metadata.get("path") == lock["workflow"]["path"]
-            and metadata.get("workflow_id") == lock["workflow"]["id"],
+            and _exact_record(
+                metadata.get("workflow_id"), lock["workflow"]["id"]),
             "producer run API record differs from the selected run")
     return metadata
 
@@ -766,6 +1203,72 @@ def _json_path(path, maximum=4 * 1024**2):
     return packages.unique_json_bytes(path.read_bytes(), maximum)
 
 
+def receive_stream(root, stream, output, maximum, expected_bytes=None,
+                   expected_sha256=None, available_bytes=None):
+    """Bound one authenticated API response before it reaches the filesystem."""
+    root = Path(root).resolve()
+    cache = root / ".cache"
+    output = Path(output)
+    require(cache.is_dir() and not cache.is_symlink() and cache.resolve() == cache
+            and output.is_absolute() and output.parent == cache
+            and output.resolve(strict=False) == output
+            and not output.exists() and not output.is_symlink(),
+            "offline fixture transfer target is not a new direct cache path")
+    require(type(maximum) is int and 0 < maximum <= packages.MAX_ARTIFACT_BYTES,
+            "offline fixture transfer maximum is invalid")
+    if expected_bytes is None:
+        require(expected_sha256 is None,
+                "offline fixture transfer hash lacks an exact byte count")
+        hard_limit = maximum
+    else:
+        require(type(expected_bytes) is int and 0 < expected_bytes <= maximum
+                and packages.exact_hash(expected_sha256),
+                "offline fixture transfer identity is invalid")
+        hard_limit = expected_bytes
+    free = (shutil.disk_usage(cache).free
+            if available_bytes is None else available_bytes)
+    require(type(free) is int
+            and free >= hard_limit + TRANSFER_FREE_RESERVE,
+            "offline fixture transfer lacks bounded cache space")
+
+    descriptor = None
+    count = 0
+    digest = hashlib.sha256()
+    try:
+        descriptor = os.open(
+            output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+            | os.O_NOFOLLOW, 0o600)
+        while block := stream.read(min(COPY_CHUNK_BYTES, hard_limit + 1 - count)):
+            require(isinstance(block, bytes),
+                    "offline fixture transfer stream is not binary")
+            count += len(block)
+            require(count <= hard_limit,
+                    "offline fixture transfer exceeded its byte bound")
+            digest.update(block)
+            view = memoryview(block)
+            while view:
+                written = os.write(descriptor, view)
+                require(written > 0, "offline fixture transfer write stalled")
+                view = view[written:]
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+        actual = digest.hexdigest()
+        if expected_bytes is not None:
+            require(count == expected_bytes and actual == expected_sha256,
+                    "offline fixture transfer bytes changed")
+        info = output.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and info.st_size == count and not output.is_symlink(),
+                "offline fixture transfer output is not a direct regular file")
+        return {"bytes": count, "sha256": actual}
+    except BaseException:
+        if descriptor is not None:
+            os.close(descriptor)
+        output.unlink(missing_ok=True)
+        raise
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Validate or consume the selected offline fixture packages")
@@ -773,6 +1276,11 @@ def main(argv=None):
     subparsers = parser.add_subparsers(dest="mode", required=True)
     subparsers.add_parser("check")
     subparsers.add_parser("pre-transfer")
+    receive = subparsers.add_parser("receive")
+    receive.add_argument("--output", type=Path, required=True)
+    receive.add_argument("--maximum", type=int, required=True)
+    receive.add_argument("--expected-bytes", type=int)
+    receive.add_argument("--expected-sha256")
     metadata = subparsers.add_parser("metadata")
     consume = subparsers.add_parser("consume")
     for target in (metadata, consume):
@@ -795,6 +1303,16 @@ def main(argv=None):
             print(lock["run"]["attempt"])
             print(lock["artifacts"]["candidate"]["api"]["id"])
             print(lock["artifacts"]["evidence"]["api"]["id"])
+            print(lock["artifacts"]["candidate"]["zip"]["bytes"])
+            print(lock["artifacts"]["candidate"]["zip"]["sha256"])
+            print(lock["artifacts"]["evidence"]["zip"]["bytes"])
+            print(lock["artifacts"]["evidence"]["zip"]["sha256"])
+        elif args.mode == "receive":
+            validate_selected_lock(args.root, lock)
+            result = receive_stream(
+                args.root, sys.stdin.buffer, args.output, args.maximum,
+                args.expected_bytes, args.expected_sha256)
+            print(json.dumps(result, sort_keys=True))
         else:
             run = _json_path(args.run_metadata)
             candidate_metadata = _json_path(args.candidate_metadata)
