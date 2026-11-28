@@ -85,21 +85,46 @@ def query(policy, mode, source, target, klass, permission=None):
             if line.strip() and not line.lstrip().startswith("#")]
 
 
-def contains_permission(lines, source, target, klass, permission):
-    prefix = f"allow {source} {target}:{klass} "
-    matches = 0
-    for line in lines:
-        if not line.startswith(prefix) or not line.endswith(";"):
-            continue
-        value = line[len(prefix):-1]
-        if value.startswith("{ ") and value.endswith(" }"):
-            permissions = value[2:-2].split()
-        elif re.fullmatch(r"[a-z_]+", value) is not None:
-            permissions = [value]
-        else:
-            continue
-        matches += permission in permissions
-    return matches == 1
+def queried_permission_target(line, klass, permission):
+    """Return the compiled target token for one canonical matching allow rule."""
+    match = re.fullmatch(
+        r"allow ([A-Za-z0-9_]+) ([A-Za-z0-9_]+|self):"
+        r"([A-Za-z0-9_]+) (.+);", line)
+    if match is None or match.group(3) != klass:
+        return None
+    value = match.group(4)
+    if value.startswith("{ ") and value.endswith(" }"):
+        permissions = value[2:-2].split()
+        if (not permissions
+                or any(re.fullmatch(r"[a-z_]+", item) is None
+                       for item in permissions)
+                or len(set(permissions)) != len(permissions)):
+            return None
+    elif re.fullmatch(r"[a-z_]+", value) is not None:
+        permissions = [value]
+    else:
+        return None
+    if permission not in permissions:
+        return None
+    return match.group(2)
+
+
+def contains_queried_permission(lines, klass, permission):
+    """Accept attribute-backed grants selected by exact sesearch arguments."""
+    return bool(lines) and all(
+        queried_permission_target(line, klass, permission) is not None
+        for line in lines)
+
+
+def controller_has_forbidden_process_permission(lines, permission):
+    """Reject controller authority except the baseline domain self-sigkill rule."""
+    targets = [queried_permission_target(line, "process", permission)
+               for line in lines]
+    if any(target is None for target in targets):
+        return bool(lines)
+    if permission == "sigkill":
+        return any(target != "self" for target in targets)
+    return bool(targets)
 
 
 def install_transition_inventory(lines):
@@ -134,30 +159,28 @@ def collect_expanded_evidence(policy):
     transition_inventory = install_transition_inventory(query(
         policy, "-T", "symbi_atomic_update_t", None, "process"))
     required = {
-        "init_entrypoint": contains_permission(
+        "init_entrypoint": contains_queried_permission(
             query(policy, "-A", "symbi_atomic_update_t",
                   "symbi_atomic_update_exec_t", "file", "entrypoint"),
-            "symbi_atomic_update_t", "symbi_atomic_update_exec_t", "file",
-            "entrypoint"),
-        "init_transition": contains_permission(
+            "file", "entrypoint"),
+        "init_transition": contains_queried_permission(
             query(policy, "-A", "init_t", "symbi_atomic_update_t",
                   "process", "transition"),
-            "init_t", "symbi_atomic_update_t", "process", "transition"),
-        "bridge_entrypoint": contains_permission(
+            "process", "transition"),
+        "bridge_entrypoint": contains_queried_permission(
             query(policy, "-A", "install_t", "symbi_bootc_transition_exec_t",
                   "file", "entrypoint"),
-            "install_t", "symbi_bootc_transition_exec_t", "file",
-            "entrypoint"),
-        "bridge_transition": contains_permission(
+            "file", "entrypoint"),
+        "bridge_transition": contains_queried_permission(
             query(policy, "-A", "symbi_atomic_update_t", "install_t",
                   "process", "transition"),
-            "symbi_atomic_update_t", "install_t", "process", "transition"),
+            "process", "transition"),
         "bridge_type_transition": (
             transition_inventory == INSTALL_TRANSITION_INVENTORY),
-        "install_sigchld": contains_permission(
+        "install_sigchld": contains_queried_permission(
             query(policy, "-A", "install_t", "symbi_atomic_update_t",
                   "process", "sigchld"),
-            "install_t", "symbi_atomic_update_t", "process", "sigchld"),
+            "process", "sigchld"),
     }
     forbidden_permissions = (
         "noatsecure", "setexec", "setcurrent", "dyntransition",
@@ -175,8 +198,9 @@ def collect_expanded_evidence(policy):
         # grants init_t lifecycle permissions targeting every domain; those
         # incoming rules do not authorize the controller to act on another domain.
         "controller_forbidden_process_permissions": any(
-            query(policy, "-A", "symbi_atomic_update_t", None,
-                  "process", permission)
+            controller_has_forbidden_process_permission(
+                query(policy, "-A", "symbi_atomic_update_t", None,
+                      "process", permission), permission)
             for permission in forbidden_permissions),
         "controller_policy_load": bool(query(
             policy, "-A", "symbi_atomic_update_t", None, "security", "load_policy")),

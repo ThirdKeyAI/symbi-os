@@ -133,6 +133,35 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             with self.subTest(inventory=mutation), self.assertRaises(ValueError):
                 validate_sesearch_evidence(changed)
 
+    def test_compiled_rule_parser_allows_only_baseline_self_sigkill(self):
+        self_rule = (
+            "allow domain self:process { getcap fork getsched sigchld sigkill "
+            "sigstop signull signal };")
+        self.assertEqual(
+            selinux_install.queried_permission_target(
+                self_rule, "process", "sigkill"),
+            "self")
+        self.assertFalse(
+            selinux_install.controller_has_forbidden_process_permission(
+                [self_rule], "sigkill"))
+        self.assertTrue(
+            selinux_install.controller_has_forbidden_process_permission(
+                ["allow symbi_atomic_update_t other_t:process sigkill;"],
+                "sigkill"))
+        self.assertTrue(
+            selinux_install.controller_has_forbidden_process_permission(
+                ["allow domain self:process setexec;"], "setexec"))
+        for malformed in (
+                "allow domain self:process ~{ sigkill };",
+                "allow { domain } self:process sigkill;",
+                "allow domain self:process { sigkill invalid! };",
+                "allow domain self:process { sigkill sigkill };",
+                "allow domain self:process sigkill [ conditional ]:True;"):
+            with self.subTest(rule=malformed):
+                self.assertTrue(
+                    selinux_install.controller_has_forbidden_process_permission(
+                        [malformed], "sigkill"))
+
     def test_expanded_policy_queries_only_the_unique_bridge_transition(self):
         calls = []
 
@@ -152,7 +181,7 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                     "symbi_atomic_update_exec_t:file entrypoint;"],
                 ("-A", "init_t", "symbi_atomic_update_t", "process",
                  "transition"): [
-                    "allow init_t symbi_atomic_update_t:process transition;"],
+                    "allow initrc_domain daemon:process transition;"],
                 ("-A", "install_t", "symbi_bootc_transition_exec_t",
                  "file", "entrypoint"): [
                     "allow install_t symbi_bootc_transition_exec_t:file "
@@ -165,7 +194,11 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                     "symbi_bootc_transition_exec_t:process install_t;"],
                 ("-A", "install_t", "symbi_atomic_update_t", "process",
                  "sigchld"): [
-                    "allow install_t symbi_atomic_update_t:process sigchld;"],
+                    "allow daemon initrc_domain:process sigchld;"],
+                ("-A", "symbi_atomic_update_t", None, "process",
+                 "sigkill"): [
+                    "allow domain self:process { getcap fork getsched sigchld "
+                    "sigkill sigstop signull signal };"],
             }
             return rules.get(calls[-1], [])
 
@@ -199,7 +232,10 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             if (mode, source, target, klass, permission) == (
                     "-A", "symbi_atomic_update_t", None, "process", "sigkill"):
                 return [
-                    "allow symbi_atomic_update_t other_t:process sigkill;"]
+                    *evidence_query(_policy, mode, source, target, klass,
+                                    permission),
+                    "allow symbi_atomic_update_t other_t:process sigkill;",
+                ]
             return evidence_query(_policy, mode, source, target, klass,
                                   permission)
 
