@@ -781,7 +781,11 @@ class UbuntuHostedProducerTests(unittest.TestCase):
                 self.assertEqual(
                     len(ledger.value["phases"]), len(hosted.LEDGER_PHASE_ORDER))
                 self.assertEqual(len(inodes), len(hosted.LEDGER_PHASE_ORDER) + 1)
-                self.assertEqual(len(set(inodes)), len(inodes))
+                # The filesystem may reuse an inode after an older generation is
+                # unlinked. Each replacement must differ only from the generation
+                # that was still live while its temporary file was created.
+                for previous, current in zip(inodes, inodes[1:]):
+                    self.assertNotEqual(previous, current)
                 receipt = ledger.receipt()
                 self.assertEqual(receipt["phase_count"], 15)
                 self.assertEqual(receipt["terminal_phase"], "packages-download")
