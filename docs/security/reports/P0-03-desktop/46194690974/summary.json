@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "image_build_passed": true,
+  "run": {
+    "id": 46194690974,
+    "job_id": 141133125077,
+    "head_branch": "card/P0-03-selinux-native-evidence",
+    "head_sha": "0dd0e60b2003bbca0f2133f22ddeb551127066be",
+    "conclusion": "success",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46194690974"
+  },
+  "evidence_artifact": {
+    "id": 15283685777,
+    "name": "desktop-image-evidence-generic",
+    "bytes": 156185,
+    "digest": "sha256:e07e98f54b8aca30d6e6d704f37d34444fd85ed80ab5b31c2177908730909909",
+    "expires_at": "2026-12-12T22:11:38Z",
+    "downloaded_zip_digest_matched": true,
+    "members": 197,
+    "unique_members": 197,
+    "compressed_member_bytes": 126103,
+    "uncompressed_bytes": 510703,
+    "strict_json_documents": 16,
+    "unsafe_duplicate_or_crc_failed_members": 0
+  },
+  "image_artifact": {
+    "id": 15282949200,
+    "name": "desktop-development-image-generic",
+    "bytes": 4187338962,
+    "server_digest": "sha256:c3f6f6d28951fe836ba61d742e4b93c69b40a577d93c04cfe881b2cd73e60872",
+    "expires_at": "2026-12-01T22:11:39Z",
+    "full_artifact_downloaded_or_streamed": false
+  },
+  "image": {
+    "variant": "generic",
+    "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "archive_name": "symbiont-os-generic.oci.tar.gz",
+    "archive_bytes": 4187338042,
+    "archive_sha256": "9da1b6fe5c81b52b4ec6ce0e9a8d3feddd6a11ec271d8e76496228e7fcfaf9f6",
+    "image_id": "sha256:48ae05d969363e9782e667f74b5411578243ffbb702b79985c17fcd13468a2cf",
+    "manifest_sha256": "3b55b627f22dfcd3d1e555fbbcd3283adfbcc327001cc088599fc40d58d96811"
+  },
+  "checks": {
+    "signed_offline_package_install_passed": true,
+    "base_package_count": 2178,
+    "added_fedora_signed_dependency_packages": 6,
+    "all_base_packages_unchanged": true,
+    "base_crypto_configuration_unchanged": true,
+    "installed_package_count": 2184,
+    "installed_files_checked": 217,
+    "installed_files_passed": true,
+    "installed_static_check_count": 18,
+    "installed_font_files_parsed": 98,
+    "hyprland_configuration_parsed": true,
+    "portal_and_launcher_checks_passed": true,
+    "loader_checks_passed": true,
+    "bootc_lint_passed_with_nonempty_boot_warning": true,
+    "mplayer_or_mpv_installed": false,
+    "all_build_containers_removed_and_absent": true
+  },
+  "atomic_update_policy": {
+    "evidence_sha256": "0f6a55ca5071c4a625ea14b59ee2506c0df4611500d6aaae42ca4a63a5314e46",
+    "passed": true,
+    "required_predicates_true": 6,
+    "forbidden_predicates_true": 0,
+    "install_transition_rules": [
+      "type_transition symbi_atomic_update_t symbi_bootc_transition_exec_t:process install_t;"
+    ],
+    "installer_default_file_context_mapping_passed": true,
+    "final_image_default_file_context_mapping_passed": true,
+    "deployed_xattrs_or_process_domains_tested": false
+  },
+  "resources": {
+    "image_build": {
+      "memory_max_bytes": 2147483648,
+      "memory_peak_bytes": 2147483648,
+      "memory_max_events": 2154,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    },
+    "package_installation": {
+      "memory_max_bytes": 2147483648,
+      "memory_peak_bytes": 371920896,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    },
+    "outer_controller": {
+      "memory_max_bytes": 4294967296,
+      "memory_peak_bytes": 4343877632,
+      "memory_peak_over_max_bytes": 48910336,
+      "memory_max_events": 59632,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    }
+  },
+  "claims": {
+    "image_built": true,
+    "image_artifact_independently_verified": false,
+    "installed_or_booted": false,
+    "interactive_session_qualified": false,
+    "selinux_enforcement_qualified": false,
+    "landlock_qualified": false,
+    "containment_qualified": false,
+    "update_and_rollback_qualified": false,
+    "os_qualified": false,
+    "release_qualified": false
+  },
+  "warnings": {
+    "outer_controller_has_memory_margin": false,
+    "hyprland_parse_without_ipc_socket_was_expected": true,
+    "base_pull_reported_missing_cni_warning": true,
+    "font_intake_was_passive_before_installed_font_parsing": true
+  },
+  "limitations": "This is exact-head generic OCI assembly and installed-image inspection evidence. The large image artifact was not downloaded or independently streamed, so its internal OCI digest and layers are not independently verified. The reported image ID is a config digest, not an OCI manifest digest. MPlayer and mpv remained blocked and are absent. Preflight reconciliation, native installation and boot, graphical interaction, enforcing SELinux behavior, containment, signed update, rollback and release qualification remain separate gates."
+}
