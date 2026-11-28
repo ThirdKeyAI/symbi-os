@@ -4,11 +4,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import resource
 import signal
 import shutil
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -19,13 +22,19 @@ from image.atomic.update_contract import (NEGATIVE_UPDATE_SOURCE, POSITIVE_OVERL
                                           update_command, rollback_command,
                                           negative_signature_payloads,
                                           validate_report, require_update_base,
-                                          validate_artifact_metadata)
+                                          validate_artifact_metadata,
+                                          validate_controller_identity)
 from image.atomic.update_boot import (DISPOSABLE_PHASE_TIMEOUT_SECONDS,
+                                      TRANSITION_COLLECTOR_STAGES,
+                                      TRANSITION_COLLECTOR_STAGE_OPERATION_SHA256,
                                       _SENSITIVE_ASSIGNMENT as VALIDATOR_SENSITIVE,
+                                      _validate_controller_identity as
+                                      validate_boot_controller_identity,
                                       qemu_command, negative_qemu_command,
                                       positive_qemu_command,
                                       firmware_arguments,
                                       stop_child,
+                                      validate_collector_diagnostic,
                                       validate_transition_failure_report,
                                       validate_phase_report,
                                       validate_negative_report,
@@ -34,15 +43,52 @@ from image.atomic.update_boot import (DISPOSABLE_PHASE_TIMEOUT_SECONDS,
 from image.atomic.update_boot_failure import (JOURNAL_MAX_BYTES,
                                               JOURNAL_MAX_LINES,
                                               JOURNAL_MAX_LINE_BYTES,
+                                              AVC_JOURNAL_COMMAND,
+                                              SOURCE_CAPTURE_COMMAND,
+                                              SOURCE_JOURNAL_COMMAND,
+                                              COLLECTOR_STAGES,
+                                              COLLECTOR_STAGE_OPERATION_SHA256,
+                                              SERVICE_PROPERTIES_COMMAND,
+                                              AVC_COMMAND_SHA256,
+                                              AVC_FAILURE_REASONS,
+                                              AvcEvidenceError,
+                                              AvcParserPredicateError,
+                                              CollectorCommandError,
                                               _SENSITIVE_ASSIGNMENT as PRODUCER_SENSITIVE,
+                                              _kill_and_reap,
+                                              bounded_command_result,
+                                              collector_event,
+                                              collector_stage_command,
+                                              bounded_avc_evidence,
+                                              collector_failure_detail,
+                                              collector_failure_reason,
+                                              fixed_command as fixed_failure_command,
+                                              parse_avc_evidence,
+                                              parse_source_capture,
+                                              monitor_properties,
                                               bounded_journal_excerpt,
+                                              close_collector,
+                                              emit_stop_post_receipt,
+                                              load_collector_state,
+                                              open_collector_channel,
+                                              persist_collector_state,
+                                              safe_collector_event,
                                               service_properties,
+                                              write_collector_event,
                                               write_report as write_failure_report)
+from image.atomic import update_boot_failure as failure_collector
 from image.atomic.update_process import TIMEOUT_SECONDS, validate_update_controller_command
 from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
-                                       BOOTC_CONTEXT, BOOTC_LABEL_REFERENCE,
-                                       BOOTC_RUNCON, BOOTC_SOURCE,
+                                       BOOTC_LABEL_REFERENCE, BOOTC_SOURCE,
+                                       BOOTC_TRANSITION_BRIDGE,
+                                       BOOTC_TRANSITION_BRIDGE_CONTEXT,
+                                       CONTROLLER_CONTEXT,
+                                       CONTROLLER_ENTRYPOINT,
+                                       CONTROLLER_ENTRYPOINT_CONTEXT,
+                                       CONTROLLER_MANIFEST,
+                                       CONTROLLER_PATH,
                                        FDINFO_MAX_BYTES,
+                                       INSTALL_CONTEXT,
                                        MOUNTINFO_MAX_BYTES,
                                        SOURCE, STATE, SOURCE_SERIAL,
                                        SOURCE_DEVICE_TIMEOUT_SECONDS,
@@ -59,11 +105,15 @@ from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
                                        validate_source_mount,
                                        validate_mounted_device,
                                        _bootc_file_observation,
+                                       _bootc_subprocess,
+                                       _transition_receipt,
+                                       controller_observation,
                                        fixed_bootc_transition,
                                        fixed_bootc_operation,
                                        fixed_bootc_status,
                                        write_channel)
-from image.atomic.update_hosted import retain_controller_output, run_update
+from image.atomic.update_hosted import (_lifecycle_observation,
+                                        retain_controller_output, run_update)
 from image.atomic.hosted import (RETAINED_REPORT_MAX_BYTES,
                                  validate_retained_preflight)
 from image.boot.inputs import require_desktop_image
@@ -87,6 +137,192 @@ class AtomicUpdateTests(unittest.TestCase):
             self.raw.extend(raw[:count])
             return count
 
+    @staticmethod
+    def avc_command_result(*, exit_code=0, stdout=b"record", stderr=b"",
+                           timed_out=False, stdout_truncated=False,
+                           stderr_truncated=False):
+        return {
+            "command": AVC_JOURNAL_COMMAND,
+            "exit_code": exit_code,
+            "timed_out": timed_out,
+            "stdout": stdout,
+            "stderr": stderr,
+            "stdout_truncated": stdout_truncated,
+            "stderr_truncated": stderr_truncated,
+        }
+
+    @staticmethod
+    def avc_command_observation(*, exit_code=0, stdout=b"record", stderr=b"",
+                                timed_out=False, stdout_truncated=False,
+                                stderr_truncated=False):
+        return {
+            "command_sha256": AVC_COMMAND_SHA256,
+            "exit_code": exit_code,
+            "timed_out": timed_out,
+            "stdout_bytes": len(stdout),
+            "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
+            "stdout_truncated": stdout_truncated,
+            "stderr_bytes": len(stderr),
+            "stderr_sha256": hashlib.sha256(stderr).hexdigest(),
+            "stderr_truncated": stderr_truncated,
+        }
+
+    @staticmethod
+    def avc_parser_predicates(*, record_index=0, record_count=1,
+                              transport="kernel",
+                              serial_source="message-audit-header",
+                              denial_pattern_matched=False,
+                              authenticated_serial_matched=True):
+        return {
+            "schema": 1,
+            "record_index": record_index,
+            "record_count": record_count,
+            "transport": transport,
+            "serial_source": serial_source,
+            "denial_pattern_matched": denial_pattern_matched,
+            "authenticated_serial_matched": authenticated_serial_matched,
+        }
+
+    @staticmethod
+    def avc_journal_raw(**changes):
+        source_context = "system_u:system_r:init_t:s0"
+        message = (
+            "audit: type=1400 audit(100.200:42): avc: denied { transition } for "
+            "pid=654 comm=\"(sd-exec)\" "
+            "path=\"/usr/libexec/symbi-atomic-update\" "
+            "scontext=" + source_context + " "
+            "tcontext=system_u:system_r:symbi_atomic_update_t:s0 "
+            "tclass=process permissive=0"
+        )
+        record = {
+            "MESSAGE": message,
+            "__CURSOR": "s=" + "2" * 64,
+            "__MONOTONIC_TIMESTAMP": "1002",
+            "_TRANSPORT": "kernel",
+        }
+        record.update(changes)
+        return (json.dumps(record) + "\n").encode()
+
+    def collector_stream(self, stage="avc-journal", failure_kind="command-exit",
+                         failure_detail=None, reason=None,
+                         command_observation=None, terminated=False,
+                         service_exit_code=None):
+        writer = self.ShortWriter(4096)
+        runner_hash = "a" * 64
+        sequence = 0
+        write_collector_event(
+            writer, "collector-started", runner_hash, sequence=sequence)
+        sequence += 1
+        for current in COLLECTOR_STAGES:
+            write_collector_event(
+                writer, "collector-stage", runner_hash, sequence=sequence,
+                stage=current)
+            sequence += 1
+            if current == stage:
+                if failure_detail is not None:
+                    detail_observation = failure_detail["command"]
+                    command_observation = (
+                        None if detail_observation["exit_code"] is None else {
+                            "exit_code": detail_observation["exit_code"],
+                            "timed_out": detail_observation["timed_out"],
+                            "stdout_bytes": detail_observation["stdout_bytes"],
+                            "stdout_truncated": detail_observation["stdout_truncated"],
+                            "stderr_bytes": detail_observation["stderr_bytes"],
+                            "stderr_truncated": detail_observation["stderr_truncated"],
+                        })
+                    reason = failure_detail["reason"]
+                if reason is None:
+                    if current == "avc-journal" and failure_kind == "command-exit":
+                        reason = "unexpected-exit"
+                        command_observation = self.stage_command_observation(
+                            current, exit_code=2)
+                    else:
+                        reason = current + "-rejected"
+                write_collector_event(
+                    writer, ("collector-terminated" if terminated
+                             else "collector-failed"), runner_hash,
+                    sequence=sequence,
+                    stage=current,
+                    failure_kind=failure_kind, failure_detail=failure_detail,
+                    reason=reason, command_observation=command_observation,
+                    service_exit_code=service_exit_code)
+                break
+            observation = (self.stage_command_observation(current)
+                           if current in {
+                               "service-properties", "source-journal",
+                               "avc-journal", "bounded-journal",
+                           } else None)
+            write_collector_event(
+                writer, "collector-stage-result", runner_hash,
+                sequence=sequence, stage=current, reason="accepted",
+                command_observation=observation)
+            sequence += 1
+        return bytes(writer.raw)
+
+    @staticmethod
+    def stage_command_observation(stage, *, exit_code=0, timed_out=False,
+                                  stdout_bytes=1, stdout_truncated=False,
+                                  stderr_bytes=0, stderr_truncated=False):
+        if stage == "avc-journal" and exit_code == 1:
+            stdout_bytes = 0
+        return {
+            "exit_code": exit_code,
+            "timed_out": timed_out,
+            "stdout_bytes": stdout_bytes,
+            "stdout_truncated": stdout_truncated,
+            "stderr_bytes": stderr_bytes,
+            "stderr_truncated": stderr_truncated,
+        }
+
+    @staticmethod
+    def stage_command_result(stage, *, exit_code=0, stdout=b"record", stderr=b"",
+                             timed_out=False, stdout_truncated=False,
+                             stderr_truncated=False):
+        return {
+            "command": {
+                "service-properties": SERVICE_PROPERTIES_COMMAND,
+                "source-journal": SOURCE_JOURNAL_COMMAND,
+                "avc-journal": AVC_JOURNAL_COMMAND,
+                "bounded-journal": failure_collector.JOURNAL_COMMAND,
+            }[stage],
+            "exit_code": exit_code,
+            "timed_out": timed_out,
+            "stdout": stdout,
+            "stderr": stderr,
+            "stdout_truncated": stdout_truncated,
+            "stderr_truncated": stderr_truncated,
+        }
+
+    def completed_collector_stream(self, report_raw):
+        writer = self.ShortWriter(4096)
+        runner_hash = "a" * 64
+        sequence = 0
+        write_collector_event(
+            writer, "collector-started", runner_hash, sequence=sequence)
+        sequence += 1
+        for stage in COLLECTOR_STAGES:
+            write_collector_event(
+                writer, "collector-stage", runner_hash, sequence=sequence,
+                stage=stage)
+            sequence += 1
+            observation = (self.stage_command_observation(stage)
+                           if stage in {
+                               "service-properties", "source-journal",
+                               "avc-journal", "bounded-journal",
+                           } else None)
+            write_collector_event(
+                writer, "collector-stage-result", runner_hash,
+                sequence=sequence, stage=stage, reason="accepted",
+                command_observation=observation)
+            sequence += 1
+        write_collector_event(
+            writer, "collector-completed", runner_hash, sequence=sequence,
+            stage=COLLECTOR_STAGES[-1], report_observation={
+                "bytes": len(report_raw),
+                "sha256": hashlib.sha256(report_raw).hexdigest(),
+            })
+        return bytes(writer.raw)
+
     def test_virtio_report_writers_complete_short_writes_and_reject_zero(self):
         payload = b'{"passed":false}\n'
         guest = self.ShortWriter(3)
@@ -109,6 +345,1445 @@ class AtomicUpdateTests(unittest.TestCase):
                     patch.object(Path, "open", return_value=self.ShortWriter(0)), \
                     self.assertRaises(RuntimeError):
                 writer(payload, Path("/unused-channel"))
+
+        collector = self.ShortWriter(4096)
+        write_collector_event(
+            collector, "collector-started", "a" * 64, sequence=0)
+        self.assertEqual(
+            json.loads(bytes(collector.raw)),
+            {"schema": 1, "passed": False, "release_qualified": False,
+             "diagnostic": "transition-evidence-collector",
+             "event": "collector-started", "seq": 0, "unit": "b.service",
+             "runner_sha256": "a" * 64,
+             "scope": "Bounded collector progress; no transition or update claim"},
+        )
+        with self.assertRaises(RuntimeError):
+            write_collector_event(
+                self.ShortWriter(0), "collector-started", "a" * 64,
+                sequence=0)
+        with self.assertRaises(RuntimeError):
+            write_collector_event(
+                self.ShortWriter(4), "collector-started", "a" * 64,
+                sequence=0)
+
+    def test_collector_stream_binds_receipt_order_stage_and_failure(self):
+        self.assertEqual(COLLECTOR_STAGES, TRANSITION_COLLECTOR_STAGES)
+        raw = self.collector_stream()
+        observed = validate_collector_diagnostic(raw, "a" * 64)
+        self.assertTrue(observed["receipt"])
+        self.assertEqual(observed["stages"], [
+            "service-properties", "source-journal", "monitor",
+            "identity-correlation", "avc-journal",
+        ])
+        self.assertEqual(observed["terminal"], {
+            "event": "collector-failed", "stage": "avc-journal",
+            "failure_kind": "command-exit",
+            "reason": "unexpected-exit",
+            "command_result": self.stage_command_observation(
+                "avc-journal", exit_code=2),
+        })
+        self.assertEqual(observed["completed_stages"], [
+            "service-properties", "source-journal", "monitor",
+            "identity-correlation",
+        ])
+        self.assertIsNone(observed["suffix"])
+        self.assertFalse(observed["passed"])
+        self.assertFalse(observed["release_qualified"])
+
+        receipt = raw.splitlines(keepends=True)[0]
+        partial = validate_collector_diagnostic(receipt, "a" * 64)
+        self.assertTrue(partial["receipt"])
+        self.assertEqual(partial["stages"], [])
+        self.assertEqual(partial["completed_stages"], [])
+        self.assertIsNone(partial["terminal"])
+
+        writer = self.ShortWriter(4096)
+        sequence = 0
+        write_collector_event(
+            writer, "collector-started", "a" * 64, sequence=sequence)
+        sequence += 1
+        for stage in COLLECTOR_STAGES:
+            write_collector_event(
+                writer, "collector-stage", "a" * 64, sequence=sequence,
+                stage=stage)
+            sequence += 1
+            observation = (self.stage_command_observation(stage)
+                           if stage in {
+                               "service-properties", "source-journal",
+                               "avc-journal", "bounded-journal",
+                           } else None)
+            write_collector_event(
+                writer, "collector-stage-result", "a" * 64,
+                sequence=sequence, stage=stage, reason="accepted",
+                command_observation=observation)
+            sequence += 1
+        report = {"bytes": 321, "sha256": "b" * 64}
+        write_collector_event(
+            writer, "collector-completed", "a" * 64, sequence=sequence,
+            stage=COLLECTOR_STAGES[-1], report_observation=report)
+        completed = validate_collector_diagnostic(bytes(writer.raw), "a" * 64)
+        self.assertEqual(completed["terminal"], {
+            "event": "collector-completed",
+            "stage": "primary-report-write",
+            "report": report,
+        })
+        self.assertEqual(completed["completed_stages"], list(COLLECTOR_STAGES))
+        self.assertEqual(COLLECTOR_STAGE_OPERATION_SHA256,
+                         TRANSITION_COLLECTOR_STAGE_OPERATION_SHA256)
+
+    def test_collector_field_type_mutations_fail_closed(self):
+        invalid_json_values = ([], {}, True, None)
+        for value in invalid_json_values:
+            for label, arguments in (
+                    ("event", (value, "a" * 64, 0, None, None, None)),
+                    ("runner-hash", ("collector-started", value, 0,
+                                     None, None, None)),
+                    ("sequence", ("collector-started", "a" * 64, value,
+                                  None, None, None)),
+                    ("stage", ("collector-stage", "a" * 64, 1,
+                               value, None, None)),
+                    ("failure-kind", ("collector-failed", "a" * 64, 6,
+                                      "avc-journal", value, None))):
+                event, runner_hash, sequence, stage, failure_kind, detail = arguments
+                with self.subTest(producer=label, value=value), \
+                        self.assertRaises(ValueError):
+                    write_collector_event(
+                        self.ShortWriter(4096), event, runner_hash,
+                        sequence=sequence, stage=stage,
+                        failure_kind=failure_kind, failure_detail=detail)
+
+            for key in ("bytes", "sha256"):
+                report = {"bytes": 321, "sha256": "b" * 64}
+                report[key] = value
+                with self.subTest(producer_report=key, value=value), \
+                        self.assertRaises(ValueError):
+                    write_collector_event(
+                        self.ShortWriter(4096), "collector-completed", "a" * 64,
+                        sequence=9, stage=COLLECTOR_STAGES[-1],
+                        report_observation=report)
+
+            with self.subTest(host_runner_hash=value), self.assertRaises(ValueError):
+                validate_collector_diagnostic(
+                    self.collector_stream(), value)
+
+        receipt = json.loads(self.collector_stream().splitlines()[0])
+        for key in receipt:
+            for value in invalid_json_values:
+                changed = copy.deepcopy(receipt)
+                changed[key] = value
+                raw = (json.dumps(
+                    changed, sort_keys=True, separators=(",", ":")) + "\n").encode()
+                with self.subTest(receipt=key, value=value), \
+                        self.assertRaises(ValueError):
+                    validate_collector_diagnostic(raw, "a" * 64)
+
+        report_raw = b'{"passed":false}\n'
+        completed_raw = self.completed_collector_stream(report_raw)
+        lines = completed_raw.splitlines()
+        terminal = json.loads(lines[-1])
+        prefix = b"\n".join(lines[:-1]) + b"\n"
+        for key in ("bytes", "sha256"):
+            for value in invalid_json_values:
+                changed = copy.deepcopy(terminal)
+                changed["report"][key] = value
+                raw = prefix + (json.dumps(
+                    changed, sort_keys=True, separators=(",", ":")) + "\n").encode()
+                observed = validate_collector_diagnostic(raw, "a" * 64)
+                with self.subTest(host_report=key, value=value):
+                    self.assertIsNone(observed["terminal"])
+                    self.assertEqual(observed["suffix"]["state"], "invalid")
+
+    def test_avc_failure_receipt_is_content_free_and_exactly_bound(self):
+        private_stderr = b"API_TOKEN=must-not-be-retained"
+        stderr = private_stderr[:1]
+        observation = self.avc_command_observation(
+            exit_code=1, stdout=b"", stderr=stderr, stderr_truncated=True)
+        error = AvcEvidenceError("stderr-truncated", observation)
+        detail = collector_failure_detail(error)
+        self.assertEqual(detail, {
+            "reason": "stderr-truncated", "command": observation,
+        })
+        self.assertNotIn("API_TOKEN", json.dumps(detail, sort_keys=True))
+        self.assertNotIn("must-not-be-retained", json.dumps(detail, sort_keys=True))
+        raw = self.collector_stream(
+            failure_kind="invalid-evidence", failure_detail=detail)
+        self.assertLessEqual(max(map(len, raw.splitlines())), 1280)
+        observed = validate_collector_diagnostic(raw, "a" * 64)
+        self.assertEqual(observed["terminal"], {
+            "event": "collector-failed", "stage": "avc-journal",
+            "failure_kind": "invalid-evidence", "failure_detail": detail,
+            "reason": "stderr-truncated",
+            "command_result": {
+                "exit_code": 1, "timed_out": False,
+                "stdout_bytes": 0, "stdout_truncated": False,
+                "stderr_bytes": 1, "stderr_truncated": True,
+            },
+        })
+
+        terminal = json.loads(raw.splitlines()[-1])
+        mutations = []
+        for key, value in (
+                ("reason", "unreviewed-reason"),
+                ("reason", "records-output-empty")):
+            changed = copy.deepcopy(terminal)
+            changed["failure_detail"][key] = value
+            mutations.append((key, changed))
+        for key, value in (
+                ("command_sha256", "b" * 64),
+                ("stderr_bytes", 0),
+                ("stderr_truncated", False)):
+            changed = copy.deepcopy(terminal)
+            changed["failure_detail"]["command"][key] = value
+            mutations.append((key, changed))
+        changed = copy.deepcopy(terminal)
+        changed["failure_kind"] = "command-exit"
+        mutations.append(("failure_kind-binding", changed))
+        invalid_json_values = ([], {}, True, None)
+        for value in invalid_json_values:
+            changed = copy.deepcopy(terminal)
+            changed["failure_detail"] = value
+            mutations.append(("failure_detail", changed))
+            changed = copy.deepcopy(terminal)
+            changed["failure_detail"]["reason"] = value
+            mutations.append(("reason", changed))
+            changed = copy.deepcopy(terminal)
+            changed["failure_detail"]["command"] = value
+            mutations.append(("command", changed))
+        for key in observation:
+            for value in invalid_json_values:
+                if (type(value) is type(observation[key])
+                        and value == observation[key]):
+                    continue
+                changed = copy.deepcopy(terminal)
+                changed["failure_detail"]["command"][key] = value
+                mutations.append((key, changed))
+        for value in invalid_json_values:
+            changed = copy.deepcopy(terminal)
+            changed["failure_kind"] = value
+            mutations.append(("failure_kind", changed))
+        prefix = b"\n".join(raw.splitlines()[:-1]) + b"\n"
+        for label, changed in mutations:
+            candidate = prefix + (json.dumps(
+                changed, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            with self.subTest(label=label, changed=changed):
+                rejected = validate_collector_diagnostic(candidate, "a" * 64)
+                self.assertIsNone(rejected["terminal"])
+                self.assertEqual(rejected["suffix"]["state"], "invalid")
+
+        for label, changed in mutations:
+            if label == "failure_detail" and changed.get("failure_detail") is None:
+                continue
+            with self.subTest(producer_label=label), self.assertRaises(ValueError):
+                write_collector_event(
+                    self.ShortWriter(4096), "collector-failed", "a" * 64,
+                    sequence=6, stage="avc-journal",
+                    failure_kind=changed.get("failure_kind"),
+                    failure_detail=changed.get("failure_detail"),
+                    reason=changed.get("reason"),
+                    command_observation=changed.get("command_result"))
+
+        with self.assertRaises(ValueError):
+            write_collector_event(
+                self.ShortWriter(4096), "collector-failed", "a" * 64,
+                sequence=2, stage="source-journal",
+                failure_kind="invalid-evidence", failure_detail=detail,
+                reason="source-journal-rejected", command_observation=None)
+
+    def test_malformed_avc_retains_only_exact_parser_predicates(self):
+        source = {
+            "source_context": "system_u:system_r:init_t:s0",
+            "requested_context": CONTROLLER_CONTEXT,
+        }
+        record = json.loads(self.avc_journal_raw())
+        message = record["MESSAGE"]
+        messages = (
+            (message.replace("avc: denied", "avc: rejected"),
+             self.avc_parser_predicates()),
+            (message.replace("audit(100.200:42):", "audit:"),
+             self.avc_parser_predicates(
+                 denial_pattern_matched=True,
+                 authenticated_serial_matched=False)),
+            (message.replace("audit(100.200:42):", "audit:")
+                    .replace("avc: denied", "avc: rejected"),
+             self.avc_parser_predicates(
+                 authenticated_serial_matched=False)),
+        )
+        for malformed, predicates in messages:
+            changed = copy.deepcopy(record)
+            changed["MESSAGE"] = malformed + " API_TOKEN=must-not-be-retained"
+            raw = (json.dumps(changed) + "\n").encode()
+            result = self.avc_command_result(exit_code=0, stdout=raw)
+            with self.subTest(predicates=predicates), \
+                    self.assertRaises(AvcEvidenceError) as caught:
+                bounded_avc_evidence(source, None, Mock(return_value=result))
+            self.assertEqual(caught.exception.reason, "denial-malformed")
+            self.assertEqual(caught.exception.parser_predicates, predicates)
+            detail = collector_failure_detail(caught.exception)
+            self.assertEqual(detail, {
+                "reason": "denial-malformed",
+                "command": self.avc_command_observation(
+                    exit_code=0, stdout=raw),
+                "parser_predicates": predicates,
+            })
+            encoded = json.dumps(detail, sort_keys=True)
+            self.assertNotIn("API_TOKEN", encoded)
+            self.assertNotIn("must-not-be-retained", encoded)
+            stream = self.collector_stream(
+                failure_kind="invalid-evidence", failure_detail=detail)
+            observed = validate_collector_diagnostic(stream, "a" * 64)
+            self.assertEqual(
+                observed["terminal"]["failure_detail"], detail)
+
+        first = self.avc_journal_raw()
+        second = copy.deepcopy(record)
+        second["MESSAGE"] = message.replace("avc: denied", "avc: rejected")
+        second["__CURSOR"] = "s=" + "3" * 64
+        raw = first + (json.dumps(second) + "\n").encode()
+        with self.assertRaises(AvcEvidenceError) as caught:
+            bounded_avc_evidence(
+                source, None, Mock(return_value=self.avc_command_result(
+                    exit_code=0, stdout=raw)))
+        self.assertEqual(caught.exception.parser_predicates,
+                         self.avc_parser_predicates(
+                             record_index=1, record_count=2))
+
+    def test_avc_parser_predicate_receipt_rejects_every_schema_mutation(self):
+        observation = self.avc_command_observation()
+        predicates = self.avc_parser_predicates()
+        error = AvcEvidenceError(
+            "denial-malformed", observation,
+            parser_predicates=predicates)
+        detail = collector_failure_detail(error)
+        raw = self.collector_stream(
+            failure_kind="invalid-evidence", failure_detail=detail)
+        terminal = json.loads(raw.splitlines()[-1])
+        prefix = b"\n".join(raw.splitlines()[:-1]) + b"\n"
+        mutations = []
+        invalid_values = (None, [], {}, "1", True, 1.0)
+        for key in predicates:
+            for value in invalid_values:
+                if type(value) is type(predicates[key]) and value == predicates[key]:
+                    continue
+                changed = copy.deepcopy(terminal)
+                changed["failure_detail"]["parser_predicates"][key] = value
+                mutations.append((key, value, changed))
+        for key, value in (
+                ("record_count", 0), ("record_count", 33),
+                ("record_index", -1), ("record_index", 1),
+                ("denial_pattern_matched", True),
+                ("transport", "audit"),
+                ("serial_source", "journal-audit-id")):
+            changed = copy.deepcopy(terminal)
+            changed["failure_detail"]["parser_predicates"][key] = value
+            mutations.append((key, value, changed))
+        for label in ("missing", "extra"):
+            changed = copy.deepcopy(terminal)
+            if label == "missing":
+                del changed["failure_detail"]["parser_predicates"]["schema"]
+            else:
+                changed["failure_detail"]["parser_predicates"]["raw"] = "forbidden"
+            mutations.append((label, None, changed))
+        changed = copy.deepcopy(terminal)
+        del changed["failure_detail"]["parser_predicates"]
+        mutations.append(("predicates-absent", None, changed))
+        changed = copy.deepcopy(terminal)
+        del changed["failure_detail"]
+        mutations.append(("detail-absent", None, changed))
+        changed = copy.deepcopy(terminal)
+        changed["reason"] = "permissions-invalid"
+        mutations.append(("detail-reason-mismatch", None, changed))
+
+        for label, value, changed in mutations:
+            candidate = prefix + (json.dumps(
+                changed, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            with self.subTest(host=label, value=value):
+                rejected = validate_collector_diagnostic(candidate, "a" * 64)
+                self.assertIsNone(rejected["terminal"])
+                self.assertEqual(rejected["suffix"]["state"], "invalid")
+            with self.subTest(producer=label, value=value), \
+                    self.assertRaises(ValueError):
+                write_collector_event(
+                    self.ShortWriter(4096), "collector-failed", "a" * 64,
+                    sequence=6, stage="avc-journal",
+                    failure_kind=changed["failure_kind"],
+                    failure_detail=changed.get("failure_detail"),
+                    reason=changed["reason"],
+                    command_observation=changed["command_result"])
+
+        with self.assertRaises(ValueError):
+            AvcEvidenceError("denial-malformed", observation)
+        with self.assertRaises(ValueError):
+            AvcEvidenceError(
+                "stderr-truncated", observation,
+                parser_predicates=predicates)
+
+        with self.assertRaises(ValueError):
+            write_collector_event(
+                self.ShortWriter(4096), "collector-failed", "a" * 64,
+                sequence=6, stage="avc-journal",
+                failure_kind="invalid-evidence", failure_detail=None,
+                reason="denial-malformed",
+                command_observation=self.stage_command_observation(
+                    "avc-journal", stdout_bytes=1))
+
+    def test_avc_receipt_without_detail_binds_exit_and_output_precedence(self):
+        exit_zero_nonempty = self.stage_command_observation("avc-journal")
+        exit_one_nonempty = self.stage_command_observation(
+            "avc-journal", exit_code=1)
+        exit_one_nonempty["stdout_bytes"] = 10
+        exit_zero_empty = self.stage_command_observation(
+            "avc-journal", stdout_bytes=0)
+        cases = (
+            (exit_zero_nonempty, "stdout-invalid-utf8", (
+                "records-output-empty", "no-match-output-nonempty")),
+            (exit_one_nonempty, "no-match-output-nonempty", (
+                "stdout-invalid-utf8", "avc-journal-rejected",
+                "records-output-empty")),
+            (exit_zero_empty, "records-output-empty", (
+                "stdout-invalid-utf8", "avc-journal-rejected",
+                "no-match-output-nonempty")),
+        )
+        for observation, valid_reason, invalid_reasons in cases:
+            raw = self.collector_stream(
+                stage="avc-journal", failure_kind="invalid-evidence",
+                failure_detail=None, reason=valid_reason,
+                command_observation=observation)
+            accepted = validate_collector_diagnostic(raw, "a" * 64)
+            with self.subTest(valid_reason=valid_reason):
+                self.assertEqual(accepted["terminal"]["reason"], valid_reason)
+                self.assertNotIn("failure_detail", accepted["terminal"])
+
+            prefix = b"\n".join(raw.splitlines()[:-1]) + b"\n"
+            terminal = json.loads(raw.splitlines()[-1])
+            for invalid_reason in invalid_reasons:
+                with self.subTest(observation=observation,
+                                  invalid_reason=invalid_reason), \
+                        self.assertRaises(ValueError):
+                    write_collector_event(
+                        self.ShortWriter(4096), "collector-failed", "a" * 64,
+                        sequence=6, stage="avc-journal",
+                        failure_kind="invalid-evidence", failure_detail=None,
+                        reason=invalid_reason,
+                        command_observation=observation)
+
+                changed = copy.deepcopy(terminal)
+                changed["reason"] = invalid_reason
+                candidate = prefix + (json.dumps(
+                    changed, sort_keys=True, separators=(",", ":"))
+                    + "\n").encode()
+                rejected = validate_collector_diagnostic(candidate, "a" * 64)
+                self.assertIsNone(rejected["terminal"])
+                self.assertEqual(rejected["suffix"]["state"], "invalid")
+
+    def test_avc_command_status_predicates_reject_every_ambiguous_result(self):
+        source = {
+            "source_context": "system_u:system_r:init_t:s0",
+            "requested_context": CONTROLLER_CONTEXT,
+        }
+        cases = (
+            ("records-output-empty", self.avc_command_result(
+                exit_code=0, stdout=b"")),
+            ("no-match-output-nonempty", self.avc_command_result(
+                exit_code=1, stdout=b"unexpected")),
+            ("unexpected-exit", self.avc_command_result(
+                exit_code=2, stdout=b"")),
+            ("command-result-invalid", self.avc_command_result(
+                exit_code=1, stdout=b"", stderr=b"x")),
+            ("stdout-truncated", self.avc_command_result(
+                exit_code=0, stdout=b"x" * (64 * 1024 + 1),
+                stdout_truncated=True)),
+            ("stderr-truncated", self.avc_command_result(
+                exit_code=1, stdout=b"", stderr=b"x",
+                stderr_truncated=True)),
+            ("command-timeout", self.avc_command_result(
+                exit_code=-9, stdout=b"", timed_out=True)),
+            ("stdout-invalid-utf8", self.avc_command_result(
+                exit_code=0, stdout=b"\xff")),
+            ("journal-record-invalid-json", self.avc_command_result(
+                exit_code=0, stdout=b"not-json\n")),
+            ("command-result-invalid", "not-a-command-result"),
+        )
+        for reason, result in cases:
+            runner = Mock(return_value=result)
+            with self.subTest(reason=reason), \
+                    self.assertRaises(AvcEvidenceError) as caught:
+                bounded_avc_evidence(source, None, runner)
+            self.assertEqual(caught.exception.reason, reason)
+            detail = collector_failure_detail(caught.exception)
+            self.assertIsNotNone(detail)
+            self.assertEqual(detail["reason"], reason)
+            self.assertEqual(set(detail), {"reason", "command"})
+            runner.assert_called_once_with(
+                AVC_JOURNAL_COMMAND, timeout=5, stdout_max=64 * 1024,
+                stderr_max=0)
+
+        wrong_command = self.avc_command_result(exit_code=1, stdout=b"")
+        wrong_command["command"] = ["/usr/bin/true"]
+        with self.assertRaises(AvcEvidenceError) as caught:
+            bounded_avc_evidence(
+                source, None, Mock(return_value=wrong_command))
+        self.assertEqual(caught.exception.reason, "command-result-invalid")
+
+    def test_returned_null_exit_status_becomes_bound_invalid_evidence(self):
+        source = {
+            "source_context": "system_u:system_r:init_t:s0",
+            "requested_context": CONTROLLER_CONTEXT,
+        }
+        for exit_code, timed_out in (
+                (None, False), (None, True), (True, False), (1.0, False),
+                (-2**31 - 1, False), (256, False)):
+            result = self.avc_command_result(
+                exit_code=exit_code, stdout=b"", timed_out=timed_out)
+            with self.subTest(exit_code=exit_code, timed_out=timed_out), \
+                    self.assertRaises(AvcEvidenceError) as caught:
+                bounded_avc_evidence(source, None, Mock(return_value=result))
+            self.assertEqual(caught.exception.reason, "command-result-invalid")
+            detail = collector_failure_detail(caught.exception)
+            self.assertEqual(detail["reason"], "command-result-invalid")
+            self.assertEqual(detail["command"]["exit_code"], None)
+            self.assertFalse(detail["command"]["timed_out"])
+            raw = self.collector_stream(
+                failure_kind="invalid-evidence", failure_detail=detail)
+            observed = validate_collector_diagnostic(raw, "a" * 64)
+            self.assertEqual(observed["terminal"]["failure_detail"], detail)
+
+        timeout = subprocess.TimeoutExpired(AVC_JOURNAL_COMMAND, 5)
+        with self.assertRaises(AvcEvidenceError) as caught:
+            bounded_avc_evidence(source, None, Mock(side_effect=timeout))
+        self.assertEqual(caught.exception.reason, "command-timeout")
+        detail = collector_failure_detail(caught.exception)
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail["command"]["exit_code"], None)
+        self.assertTrue(detail["command"]["timed_out"])
+
+    def test_collector_stage_command_binds_fixed_identity_and_status(self):
+        valid = self.stage_command_result(
+            "service-properties", stdout=b"Result=exit-code\n")
+        runner = Mock(return_value=valid)
+        raw, observation = collector_stage_command(
+            "service-properties", SERVICE_PROPERTIES_COMMAND,
+            timeout=10, stdout_max=4096, run=runner)
+        self.assertEqual(raw, "Result=exit-code\n")
+        self.assertEqual(observation, self.stage_command_observation(
+            "service-properties", stdout_bytes=len(valid["stdout"])))
+        runner.assert_called_once_with(
+            SERVICE_PROPERTIES_COMMAND, timeout=10, stdout_max=4096,
+            stderr_max=8 * 1024)
+
+        for stage, command, timeout, stdout_max, stderr_max in (
+                ("service-properties", SERVICE_PROPERTIES_COMMAND, 9, 4096,
+                 8 * 1024),
+                ("service-properties", SERVICE_PROPERTIES_COMMAND, 10, 4095,
+                 8 * 1024),
+                ("service-properties", ["/usr/bin/true"], 10, 4096,
+                 8 * 1024),
+                ("source-journal", SERVICE_PROPERTIES_COMMAND, 5, 64 * 1024,
+                 8 * 1024)):
+            with self.subTest(identity=(stage, timeout, stdout_max)), \
+                    self.assertRaisesRegex(ValueError, "identity differs"):
+                collector_stage_command(
+                    stage, command, timeout=timeout, stdout_max=stdout_max,
+                    stderr_max=stderr_max, run=Mock())
+
+        invalid_statuses = (None, True, 1.0, -2**31 - 1, 256)
+        for exit_code in invalid_statuses:
+            result = self.stage_command_result(
+                "service-properties", exit_code=exit_code, stdout=b"")
+            with self.subTest(exit_code=exit_code), \
+                    self.assertRaises(CollectorCommandError) as caught:
+                collector_stage_command(
+                    "service-properties", SERVICE_PROPERTIES_COMMAND,
+                    timeout=10, stdout_max=4096,
+                    run=Mock(return_value=result))
+            self.assertEqual(caught.exception.reason, "command-result-invalid")
+            self.assertIsNone(caught.exception.observation)
+
+        cases = (
+            ("command-timeout", self.stage_command_result(
+                "service-properties", exit_code=-9, stdout=b"",
+                timed_out=True)),
+            ("stdout-truncated", self.stage_command_result(
+                "service-properties", stdout=b"x" * 4097,
+                stdout_truncated=True)),
+            ("stderr-truncated", self.stage_command_result(
+                "service-properties", stdout=b"", stderr=b"x" * 8193,
+                stderr_truncated=True)),
+            ("stderr-nonempty", self.stage_command_result(
+                "service-properties", stdout=b"", stderr=b"x")),
+            ("unexpected-exit", self.stage_command_result(
+                "service-properties", exit_code=2, stdout=b"")),
+            ("stdout-invalid-utf8", self.stage_command_result(
+                "service-properties", stdout=b"\xff")),
+        )
+        for reason, result in cases:
+            with self.subTest(reason=reason), \
+                    self.assertRaises(CollectorCommandError) as caught:
+                collector_stage_command(
+                    "service-properties", SERVICE_PROPERTIES_COMMAND,
+                    timeout=10, stdout_max=4096,
+                    run=Mock(return_value=result))
+            self.assertEqual(caught.exception.reason, reason)
+            self.assertIsNotNone(caught.exception.observation)
+
+        for reason, error in (
+                ("command-timeout", subprocess.TimeoutExpired(
+                    SERVICE_PROPERTIES_COMMAND, 10)),
+                ("spawn-permission", PermissionError("denied")),
+                ("spawn-os-error", OSError("failed")),
+                ("command-cleanup-failed", RuntimeError("unreaped"))):
+            with self.subTest(exception=reason), \
+                    self.assertRaises(CollectorCommandError) as caught:
+                collector_stage_command(
+                    "service-properties", SERVICE_PROPERTIES_COMMAND,
+                    timeout=10, stdout_max=4096,
+                    run=Mock(side_effect=error))
+            self.assertEqual(caught.exception.reason, reason)
+            self.assertIsNone(caught.exception.observation)
+
+    def test_service_properties_parser_rejection_emits_exact_stage_receipt(self):
+        writer = self.ShortWriter(4096)
+        observation = self.stage_command_observation(
+            "service-properties", stdout_bytes=len(b"malformed\n"))
+        with patch.object(Path, "read_text",
+                          return_value="Symbi-Hosted-Update-Probe"), \
+                patch.object(Path, "exists", return_value=False), \
+                patch.object(sys, "argv", ["symbi-update-failure.py"]), \
+                patch("image.atomic.update_boot_failure.os.geteuid",
+                      return_value=0), \
+                patch("image.atomic.update_boot_failure.sha256",
+                      return_value="a" * 64), \
+                patch("image.atomic.update_boot_failure.open_collector_channel",
+                      return_value=writer), \
+                patch("image.atomic.update_boot_failure.persist_collector_state"), \
+                patch("image.atomic.update_boot_failure.collector_stage_command",
+                      return_value=("malformed\n", observation)), \
+                self.assertRaises(ValueError):
+            failure_collector.main()
+        normalized = validate_collector_diagnostic(bytes(writer.raw), "a" * 64)
+        self.assertEqual(normalized["completed_stages"], [])
+        self.assertEqual(normalized["terminal"], {
+            "event": "collector-failed",
+            "stage": "service-properties",
+            "failure_kind": "invalid-evidence",
+            "reason": "service-properties-rejected",
+            "command_result": observation,
+        })
+        self.assertNotIn("malformed", bytes(writer.raw).decode())
+
+    def test_avc_journal_malformed_types_nesting_and_surrogates_are_normalized(self):
+        source = {
+            "source_context": "system_u:system_r:init_t:s0",
+            "requested_context": CONTROLLER_CONTEXT,
+        }
+        cases = []
+        invalid_json_values = ([], {}, True, None)
+        for field in (
+                "MESSAGE", "__CURSOR", "__MONOTONIC_TIMESTAMP", "_TRANSPORT"):
+            for value in invalid_json_values:
+                cases.append((field + "-type", self.avc_journal_raw(**{field: value})))
+        cases.extend((
+            ("cursor-malformed", self.avc_journal_raw(__CURSOR="short")),
+            ("message-surrogate", self.avc_journal_raw(MESSAGE="\ud800")),
+            ("cursor-surrogate", self.avc_journal_raw(__CURSOR="\ud800")),
+            ("transport-surrogate", self.avc_journal_raw(_TRANSPORT="\ud800")),
+            ("duplicate-key", b'{"MESSAGE":"one","MESSAGE":"two"}\n'),
+            ("deep-nesting", (
+                '{"nested":' + '[' * 1500 + '0' + ']' * 1500 + '}\n').encode()),
+        ))
+        for name, raw in cases:
+            result = self.avc_command_result(exit_code=0, stdout=raw)
+            with self.subTest(name=name), \
+                    self.assertRaises(AvcEvidenceError) as caught:
+                bounded_avc_evidence(source, None, Mock(return_value=result))
+            self.assertIn(caught.exception.reason, AVC_FAILURE_REASONS)
+            detail = collector_failure_detail(caught.exception)
+            self.assertIsNotNone(detail)
+            self.assertEqual(
+                detail["command"],
+                self.avc_command_observation(exit_code=0, stdout=raw))
+
+    def test_bounded_command_result_observes_real_status_and_hard_caps(self):
+        exit_one = bounded_command_result(
+            [sys.executable, "-c", "raise SystemExit(1)"], timeout=2,
+            stdout_max=16, stderr_max=16)
+        self.assertEqual(exit_one["exit_code"], 1)
+        self.assertEqual(exit_one["stdout"], b"")
+        self.assertEqual(exit_one["stderr"], b"")
+        self.assertFalse(exit_one["timed_out"])
+        self.assertFalse(exit_one["stdout_truncated"])
+        self.assertFalse(exit_one["stderr_truncated"])
+
+        stdout = bounded_command_result(
+            [sys.executable, "-c", "import sys;sys.stdout.write('x'*17)"],
+            timeout=2, stdout_max=16, stderr_max=16)
+        self.assertTrue(stdout["stdout_truncated"])
+        self.assertEqual(len(stdout["stdout"]), 17)
+        stderr = bounded_command_result(
+            [sys.executable, "-c", "import sys;sys.stderr.write('x'*17)"],
+            timeout=2, stdout_max=16, stderr_max=16)
+        self.assertTrue(stderr["stderr_truncated"])
+        self.assertEqual(len(stderr["stderr"]), 17)
+
+        zero_stderr = bounded_command_result(
+            [sys.executable, "-c", "import sys;sys.stderr.write('x')"],
+            timeout=2, stdout_max=16, stderr_max=0)
+        self.assertEqual(zero_stderr["stderr"], b"x")
+        self.assertTrue(zero_stderr["stderr_truncated"])
+
+        timed = bounded_command_result(
+            [sys.executable, "-c",
+             "import os,time;print(os.getpid(),flush=True);time.sleep(5)"],
+            timeout=1, stdout_max=16, stderr_max=16)
+        self.assertTrue(timed["timed_out"])
+        self.assertIsInstance(timed["exit_code"], int)
+        self.assertNotEqual(timed["exit_code"], 0)
+        child_pid = int(timed["stdout"].strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
+
+    def test_bounded_command_cleanup_reaps_or_fails_closed(self):
+        live = Mock()
+        live.poll.return_value = None
+        live.wait.return_value = -9
+        self.assertEqual(_kill_and_reap(live), -9)
+        live.kill.assert_called_once_with()
+        live.wait.assert_called_once_with()
+
+        raced = Mock()
+        raced.poll.return_value = None
+        raced.kill.side_effect = ProcessLookupError
+        raced.wait.return_value = 0
+        self.assertEqual(_kill_and_reap(raced), 0)
+        raced.wait.assert_called_once_with()
+
+        unreaped = Mock()
+        unreaped.poll.return_value = None
+        unreaped.wait.return_value = None
+        with self.assertRaisesRegex(RuntimeError, "was not reaped"):
+            _kill_and_reap(unreaped)
+        unreaped.wait.assert_called_once_with()
+
+        def mocked_process(*, kill_error=None, wait_error=None):
+            process = Mock()
+            process.stdout = SimpleNamespace(closed=True)
+            process.stderr = SimpleNamespace(closed=True)
+            process.poll.return_value = None
+            process.kill.side_effect = kill_error
+            process.wait.side_effect = wait_error
+            if wait_error is None:
+                process.wait.return_value = -9
+            return process
+
+        selector = Mock()
+        selector.register.side_effect = RuntimeError("original selector failure")
+        process = mocked_process()
+        with patch("image.atomic.update_boot_failure.subprocess.Popen",
+                   return_value=process), \
+                patch("image.atomic.update_boot_failure.selectors.DefaultSelector",
+                      return_value=selector), \
+                self.assertRaisesRegex(RuntimeError, "original selector failure"):
+            bounded_command_result(
+                ["/usr/bin/true"], timeout=1, stdout_max=1, stderr_max=0)
+        process.kill.assert_called_once_with()
+        process.wait.assert_called_once_with()
+
+        with patch("image.atomic.update_boot_failure.subprocess.Popen",
+                   return_value=mocked_process()) as opener, \
+                patch(
+                    "image.atomic.update_boot_failure.selectors.DefaultSelector",
+                    side_effect=RuntimeError("selector construction failed")), \
+                self.assertRaisesRegex(
+                    RuntimeError, "selector construction failed"):
+            bounded_command_result(
+                ["/usr/bin/true"], timeout=1, stdout_max=1, stderr_max=0)
+        constructed = opener.return_value
+        constructed.kill.assert_called_once_with()
+        constructed.wait.assert_called_once_with()
+
+        for cleanup_error in (
+                PermissionError("kill denied"), OSError("reap failed"),
+                subprocess.TimeoutExpired(["/usr/bin/true"], 1)):
+            if isinstance(cleanup_error, PermissionError):
+                process = mocked_process(kill_error=cleanup_error)
+            else:
+                process = mocked_process(wait_error=cleanup_error)
+            selector = Mock()
+            selector.register.side_effect = RuntimeError(
+                "original selector failure")
+            with self.subTest(cleanup_error=type(cleanup_error).__name__), \
+                    patch("image.atomic.update_boot_failure.subprocess.Popen",
+                          return_value=process), \
+                    patch(
+                        "image.atomic.update_boot_failure.selectors.DefaultSelector",
+                        return_value=selector), \
+                    self.assertRaises(type(cleanup_error)) as caught:
+                bounded_command_result(
+                    ["/usr/bin/true"], timeout=1, stdout_max=1, stderr_max=0)
+            self.assertIs(caught.exception, cleanup_error)
+            if isinstance(cleanup_error, PermissionError):
+                process.wait.assert_not_called()
+            else:
+                process.wait.assert_called_once_with()
+
+    def test_auxiliary_collector_failures_never_block_the_primary_report(self):
+        with patch("image.atomic.update_boot_failure.os.open",
+                   side_effect=FileNotFoundError):
+            self.assertIsNone(open_collector_channel(Path("/missing")))
+        with patch("image.atomic.update_boot_failure.os.open", return_value=17) as opener, \
+                patch("image.atomic.update_boot_failure.os.fstat",
+                      return_value=SimpleNamespace(st_mode=stat.S_IFCHR)):
+            self.assertEqual(open_collector_channel(Path("/collector")), 17)
+            flags = opener.call_args.args[1]
+            self.assertTrue(flags & os.O_WRONLY)
+            self.assertTrue(flags & os.O_CLOEXEC)
+            self.assertTrue(flags & os.O_NONBLOCK)
+            self.assertFalse(flags & getattr(os, "O_NOFOLLOW", 0))
+
+        with patch("image.atomic.update_boot_failure.os.open", return_value=29), \
+                patch("image.atomic.update_boot_failure.os.fstat",
+                      return_value=SimpleNamespace(st_mode=stat.S_IFREG)), \
+                patch("image.atomic.update_boot_failure.os.close") as closer:
+            self.assertIsNone(open_collector_channel(Path("/not-a-device")))
+            closer.assert_called_once_with(29)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            link = Path(temporary) / "collector"
+            link.symlink_to("/dev/null")
+            descriptor = open_collector_channel(link)
+            self.assertIsInstance(descriptor, int)
+            os.close(descriptor)
+
+        state = {"output": self.ShortWriter(0), "sequence": 0}
+        self.assertFalse(safe_collector_event(
+            state, "collector-started", "a" * 64))
+        self.assertIsNone(state["output"])
+
+        state = {"output": 19, "sequence": 0}
+        with patch("image.atomic.update_boot_failure.os.write", return_value=1), \
+                patch("image.atomic.update_boot_failure.os.close") as closer:
+            self.assertFalse(safe_collector_event(
+                state, "collector-started", "a" * 64))
+            closer.assert_called_once_with(19)
+        self.assertIsNone(state["output"])
+
+        state = {"output": 23, "sequence": 0}
+        with patch("image.atomic.update_boot_failure.os.write",
+                   side_effect=BlockingIOError), \
+                patch("image.atomic.update_boot_failure.os.close"):
+            self.assertFalse(safe_collector_event(
+                state, "collector-started", "a" * 64))
+        self.assertIsNone(state["output"])
+
+        class BrokenClose(self.ShortWriter):
+            def close(self):
+                raise OSError("close failed")
+
+        state = {"output": BrokenClose(16), "sequence": 0}
+        close_collector(state)
+        self.assertIsNone(state["output"])
+
+        primary = self.ShortWriter(5)
+        with patch.object(Path, "exists", return_value=True), \
+                patch.object(Path, "open", return_value=primary):
+            observation = write_failure_report(
+                {"passed": False}, Path("/primary-report"))
+        self.assertEqual(json.loads(bytes(primary.raw)), {"passed": False})
+        self.assertEqual(observation["bytes"], len(bytes(primary.raw)))
+        self.assertEqual(
+            observation["sha256"], hashlib.sha256(bytes(primary.raw)).hexdigest())
+
+    def test_stop_post_receipts_bind_timeout_signal_exit_and_transport(self):
+        runner_hash = "a" * 64
+        observation = self.stage_command_observation(
+            "service-properties", stdout_bytes=128)
+        with tempfile.TemporaryDirectory() as temporary:
+            state_path = Path(temporary) / "collector-state.json"
+            cases = (
+                ("timeout", False,
+                 {"SERVICE_RESULT": "timeout", "EXIT_CODE": "killed",
+                  "EXIT_STATUS": "TERM"},
+                 "service-timeout", "timeout", None),
+                ("signal", False,
+                 {"SERVICE_RESULT": "signal", "EXIT_CODE": "killed",
+                  "EXIT_STATUS": "ABRT"},
+                 "service-signal", "unexpected", None),
+                ("exit", False,
+                 {"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited",
+                  "EXIT_STATUS": "7"},
+                 "service-exit", "command-exit", 7),
+                ("transport", True,
+                 {"SERVICE_RESULT": "signal", "EXIT_CODE": "killed",
+                  "EXIT_STATUS": "KILL"},
+                 "transport-loss", "transport", None),
+            )
+            for (label, transport_lost, environment, reason, failure_kind,
+                 service_exit) in cases:
+                state = {
+                    "sequence": 2,
+                    "stage": "service-properties",
+                    "command_result": observation,
+                    "terminal": False,
+                    "transport_lost": transport_lost,
+                }
+                persist_collector_state(state, runner_hash, state_path)
+                terminal_writer = self.ShortWriter(4096)
+                with self.subTest(case=label), \
+                        patch("image.atomic.update_boot_failure."
+                              "open_collector_channel",
+                              return_value=terminal_writer):
+                    self.assertTrue(emit_stop_post_receipt(
+                        runner_hash, state_path=state_path,
+                        channel=Path("/unused"), environment=environment))
+                prefix = self.ShortWriter(4096)
+                write_collector_event(
+                    prefix, "collector-started", runner_hash, sequence=0)
+                write_collector_event(
+                    prefix, "collector-stage", runner_hash, sequence=1,
+                    stage="service-properties")
+                normalized = validate_collector_diagnostic(
+                    bytes(prefix.raw) + bytes(terminal_writer.raw), runner_hash)
+                self.assertEqual(normalized["terminal"], {
+                    "event": "collector-emergency",
+                    "stage": "service-properties",
+                    "failure_kind": failure_kind,
+                    "reason": reason,
+                    "command_result": observation,
+                    "service_exit_code": service_exit,
+                    "prepared_sequence": 2,
+                })
+                self.assertEqual(normalized["emergency"], normalized["terminal"])
+                self.assertIsNone(normalized["suffix"])
+
+            persist_collector_state({
+                "sequence": 2,
+                "stage": "service-properties",
+                "command_result": observation,
+                "terminal": False,
+                "transport_lost": False,
+            }, runner_hash, state_path)
+            malformed_writer = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure.open_collector_channel",
+                       return_value=malformed_writer):
+                self.assertFalse(emit_stop_post_receipt(
+                    runner_hash, state_path=state_path,
+                    environment={"SERVICE_RESULT": []}))
+            self.assertEqual(bytes(malformed_writer.raw), b"")
+
+            unknown_status_writer = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure.open_collector_channel",
+                       return_value=unknown_status_writer):
+                self.assertTrue(emit_stop_post_receipt(
+                    runner_hash, state_path=state_path,
+                    environment={"SERVICE_RESULT": "exit-code",
+                                 "EXIT_CODE": "exited", "EXIT_STATUS": []}))
+            self.assertIsNone(
+                json.loads(bytes(unknown_status_writer.raw).splitlines()[-1])[
+                    "service_exit_code"])
+
+        for invalid in (-1, 256, True, 1.0, [], {}):
+            with self.subTest(service_exit=invalid), self.assertRaises(ValueError):
+                write_collector_event(
+                    self.ShortWriter(4096), "collector-terminated",
+                    runner_hash, sequence=2, stage="service-properties",
+                    failure_kind="command-exit", reason="service-exit",
+                    command_observation=observation,
+                    service_exit_code=invalid)
+
+    def test_stop_post_retains_clean_incomplete_source_journal_receipt(self):
+        runner_hash = "a" * 64
+        service_observation = self.stage_command_observation(
+            "service-properties", stdout_bytes=128)
+        journal_observation = self.stage_command_observation(
+            "source-journal", stdout_bytes=512)
+        prefix = self.ShortWriter(4096)
+        write_collector_event(
+            prefix, "collector-started", runner_hash, sequence=0)
+        write_collector_event(
+            prefix, "collector-stage", runner_hash, sequence=1,
+            stage="service-properties")
+        write_collector_event(
+            prefix, "collector-stage-result", runner_hash, sequence=2,
+            stage="service-properties", reason="accepted",
+            command_observation=service_observation)
+        write_collector_event(
+            prefix, "collector-stage", runner_hash, sequence=3,
+            stage="source-journal")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            state_path = Path(temporary) / "collector-state.json"
+            persist_collector_state({
+                "sequence": 4,
+                "stage": "source-journal",
+                "command_result": journal_observation,
+                "terminal": False,
+                "transport_lost": False,
+            }, runner_hash, state_path)
+            emergency = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure."
+                       "open_collector_channel", return_value=emergency):
+                self.assertTrue(emit_stop_post_receipt(
+                    runner_hash, state_path=state_path,
+                    environment={"SERVICE_RESULT": "success",
+                                 "EXIT_CODE": "exited", "EXIT_STATUS": "0"}))
+
+            repeated = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure."
+                       "open_collector_channel", return_value=repeated):
+                self.assertFalse(emit_stop_post_receipt(
+                    runner_hash, state_path=state_path,
+                    environment={"SERVICE_RESULT": "success",
+                                 "EXIT_CODE": "exited", "EXIT_STATUS": "0"}))
+            self.assertEqual(bytes(repeated.raw), b"")
+
+        normalized = validate_collector_diagnostic(
+            bytes(prefix.raw) + bytes(emergency.raw), runner_hash)
+        self.assertEqual(normalized["terminal"], {
+            "event": "collector-emergency",
+            "stage": "source-journal",
+            "failure_kind": "command-exit",
+            "reason": "service-exit",
+            "command_result": journal_observation,
+            "service_exit_code": 0,
+            "prepared_sequence": 4,
+        })
+        self.assertEqual(normalized["emergency"], normalized["terminal"])
+        self.assertEqual(normalized["completed_stages"], ["service-properties"])
+        self.assertIsNone(normalized["suffix"])
+
+    def test_stop_post_marks_inconsistent_success_metadata_as_protocol_failure(self):
+        runner_hash = "a" * 64
+        observation = self.stage_command_observation(
+            "source-journal", stdout_bytes=512)
+        with tempfile.TemporaryDirectory() as temporary:
+            state_path = Path(temporary) / "collector-state.json"
+            for label, environment, expected_exit in (
+                    ("nonzero", {"SERVICE_RESULT": "success",
+                                 "EXIT_CODE": "exited", "EXIT_STATUS": "7"}, 7),
+                    ("missing", {"SERVICE_RESULT": "success"}, None)):
+                persist_collector_state({
+                    "sequence": 4,
+                    "stage": "source-journal",
+                    "command_result": observation,
+                    "terminal": False,
+                    "transport_lost": False,
+                }, runner_hash, state_path)
+                emergency = self.ShortWriter(4096)
+                with self.subTest(case=label), patch(
+                        "image.atomic.update_boot_failure.open_collector_channel",
+                        return_value=emergency):
+                    self.assertTrue(emit_stop_post_receipt(
+                        runner_hash, state_path=state_path,
+                        environment=environment))
+                receipt = json.loads(bytes(emergency.raw).splitlines()[-1])
+                self.assertEqual(receipt["reason"], "service-protocol")
+                self.assertEqual(receipt["failure_kind"], "invalid-evidence")
+                self.assertEqual(receipt["command_result"], observation)
+                self.assertEqual(receipt["service_exit_code"], expected_exit)
+
+    def test_collector_state_rejects_special_links_and_recovers_write_loss(self):
+        runner_hash = "a" * 64
+        observation = self.stage_command_observation(
+            "service-properties", stdout_bytes=128)
+        state = {
+            "output": self.ShortWriter(0),
+            "sequence": 2,
+            "stage": "service-properties",
+            "command_result": observation,
+            "terminal": False,
+            "transport_lost": False,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_path = root / "collector-state.json"
+
+            def persist_in_test(current, current_hash):
+                return persist_collector_state(
+                    current, current_hash, state_path)
+
+            with patch("image.atomic.update_boot_failure.persist_collector_state",
+                       side_effect=persist_in_test):
+                self.assertFalse(collector_event(
+                    state, "collector-stage-result", runner_hash,
+                    stage="service-properties", reason="accepted",
+                    command_observation=observation))
+            retained = load_collector_state(state_path)
+            self.assertTrue(retained["transport_lost"])
+            self.assertEqual(retained["sequence"], 2)
+            self.assertIsNone(state["output"])
+
+            writer = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure.open_collector_channel",
+                       return_value=writer):
+                self.assertTrue(emit_stop_post_receipt(
+                    runner_hash, state_path=state_path,
+                    environment={"SERVICE_RESULT": "timeout"}))
+            terminal = json.loads(bytes(writer.raw).splitlines()[-1])
+            self.assertEqual(terminal["reason"], "transport-loss")
+            self.assertEqual(terminal["command_result"], observation)
+            self.assertNotIn("stdout", terminal["command_result"])
+
+            safe_target = root / "safe-target"
+            safe_target.write_text("safe")
+            safe_target.chmod(0o600)
+            special_cases = []
+            symlink = root / "state-symlink"
+            symlink.symlink_to(safe_target)
+            special_cases.append(symlink)
+            hardlink = root / "state-hardlink"
+            os.link(safe_target, hardlink)
+            special_cases.append(hardlink)
+            fifo = root / "state-fifo"
+            os.mkfifo(fifo)
+            special_cases.append(fifo)
+            socket_path = root / "state-socket"
+            listener = socket.socket(socket.AF_UNIX)
+            try:
+                listener.bind(str(socket_path))
+                special_cases.append(socket_path)
+                for path in special_cases:
+                    with self.subTest(path=path.name), \
+                            self.assertRaises(ValueError):
+                        load_collector_state(path)
+                    with self.subTest(persist=path.name), \
+                            self.assertRaises(ValueError):
+                        persist_collector_state(state, runner_hash, path)
+            finally:
+                listener.close()
+
+            interrupted = root / "interrupted.json"
+            with patch("image.atomic.update_boot_failure._write_all",
+                       side_effect=RuntimeError("short write")), \
+                    self.assertRaisesRegex(RuntimeError, "short write"):
+                persist_collector_state(state, runner_hash, interrupted)
+            self.assertFalse(interrupted.exists())
+            self.assertEqual(
+                list(root.glob("." + interrupted.name + ".*")), [])
+
+            race_path = root / "race-state.json"
+            safe_state = {
+                "sequence": 2, "stage": "service-properties",
+                "command_result": observation, "terminal": False,
+                "transport_lost": False,
+            }
+            real_read = os.read
+
+            def replace_name(descriptor, maximum):
+                raw = real_read(descriptor, maximum)
+                old = race_path.with_name(race_path.name + ".old")
+                race_path.rename(old)
+                race_path.write_bytes(raw)
+                race_path.chmod(0o600)
+                return raw
+
+            persist_collector_state(safe_state, runner_hash, race_path)
+            with patch("image.atomic.update_boot_failure.os.read",
+                       side_effect=replace_name), self.assertRaisesRegex(
+                           ValueError, "name changed"):
+                load_collector_state(race_path)
+
+            race_path.unlink()
+            persist_collector_state(safe_state, runner_hash, race_path)
+
+            def change_mode(descriptor, maximum):
+                raw = real_read(descriptor, maximum)
+                race_path.chmod(0o644)
+                return raw
+
+            with patch("image.atomic.update_boot_failure.os.read",
+                       side_effect=change_mode), self.assertRaisesRegex(
+                           ValueError, "name changed"):
+                load_collector_state(race_path)
+
+            race_path.chmod(0o600)
+            link_after_open = root / "race-state-link"
+
+            def add_link(descriptor, maximum):
+                raw = real_read(descriptor, maximum)
+                os.link(race_path, link_after_open)
+                return raw
+
+            with patch("image.atomic.update_boot_failure.os.read",
+                       side_effect=add_link), self.assertRaisesRegex(
+                           ValueError, "name changed"):
+                load_collector_state(race_path)
+
+    def test_emergency_frame_recovers_each_write_boundary(self):
+        runner_hash = "a" * 64
+        observation = self.stage_command_observation(
+            "service-properties", stdout_bytes=128)
+
+        def started_prefix():
+            writer = self.ShortWriter(4096)
+            write_collector_event(
+                writer, "collector-started", runner_hash, sequence=0)
+            return bytes(writer.raw)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            startup_state = root / "startup.json"
+            persist_collector_state({
+                "sequence": 0, "stage": None, "command_result": None,
+                "terminal": False, "transport_lost": True,
+            }, runner_hash, startup_state)
+            startup_writer = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure.open_collector_channel",
+                       return_value=startup_writer):
+                self.assertTrue(emit_stop_post_receipt(
+                    runner_hash, state_path=startup_state,
+                    environment={"SERVICE_RESULT": "timeout"}))
+            startup = validate_collector_diagnostic(
+                bytes(startup_writer.raw), runner_hash)
+            self.assertEqual(startup["terminal"]["stage"], None)
+            self.assertEqual(startup["terminal"]["reason"], "transport-loss")
+            self.assertEqual(startup["terminal"]["prepared_sequence"], 0)
+            self.assertEqual(startup["stages"], [])
+
+            zero_state_path = root / "zero.json"
+            zero_state = {
+                "output": self.ShortWriter(0), "sequence": 1,
+                "stage": None, "command_result": None, "terminal": False,
+                "transport_lost": False,
+            }
+
+            def persist_zero(current, current_hash):
+                persist_collector_state(current, current_hash, zero_state_path)
+
+            with patch("image.atomic.update_boot_failure.persist_collector_state",
+                       side_effect=persist_zero):
+                self.assertFalse(collector_event(
+                    zero_state, "collector-stage", runner_hash,
+                    stage="service-properties"))
+            zero_emergency = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure.open_collector_channel",
+                       return_value=zero_emergency):
+                self.assertTrue(emit_stop_post_receipt(
+                    runner_hash, state_path=zero_state_path,
+                    environment={"SERVICE_RESULT": "timeout"}))
+            zero = validate_collector_diagnostic(
+                started_prefix() + bytes(zero_emergency.raw), runner_hash)
+            self.assertEqual(zero["stages"], [])
+            self.assertEqual(zero["terminal"]["stage"], "service-properties")
+            self.assertEqual(zero["terminal"]["reason"], "transport-loss")
+            self.assertIsNone(zero["suffix"])
+
+            partial_state_path = root / "partial.json"
+            partial_writer = self.ShortWriter(19)
+            partial_state = {
+                "output": partial_writer, "sequence": 1, "stage": None,
+                "command_result": None, "terminal": False,
+                "transport_lost": False,
+            }
+
+            def persist_partial(current, current_hash):
+                persist_collector_state(
+                    current, current_hash, partial_state_path)
+
+            with patch("image.atomic.update_boot_failure.persist_collector_state",
+                       side_effect=persist_partial):
+                self.assertFalse(collector_event(
+                    partial_state, "collector-stage", runner_hash,
+                    stage="service-properties"))
+            partial_emergency = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure.open_collector_channel",
+                       return_value=partial_emergency):
+                self.assertTrue(emit_stop_post_receipt(
+                    runner_hash, state_path=partial_state_path,
+                    environment={"SERVICE_RESULT": "signal"}))
+            partial = validate_collector_diagnostic(
+                started_prefix() + bytes(partial_writer.raw)
+                + bytes(partial_emergency.raw), runner_hash)
+            self.assertEqual(partial["terminal"]["reason"], "transport-loss")
+            self.assertEqual(partial["suffix"]["state"], "truncated")
+
+            full_state_path = root / "full.json"
+            full_writer = self.ShortWriter(4096)
+            full_state = {
+                "output": full_writer, "sequence": 1, "stage": None,
+                "command_result": None, "terminal": False,
+                "transport_lost": False,
+            }
+            persist_calls = 0
+
+            def fail_after_full_write(current, current_hash):
+                nonlocal persist_calls
+                persist_calls += 1
+                if persist_calls == 1:
+                    persist_collector_state(
+                        current, current_hash, full_state_path)
+                    return
+                raise OSError("state commit interrupted")
+
+            with patch("image.atomic.update_boot_failure.persist_collector_state",
+                       side_effect=fail_after_full_write):
+                self.assertTrue(collector_event(
+                    full_state, "collector-stage", runner_hash,
+                    stage="service-properties"))
+            full_emergency = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure.open_collector_channel",
+                       return_value=full_emergency):
+                self.assertTrue(emit_stop_post_receipt(
+                    runner_hash, state_path=full_state_path,
+                    environment={"SERVICE_RESULT": "signal"}))
+            full = validate_collector_diagnostic(
+                started_prefix() + bytes(full_writer.raw)
+                + bytes(full_emergency.raw), runner_hash)
+            self.assertEqual(full["stages"], ["service-properties"])
+            self.assertEqual(full["terminal"]["reason"], "service-signal")
+            self.assertEqual(full["terminal"]["prepared_sequence"], 1)
+            self.assertIsNone(full["suffix"])
+
+            repeated = self.ShortWriter(4096)
+            with patch("image.atomic.update_boot_failure.open_collector_channel",
+                       return_value=repeated):
+                self.assertFalse(emit_stop_post_receipt(
+                    runner_hash, state_path=full_state_path,
+                    environment={"SERVICE_RESULT": "signal"}))
+            self.assertEqual(bytes(repeated.raw), b"")
+
+    def test_collector_stream_rejects_unordered_or_unreviewed_content(self):
+        raw = self.collector_stream()
+        lines = raw.splitlines()
+        receipt_mutations = [
+            b"\n".join(lines[1:]) + b"\n",
+            raw.replace(b'"runner_sha256":"' + b"a" * 64,
+                        b'"runner_sha256":"' + b"b" * 64, 1),
+            lines[0].replace(b'"schema":1', b'"schema":1.0') + b"\n",
+            lines[0].replace(b'"passed":false', b'"passed":0') + b"\n",
+            lines[0].replace(b'"seq":0', b'"seq":false') + b"\n",
+            lines[0].replace(b'"schema":1', b'"schema":NaN') + b"\n",
+        ]
+        for mutation in receipt_mutations:
+            with self.subTest(mutation=mutation[:80]), self.assertRaises(ValueError):
+                validate_collector_diagnostic(mutation, "a" * 64)
+
+        for mutation, state in (
+            (b"\n".join([lines[0], lines[2], lines[1], *lines[3:]]) + b"\n",
+             "invalid"),
+            (raw + b'{"API_TOKEN":"must-not-pass"}\n', "invalid"),
+            (raw + b'{"partial_secret":"must-not-pass"', "truncated"),
+        ):
+            with self.subTest(state=state):
+                observed = validate_collector_diagnostic(mutation, "a" * 64)
+                self.assertTrue(observed["receipt"])
+                self.assertEqual(observed["suffix"]["state"], state)
+                self.assertNotIn("must-not-pass", json.dumps(observed))
+
+        observation = self.stage_command_observation(
+            "service-properties", stdout_bytes=128)
+        terminated = self.collector_stream(
+            stage="service-properties", failure_kind="command-exit",
+            reason="service-exit", command_observation=observation,
+            terminated=True, service_exit_code=7)
+        lines = terminated.splitlines(keepends=True)
+        terminal = json.loads(lines[-1])
+        mutations = []
+        for value in (-1, 256, True, 1.0, [], {}):
+            changed = copy.deepcopy(terminal)
+            changed["service_exit_code"] = value
+            mutations.append(("service-exit", value, changed))
+        for key, value in (
+                ("reason", "service-timeout"),
+                ("failure_kind", "permission"),
+                ("command_sha256", "b" * 64)):
+            changed = copy.deepcopy(terminal)
+            changed[key] = value
+            mutations.append((key, value, changed))
+        for key, value in (
+                ("stdout_bytes", 4097),
+                ("stdout_truncated", True),
+                ("timed_out", [])):
+            changed = copy.deepcopy(terminal)
+            changed["command_result"][key] = value
+            mutations.append(("command-result-" + key, value, changed))
+        prefix = b"".join(lines[:-1])
+        for label, value, changed in mutations:
+            candidate = prefix + (json.dumps(
+                changed, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            with self.subTest(termination=label, value=value):
+                observed = validate_collector_diagnostic(candidate, "a" * 64)
+                self.assertIsNone(observed["terminal"])
+                self.assertEqual(observed["suffix"]["state"], "invalid")
+
+    def test_collector_failure_cross_bindings_match_runtime_precedence(self):
+        timeout = self.stage_command_observation(
+            "service-properties", exit_code=-9, timed_out=True,
+            stdout_bytes=0)
+        valid = self.collector_stream(
+            stage="service-properties", failure_kind="timeout",
+            reason="command-timeout", command_observation=timeout)
+        lines = valid.splitlines(keepends=True)
+        terminal = json.loads(lines[-1])
+        cases = []
+
+        changed = copy.deepcopy(terminal)
+        changed["reason"] = "service-properties-rejected"
+        changed["failure_kind"] = "invalid-evidence"
+        cases.append(("parser-rejection-with-timeout", changed))
+
+        changed = copy.deepcopy(terminal)
+        changed["failure_kind"] = "permission"
+        cases.append(("timeout-kind", changed))
+
+        changed = copy.deepcopy(terminal)
+        changed["reason"] = "command-result-invalid"
+        changed["failure_kind"] = "invalid-evidence"
+        changed["command_result"] = self.stage_command_observation(
+            "service-properties")
+        cases.append(("invalid-result-with-valid-observation", changed))
+
+        changed = copy.deepcopy(terminal)
+        changed["reason"] = "stdout-invalid-utf8"
+        changed["failure_kind"] = "invalid-evidence"
+        changed["command_result"] = self.stage_command_observation(
+            "service-properties", stdout_bytes=0)
+        cases.append(("utf8-without-output", changed))
+
+        changed = copy.deepcopy(terminal)
+        changed["command_result"] = self.stage_command_observation(
+            "service-properties", exit_code=-9, timed_out=True,
+            stdout_bytes=4097, stdout_truncated=True)
+        cases.append(("simultaneous-flags", changed))
+
+        prefix = b"".join(lines[:-1])
+        for label, changed in cases:
+            arguments = {
+                "failure_kind": changed["failure_kind"],
+                "reason": changed["reason"],
+                "command_observation": changed["command_result"],
+            }
+            with self.subTest(producer=label), self.assertRaises(ValueError):
+                write_collector_event(
+                    self.ShortWriter(4096), "collector-failed", "a" * 64,
+                    sequence=2, stage="service-properties", **arguments)
+            candidate = prefix + (json.dumps(
+                changed, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            with self.subTest(host=label):
+                observed = validate_collector_diagnostic(candidate, "a" * 64)
+                self.assertIsNone(observed["terminal"])
+                self.assertEqual(observed["suffix"]["state"], "invalid")
+
+    def test_collector_parser_stays_within_a_48_mib_address_space(self):
+        receipt = self.collector_stream().splitlines(keepends=True)[0]
+        script = (
+            "from image.atomic.update_boot import validate_collector_diagnostic;"
+            "import sys;"
+            "assert validate_collector_diagnostic(sys.stdin.buffer.read(),"
+            "'a'*64)['receipt'] is True"
+        )
+
+        def limit_address_space():
+            resource.setrlimit(resource.RLIMIT_AS, (48 * 1024**2, 48 * 1024**2))
+
+        completed = subprocess.run(
+            [sys.executable, "-c", script], input=receipt,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                 "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"},
+            preexec_fn=limit_address_space,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr.decode())
 
     def test_disposable_vm_deadline_exceeds_the_longest_guest_command(self):
         self.assertEqual(UPDATE_COMMAND_TIMEOUT_SECONDS, 1200)
@@ -167,12 +1842,12 @@ class AtomicUpdateTests(unittest.TestCase):
             self.assertFalse((evidence / "same-path-positive.qcow2").exists())
 
     @staticmethod
-    def missing_report_controller():
+    def missing_report_controller(collector_raw=None, serial_raw=None, qemu_raw=None):
         command = positive_qemu_command()
         command_hash = hashlib.sha256(json.dumps(
             command, separators=(",", ":")).encode()).hexdigest()
         names = {
-            "update_boot.py", "update_guest.py", "update_boot_failure.py",
+            "update_boot.py", "update_boot_failure.py",
             "expected.json", "update-policy.json", "update-o.service", "s.service",
             "update-b.service", "update-f.service", "expected-positive.json",
             *("expected-" + case + ".json" for case in (
@@ -180,6 +1855,22 @@ class AtomicUpdateTests(unittest.TestCase):
         }
         limits = {"memory.max": "3221225472", "memory.swap.max": "0",
                   "cpu.max": "200000 100000", "pids.max": "64"}
+        collector = (
+            {"name": "same-path-positive-collector.jsonl", "state": "absent",
+             "bytes": 0, "sha256": None}
+            if collector_raw is None else
+            {"name": "same-path-positive-collector.jsonl",
+             "state": "empty" if collector_raw == b"" else "ready",
+             "bytes": len(collector_raw),
+             "sha256": hashlib.sha256(collector_raw).hexdigest()}
+        )
+        def observation(name, raw):
+            return ({"name": name, "state": "absent", "bytes": 0,
+                     "sha256": None}
+                    if raw is None else
+                    {"name": name, "state": "empty" if raw == b"" else "ready",
+                     "bytes": len(raw),
+                     "sha256": hashlib.sha256(raw).hexdigest()})
         return {
             "schema": 1, "passed": False, "guest_booted": False,
             "release_qualified": False, "active_phase": "same-path-positive",
@@ -190,8 +1881,11 @@ class AtomicUpdateTests(unittest.TestCase):
                 "label": "same-path-positive", "command_sha256": command_hash,
                 "exit_code": 0, "log_name": "qemu-same-path-positive.log",
                 "serial_name": "same-path-positive-serial.log",
+                "log": observation("qemu-same-path-positive.log", qemu_raw),
+                "serial": observation("same-path-positive-serial.log", serial_raw),
                 "report": {"name": "same-path-positive.json", "state": "empty",
                            "bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()},
+                "collector": collector,
             },
             "child_cleanup": {"attempted": False, "terminated": False,
                               "killed": False, "errors": []},
@@ -209,25 +1903,63 @@ class AtomicUpdateTests(unittest.TestCase):
             output, evidence = root / "output", root / "evidence"
             output.mkdir()
             evidence.mkdir()
-            controller = self.missing_report_controller()
+            collector_raw = self.collector_stream()
+            serial_raw = b"".join((
+                b"API_TOKEN=must-not-be-retained\n",
+                b"console: SYMBI_UPDATE_LIFECYCLE=b-enter\n",
+                b"console: SYMBI_UPDATE_LIFECYCLE=f-enter\n",
+                b"console: SYMBI_UPDATE_LIFECYCLE=f-stop\n",
+            ))
+            qemu_raw = b"PRIVATE_KEY=must-not-be-retained\n"
+            controller = self.missing_report_controller(
+                collector_raw, serial_raw, qemu_raw)
             (output / "result.json").write_text(json.dumps(controller) + "\n")
             (output / "same-path-positive.json").write_bytes(b"")
-            (output / "same-path-positive-serial.log").write_text(
-                "API_TOKEN=must-not-be-retained\n")
-            (output / "qemu-same-path-positive.log").write_text(
-                "PRIVATE_KEY=must-not-be-retained\n")
+            (output / "same-path-positive-collector.jsonl").write_bytes(
+                collector_raw)
+            (output / "same-path-positive-serial.log").write_bytes(serial_raw)
+            (output / "qemu-same-path-positive.log").write_bytes(qemu_raw)
             (output / "same-path-positive.qcow2").write_bytes(b"private disk")
             retained = retain_controller_output(output, evidence)
             self.assertEqual(retained, ["controller-result.json",
                                         "same-path-positive-diagnostic.json"])
             summary = json.loads((evidence / "controller-result.json").read_bytes())
             self.assertTrue(summary["phase_diagnostic_validated"])
+            self.assertTrue(summary["collector_prefix_validated"])
+            self.assertTrue(summary["collector_stream_validated"])
             self.assertFalse(summary["transition_failure_validated"])
             diagnostic = json.loads(
                 (evidence / "same-path-positive-diagnostic.json").read_bytes())
             self.assertEqual(diagnostic["diagnostic"], "missing-update-phase-report")
             self.assertEqual(diagnostic["process"]["exit_code"], 0)
             self.assertEqual(diagnostic["report"]["state"], "empty")
+            self.assertEqual(diagnostic["outputs"]["qemu"], {
+                "name": "qemu-same-path-positive.log", "state": "ready",
+                "bytes": len(qemu_raw),
+                "sha256": hashlib.sha256(qemu_raw).hexdigest(),
+            })
+            self.assertEqual(diagnostic["outputs"]["serial"], {
+                "name": "same-path-positive-serial.log", "state": "ready",
+                "bytes": len(serial_raw),
+                "sha256": hashlib.sha256(serial_raw).hexdigest(),
+            })
+            self.assertEqual(diagnostic["outputs"]["lifecycle"], {
+                "state": "valid", "events": ["b-enter", "f-enter", "f-stop"],
+                "last_event": "f-stop", "boundary": "f-stopped",
+                "marker_count": 3,
+            })
+            self.assertTrue(diagnostic["collector"]["prefix_validated"])
+            self.assertTrue(diagnostic["collector"]["stream_validated"])
+            self.assertEqual(
+                diagnostic["collector"]["events"]["terminal"],
+                {"event": "collector-failed", "stage": "avc-journal",
+                 "failure_kind": "command-exit",
+                 "reason": "unexpected-exit",
+                 "command_result": self.stage_command_observation(
+                     "avc-journal", exit_code=2)})
+            self.assertEqual(
+                diagnostic["collector"]["observation"]["sha256"],
+                hashlib.sha256(collector_raw).hexdigest())
             self.assertEqual(diagnostic["resources"]["cpu.max"], "200000 100000")
             self.assertEqual(diagnostic["resources"]["pids.max"], "64")
             self.assertEqual(diagnostic["resources"]["memory.events"], {
@@ -237,12 +1969,16 @@ class AtomicUpdateTests(unittest.TestCase):
             self.assertNotIn(b"PRIVATE_KEY", retained_raw)
             self.assertFalse((evidence / "same-path-positive-serial.log").exists())
             self.assertFalse((evidence / "qemu-same-path-positive.log").exists())
+            self.assertFalse(
+                (evidence / "same-path-positive-collector.jsonl").exists())
             self.assertFalse((evidence / "same-path-positive.qcow2").exists())
 
     def test_missing_report_diagnostic_rejects_identity_and_type_mutations(self):
         cases = (
             "command", "exit", "exit-false", "exit-float", "report",
-            "report-bytes-false", "input", "cleanup", "cleanup-int",
+            "report-bytes-false", "log", "log-bytes-false", "log-name-list",
+            "log-state-null", "log-sha-list", "serial", "serial-extra",
+            "input", "cleanup", "cleanup-int",
             "schema-true", "resource", "cpu-max", "pids-max",
             "duplicate-events", "integer-peak", "integer-events",
             "malformed-counter", "extra-counter",
@@ -253,7 +1989,9 @@ class AtomicUpdateTests(unittest.TestCase):
                 output, evidence = root / "output", root / "evidence"
                 output.mkdir()
                 evidence.mkdir()
-                controller = self.missing_report_controller()
+                serial_raw = b"API_TOKEN=must-not-be-retained\n"
+                controller = self.missing_report_controller(
+                    serial_raw=serial_raw)
                 if case == "command":
                     controller["commands"][0][-1] = "--help"
                 elif case == "exit":
@@ -266,8 +2004,22 @@ class AtomicUpdateTests(unittest.TestCase):
                     controller["phase_failure"]["report"]["sha256"] = "b" * 64
                 elif case == "report-bytes-false":
                     controller["phase_failure"]["report"]["bytes"] = False
+                elif case == "log":
+                    controller["phase_failure"]["log"]["sha256"] = "b" * 64
+                elif case == "log-bytes-false":
+                    controller["phase_failure"]["log"]["bytes"] = False
+                elif case == "log-name-list":
+                    controller["phase_failure"]["log"]["name"] = []
+                elif case == "log-state-null":
+                    controller["phase_failure"]["log"]["state"] = None
+                elif case == "log-sha-list":
+                    controller["phase_failure"]["log"]["sha256"] = []
+                elif case == "serial":
+                    controller["phase_failure"]["serial"]["bytes"] = False
+                elif case == "serial-extra":
+                    controller["phase_failure"]["serial"]["extra"] = False
                 elif case == "input":
-                    controller["inputs"]["update_guest.py"] = "not-a-hash"
+                    controller["inputs"]["update_boot.py"] = "not-a-hash"
                 elif case == "cleanup":
                     controller["child_cleanup"]["attempted"] = True
                 elif case == "cleanup-int":
@@ -292,8 +2044,7 @@ class AtomicUpdateTests(unittest.TestCase):
                     controller["cgroup_final"]["memory.events"] += "unexpected 0\n"
                 (output / "result.json").write_text(json.dumps(controller) + "\n")
                 (output / "same-path-positive.json").write_bytes(b"")
-                (output / "same-path-positive-serial.log").write_text(
-                    "API_TOKEN=must-not-be-retained\n")
+                (output / "same-path-positive-serial.log").write_bytes(serial_raw)
                 retained = retain_controller_output(output, evidence)
                 self.assertEqual(retained, ["controller-result.json"])
                 summary = json.loads(
@@ -303,6 +2054,119 @@ class AtomicUpdateTests(unittest.TestCase):
                 self.assertEqual([path.name for path in evidence.iterdir()],
                                  ["controller-result.json"])
 
+    def test_missing_report_binds_empty_outputs_and_absent_lifecycle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, evidence = root / "output", root / "evidence"
+            output.mkdir()
+            evidence.mkdir()
+            controller = self.missing_report_controller(b"", b"", b"")
+            (output / "result.json").write_text(json.dumps(controller) + "\n")
+            (output / "same-path-positive.json").write_bytes(b"")
+            (output / "same-path-positive-collector.jsonl").write_bytes(b"")
+            (output / "same-path-positive-serial.log").write_bytes(b"")
+            (output / "qemu-same-path-positive.log").write_bytes(b"")
+            retained = retain_controller_output(output, evidence)
+            self.assertEqual(retained, ["controller-result.json",
+                                        "same-path-positive-diagnostic.json"])
+            summary = json.loads((evidence / "controller-result.json").read_bytes())
+            self.assertFalse(summary["passed"])
+            self.assertFalse(summary["guest_booted"])
+            self.assertFalse(summary["release_qualified"])
+            self.assertFalse(summary["transition_failure_validated"])
+            diagnostic = json.loads(
+                (evidence / "same-path-positive-diagnostic.json").read_bytes())
+            self.assertEqual(diagnostic["collector"]["observation"]["state"], "empty")
+            self.assertEqual(diagnostic["outputs"]["qemu"]["state"], "empty")
+            self.assertEqual(diagnostic["outputs"]["serial"]["state"], "empty")
+            self.assertEqual(diagnostic["outputs"]["lifecycle"], {
+                "state": "absent", "events": [], "last_event": None,
+                "boundary": "unobserved", "marker_count": 0,
+            })
+
+    def test_missing_report_normalizes_invalid_lifecycle_without_raw_content(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, evidence = root / "output", root / "evidence"
+            output.mkdir()
+            evidence.mkdir()
+            serial_raw = (b"SYMBI_UPDATE_LIFECYCLE=b-enter\n"
+                          b"SYMBI_UPDATE_LIFECYCLE=API_TOKEN=not-retained\n")
+            controller = self.missing_report_controller(
+                b"", serial_raw=serial_raw)
+            (output / "result.json").write_text(json.dumps(controller) + "\n")
+            (output / "same-path-positive.json").write_bytes(b"")
+            (output / "same-path-positive-collector.jsonl").write_bytes(b"")
+            (output / "same-path-positive-serial.log").write_bytes(serial_raw)
+            retained = retain_controller_output(output, evidence)
+            self.assertEqual(retained, ["controller-result.json",
+                                        "same-path-positive-diagnostic.json"])
+            raw = (evidence / "same-path-positive-diagnostic.json").read_bytes()
+            self.assertNotIn(b"API_TOKEN", raw)
+            self.assertNotIn(b"not-retained", raw)
+            lifecycle = json.loads(raw)["outputs"]["lifecycle"]
+            self.assertEqual(lifecycle, {
+                "state": "invalid", "events": [], "last_event": None,
+                "boundary": "invalid", "marker_count": 2,
+            })
+
+    def test_missing_report_normalizes_a_secret_bearing_truncated_suffix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, evidence = root / "output", root / "evidence"
+            output.mkdir()
+            evidence.mkdir()
+            valid = self.collector_stream()
+            secret_suffix = b'{"API_TOKEN":"must-not-be-retained"'
+            raw = valid + secret_suffix
+            controller = self.missing_report_controller(raw)
+            (output / "result.json").write_text(json.dumps(controller) + "\n")
+            (output / "same-path-positive.json").write_bytes(b"")
+            (output / "same-path-positive-collector.jsonl").write_bytes(raw)
+            retained = retain_controller_output(output, evidence)
+            self.assertEqual(retained, ["controller-result.json",
+                                        "same-path-positive-diagnostic.json"])
+            diagnostic_raw = (
+                evidence / "same-path-positive-diagnostic.json").read_bytes()
+            self.assertNotIn(b"API_TOKEN", diagnostic_raw)
+            self.assertNotIn(b"must-not-be-retained", diagnostic_raw)
+            diagnostic = json.loads(diagnostic_raw)
+            self.assertTrue(diagnostic["collector"]["prefix_validated"])
+            self.assertFalse(diagnostic["collector"]["stream_validated"])
+            suffix = diagnostic["collector"]["events"]["suffix"]
+            self.assertEqual(suffix["state"], "truncated")
+            self.assertEqual(suffix["bytes"], len(secret_suffix))
+            self.assertEqual(
+                suffix["sha256"], hashlib.sha256(secret_suffix).hexdigest())
+            self.assertFalse(
+                (evidence / "same-path-positive-collector.jsonl").exists())
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, evidence = root / "output", root / "evidence"
+            output.mkdir()
+            evidence.mkdir()
+            raw = b'{"API_TOKEN":"malformed-first-event"}\n'
+            controller = self.missing_report_controller(raw)
+            (output / "result.json").write_text(json.dumps(controller) + "\n")
+            (output / "same-path-positive.json").write_bytes(b"")
+            (output / "same-path-positive-collector.jsonl").write_bytes(raw)
+            retained = retain_controller_output(output, evidence)
+            self.assertEqual(retained, ["controller-result.json",
+                                        "same-path-positive-diagnostic.json"])
+            retained_raw = b"".join(
+                path.read_bytes() for path in evidence.iterdir())
+            self.assertNotIn(b"API_TOKEN", retained_raw)
+            self.assertNotIn(b"malformed-first-event", retained_raw)
+            diagnostic = json.loads(
+                (evidence / "same-path-positive-diagnostic.json").read_bytes())
+            self.assertFalse(diagnostic["collector"]["prefix_validated"])
+            self.assertFalse(diagnostic["collector"]["stream_validated"])
+            self.assertIsNone(diagnostic["collector"]["events"])
+            self.assertEqual(
+                diagnostic["collector"]["observation"]["sha256"],
+                hashlib.sha256(raw).hexdigest())
+
     def test_transition_failure_report_is_retained_without_private_overlay(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -310,6 +2174,17 @@ class AtomicUpdateTests(unittest.TestCase):
             output.mkdir()
             evidence.mkdir()
             report = self.transition_failure_report()
+            report["avc"] = {
+                "command": AVC_JOURNAL_COMMAND,
+                "command_observation": self.avc_command_observation(
+                    exit_code=1, stdout=b""),
+                "query_result": "no-match",
+                "raw_bytes": 0,
+                "raw_sha256": hashlib.sha256(b"").hexdigest(),
+                "line_count": 0,
+                "truncated": False,
+                "records": [],
+            }
             controller = self.transition_failure_controller(report)
             controller["unreviewed"] = "API_TOKEN=short"
             controller_raw = (json.dumps(controller, sort_keys=True) + "\n").encode()
@@ -320,6 +2195,8 @@ class AtomicUpdateTests(unittest.TestCase):
                 "b.service: API_TOKEN=short\n")
             (output / "qemu-same-path-positive.log").write_text(
                 "guest console API_TOKEN=short\n")
+            (output / "same-path-positive-collector.jsonl").write_bytes(
+                self.completed_collector_stream(raw))
             (output / "same-path-positive.qcow2").write_bytes(b"private disk")
             retained = retain_controller_output(output, evidence)
             self.assertEqual(retained,
@@ -329,7 +2206,7 @@ class AtomicUpdateTests(unittest.TestCase):
             self.assertEqual(set(retained_controller), {
                 "schema", "passed", "guest_booted", "release_qualified",
                 "active_phase", "failure", "negative_reports", "phase_reports",
-                "inputs", "transition_failure_validated",
+                "inputs", "transition_failure_validated", "diagnostic_evidence",
             })
             self.assertTrue(retained_controller["transition_failure_validated"])
             self.assertEqual(retained_controller["inputs"],
@@ -338,7 +2215,36 @@ class AtomicUpdateTests(unittest.TestCase):
                 retained_controller["failure"],
                 "same-path-positive failed; bounded transition report validated")
             self.assertEqual((evidence / "same-path-positive.json").read_bytes(), raw)
+            diagnostic = retained_controller["diagnostic_evidence"]
+            self.assertEqual(
+                diagnostic["report_declared_stages"],
+                list(TRANSITION_COLLECTOR_STAGES[:-1]))
+            self.assertEqual(
+                diagnostic["collector_observed_stages"],
+                list(TRANSITION_COLLECTOR_STAGES))
+            self.assertEqual(diagnostic["report"], {
+                "name": "same-path-positive.json", "state": "ready",
+                "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+            })
+            self.assertEqual(diagnostic["collector_terminal"], {
+                "event": "collector-completed",
+                "stage": TRANSITION_COLLECTOR_STAGES[-1],
+                "report": {"bytes": len(raw),
+                           "sha256": hashlib.sha256(raw).hexdigest()},
+            })
+            retained_report = json.loads(
+                (evidence / "same-path-positive.json").read_bytes())
+            self.assertEqual(
+                retained_report["probe"]["source_context"],
+                "system_u:system_r:init_t:s0")
+            self.assertEqual(retained_report["monitor"]["invocation_id"],
+                             retained_report["service"]["InvocationID"])
+            self.assertEqual(retained_report["avc"]["query_result"], "no-match")
+            self.assertEqual(retained_report["avc"]["records"], [])
+            self.assertIn("permission denied", retained_report["journal"]["excerpt"][0])
             self.assertFalse((evidence / "same-path-positive.qcow2").exists())
+            self.assertFalse(
+                (evidence / "same-path-positive-collector.jsonl").exists())
             retained_raw = b"".join(path.read_bytes() for path in evidence.iterdir())
             self.assertNotIn(b"API_TOKEN", retained_raw)
             self.assertNotIn(b"API_TOKEN=short", retained_raw)
@@ -405,6 +2311,52 @@ class AtomicUpdateTests(unittest.TestCase):
                 self.assertEqual([path.name for path in evidence.iterdir()],
                                  ["controller-result.json"])
 
+    def test_transition_report_requires_exact_completed_collector_binding(self):
+        report = self.transition_failure_report()
+        raw = (json.dumps(report, sort_keys=True) + "\n").encode()
+        valid_collector = self.completed_collector_stream(raw)
+        stage_mutation = valid_collector.replace(
+            b'"stage":"service-properties"',
+            b'"stage":"source-journal"', 1)
+        collector_lines = valid_collector.splitlines(keepends=True)
+        invalid_event = json.loads(collector_lines[0])
+        invalid_event["event"] = []
+        collector_lines[0] = (json.dumps(
+            invalid_event, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        cases = {
+            "missing": None,
+            "report-hash": self.completed_collector_stream(raw + b"different"),
+            "stage": stage_mutation,
+            "terminal": self.collector_stream(
+                stage="primary-report-write", failure_kind="invalid-evidence"),
+            "event-type": b"".join(collector_lines),
+            "invalid-suffix": valid_collector
+                              + b'{"API_TOKEN":"must-not-survive"}\n',
+        }
+        for case, collector in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                output, evidence = root / "output", root / "evidence"
+                output.mkdir()
+                evidence.mkdir()
+                controller = self.transition_failure_controller(report)
+                (output / "result.json").write_text(
+                    json.dumps(controller, sort_keys=True) + "\n")
+                (output / "same-path-positive.json").write_bytes(raw)
+                if collector is not None:
+                    (output / "same-path-positive-collector.jsonl").write_bytes(
+                        collector)
+                retained = retain_controller_output(output, evidence)
+                self.assertEqual(retained, ["controller-result.json"])
+                retained_raw = (evidence / "controller-result.json").read_bytes()
+                self.assertFalse(
+                    json.loads(retained_raw)["transition_failure_validated"])
+                self.assertNotIn(b"diagnostic_evidence", retained_raw)
+                self.assertNotIn(b"API_TOKEN", retained_raw)
+                self.assertFalse((evidence / "same-path-positive.json").exists())
+                self.assertFalse(
+                    (evidence / "same-path-positive-collector.jsonl").exists())
+
     def test_failed_update_refuses_unsafe_diagnostic_entries(self):
         for case in ("unexpected", "symlink", "hardlink", "fifo", "socket",
                      "directory", "oversized"):
@@ -440,6 +2392,17 @@ class AtomicUpdateTests(unittest.TestCase):
                         stream.truncate(2 * 1024**2 + 1)
                 with self.assertRaises((OSError, ValueError)):
                     retain_controller_output(output, evidence)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, evidence = root / "output", root / "evidence"
+            output.mkdir()
+            evidence.mkdir()
+            (output / "result.json").write_text('{"passed":false}\n')
+            with (output / "same-path-positive-collector.jsonl").open("wb") as stream:
+                stream.truncate(16 * 1024 + 1)
+            with self.assertRaisesRegex(ValueError, "unsafe or oversized"):
+                retain_controller_output(output, evidence)
 
     def test_failed_update_refuses_existing_evidence_destination(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -498,7 +2461,10 @@ class AtomicUpdateTests(unittest.TestCase):
         fixture = source / "image/tests/fixtures/retained-preflight"
         shutil.copyfile(fixture / "desktop-images.lock.json",
                         root / "image/desktop-images.lock.json")
+        current_lock_sha256 = hashlib.sha256(
+            (root / "image/desktop-images.lock.json").read_bytes()).hexdigest()
         for relative in ("image/boot/probe.py", "image/desktop/verify.py",
+                         "image/desktop/controller_inputs.py",
                          "image/fonts/verify.py"):
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -515,8 +2481,45 @@ class AtomicUpdateTests(unittest.TestCase):
         desktop_evidence = (root / "docs/security/reports/P0-03-desktop"
                             / str(selected["run_id"]))
         desktop_evidence.mkdir(parents=True)
-        shutil.copyfile(desktop_source / "preparation.json",
-                        desktop_evidence / "preparation.json")
+        shutil.copyfile(desktop_source / "controller-inputs.json",
+                        desktop_evidence / "controller-inputs.json")
+
+        # The checked-in retained preflight predates the dedicated controller
+        # and must remain invalid.  Unit tests use a private synthetic copy so
+        # mutation coverage can exercise every later predicate without
+        # fabricating a repository-trusted predecessor identity.
+        prepare_path = evidence / "prepare.json"
+        prepare = json.loads(prepare_path.read_text())
+        prepare["lock_sha256"] = current_lock_sha256
+        prepare_raw = (json.dumps(prepare, indent=2) + "\n").encode()
+        prepare_path.write_bytes(prepare_raw)
+        readiness = copy.deepcopy(readiness)
+        readiness["prepare_sha256"] = hashlib.sha256(prepare_raw).hexdigest()
+
+        inspect_path = evidence / "inspect.json"
+        inspect = json.loads(inspect_path.read_text())
+        inspect["lock_sha256"] = current_lock_sha256
+        inspect["installed_files"]["atomic_update_controller"] = \
+            self.controller_identity()
+        inspect["probe_hashes"]["verify.py"] = hashlib.sha256(
+            (root / "image/desktop/verify.py").read_bytes()).hexdigest()
+        inspect["probe_hashes"]["controller_inputs.py"] = hashlib.sha256(
+            (root / "image/desktop/controller_inputs.py").read_bytes()).hexdigest()
+        inspect["probe_hashes"]["controller-inputs.json"] = \
+            selected["controller_inputs"]["sha256"]
+        inspect_raw = (json.dumps(inspect, indent=2) + "\n").encode()
+        inspect_path.write_bytes(inspect_raw)
+        readiness["inspect_sha256"] = hashlib.sha256(inspect_raw).hexdigest()
+
+        check_path = evidence / "independent-check.json"
+        check = json.loads(check_path.read_text())
+        check["desktop_images_lock_sha256"] = current_lock_sha256
+        check["retained_reports"]["inspect.json"] = readiness["inspect_sha256"]
+        check["retained_reports"]["prepare.json"] = readiness["prepare_sha256"]
+        check_raw = (json.dumps(check, indent=2) + "\n").encode()
+        check_path.write_bytes(check_raw)
+        readiness["independent_check_sha256"] = hashlib.sha256(
+            check_raw).hexdigest()
         validate_retained_preflight(root, readiness, selected, manifest, expected)
         return root, selected, manifest, expected, copy.deepcopy(readiness), evidence
 
@@ -535,19 +2538,17 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_current_preflight_selects_the_integrated_image_and_verifier(self):
+    def test_current_preflight_is_bound_to_the_dedicated_controller(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
         pins = json.loads((root / "image/base-images.json").read_text())
         readiness = json.loads((root / "image/atomic/preflight.lock.json").read_text())
         selected = lock["images"]["generic"]
-        current_lock_sha256 = hashlib.sha256(lock_path.read_bytes()).hexdigest()
-
         self.assertEqual((selected["tested_commit"], selected["run_id"],
                           selected["artifact"]["id"]),
-                         ("c6bf3ed9eba34562d886b6b315dd9cb46340c525",
-                          46107995231, 15247719935))
+                         ("0dd0e60b2003bbca0f2133f22ddeb551127066be",
+                          46194690974, 15282949200))
         nvidia = lock["images"]["nvidia"]
         self.assertEqual((nvidia["tested_commit"], nvidia["run_id"],
                           nvidia["artifact"]["id"]),
@@ -560,36 +2561,27 @@ class AtomicUpdateTests(unittest.TestCase):
             "prepare_sha256", "independent_check_sha256",
             "kernel_observation_sha256", "manifest_digest",
         })
-        self.assertEqual(readiness["preflight_run"], 46125049529)
+        self.assertEqual(readiness["preflight_run"], 46199320974)
         self.assertEqual(readiness["source_commit"],
-                         "65244ce3806a4ac4f0b1b3f9d576dc403e531da6")
+                         "efce753d2f0e5e487d81970a581b71334c44cec1")
         self.assertEqual((readiness["evidence_artifact_id"],
                           readiness["evidence_artifact_bytes"],
                           readiness["evidence_artifact_sha256"]),
-                         (15254779126, 62593,
-                          "bed16595c33b40db9aa7650d091f1af532b374ae0df4efc5f0bb15476cb2eb68"))
+                         (15285226406, 64430,
+                          "cf32d1eb17b795e323910aa80a9d6a11cb3d96d852b9dc572ae1e74fddd1f1fe"))
         self.assertEqual(readiness["manifest_digest"],
-                         "sha256:5391751ede2c156e970e6708d603f0c2fb59e1ddba3cab0b075d53c725a5b624")
+                         "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d")
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
         reports = validate_retained_preflight(
             root, readiness, selected, manifest, expected)
-        self.assertEqual(reports["independent_check"]["desktop_images_lock_sha256"],
-                         current_lock_sha256)
-        self.assertEqual(reports["independent_check"]["source_commit"],
-                         readiness["source_commit"])
-        self.assertEqual(reports["independent_check"]["image_source_commit"],
-                         selected["tested_commit"])
-        for phase in ("prepare", "inspect"):
-            self.assertIs(reports[phase]["passed"], True)
-            self.assertIs(reports[phase]["guest_booted"], False)
-            self.assertIs(reports[phase]["installation_attempted"], False)
-            self.assertIs(reports[phase]["os_qualified"], False)
-        self.assertIs(reports["independent_check"]["os_qualified"], False)
-        self.assertIs(reports["independent_check"]["release_qualified"], False)
+        self.assertEqual(reports["inspect"]["installed_files"]
+                         ["installed_files_checked"], 217)
+        self.assertEqual(reports["inspect"]["installed_files"]
+                         ["installed_package_count"], 2184)
 
-    def test_retained_preflight_matches_the_complete_current_image_lock(self):
+    def test_synthetic_retained_preflight_matches_complete_image_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
             fixture = self.retained_preflight_fixture(temporary)
             fixture_root, fixture_selected, fixture_manifest, fixture_expected, \
@@ -598,19 +2590,19 @@ class AtomicUpdateTests(unittest.TestCase):
                 fixture_root, fixture_readiness, fixture_selected,
                 fixture_manifest, fixture_expected)
             current_lock_sha256 = hashlib.sha256(
-                (fixture_root / "image/desktop-images.lock.json").read_bytes()).hexdigest()
-            self.assertEqual(reports["prepare"]["lock_sha256"], current_lock_sha256)
+                (fixture_root / "image/desktop-images.lock.json").read_bytes()
+            ).hexdigest()
+            self.assertEqual(reports["prepare"]["lock_sha256"],
+                             current_lock_sha256)
 
-            stale = {
-                **fixture_readiness,
-                "source_commit": "370ac0af566cd94d7452fd415c59d3def9619b85",
-            }
+            stale = {**fixture_readiness, "source_commit": "0" * 40}
             with self.assertRaisesRegex(ValueError, "Exact saved-image preflight"):
                 validate_retained_preflight(
-                    fixture_root, stale, fixture_selected,
-                    fixture_manifest, fixture_expected)
+                    fixture_root, stale, fixture_selected, fixture_manifest,
+                    fixture_expected)
 
-            mismatched_report = {**fixture_readiness, "inspect_sha256": "0" * 64}
+            mismatched_report = {
+                **fixture_readiness, "inspect_sha256": "0" * 64}
             with self.assertRaisesRegex(ValueError, "evidence bytes changed"):
                 validate_retained_preflight(
                     fixture_root, mismatched_report, fixture_selected,
@@ -799,24 +2791,24 @@ class AtomicUpdateTests(unittest.TestCase):
                     validate_retained_preflight(
                         root, readiness, selected, manifest, expected)
 
-    def test_retained_preflight_binds_the_desktop_preparation_file_count(self):
-        for case in ("changed preparation", "linked evidence"):
+    def test_retained_preflight_binds_the_compact_controller_file_count(self):
+        for case in ("changed controller inputs", "linked evidence"):
             with self.subTest(case), tempfile.TemporaryDirectory() as temporary:
                 root, selected, manifest, expected, readiness, _evidence = \
                     self.retained_preflight_fixture(temporary)
                 desktop = (root / "docs/security/reports/P0-03-desktop"
                            / str(selected["run_id"]))
-                if case == "changed preparation":
-                    path = desktop / "preparation.json"
+                if case == "changed controller inputs":
+                    path = desktop / "controller-inputs.json"
                     prepared = json.loads(path.read_text())
                     prepared["overlay"].pop(next(iter(prepared["overlay"])))
                     path.write_text(json.dumps(prepared) + "\n")
-                    message = "Retained desktop preparation changed"
+                    message = "Unsafe retained controller-input file"
                 else:
                     target = desktop.with_name(desktop.name + "-target")
                     desktop.rename(target)
                     desktop.symlink_to(target.name, target_is_directory=True)
-                    message = "Linked retained desktop evidence"
+                    message = "Linked retained controller inputs"
                 with self.assertRaisesRegex(ValueError, message):
                     validate_retained_preflight(
                         root, readiness, selected, manifest, expected)
@@ -904,6 +2896,11 @@ class AtomicUpdateTests(unittest.TestCase):
         config = json.loads((root / "image/atomic/update-base.lock.json").read_text())
         pins = json.loads((root / "image/base-images.json").read_text())
         current = json.loads((root / "image/desktop-images.lock.json").read_text())
+        with self.assertRaisesRegex(
+                ValueError, "invalid retained predecessor preflight identity"):
+            require_update_base(config, pins, current)
+        config = copy.deepcopy(config)
+        config["preflight"]["controller"] = self.controller_identity()
         selected = require_update_base(config, pins, current)
         self.assertEqual(selected["run_id"], 45792057599)
         self.assertEqual(config["manifest_digest"],
@@ -919,12 +2916,21 @@ class AtomicUpdateTests(unittest.TestCase):
                          current["images"]["generic"]["artifact"]["id"])
         self.assertEqual(evidence["image_artifact"]["server_digest"],
                          "sha256:" + current["images"]["generic"]["artifact"]["sha256"])
-        self.assertEqual(evidence["checks"]["installed_files_checked"], 213)
+        self.assertEqual(evidence["checks"]["installed_files_checked"], 217)
 
         changed = copy.deepcopy(config)
         changed["image"]["tested_commit"] = current["images"]["generic"]["tested_commit"]
         with self.assertRaises(ValueError):
             require_update_base(changed, pins, current)
+
+        for field, value in (
+                ("entrypoint_sha256", True),
+                ("controller_context", "system_u:system_r:install_t:s0"),
+                ("expanded_policy", {})):
+            changed = copy.deepcopy(config)
+            changed["preflight"]["controller"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                require_update_base(changed, pins, current)
 
     def test_hosted_artifact_metadata_must_match_predecessor_lock(self):
         root = Path(__file__).resolve().parents[2]
@@ -992,9 +2998,8 @@ class AtomicUpdateTests(unittest.TestCase):
 
     def test_update_and_rollback_commands_keep_signature_enforcement(self):
         switch = update_command()
-        prefix = ["/usr/bin/runcon", "system_u:system_r:install_t:s0",
-                  "/usr/bin/bootc"]
-        self.assertEqual(switch[:5], [*prefix, "switch", "--transport"])
+        prefix = ["/usr/bin/bootc"]
+        self.assertEqual(switch[:3], [*prefix, "switch", "--transport"])
         self.assertIn("--enforce-container-sigpolicy", switch)
         self.assertEqual(switch[-1], "/run/symbi-update/source")
         self.assertEqual(rollback_command(), [*prefix, "rollback"])
@@ -1025,6 +3030,7 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertNotIn("file=/inputs/update.raw,format=raw,if=virtio", joined)
         self.assertIn("-net none", joined)
         self.assertIn("phase-1.json", joined)
+        self.assertNotIn("org.symbi.update.diagnostic", joined)
         firmware = firmware_arguments()
         self.assertIn("systemd.extra-unit.o.service", " ".join(firmware))
         self.assertIn("systemd.extra-unit.s.service", " ".join(firmware))
@@ -1035,8 +3041,12 @@ class AtomicUpdateTests(unittest.TestCase):
 
     def transition_failure_report(self):
         excerpt = bounded_journal_excerpt(
-            "b.service: /usr/bin/runcon: permission denied while executing /usr/bin/bootc: "
+            "b.service: /usr/libexec/symbi-atomic-update: "
+            "permission denied while starting the fixed probe: "
             "Permission denied\n")
+        source = "system_u:system_r:init_t:s0"
+        requested = CONTROLLER_CONTEXT
+        invocation = "b" * 32
         return {
             "schema": 1,
             "passed": False,
@@ -1049,9 +3059,65 @@ class AtomicUpdateTests(unittest.TestCase):
             "service": {
                 "Result": "exit-code", "ExecMainCode": "1",
                 "ExecMainStatus": "229", "ActiveState": "failed",
-                "SubState": "failed",
+                "SubState": "failed", "InvocationID": invocation,
+                "ExecMainPID": "654",
+                "ExecMainStartTimestampMonotonic": "1001",
+                "ExecMainExitTimestampMonotonic": "1003",
+            },
+            "monitor": {
+                "unit": "b.service", "invocation_id": invocation,
+                "service_result": "exit-code", "exit_code": "exited",
+                "exit_status": "229",
+            },
+            "probe": {
+                "command": SOURCE_CAPTURE_COMMAND,
+                "journal_command": SOURCE_JOURNAL_COMMAND,
+                "source_context": source,
+                "requested_context": requested,
+                "probe_command": [str(CONTROLLER_ENTRYPOINT), "--probe"],
+                "invocation_id": invocation,
+                "pid": 653,
+                "transport": "stdout",
+                "receipt_monotonic_usec": 1000,
+                "cursor_sha256": "c" * 64,
+            },
+            "avc": {
+                "command": AVC_JOURNAL_COMMAND,
+                "command_observation": {
+                    "command_sha256": AVC_COMMAND_SHA256,
+                    "exit_code": 0,
+                    "timed_out": False,
+                    "stdout_bytes": 512,
+                    "stdout_sha256": "d" * 64,
+                    "stdout_truncated": False,
+                    "stderr_bytes": 0,
+                    "stderr_sha256": hashlib.sha256(b"").hexdigest(),
+                    "stderr_truncated": False,
+                },
+                "query_result": "records",
+                "raw_bytes": 512,
+                "raw_sha256": "d" * 64,
+                "line_count": 1,
+                "truncated": False,
+                "records": [{
+                    "audit_serial": 42,
+                    "audit_serial_source": "message-audit-header",
+                    "transport": "kernel",
+                    "receipt_monotonic_usec": 1002,
+                    "pid": 654,
+                    "comm": "(sd-exec)",
+                    "path_field": "path",
+                    "path": str(CONTROLLER_ENTRYPOINT),
+                    "source_context": source,
+                    "target_context": requested,
+                    "class": "process",
+                    "permissions": ["transition"],
+                    "permissive": False,
+                    "cursor_sha256": "e" * 64,
+                }],
             },
             "journal": excerpt,
+            "diagnostic_stages": list(TRANSITION_COLLECTOR_STAGES[:-1]),
             "scope": "Bounded explicit-transition diagnostics; no update action ran",
         }
 
@@ -1077,6 +3143,10 @@ class AtomicUpdateTests(unittest.TestCase):
         report = self.transition_failure_report()
         self.assertEqual(validate_transition_failure_report(report, "a" * 64), report)
         mutations = []
+        for schema in (True, 1.0):
+            changed = copy.deepcopy(report)
+            changed["schema"] = schema
+            mutations.append(changed)
         changed = copy.deepcopy(report)
         changed["extra"] = True
         mutations.append(changed)
@@ -1088,6 +3158,38 @@ class AtomicUpdateTests(unittest.TestCase):
         mutations.append(changed)
         changed = copy.deepcopy(report)
         changed["service"]["ExecMainStatus"] = "0"
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["monitor"]["invocation_id"] = "c" * 32
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["monitor"]["exit_code"] = "killed"
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["probe"]["probe_command"][-1] = "status"
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["probe"]["receipt_monotonic_usec"] = 120001002
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["diagnostic_stages"] = list(TRANSITION_COLLECTOR_STAGES[:-2])
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["diagnostic_stages"] = tuple(TRANSITION_COLLECTOR_STAGES[:-1])
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["avc"]["records"][0]["pid"] = 655
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["avc"]["records"][0]["source_context"] = (
+            "system_u:system_r:unrelated_t:s0")
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["avc"]["records"][0]["permissive"] = True
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["avc"]["records"].append(copy.deepcopy(changed["avc"]["records"][0]))
+        changed["avc"]["line_count"] = 2
         mutations.append(changed)
         changed = copy.deepcopy(report)
         changed["journal"]["excerpt"][0] = "x" * (JOURNAL_MAX_LINE_BYTES + 1)
@@ -1107,11 +3209,102 @@ class AtomicUpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_transition_failure_report(report, "b" * 64)
         properties = ("Result=exit-code\nExecMainCode=1\nExecMainStatus=229\n"
-                      "ActiveState=failed\nSubState=failed\n")
+                      "ActiveState=failed\nSubState=failed\n"
+                      "InvocationID=" + "b" * 32 + "\nExecMainPID=654\n"
+                      "ExecMainStartTimestampMonotonic=1001\n"
+                      "ExecMainExitTimestampMonotonic=1003\n")
         self.assertEqual(service_properties(properties), report["service"])
+        monitor_environment = {
+            "MONITOR_UNIT": "b.service",
+            "MONITOR_INVOCATION_ID": "b" * 32,
+            "MONITOR_SERVICE_RESULT": "exit-code",
+            "MONITOR_EXIT_CODE": "exited",
+            "MONITOR_EXIT_STATUS": "229",
+        }
+        self.assertEqual(monitor_properties(monitor_environment), report["monitor"])
         with self.assertRaisesRegex(ValueError, "did not fail closed"):
             service_properties(properties.replace("ExecMainStatus=229",
                                                   "ExecMainStatus=0"))
+
+    def test_transition_avc_no_match_is_exact_and_fail_closed(self):
+        report = self.transition_failure_report()
+        no_match = {
+            "command": AVC_JOURNAL_COMMAND,
+            "command_observation": self.avc_command_observation(
+                exit_code=1, stdout=b""),
+            "query_result": "no-match",
+            "raw_bytes": 0,
+            "raw_sha256": hashlib.sha256(b"").hexdigest(),
+            "line_count": 0,
+            "truncated": False,
+            "records": [],
+        }
+        report["avc"] = no_match
+        self.assertEqual(validate_transition_failure_report(report, "a" * 64), report)
+        mutations = []
+        for key, value in (
+                ("query_result", "records"),
+                ("query_result", []),
+                ("raw_bytes", 1),
+                ("raw_sha256", "d" * 64),
+                ("raw_sha256", []),
+                ("line_count", 1),
+                ("truncated", True),
+                ("records", [copy.deepcopy(
+                    self.transition_failure_report()["avc"]["records"][0])])):
+            changed = copy.deepcopy(report)
+            changed["avc"][key] = value
+            mutations.append(changed)
+        for observation in (
+                self.avc_command_observation(exit_code=0, stdout=b""),
+                self.avc_command_observation(exit_code=1, stdout=b"unexpected"),
+                self.avc_command_observation(
+                    exit_code=1, stdout=b"", stderr=b"diagnostic"),
+                self.avc_command_observation(
+                    exit_code=-9, stdout=b"", timed_out=True),
+                self.avc_command_observation(
+                    exit_code=-9, stdout=b"x" * (64 * 1024 + 1),
+                    stdout_truncated=True)):
+            changed = copy.deepcopy(report)
+            changed["avc"]["command_observation"] = observation
+            mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["avc"]["command_observation"]["command_sha256"] = "d" * 64
+        mutations.append(changed)
+        invalid_json_values = ([], {}, True, None)
+        for key in no_match["command_observation"]:
+            for value in invalid_json_values:
+                changed = copy.deepcopy(report)
+                changed["avc"]["command_observation"][key] = value
+                mutations.append(changed)
+        for key in no_match:
+            if key == "command_observation":
+                continue
+            for value in invalid_json_values:
+                if type(value) is type(no_match[key]) and value == no_match[key]:
+                    continue
+                changed = copy.deepcopy(report)
+                changed["avc"][key] = value
+                mutations.append(changed)
+        for changed in mutations:
+            with self.subTest(changed=changed["avc"]), self.assertRaises(ValueError):
+                validate_transition_failure_report(changed, "a" * 64)
+
+    def test_transition_avc_record_type_mutations_fail_as_value_errors(self):
+        report = self.transition_failure_report()
+        record = report["avc"]["records"][0]
+        invalid_json_values = ([], {}, True, None)
+        for key in record:
+            for value in invalid_json_values:
+                changed = copy.deepcopy(report)
+                changed["avc"]["records"][0][key] = value
+                with self.subTest(key=key, value=value), \
+                        self.assertRaises(ValueError):
+                    validate_transition_failure_report(changed, "a" * 64)
+        changed = copy.deepcopy(report)
+        changed["avc"]["records"][0]["permissions"] = [["transition"]]
+        with self.assertRaises(ValueError):
+            validate_transition_failure_report(changed, "a" * 64)
 
     def test_transition_failure_journal_is_bounded_and_redacts_secret_shapes(self):
         secret = "s" * 64
@@ -1190,6 +3383,300 @@ class AtomicUpdateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "excerpt is unsafe"):
                     validate_transition_failure_report(changed, "a" * 64)
 
+    def test_transition_source_and_avc_are_correlated_and_field_allowlisted(self):
+        invocation = "b" * 32
+        cursor = "s=" + "1" * 64
+        source_context = "system_u:system_r:init_t:s0"
+        source_raw = json.dumps({
+            "MESSAGE": source_context,
+            "__CURSOR": cursor,
+            "__MONOTONIC_TIMESTAMP": "1000",
+            "_COMM": "cat",
+            "_PID": "653",
+            "_TRANSPORT": "stdout",
+            "_SYSTEMD_UNIT": "b.service",
+            "_SYSTEMD_INVOCATION_ID": invocation,
+        }) + "\n"
+        source = parse_source_capture(source_raw, invocation)
+        self.assertEqual(source["source_context"], source_context)
+        self.assertEqual(source["pid"], 653)
+        self.assertEqual(source["command"], SOURCE_CAPTURE_COMMAND)
+        service = self.transition_failure_report()["service"]
+        no_match_runner = Mock(return_value=self.avc_command_result(
+            exit_code=1, stdout=b""))
+        no_match = bounded_avc_evidence(source, service, no_match_runner)
+        self.assertEqual(no_match, {
+            "command": AVC_JOURNAL_COMMAND,
+            "command_observation": self.avc_command_observation(
+                exit_code=1, stdout=b""),
+            "query_result": "no-match",
+            "raw_bytes": 0,
+            "raw_sha256": hashlib.sha256(b"").hexdigest(),
+            "line_count": 0,
+            "truncated": False,
+            "records": [],
+        })
+        no_match_runner.assert_called_once_with(
+            AVC_JOURNAL_COMMAND, timeout=5, stdout_max=64 * 1024,
+            stderr_max=0)
+        message = (
+            "audit: type=1400 audit(100.200:42): avc: denied { transition } for "
+            "pid=654 comm=\"(sd-exec)\" "
+            "path=\"/usr/libexec/symbi-atomic-update\" dev=\"vda3\" "
+            "scontext=" + source_context + " "
+            "tcontext=" + CONTROLLER_CONTEXT + " tclass=process permissive=0"
+        )
+        raw = json.dumps({
+            "MESSAGE": message,
+            "__CURSOR": "s=" + "2" * 64,
+            "__MONOTONIC_TIMESTAMP": "1002",
+            "_TRANSPORT": "kernel",
+        }) + "\n"
+        observed = parse_avc_evidence(raw, source, service)
+        self.assertEqual(observed["command"], AVC_JOURNAL_COMMAND)
+        self.assertEqual(observed["records"][0]["permissions"], ["transition"])
+        self.assertEqual(observed["records"][0]["source_context"], source_context)
+        self.assertEqual(observed["records"][0]["target_context"],
+                         CONTROLLER_CONTEXT)
+        retained = json.dumps(observed, sort_keys=True)
+        self.assertNotIn("vda3", retained)
+        self.assertNotIn("audit: type=1400", retained)
+        self.assertEqual(set(observed["records"][0]), {
+            "audit_serial", "audit_serial_source", "transport",
+            "receipt_monotonic_usec", "pid", "comm", "path_field", "path",
+            "source_context", "target_context", "class", "permissions",
+            "permissive", "cursor_sha256",
+        })
+        runner = Mock(return_value=self.avc_command_result(
+            exit_code=0, stdout=raw.encode()))
+        bounded = bounded_avc_evidence(source, service, runner)
+        runner.assert_called_once_with(
+            AVC_JOURNAL_COMMAND, timeout=5, stdout_max=64 * 1024,
+            stderr_max=0)
+        self.assertEqual(bounded["command"], AVC_JOURNAL_COMMAND)
+        self.assertEqual(
+            bounded["command_observation"],
+            self.avc_command_observation(exit_code=0, stdout=raw.encode()))
+        self.assertNotIn(cursor, json.dumps(bounded, sort_keys=True))
+
+        entrypoint = raw.replace(
+            "scontext=" + source_context,
+            "scontext=" + CONTROLLER_CONTEXT).replace(
+                "tcontext=" + CONTROLLER_CONTEXT + " tclass=process",
+                "tcontext=system_u:object_r:symbi_atomic_update_exec_t:s0 "
+                "tclass=file")
+        self.assertEqual(
+            parse_avc_evidence(entrypoint, source, service)["records"][0]["class"],
+            "file",
+        )
+        reordered = raw.replace('"1002"', '"999"')
+        self.assertEqual(
+            parse_avc_evidence(reordered, source, service)["records"][0]
+            ["receipt_monotonic_usec"],
+            999,
+        )
+
+        reordered_report = self.transition_failure_report()
+        reordered_report["probe"]["receipt_monotonic_usec"] = 1002
+        reordered_report["avc"]["records"][0]["receipt_monotonic_usec"] = 999
+        self.assertEqual(
+            validate_transition_failure_report(reordered_report, "a" * 64),
+            reordered_report,
+        )
+
+        for changed in (
+                raw.replace("permissive=0", "permissive=1"),
+                raw.replace("pid=654", "pid=655"),
+                raw.replace(source_context,
+                            "system_u:system_r:another_service_t:s0"),
+                raw.replace('"1002"', '"120001004"')):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                parse_avc_evidence(changed, source, service)
+        with self.assertRaisesRegex(ValueError, "empty or truncated"):
+            parse_avc_evidence(raw * 33, source, service)
+        with self.assertRaisesRegex(ValueError, "duplicated"):
+            parse_avc_evidence(raw * 2, source, service)
+        for malformed in ("\n", "{}\n", b""):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                parse_avc_evidence(malformed, source, service)
+        for field in ("source_context", "requested_context"):
+            for invalid in (None, 7, [], {}):
+                changed = copy.deepcopy(source)
+                changed[field] = invalid
+                with self.subTest(field=field, invalid=invalid), \
+                        self.assertRaises(ValueError):
+                    parse_avc_evidence("", changed, service)
+        ambiguous = source_raw.replace(
+            '"MESSAGE":', '"MESSAGE":"duplicate","MESSAGE":', 1)
+        with self.assertRaises(ValueError):
+            parse_source_capture(ambiguous, invocation)
+
+    def test_audit_transport_binds_trusted_structured_serial_to_exact_record(self):
+        source_context = "system_u:system_r:init_t:s0"
+        source = {
+            "source_context": source_context,
+            "requested_context": CONTROLLER_CONTEXT,
+        }
+        service = self.transition_failure_report()["service"]
+        kernel_record = json.loads(self.avc_journal_raw())
+        audit_record = copy.deepcopy(kernel_record)
+        audit_record["MESSAGE"] = re.sub(
+            r"^.*audit\([0-9]+\.[0-9]+:[0-9]+\):[ ]+", "AVC ",
+            audit_record["MESSAGE"], count=1)
+        audit_record["_TRANSPORT"] = "audit"
+        audit_record["_AUDIT_ID"] = "42"
+        self.assertIn("_AUDIT_ID", AVC_JOURNAL_COMMAND[5])
+        raw = json.dumps(audit_record) + "\n"
+        parsed = parse_avc_evidence(raw, source, service)
+        self.assertEqual(parsed["records"][0]["audit_serial"], 42)
+        self.assertEqual(
+            parsed["records"][0]["audit_serial_source"], "journal-audit-id")
+        self.assertEqual(parsed["records"][0]["transport"], "audit")
+
+        second = copy.deepcopy(audit_record)
+        second["_AUDIT_ID"] = "43"
+        second["__CURSOR"] = "s=" + "3" * 64
+        paired = parse_avc_evidence(
+            raw + json.dumps(second) + "\n", source, service)
+        self.assertEqual(
+            [(record["audit_serial"], record["audit_serial_source"])
+             for record in paired["records"]],
+            [(42, "journal-audit-id"), (43, "journal-audit-id")],
+        )
+        duplicate = copy.deepcopy(second)
+        duplicate["_AUDIT_ID"] = "42"
+        with self.assertRaisesRegex(ValueError, "duplicated"):
+            parse_avc_evidence(
+                raw + json.dumps(duplicate) + "\n", source, service)
+
+        invalid_ids = (
+            None, True, 42, [], {}, "", "0", "00", "-1", "+1", "1.0",
+            "9223372036854775808", "18446744073709551615",
+        )
+        for invalid in invalid_ids:
+            changed = copy.deepcopy(audit_record)
+            changed["_AUDIT_ID"] = invalid
+            with self.subTest(invalid=invalid), \
+                    self.assertRaises(AvcParserPredicateError) as caught:
+                parse_avc_evidence(json.dumps(changed) + "\n", source, service)
+            self.assertEqual(caught.exception.predicates,
+                             self.avc_parser_predicates(
+                                 transport="audit",
+                                 serial_source="journal-audit-id",
+                                 denial_pattern_matched=True,
+                                 authenticated_serial_matched=False))
+        missing = copy.deepcopy(audit_record)
+        del missing["_AUDIT_ID"]
+        with self.assertRaises(AvcParserPredicateError) as caught:
+            parse_avc_evidence(json.dumps(missing) + "\n", source, service)
+        self.assertEqual(caught.exception.predicates,
+                         self.avc_parser_predicates(
+                             transport="audit",
+                             serial_source="journal-audit-id",
+                             denial_pattern_matched=True,
+                             authenticated_serial_matched=False))
+        malformed_denial = copy.deepcopy(audit_record)
+        malformed_denial["MESSAGE"] = malformed_denial["MESSAGE"].replace(
+            "avc: denied", "avc: rejected")
+        with self.assertRaises(AvcParserPredicateError) as caught:
+            parse_avc_evidence(
+                json.dumps(malformed_denial) + "\n", source, service)
+        self.assertEqual(caught.exception.predicates,
+                         self.avc_parser_predicates(
+                             transport="audit",
+                             serial_source="journal-audit-id"))
+
+        ambiguous_audit = copy.deepcopy(audit_record)
+        ambiguous_audit["MESSAGE"] = (
+            "audit(100.200:42): " + ambiguous_audit["MESSAGE"])
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            parse_avc_evidence(
+                json.dumps(ambiguous_audit) + "\n", source, service)
+        ambiguous_kernel = copy.deepcopy(kernel_record)
+        ambiguous_kernel["_AUDIT_ID"] = "42"
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            parse_avc_evidence(
+                json.dumps(ambiguous_kernel) + "\n", source, service)
+
+        missing_message_serial = copy.deepcopy(kernel_record)
+        missing_message_serial["MESSAGE"] = missing_message_serial["MESSAGE"].replace(
+            "audit(100.200:42):", "audit:")
+        with self.assertRaises(AvcParserPredicateError) as caught:
+            parse_avc_evidence(
+                json.dumps(missing_message_serial) + "\n", source, service)
+        self.assertEqual(caught.exception.predicates,
+                         self.avc_parser_predicates(
+                             denial_pattern_matched=True,
+                             authenticated_serial_matched=False))
+
+        report = self.transition_failure_report()
+        report["avc"]["records"][0] = parsed["records"][0]
+        report["avc"]["raw_bytes"] = len(raw.encode())
+        report["avc"]["raw_sha256"] = hashlib.sha256(raw.encode()).hexdigest()
+        report["avc"]["command_observation"] = self.avc_command_observation(
+            exit_code=0, stdout=raw.encode())
+        self.assertEqual(
+            validate_transition_failure_report(report, "a" * 64), report)
+        for transport, serial_source in (
+                ("audit", "message-audit-header"),
+                ("kernel", "journal-audit-id")):
+            changed = copy.deepcopy(report)
+            changed["avc"]["records"][0]["transport"] = transport
+            changed["avc"]["records"][0]["audit_serial_source"] = serial_source
+            with self.subTest(transport=transport, source=serial_source), \
+                    self.assertRaises(ValueError):
+                validate_transition_failure_report(changed, "a" * 64)
+
+    def test_transition_diagnostic_command_hard_caps_pipes(self):
+        self.assertEqual(
+            fixed_failure_command(["/usr/bin/printf", "bounded"],
+                                  timeout=2, stdout_max=16),
+            "bounded",
+        )
+        with self.assertRaisesRegex(ValueError, "exceeded its bound"):
+            fixed_failure_command(
+                ["/usr/bin/python3", "-c", "import sys;sys.stdout.write('x'*8192)"],
+                timeout=2, stdout_max=4096,
+            )
+        with self.assertRaisesRegex(ValueError, "exceeded its bound"):
+            fixed_failure_command(
+                ["/usr/bin/python3", "-c", "import sys;sys.stderr.write('x'*16384)"],
+                timeout=2, stdout_max=4096,
+            )
+        with self.assertRaisesRegex(ValueError, "exceeded its bound"):
+            fixed_failure_command(
+                ["/usr/bin/python3", "-c", "import sys;sys.stderr.write('x')"],
+                timeout=2, stdout_max=4096, stderr_max=0,
+            )
+        with self.assertRaises(subprocess.CalledProcessError):
+            fixed_failure_command(
+                ["/usr/bin/python3", "-c", "raise SystemExit(1)"],
+                timeout=2, stdout_max=4096, stderr_max=0,
+            )
+
+    def test_journal_boundary_never_retains_a_partial_secret(self):
+        secret = "A" * 64
+        raw = (("x!" * 177 + "\n") * 23) + secret + "\n"
+        observed = bounded_journal_excerpt(raw)
+        rendered = "\n".join(observed["excerpt"])
+        self.assertTrue(observed["truncated"])
+        self.assertNotIn("A" * 8, rendered)
+        report = self.transition_failure_report()
+        report["journal"] = observed
+        self.assertEqual(validate_transition_failure_report(report, "a" * 64), report)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, evidence = root / "output", root / "evidence"
+            output.mkdir()
+            evidence.mkdir()
+            controller = self.transition_failure_controller(report)
+            (output / "result.json").write_text(json.dumps(controller) + "\n")
+            (output / "same-path-positive.json").write_text(json.dumps(report) + "\n")
+            retain_controller_output(output, evidence)
+            retained = b"".join(path.read_bytes() for path in evidence.iterdir())
+            self.assertNotIn(b"A" * 8, retained)
+
     def test_each_bootc_rejection_uses_a_distinct_disposable_overlay(self):
         commands = {case: negative_qemu_command(case) for case in (
             "unsigned", "wrong-key", "wrong-reference", "altered-signature")}
@@ -1206,12 +3693,19 @@ class AtomicUpdateTests(unittest.TestCase):
             self.assertIn(
                 "virtio-blk-pci,drive=symbi-update-source,serial=SYMBIUPDATE", joined)
             self.assertNotIn("file=/output/guest.qcow2", joined)
+            self.assertNotIn("org.symbi.update.diagnostic", joined)
         self.assertEqual(len({tuple(command) for command in commands.values()}), 4)
         positive = " ".join(positive_qemu_command())
         self.assertIn(
             "file=/output/same-path-positive.qcow2,format=qcow2,"
             "if=none,id=symbi-boot-disk", positive)
         self.assertIn("path=/output/same-path-positive.json", positive)
+        self.assertIn(
+            "file,id=collector,path=/output/same-path-positive-collector.jsonl",
+            positive)
+        self.assertIn(
+            "virtserialport,chardev=collector,name=org.symbi.update.diagnostic",
+            positive)
         self.assertIn("file=/inputs/expected-positive.json", positive)
         self.assertNotIn("file=/output/guest.qcow2", positive)
         self.assertNotIn("file=/output/negative-", positive)
@@ -1225,6 +3719,9 @@ class AtomicUpdateTests(unittest.TestCase):
                 "unsigned", "wrong-key", "wrong-reference", "altered-signature")),
             *(qemu_command(index) for index in range(3)),
         ]
+        self.assertIn("org.symbi.update.diagnostic", " ".join(commands[0]))
+        for command in commands[1:]:
+            self.assertNotIn("org.symbi.update.diagnostic", " ".join(command))
         for command in commands:
             with self.subTest(report=command[command.index("-chardev") + 1]):
                 drives = [command[index + 1] for index, value in enumerate(command)
@@ -1299,25 +3796,117 @@ class AtomicUpdateTests(unittest.TestCase):
             staged_deployment_snapshot(invalid, self.old, self.new)
 
     @staticmethod
-    def transition_report():
+    def controller_identity():
+        return {
+            "schema": 1,
+            "policy": "symbi_atomic_update",
+            "entrypoint": "/usr/libexec/symbi-atomic-update",
+            "entrypoint_sha256": "1" * 64,
+            "entrypoint_selinux_label":
+                "system_u:object_r:symbi_atomic_update_exec_t:s0",
+            "bridge": "/usr/libexec/symbi-bootc-transition",
+            "bridge_sha256": "7" * 64,
+            "bridge_selinux_label":
+                "system_u:object_r:symbi_bootc_transition_exec_t:s0",
+            "controller": "/usr/libexec/symbi-atomic-update-controller.py",
+            "controller_sha256": "6" * 64,
+            "manifest":
+                "/usr/share/symbi-os/selinux/symbi-atomic-update.json",
+            "manifest_sha256": "2" * 64,
+            "controller_context":
+                "system_u:system_r:symbi_atomic_update_t:s0",
+            "install_context": "system_u:system_r:install_t:s0",
+            "policy_sources": {
+                "te_sha256": "3" * 64,
+                "fc_sha256": "4" * 64,
+                "launcher_sha256": "5" * 64,
+                "bridge_sha256": "8" * 64,
+            },
+            "expanded_policy": {
+                "schema": 2, "policy": "symbi_atomic_update",
+                "install_transition_inventory": {
+                    "schema": 1,
+                    "source": "symbi_atomic_update_t",
+                    "class": "process",
+                    "destination": "install_t",
+                    "rules": [
+                        "type_transition symbi_atomic_update_t "
+                        "symbi_bootc_transition_exec_t:process install_t;",
+                    ],
+                },
+                "required": {
+                    "init_entrypoint": True, "init_transition": True,
+                    "bridge_entrypoint": True,
+                    "bridge_transition": True,
+                    "bridge_type_transition": True,
+                    "install_sigchld": True,
+                },
+                "forbidden": {
+                    "shared_install_type_transition": False,
+                    "generic_install_transition": False,
+                    "controller_forbidden_process_permissions": False,
+                    "controller_policy_load": False,
+                    "controller_enforcing_change": False,
+                },
+            },
+        }
+
+    def test_controller_identity_schema_matches_both_host_validators(self):
+        identity = self.controller_identity()
+        self.assertEqual(validate_controller_identity(identity), identity)
+        self.assertEqual(validate_boot_controller_identity(identity), identity)
+        for name, mutate in (
+                ("bridge", lambda item: item.pop("bridge")),
+                ("bridge-hash", lambda item: item.__setitem__(
+                    "bridge_sha256", "0" * 63)),
+                ("bridge-label", lambda item: item.__setitem__(
+                    "bridge_selinux_label", "system_u:object_r:bin_t:s0")),
+                ("bridge-source", lambda item: item["policy_sources"].pop(
+                    "bridge_sha256")),
+                ("transition-missing", lambda item: item["expanded_policy"].pop(
+                    "install_transition_inventory")),
+                ("transition-schema-bool", lambda item: item["expanded_policy"]
+                    ["install_transition_inventory"].__setitem__("schema", True)),
+                ("transition-extra-field", lambda item: item["expanded_policy"]
+                    ["install_transition_inventory"].__setitem__("extra", False)),
+                ("transition-other-exec", lambda item: item["expanded_policy"]
+                    ["install_transition_inventory"]["rules"].append(
+                        "type_transition symbi_atomic_update_t "
+                        "other_exec_t:process install_t;")),
+                ("transition-shared-exec", lambda item: item["expanded_policy"]
+                    ["install_transition_inventory"]["rules"].append(
+                        "type_transition symbi_atomic_update_t "
+                        "install_exec_t:process install_t;"))):
+            changed = copy.deepcopy(identity)
+            mutate(changed)
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    validate_controller_identity(changed)
+                with self.assertRaises(ValueError):
+                    validate_boot_controller_identity(changed)
+
+    @classmethod
+    def transition_report(cls):
         return {
             "unit": "b.service",
             "service": {"Result": "success", "ExecMainCode": "1",
                         "ExecMainStatus": "0", "ActiveState": "active",
                         "SubState": "exited"},
-            "context": "system_u:system_r:install_t:s0",
-            "probe_command": [
-                "/usr/bin/runcon", "system_u:system_r:install_t:s0",
-                "/usr/bin/bootc", "--version",
-            ],
-            "scope": "Explicit transition availability only; no update qualification",
-            "runcon": "/usr/bin/runcon", "runcon_sha256": "7" * 64,
-            "runcon_selinux_label": "system_u:object_r:bin_t:s0",
-            "source": "/usr/bin/bootc",
-            "label_reference": "/usr/bin/ostree",
-            "source_sha256": "8" * 64, "label_reference_sha256": "9" * 64,
-            "selinux_label": "system_u:object_r:install_exec_t:s0",
-            "mode": "0755",
+            "controller": cls.controller_identity(),
+            "controller_probe_command": [
+                "/usr/libexec/symbi-atomic-update", "--probe"],
+            "bootc_probe_command": ["/usr/bin/bootc", "--version"],
+            "install_context": "system_u:system_r:install_t:s0",
+            "scope": ("Dedicated-domain transition availability only; "
+                      "no update qualification"),
+            "bootc": {
+                "source": "/usr/bin/bootc",
+                "label_reference": "/usr/bin/ostree",
+                "source_sha256": "8" * 64,
+                "label_reference_sha256": "9" * 64,
+                "selinux_label": "system_u:object_r:install_exec_t:s0",
+                "mode": "0755",
+            },
         }
 
     @staticmethod
@@ -1345,8 +3934,7 @@ class AtomicUpdateTests(unittest.TestCase):
             ])
         return observations, commands
 
-    @staticmethod
-    def operation_report(name, exit_code=0, stderr=""):
+    def operation_report(self, name, exit_code=0, stderr=""):
         arguments = {
             "negative": ["switch", "--transport", "dir",
                          "--enforce-container-sigpolicy", NEGATIVE_UPDATE_SOURCE],
@@ -1354,12 +3942,22 @@ class AtomicUpdateTests(unittest.TestCase):
                          "--enforce-container-sigpolicy", "/run/symbi-update/source"],
             "rollback": ["rollback"],
         }[name]
-        command = [
-            "/usr/bin/runcon", "system_u:system_r:install_t:s0",
-            "/usr/bin/bootc", *arguments,
-        ]
+        command = ["/usr/bin/bootc", *arguments]
+        digest = self.old if name == "rollback" else self.new
         return {
             "name": name, "command": command, "exit_code": exit_code,
+            "child_context": {
+                "pid": 1234, "pidfd_opened": True,
+                "selinux_context": "system_u:system_r:install_t:s0",
+            },
+            "transition_receipt": {
+                "schema": 1,
+                "bridge": "/usr/libexec/symbi-bootc-transition",
+                "operation": name,
+                "digest": digest,
+                "selinux_context": "system_u:system_r:install_t:s0",
+                "close_on_exec": True,
+            },
             "stderr": stderr,
             "stderr_sha256": hashlib.sha256(stderr.encode()).hexdigest(),
         }
@@ -1368,6 +3966,8 @@ class AtomicUpdateTests(unittest.TestCase):
         observations, commands = self.status_evidence(2)
         operation = self.operation_report("negative")
         commands.insert(3, {"command": operation["command"], "exit_code": 0,
+                            "child_context": operation["child_context"],
+                            "transition_receipt": operation["transition_receipt"],
                             "stderr": operation["stderr"]})
         return {
             "schema": 1, "passed": True, "guest_booted": True,
@@ -1393,6 +3993,7 @@ class AtomicUpdateTests(unittest.TestCase):
 
     def test_same_path_positive_report_binds_success_and_controlled_state(self):
         expected = {"nonce": "4" * 32, "new_digest": self.new,
+                    "controller": self.controller_identity(),
                     "source_disk": {"filesystem": "ext4", "label": "SYMBIUPDATE",
                                     "serial": "SYMBIUPDATE",
                                     "uuid": self.source_uuid}}
@@ -1424,19 +4025,22 @@ class AtomicUpdateTests(unittest.TestCase):
 
     def test_controller_rejects_transition_input_and_command_substitution(self):
         expected = {"nonce": "4" * 32, "new_digest": self.new,
+                    "controller": self.controller_identity(),
                     "source_disk": {"filesystem": "ext4", "label": "SYMBIUPDATE",
                                     "serial": "SYMBIUPDATE",
                                     "uuid": self.source_uuid}}
         report = self.positive_report()
         mutations = []
         for field, value in (
-                ("context", "system_u:system_r:unconfined_service_t:s0"),
-                ("probe_command", ["/usr/bin/bootc", "--version"]),
-                ("scope", "Update qualified"),
-                ("runcon", "/tmp/runcon"),
-                ("runcon_sha256", "0" * 63),
-                ("runcon_selinux_label", "system_u:object_r:install_exec_t:s0"),
-                ("runcon_selinux_label", "not-a-selinux-label"),
+                ("install_context",
+                 "system_u:system_r:unconfined_service_t:s0"),
+                ("controller_probe_command", ["/usr/bin/bootc", "--version"]),
+                ("bootc_probe_command", ["/usr/bin/bootc", "status"]),
+                ("scope", "Update qualified")):
+            changed = copy.deepcopy(report)
+            changed["bootc_transition"][field] = value
+            mutations.append(changed)
+        for field, value in (
                 ("source", "/tmp/bootc"),
                 ("source_sha256", "0" * 63),
                 ("label_reference", "/tmp/ostree"),
@@ -1444,14 +4048,28 @@ class AtomicUpdateTests(unittest.TestCase):
                 ("selinux_label", "system_u:object_r:bin_t:s0"),
                 ("mode", "0700")):
             changed = copy.deepcopy(report)
-            changed["bootc_transition"][field] = value
+            changed["bootc_transition"]["bootc"][field] = value
             mutations.append(changed)
         changed = copy.deepcopy(report)
-        del changed["bootc_transition"]["runcon_selinux_label"]
+        del changed["bootc_transition"]["bootc"]["selinux_label"]
         mutations.append(changed)
         changed = copy.deepcopy(report)
-        changed["bootc_operation"]["command"][0] = "/tmp/runcon"
-        changed["commands"][3]["command"][0] = "/tmp/runcon"
+        changed["bootc_transition"]["controller"]["entrypoint_sha256"] = "0" * 64
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["bootc_operation"]["child_context"]["selinux_context"] = (
+            "system_u:system_r:unconfined_service_t:s0")
+        changed["commands"][3]["child_context"] = copy.deepcopy(
+            changed["bootc_operation"]["child_context"])
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["bootc_operation"]["transition_receipt"]["digest"] = self.old
+        changed["commands"][3]["transition_receipt"] = copy.deepcopy(
+            changed["bootc_operation"]["transition_receipt"])
+        mutations.append(changed)
+        changed = copy.deepcopy(report)
+        changed["bootc_operation"]["command"][0] = "/tmp/bootc"
+        changed["commands"][3]["command"][0] = "/tmp/bootc"
         mutations.append(changed)
         changed = copy.deepcopy(report)
         changed["commands"].append({
@@ -1468,6 +4086,8 @@ class AtomicUpdateTests(unittest.TestCase):
         operation = self.operation_report(
             "negative", exit_code=1, stderr="signature verification failed\n")
         commands.insert(3, {"command": operation["command"], "exit_code": 1,
+                            "child_context": operation["child_context"],
+                            "transition_receipt": operation["transition_receipt"],
                             "stderr": operation["stderr"]})
         return {
             "schema": 1, "passed": True, "guest_booted": True,
@@ -1491,7 +4111,8 @@ class AtomicUpdateTests(unittest.TestCase):
 
     def test_negative_report_requires_failed_real_switch_and_unchanged_state(self):
         report = self.negative_report()
-        expected = {"nonce": "4" * 32,
+        expected = {"nonce": "4" * 32, "new_digest": self.new,
+                    "controller": self.controller_identity(),
                     "source_disk": {"filesystem": "ext4", "label": "SYMBIUPDATE",
                                     "serial": "SYMBIUPDATE",
                                     "uuid": self.source_uuid}}
@@ -1517,7 +4138,9 @@ class AtomicUpdateTests(unittest.TestCase):
                                          "6" * 64, "unsigned")
 
     def test_phase_report_binds_the_exact_source_device(self):
-        expected = {"nonce": "4" * 32,
+        expected = {"nonce": "4" * 32, "old_digest": self.old,
+                    "new_digest": self.new,
+                    "controller": self.controller_identity(),
                     "source_disk": {"filesystem": "ext4", "label": "SYMBIUPDATE",
                                     "serial": "SYMBIUPDATE",
                                     "uuid": self.source_uuid}}
@@ -1526,6 +4149,8 @@ class AtomicUpdateTests(unittest.TestCase):
         observations, commands = self.status_evidence(2)
         operation = self.operation_report("positive")
         commands.insert(3, {"command": operation["command"], "exit_code": 0,
+                            "child_context": operation["child_context"],
+                            "transition_receipt": operation["transition_receipt"],
                             "stderr": operation["stderr"]})
         report = {
             "schema": 1, "passed": True, "guest_booted": True,
@@ -1601,7 +4226,9 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(transition["ProtectControlGroups"], "yes")
         self.assertEqual(
             transition["ExecStart"],
-            "/usr/bin/runcon system_u:system_r:install_t:s0 /usr/bin/bootc --version")
+            "/usr/libexec/symbi-atomic-update --probe")
+        self.assertEqual(transition["ExecStartPre"],
+                         "/usr/bin/cat /proc/self/attr/current")
         text = (root / "image/atomic/update-b.service").read_text()
         self.assertNotIn("SELinuxContext=", text)
         self.assertNotIn("ExecStopPost=", text)
@@ -1613,6 +4240,9 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertNotIn("/run/symbi-update-bootc", text)
         self.assertNotIn("PrivateMounts=", text)
         self.assertNotIn("/bin/sh", text)
+        self.assertNotIn("/usr/bin/python3", text)
+        self.assertNotIn("ImportCredential=", text)
+        self.assertNotIn("ExecStartPre=+", text)
         conditions = [line for line in text.splitlines()
                       if line.startswith("ConditionPathExists=")]
         self.assertEqual(conditions, ["ConditionPathExists=!/etc/initrd-release"])
@@ -1630,6 +4260,15 @@ class AtomicUpdateTests(unittest.TestCase):
                          "/usr/bin/python3 %d/symbi-update-failure.py")
         self.assertEqual(failure["ExecStopPost"],
                          "/usr/bin/systemctl --no-block poweroff")
+        self.assertEqual([
+            line for line in
+            (root / "image/atomic/update-f.service").read_text().splitlines()
+            if line.startswith("ExecStopPost=")
+        ], [
+            "ExecStopPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=f-stop",
+            "ExecStopPost=-/usr/bin/python3 %d/symbi-update-failure.py --stop-post",
+            "ExecStopPost=/usr/bin/systemctl --no-block poweroff",
+        ])
         self.assertEqual(failure["NoNewPrivileges"], "yes")
         self.assertEqual(failure["CapabilityBoundingSet"], "")
         self.assertEqual(failure["PrivateMounts"], "yes")
@@ -1644,7 +4283,127 @@ class AtomicUpdateTests(unittest.TestCase):
         skipped = ("Result=success\nExecMainCode=0\nExecMainStatus=0\n"
                    "ActiveState=inactive\nSubState=dead\n")
         with self.assertRaisesRegex(ValueError, "transition probe did not complete"):
-            fixed_bootc_transition(Mock(return_value=skipped))
+            fixed_bootc_transition(
+                Mock(return_value=skipped), self.controller_identity())
+
+    def test_update_service_lifecycle_markers_are_best_effort_and_ordered(self):
+        root = Path(__file__).resolve().parents[2]
+        expected = {
+            "update-b.service": [
+                "ExecStartPre=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=b-enter",
+                "ExecStartPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=b-success",
+            ],
+            "update-f.service": [
+                "ExecStartPre=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=f-enter",
+                "ExecStartPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=f-success",
+                "ExecStopPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=f-stop",
+            ],
+            "update-o.service": [
+                "ExecStartPre=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=o-enter",
+                "ExecStartPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=o-success",
+                "ExecStopPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=o-stop",
+            ],
+        }
+        for name, markers in expected.items():
+            with self.subTest(name=name):
+                lines = (root / "image/atomic" / name).read_text().splitlines()
+                positions = [lines.index(marker) for marker in markers]
+                self.assertEqual(positions, sorted(positions))
+                self.assertTrue(all(lines.count(marker) == 1 for marker in markers))
+                self.assertTrue(all(marker.startswith(("ExecStartPre=-", "ExecStartPost=-",
+                                                       "ExecStopPost=-"))
+                                    for marker in markers))
+                self.assertTrue(all("/bin/sh" not in marker and "%" not in marker
+                                    for marker in markers))
+        transition_lines = (root / "image/atomic/update-b.service").read_text().splitlines()
+        self.assertLess(
+            transition_lines.index(
+                "ExecStartPre=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=b-enter"),
+            transition_lines.index("ExecStartPre=/usr/bin/cat /proc/self/attr/current"))
+        self.assertLess(
+            transition_lines.index(
+                "ExecStart=/usr/libexec/symbi-atomic-update --probe"),
+            transition_lines.index(
+                "ExecStartPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=b-success"))
+        failure_lines = (root / "image/atomic/update-f.service").read_text().splitlines()
+        self.assertLess(
+            failure_lines.index("ExecStartPre=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=f-enter"),
+            failure_lines.index(
+                "ExecStartPre=/usr/bin/systemctl --quiet is-failed b.service"))
+        self.assertLess(
+            failure_lines.index("ExecStart=/usr/bin/python3 %d/symbi-update-failure.py"),
+            failure_lines.index(
+                "ExecStartPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=f-success"))
+        self.assertLess(
+            failure_lines.index("ExecStopPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=f-stop"),
+            failure_lines.index(
+                "ExecStopPost=-/usr/bin/python3 %d/symbi-update-failure.py --stop-post"))
+        success_lines = (root / "image/atomic/update-o.service").read_text().splitlines()
+        self.assertLess(
+            success_lines.index("ExecStartPre=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=o-enter"),
+            success_lines.index(
+                "ExecStart=/usr/libexec/symbi-atomic-update --advance "
+                "%d/symbi-update-expected.json %d/symbi-update-policy.json"))
+        self.assertLess(
+            success_lines.index(
+                "ExecStart=/usr/libexec/symbi-atomic-update --advance "
+                "%d/symbi-update-expected.json %d/symbi-update-policy.json"),
+            success_lines.index(
+                "ExecStartPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=o-success"))
+        self.assertLess(
+            success_lines.index("ExecStopPost=-/usr/bin/echo SYMBI_UPDATE_LIFECYCLE=o-stop"),
+            success_lines.index("ExecStopPost=/usr/bin/systemctl --no-block poweroff"))
+
+    def test_lifecycle_observation_normalizes_only_fixed_marker_sequences(self):
+        failure_raw = b"".join((
+            b"private API_TOKEN=not-retained\n",
+            b"console: SYMBI_UPDATE_LIFECYCLE=b-enter\n",
+            b"console: SYMBI_UPDATE_LIFECYCLE=f-enter\n",
+            b"console: SYMBI_UPDATE_LIFECYCLE=f-success\n",
+            b"console: SYMBI_UPDATE_LIFECYCLE=f-stop\r\n",
+        ))
+        self.assertEqual(_lifecycle_observation(failure_raw), {
+            "state": "valid",
+            "events": ["b-enter", "f-enter", "f-success", "f-stop"],
+            "last_event": "f-stop",
+            "boundary": "f-stopped",
+            "marker_count": 4,
+        })
+        success_raw = b"".join(
+            b"SYMBI_UPDATE_LIFECYCLE=" + event + b"\n"
+            for event in (b"b-enter", b"b-success", b"o-enter",
+                          b"o-success", b"o-stop"))
+        self.assertEqual(_lifecycle_observation(success_raw), {
+            "state": "valid",
+            "events": ["b-enter", "b-success", "o-enter", "o-success", "o-stop"],
+            "last_event": "o-stop",
+            "boundary": "o-stopped",
+            "marker_count": 5,
+        })
+        self.assertEqual(_lifecycle_observation(b"unreviewed secret bytes\n"), {
+            "state": "absent", "events": [], "last_event": None,
+            "boundary": "unobserved", "marker_count": 0,
+        })
+        for case, raw in {
+            "duplicate": (b"SYMBI_UPDATE_LIFECYCLE=b-enter\n" * 2),
+            "reordered": (b"SYMBI_UPDATE_LIFECYCLE=o-enter\n"
+                          b"SYMBI_UPDATE_LIFECYCLE=b-enter\n"),
+            "unknown": b"SYMBI_UPDATE_LIFECYCLE=private-value\n",
+            "non-ascii": b"SYMBI_UPDATE_LIFECYCLE=b-enter\xff\n",
+            "trailing": b"SYMBI_UPDATE_LIFECYCLE=b-enter private-value\n",
+            "multiple": (b"SYMBI_UPDATE_LIFECYCLE=b-enter "
+                         b"SYMBI_UPDATE_LIFECYCLE=b-success\n"),
+        }.items():
+            with self.subTest(case=case):
+                normalized = _lifecycle_observation(raw)
+                self.assertEqual(normalized["state"], "invalid")
+                self.assertEqual(normalized["events"], [])
+                self.assertIsNone(normalized["last_event"])
+                self.assertEqual(normalized["boundary"], "invalid")
+                self.assertNotIn(b"private-value", json.dumps(normalized).encode())
+        for raw in (None, "SYMBI_UPDATE_LIFECYCLE=b-enter", bytearray()):
+            with self.subTest(raw_type=type(raw).__name__), self.assertRaises(ValueError):
+                _lifecycle_observation(raw)
 
     @staticmethod
     def root_file_stat(real_fstat, changed_gid_path=None):
@@ -1662,88 +4421,62 @@ class AtomicUpdateTests(unittest.TestCase):
         return reader
 
     def bootc_fixture(self, root):
-        source, reference, runcon = root / "bootc", root / "ostree", root / "runcon"
+        source, reference = root / "bootc", root / "ostree"
         source.write_bytes(b"fixed bootc bytes")
         reference.write_bytes(b"label reference")
-        runcon.write_bytes(b"fixed runcon bytes")
         source.chmod(0o755)
         reference.chmod(0o755)
-        runcon.chmod(0o755)
-        return source, reference, runcon
+        return source, reference
 
-    def test_fixed_transition_binds_runcon_bootc_owner_mode_bytes_and_label(self):
+    def test_fixed_transition_binds_bootc_owner_mode_bytes_and_label(self):
         real_fstat = os.fstat
         label = b"system_u:object_r:install_exec_t:s0\0"
-        runcon_label = b"system_u:object_r:bin_t:s0\0"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source, reference, runcon = self.bootc_fixture(root)
+            source, reference = self.bootc_fixture(root)
             root_stat = self.root_file_stat(real_fstat)
-
-            def labels(descriptor, _name):
-                target = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
-                return runcon_label if target == runcon else label
-
             with patch("image.atomic.update_guest.os.fstat", side_effect=root_stat), \
-                    patch("image.atomic.update_guest.os.getxattr", side_effect=labels):
-                observation = _bootc_file_observation(source, reference, runcon)
+                    patch("image.atomic.update_guest.os.getxattr",
+                          return_value=label):
+                observation = _bootc_file_observation(source, reference)
             self.assertEqual(observation["source_sha256"],
                              hashlib.sha256(source.read_bytes()).hexdigest())
             self.assertEqual(observation["label_reference_sha256"],
                              hashlib.sha256(reference.read_bytes()).hexdigest())
-            self.assertEqual(observation["runcon_sha256"],
-                             hashlib.sha256(runcon.read_bytes()).hexdigest())
             self.assertEqual(observation["mode"], "0755")
             self.assertEqual(observation["selinux_label"], label[:-1].decode())
-            self.assertEqual(observation["runcon_selinux_label"],
-                             runcon_label[:-1].decode())
+            self.assertNotEqual(
+                observation["selinux_label"], BOOTC_TRANSITION_BRIDGE_CONTEXT)
 
             mutations = (
-                "source-gid", "reference-gid", "runcon-gid",
-                "source-mode", "reference-mode", "runcon-mode", "label",
-                "runcon-label-transition", "runcon-label-malformed",
-                "source-symlink", "reference-symlink", "runcon-symlink",
+                "source-gid", "reference-gid", "source-mode",
+                "reference-mode", "label", "malformed-label",
+                "source-symlink", "reference-symlink",
             )
             for mutation in mutations:
                 with self.subTest(mutation=mutation):
-                    source, reference, runcon = self.bootc_fixture(root)
+                    source, reference = self.bootc_fixture(root)
                     changed_gid = {
                         "source-gid": source,
                         "reference-gid": reference,
-                        "runcon-gid": runcon,
                     }.get(mutation)
-                    def fixed_labels(descriptor, _name):
-                        target = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
-                        return runcon_label if target == runcon else label
-
-                    getxattr = Mock(side_effect=fixed_labels)
+                    getxattr = Mock(return_value=label)
                     original = None
                     if mutation == "source-mode":
                         source.chmod(0o775)
                     elif mutation == "reference-mode":
                         reference.chmod(0o775)
-                    elif mutation == "runcon-mode":
-                        runcon.chmod(0o744)
                     elif mutation == "label":
                         def labels(descriptor, _name):
                             target = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
-                            if target == runcon:
-                                return runcon_label
                             return (b"system_u:object_r:bin_t:s0\0"
                                     if target == source else label)
                         getxattr.side_effect = labels
-                    elif mutation == "runcon-label-transition":
-                        getxattr.side_effect = lambda _descriptor, _name: label
-                    elif mutation == "runcon-label-malformed":
-                        def malformed_label(descriptor, _name):
-                            target = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
-                            return (b"system_u:object_r:bin_t:s0\0junk"
-                                    if target == runcon else label)
-                        getxattr.side_effect = malformed_label
+                    elif mutation == "malformed-label":
+                        getxattr.return_value = label + b"junk"
                     elif mutation.endswith("-symlink"):
                         target = {"source-symlink": source,
-                                  "reference-symlink": reference,
-                                  "runcon-symlink": runcon}[mutation]
+                                  "reference-symlink": reference}[mutation]
                         original = target.with_name(target.name + ".real")
                         target.rename(original)
                         target.symlink_to(original)
@@ -1752,11 +4485,10 @@ class AtomicUpdateTests(unittest.TestCase):
                                side_effect=stat_reader), \
                             patch("image.atomic.update_guest.os.getxattr", getxattr):
                         with self.assertRaises((OSError, ValueError)):
-                            _bootc_file_observation(source, reference, runcon)
+                            _bootc_file_observation(source, reference)
                     if original is not None:
                         target = {"source-symlink": source,
-                                  "reference-symlink": reference,
-                                  "runcon-symlink": runcon}[mutation]
+                                  "reference-symlink": reference}[mutation]
                         target.unlink()
                         original.rename(target)
 
@@ -1804,31 +4536,38 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_fixed_bootc_operation_revalidates_before_and_after_execution(self):
         transition = self.transition_report()
         record = {"bootc_transition": transition}
-        current = {key: transition[key] for key in {
-            "runcon", "runcon_sha256", "source", "source_sha256",
-            "runcon_selinux_label", "label_reference", "label_reference_sha256",
-            "selinux_label", "mode",
-        }}
-        result = SimpleNamespace(returncode=0, stderr="")
+        current = transition["bootc"]
+        child_context = {
+            "pid": 1234, "pidfd_opened": True,
+            "selinux_context": INSTALL_CONTEXT,
+        }
+        transition_receipt = self.operation_report(
+            "positive")["transition_receipt"]
+        result = SimpleNamespace(returncode=0, stderr="",
+                                 child_context=child_context,
+                                 transition_receipt=transition_receipt)
         runner = Mock(return_value=result)
         with patch("image.atomic.update_guest._bootc_file_observation",
                    side_effect=[current, current]):
             observed = fixed_bootc_operation(
-                runner, record, "positive", expected_success=True, timeout=120)
+                runner, record, "positive", self.new,
+                expected_success=True, timeout=120)
         self.assertEqual(observed["command"], [
-            "/usr/bin/runcon", "system_u:system_r:install_t:s0",
             "/usr/bin/bootc", "switch", "--transport", "dir",
             "--enforce-container-sigpolicy", "/run/symbi-update/source",
         ])
         runner.assert_called_once_with(observed["command"], timeout=120,
-                                       check=False, return_result=True)
+                                       check=False, return_result=True,
+                                       observe_bootc=True,
+                                       bootc_operation="positive",
+                                       bootc_digest=self.new)
 
         changed = dict(current, source_sha256="0" * 64)
         before_runner = Mock(return_value=result)
         with patch("image.atomic.update_guest._bootc_file_observation",
                    return_value=changed), self.assertRaisesRegex(
                        ValueError, "changed before use"):
-            fixed_bootc_operation(before_runner, record, "positive",
+            fixed_bootc_operation(before_runner, record, "positive", self.new,
                                   expected_success=True, timeout=120)
         before_runner.assert_not_called()
 
@@ -1836,15 +4575,89 @@ class AtomicUpdateTests(unittest.TestCase):
         with patch("image.atomic.update_guest._bootc_file_observation",
                    side_effect=[current, changed]), self.assertRaisesRegex(
                        ValueError, "changed during use"):
-            fixed_bootc_operation(after_runner, record, "positive",
+            fixed_bootc_operation(after_runner, record, "positive", self.new,
                                   expected_success=True, timeout=120)
         after_runner.assert_called_once()
+
+    def test_bootc_bridge_receipt_binds_dispatch_and_pipe_eof(self):
+        command = [
+            "/usr/bin/bootc", "switch", "--transport", "dir",
+            "--enforce-container-sigpolicy", "/run/symbi-update/source",
+        ]
+        calls = []
+
+        class Child:
+            pid = 4321
+            returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def communicate(self, timeout=None):
+                if timeout is None or timeout <= 0:
+                    raise AssertionError("missing bounded communicate timeout")
+                self.returncode = 0
+                return "bootc output", ""
+
+            def kill(self):
+                self.returncode = -9
+
+            def wait(self):
+                return self.returncode
+
+        def popen(arguments, **options):
+            calls.append((arguments, options))
+            receipt_fd, = options["pass_fds"]
+            os.write(receipt_fd, (
+                "SYMBI_BOOTC_RECEIPT_V1|positive|" + self.new + "|"
+                + INSTALL_CONTEXT + "\n").encode())
+            return Child()
+
+        result = _bootc_subprocess(
+            command, 30, operation="positive", digest=self.new, popen=popen,
+            pidfd_open=lambda _pid, _flags: os.open("/dev/null", os.O_RDONLY))
+        self.assertEqual(result.args, command)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.child_context, {
+            "pid": 4321, "pidfd_opened": True,
+            "selinux_context": INSTALL_CONTEXT,
+        })
+        self.assertEqual(result.transition_receipt, {
+            "schema": 1, "bridge": str(BOOTC_TRANSITION_BRIDGE),
+            "operation": "positive", "digest": self.new,
+            "selinux_context": INSTALL_CONTEXT, "close_on_exec": True,
+        })
+        bridge_command, options = calls[0]
+        self.assertEqual(bridge_command[0:2], [
+            str(BOOTC_TRANSITION_BRIDGE), "--receipt-fd"])
+        self.assertEqual(bridge_command[3:], ["positive", self.new])
+        self.assertEqual(options["pass_fds"], (int(bridge_command[2]),))
+
+    def test_bootc_bridge_receipt_rejects_operation_digest_and_framing_changes(self):
+        valid = ("SYMBI_BOOTC_RECEIPT_V1|rollback|" + self.old + "|"
+                 + INSTALL_CONTEXT + "\n").encode()
+        self.assertEqual(
+            _transition_receipt(valid, "rollback", self.old)["digest"],
+            self.old)
+        for raw, operation, digest in (
+                (valid, "positive", self.old),
+                (valid, "rollback", self.new),
+                (valid[:-1], "rollback", self.old),
+                (valid + b"extra", "rollback", self.old),
+                (b"SYMBI_BOOTC_RECEIPT_V1|probe|-|wrong\n", "probe", "-")):
+            with self.subTest(raw=raw, operation=operation, digest=digest), \
+                    self.assertRaises(ValueError):
+                _transition_receipt(raw, operation, digest)
 
     def test_transition_command_and_inputs_are_fixed(self):
         self.assertEqual(BOOTC_SOURCE, Path("/usr/bin/bootc"))
         self.assertEqual(BOOTC_LABEL_REFERENCE, Path("/usr/bin/ostree"))
-        self.assertEqual(BOOTC_RUNCON, Path("/usr/bin/runcon"))
-        self.assertEqual(BOOTC_CONTEXT, "system_u:system_r:install_t:s0")
+        self.assertEqual(CONTROLLER_ENTRYPOINT,
+                         Path("/usr/libexec/symbi-atomic-update"))
+        self.assertEqual(CONTROLLER_PATH,
+                         Path("/usr/libexec/symbi-atomic-update-controller.py"))
+        self.assertEqual(INSTALL_CONTEXT,
+                         "system_u:system_r:install_t:s0")
 
     def test_update_device_readiness_wait_is_fixed_and_bounded(self):
         self.assertEqual(SOURCE_SERIAL, "SYMBIUPDATE")

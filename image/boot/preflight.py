@@ -4,6 +4,7 @@ import json
 import re
 
 from image.boot.inputs import require_desktop_image
+from image.desktop.controller_inputs import load_controller_inputs
 from image.signing import render as render_trust
 from image.toolchain.reuse import unique_json
 
@@ -70,17 +71,9 @@ def expected_inputs(root, lock, pins, variant):
         raise ValueError('Unreviewed Atomic distribution identity')
     os_identity = {'ID':'secureblue', 'ID_LIKE':'fedora', 'VERSION_ID':'45',
                    'VARIANT_ID':flavor, 'IMAGE_ID':flavor}
-    evidence = root/'docs/security/reports/P0-03-desktop'/str(selected['run_id'])
-    if evidence.resolve() != evidence: raise ValueError('Linked retained evidence path')
-    raw = (evidence/'preparation.json').read_bytes()
-    if hashlib.sha256(raw).hexdigest() != manifest['preparation_sha256']:
-        raise ValueError('Retained image preparation differs from the exact manifest')
-    prepared = unique_json(raw)
-    if (prepared['source_commit'] != selected['tested_commit'] or prepared['variant'] != variant
-            or prepared['passed'] is not True or prepared['base'] != manifest['base']):
-        raise ValueError('Wrong retained image preparation')
-    inventory = (evidence/'install/installed-after-stdout.log').read_text().splitlines()
-    packages = [line for line in inventory if line.split('\t')[0] in ('bootc', 'kernel-core')]
+    prepared = load_controller_inputs(root, lock, manifest, variant)
+    identities = prepared['package_inventory']['identities']
+    packages = [identities[name] for name in ('bootc', 'kernel-core')]
     rows = {line.split('\t')[0]: line.split('\t') for line in packages}
     if (len(packages) != 2 or set(rows) != {'bootc', 'kernel-core'}
             or any(len(row) != 5 or row[4] != 'x86_64' for row in rows.values())):

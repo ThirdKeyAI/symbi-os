@@ -29,7 +29,12 @@
         "sha256": "0bcc28c23b186794a3874e8b051b1f425939c5940f340a4dc59c4f9ffe23757d"
       },
       "expires_at": "2026-11-29T17:51:44Z",
-      "evidence": "docs/security/reports/P0-03-desktop/45870354828/independent-check.json"
+      "evidence": "docs/security/reports/P0-03-desktop/45870354828/independent-check.json",
+      "controller_inputs": {
+        "bytes": 53396,
+        "sha256": "a267f68875634fc3155914bca8de0d2c37218cc008e4b1dc931ebd17825f9e9c",
+        "producer_bound": false
+      }
     },
     "nvidia": {
       "tested_commit": "d436c6ee8a7ed159afa59db9bd82377ae8ea2389",

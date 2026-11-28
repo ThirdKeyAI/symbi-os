@@ -15,6 +15,7 @@ def main():
     from image.boot.inputs import require_desktop_image, unpack_desktop_image
     from image.boot.kernel_files import read_copied_kernel, validate_copy_container
     from image.boot.preflight import expected_inputs, validate_loaded_image, validate_report
+    from image.desktop.controller_inputs import load_controller_input_bytes
     from image.launcher.probes.bounded_process import run_bounded
     from image.toolchain.reuse import digest, unique_json
     root = Path.cwd().resolve()
@@ -128,14 +129,19 @@ def main():
             record['kernel_copy']['observation_sha256']=digest(qualification/'kernel.json')
             (qualification/'expected.json').write_text(json.dumps(expected)+'\n')
             (qualification/'expected.json').chmod(0o644)
+            controller_raw=load_controller_input_bytes(root,lock,manifest,variant)
             for source,name in [(root/'image/boot/probe.py','probe.py'),
                                 (root/'image/desktop/verify.py','verify.py'),
-                                (root/'image/fonts/verify.py','font_verify.py'),
-                                (root/'docs/security/reports/P0-03-desktop'/str(selected['run_id'])/'preparation.json','preparation.json'),
-                                (root/'docs/security/reports/P0-03-desktop'/str(selected['run_id'])/'install/installed-after-stdout.log','installed-after-stdout.log')]:
+                                (root/'image/desktop/controller_inputs.py','controller_inputs.py'),
+                                (root/'image/fonts/verify.py','font_verify.py')]:
                 shutil.copyfile(source,qualification/name);(qualification/name).chmod(0o644)
+            with (qualification/'controller-inputs.json').open('xb') as stream:
+                stream.write(controller_raw)
+            (qualification/'controller-inputs.json').chmod(0o644)
             record['probe_hashes']={name:digest(qualification/name)
-                                    for name in ('probe.py','verify.py','font_verify.py','expected.json')}
+                                    for name in ('probe.py','verify.py','controller_inputs.py',
+                                                 'controller-inputs.json','font_verify.py',
+                                                 'expected.json')}
             for name,script in [('installed-files','verify.py'),('boot-inputs','probe.py')]:
                 container='symbi-atomic-'+name;containers.append(container)
                 command=podman+['run','--rm','--name='+container,'--pull=never','--read-only','--network=none',

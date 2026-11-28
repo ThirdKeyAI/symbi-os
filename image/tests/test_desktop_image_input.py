@@ -8,6 +8,8 @@ import unittest
 import zipfile
 
 from image.boot.inputs import require_desktop_image, unpack_desktop_image
+from image.desktop.controller_inputs import (PACKAGE_NAMES,
+                                             load_controller_inputs)
 
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -111,127 +113,73 @@ class DesktopImageInput(unittest.TestCase):
             for variant in ('nvidia', '../generic', '', None):
                 with self.subTest(variant=variant), self.assertRaises(ValueError): require_desktop_image(args[1], args[2], variant)
 
-    def test_current_lock_retains_exact_later_controller_inputs(self):
+    def test_current_lock_retains_compact_later_controller_inputs(self):
         root = Path(__file__).resolve().parents[2]
-        lock = json.loads((root/'image/desktop-images.lock.json').read_text())
-        selected = lock['images']['generic']
-        summary = json.loads((root/selected['evidence']).read_text())
-        retained = summary['retained_controller_inputs']
-        report = root/'docs/security/reports/P0-03-desktop'/str(selected['run_id'])
-        expected = {
-            'preparation': report/'preparation.json',
-            'installed_package_inventory': report/'install/installed-after-stdout.log',
-        }
-        for name, path in expected.items():
-            with self.subTest(name=name):
-                metadata = retained[name]
-                self.assertEqual(root/metadata['path'], path)
-                self.assertTrue(path.is_file())
-                self.assertFalse(path.is_symlink())
-                raw = path.read_bytes()
-                self.assertEqual(len(raw), metadata['bytes'])
-                self.assertEqual(sha(raw), metadata['sha256'])
+        lock = json.loads((root/"image/desktop-images.lock.json").read_text())
+        selected = lock["images"]["generic"]
+        manifest = require_desktop_image(
+            lock, json.loads((root/"image/base-images.json").read_text()),
+            "generic")
+        report = (root/"docs/security/reports/P0-03-desktop"
+                  /str(selected["run_id"]))
+        path = report/"controller-inputs.json"
+        binding = selected["controller_inputs"]
+        self.assertIs(binding["producer_bound"], False)
+        self.assertTrue(path.is_file())
+        self.assertFalse(path.is_symlink())
+        raw = path.read_bytes()
+        self.assertEqual(len(raw), binding["bytes"])
+        self.assertEqual(sha(raw), binding["sha256"])
 
-        preparation_raw = expected['preparation'].read_bytes()
-        self.assertEqual(sha(preparation_raw), selected['manifest']['preparation_sha256'])
-        preparation = json.loads(preparation_raw)
-        self.assertIs(preparation['passed'], True)
-        self.assertIs(preparation['os_qualified'], False)
-        self.assertEqual(preparation['source_commit'], selected['tested_commit'])
-        self.assertTrue(set(preparation['payload']).isdisjoint(preparation['overlay']))
-        self.assertEqual(len({**preparation['payload'], **preparation['overlay']}),
-                         summary['checks']['installed_files_checked'])
+        retained = load_controller_inputs(root, lock, manifest, "generic")
+        summary = json.loads((root/selected["evidence"]).read_text())
+        self.assertEqual(summary["controller_inputs"]["path"],
+                         str(path.relative_to(root)))
+        self.assertEqual(summary["controller_inputs"]["bytes"],
+                         binding["bytes"])
+        self.assertEqual(summary["controller_inputs"]["sha256"],
+                         binding["sha256"])
+        self.assertIs(summary["controller_inputs"]["producer_bound"], False)
+        self.assertIs(summary["controller_inputs"]["raw_inputs_committed"],
+                      False)
+        self.assertIs(retained["passed"], True)
+        self.assertIs(retained["os_qualified"], False)
+        self.assertEqual(retained["source_commit"], selected["tested_commit"])
+        self.assertEqual(retained["preparation_sha256"],
+                         selected["manifest"]["preparation_sha256"])
+        self.assertTrue(set(retained["payload"]).isdisjoint(
+            retained["overlay"]))
+        self.assertEqual(len({**retained["payload"], **retained["overlay"]}),
+                         summary["checks"]["installed_files_checked"])
 
-        inventory_raw = expected['installed_package_inventory'].read_bytes()
-        self.assertTrue(inventory_raw.endswith(b'\n'))
-        inventory = inventory_raw.decode().splitlines()
-        inventory_metadata = retained['installed_package_inventory']
-        self.assertEqual(len(inventory), inventory_metadata['entries'])
-        self.assertEqual(len(set(inventory)), inventory_metadata['unique_entries'])
-        sorted_raw = ('\n'.join(sorted(inventory))+'\n').encode()
-        self.assertEqual(sha(sorted_raw), inventory_metadata['sorted_sha256'])
+        inventory = retained["package_inventory"]
+        source = summary["controller_inputs"]["derived_from"][
+            "installed_package_inventory"]
+        self.assertEqual(inventory["raw_sha256"], source["sha256"])
+        self.assertEqual(inventory["entries"], source["entries"])
+        self.assertEqual(inventory["unique_entries"], source["unique_entries"])
+        self.assertEqual(inventory["sorted_sha256"], source["sorted_sha256"])
+        self.assertEqual(set(inventory["identities"]), set(PACKAGE_NAMES))
+        self.assertFalse((report/"preparation.json").exists())
+        self.assertFalse((report/"install/installed-after-stdout.log").exists())
 
-        preflight_path = root/'image/atomic/preflight.lock.json'
-        preflight = json.loads(preflight_path.read_text())
-        next_gate = summary['next_gate']
-        self.assertEqual(preflight['preflight_run'],
-                         next_gate['current_preflight_lock_run'])
-        self.assertEqual(preflight['source_commit'],
-                         next_gate['current_preflight_lock_source_commit'])
-        self.assertEqual(preflight['manifest_digest'],
-                         next_gate['current_preflight_lock_manifest_digest'])
-
-        preflight_dir = (root/'docs/security/reports/P0-03-atomic-preflight'
-                         /str(preflight['preflight_run']))
-        self.assertEqual(sorted(path.name for path in preflight_dir.iterdir()),
-                         ['independent-check.json', 'inspect.json', 'prepare.json'])
-        reports = {}
-        for phase in ('prepare', 'inspect'):
-            path = preflight_dir/(phase+'.json')
-            self.assertTrue(path.is_file())
-            self.assertFalse(path.is_symlink())
-            raw = path.read_bytes()
-            self.assertEqual(sha(raw), preflight[phase+'_sha256'])
-            report_item = json.loads(raw)
-            reports[phase] = report_item
-            self.assertIs(report_item['passed'], True)
-            self.assertIs(report_item['os_qualified'], False)
-            self.assertIs(report_item['guest_booted'], False)
-            self.assertIs(report_item['installation_attempted'], False)
-            self.assertEqual(report_item['source_commit'],
-                             preflight['source_commit'])
-            self.assertEqual(report_item['image_source_commit'],
-                             selected['tested_commit'])
-            self.assertEqual(report_item['lock_sha256'],
-                             sha((root/'image/desktop-images.lock.json').read_bytes()))
-            self.assertEqual(report_item['expected_inputs'],
-                             reports['prepare']['expected_inputs'])
-        self.assertEqual(reports['prepare']['verified_archive'],
-                         selected['manifest']['archive'])
-        self.assertEqual(reports['inspect']['loaded_image']['Digest'],
-                         preflight['manifest_digest'])
-
-        independent_path = preflight_dir/'independent-check.json'
-        independent_raw = independent_path.read_bytes()
-        self.assertEqual(sha(independent_raw),
-                         preflight['independent_check_sha256'])
-        independent = json.loads(independent_raw)
-        self.assertEqual(independent['workflow_run'], preflight['preflight_run'])
-        self.assertEqual(independent['source_commit'], preflight['source_commit'])
-        self.assertEqual(independent['image_source_commit'],
-                         selected['tested_commit'])
-        self.assertIs(independent['os_qualified'], False)
-        self.assertIs(independent['release_qualified'], False)
-
-        reconciliation = json.loads((root/next_gate['preflight_evidence']).read_text())
-        image_binding = reconciliation['image_binding']
-        self.assertEqual(reconciliation['source'], preflight)
-        self.assertEqual(reconciliation['run']['id'], preflight['preflight_run'])
-        self.assertEqual(reconciliation['run']['head_sha'],
-                         preflight['source_commit'])
-        self.assertEqual(image_binding['desktop_lock_sha256'],
-                         sha((root/'image/desktop-images.lock.json').read_bytes()))
-        self.assertEqual(image_binding['image_artifact_id'],
-                         selected['artifact']['id'])
-        self.assertEqual(image_binding['image_artifact_bytes'],
-                         selected['artifact']['bytes'])
-        self.assertEqual(image_binding['image_artifact_sha256'],
-                         selected['artifact']['sha256'])
-        self.assertEqual(image_binding['image_source_run'], selected['run_id'])
-        self.assertEqual(image_binding['image_source_commit'],
-                         selected['tested_commit'])
-        self.assertEqual(image_binding['manifest_sha256'],
-                         selected['manifest_sha256'])
-        self.assertEqual(image_binding['preparation_sha256'],
-                         selected['manifest']['preparation_sha256'])
-        self.assertEqual(image_binding['oci_archive'],
-                         selected['manifest']['archive'])
-        self.assertTrue(all(value is False
-                            for value in reconciliation['claims'].values()))
-        self.assertIs(next_gate['atomic_preflight_required_before_landlock'], True)
-        self.assertIs(next_gate['atomic_preflight_requirement_satisfied'], True)
-        self.assertIs(next_gate['current_preflight_lock_matches_this_image'], True)
-        self.assertIs(next_gate['landlock_ready'], True)
+        preflight = json.loads((root/"image/atomic/preflight.lock.json").read_text())
+        next_gate = summary["next_gate"]
+        self.assertEqual(preflight["preflight_run"],
+                         next_gate["current_preflight_lock_run"])
+        self.assertEqual(preflight["source_commit"],
+                         next_gate["current_preflight_lock_source_commit"])
+        self.assertEqual(preflight["preflight_run"], 46199320974)
+        self.assertEqual(preflight["source_commit"],
+                         "efce753d2f0e5e487d81970a581b71334c44cec1")
+        self.assertNotEqual(preflight["source_commit"],
+                            selected["tested_commit"])
+        self.assertIs(next_gate["atomic_preflight_required"], True)
+        self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
+                      True)
+        self.assertIs(next_gate["current_preflight_lock_matches_this_image"],
+                      True)
+        self.assertIs(next_gate["landlock_ready"], True)
 
 
 

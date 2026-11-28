@@ -28,6 +28,7 @@ from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                                       validate_resource_receipt,
                                       validate_source_binding)
 from image.appliance.reboot import ppm_observation
+from image.desktop.controller_inputs import load_controller_inputs
 
 
 COMPONENT_PATHS = (
@@ -1206,7 +1207,7 @@ def _copy_public_evidence(source, destination):
 
 
 def _installed_desktop_bindings(root, source):
-    """Read component identities from the exact preparation bound by the image lock."""
+    """Read component identities from compact inputs bound by the image lock."""
     lock = unique_json((root / "image/desktop-images.lock.json").read_bytes())
     selected = lock.get("images", {}).get("generic")
     manifest = selected.get("manifest") if isinstance(selected, dict) else None
@@ -1217,19 +1218,8 @@ def _installed_desktop_bindings(root, source):
             or artifact.get("id") != source["image_artifact_id"]
             or artifact.get("sha256") != source["image_artifact_sha256"]):
         raise ValueError("Appliance source differs from the current generic image lock")
-    evidence = root / "docs/security/reports/P0-03-desktop" / str(selected["run_id"])
-    if evidence.resolve() != evidence:
-        raise ValueError("Linked retained desktop evidence path")
-    preparation_path = evidence / "preparation.json"
-    preparation_info = preparation_path.lstat()
-    if (preparation_path.is_symlink() or not stat.S_ISREG(preparation_info.st_mode)
-            or preparation_info.st_nlink != 1 or preparation_info.st_size > 4*1024**2):
-        raise ValueError("Unsafe retained desktop preparation")
-    raw = preparation_path.read_bytes()
-    preparation_sha = manifest.get("preparation_sha256")
-    if sha256(preparation_path) != preparation_sha:
-        raise ValueError("Desktop preparation differs from the locked generic image")
-    prepared = unique_json(raw)
+    prepared = load_controller_inputs(root, lock, manifest, "generic")
+    preparation_sha = prepared["preparation_sha256"]
     payload = prepared.get("payload")
     overlay = prepared.get("overlay")
     if (prepared.get("passed") is not True or prepared.get("variant") != "generic"
@@ -1273,20 +1263,13 @@ def _installed_desktop_bindings(root, source):
     if not seed_files:
         raise ValueError("Retained first-login defaults are absent")
 
-    inventory_path = evidence / "install/installed-after-stdout.log"
-    inventory_info = inventory_path.lstat()
-    if (inventory_path.is_symlink() or not stat.S_ISREG(inventory_info.st_mode)
-            or inventory_info.st_nlink != 1 or inventory_info.st_size > 1024**2):
-        raise ValueError("Unsafe retained package inventory")
-    inventory = inventory_path.read_text().splitlines()
-    if len(inventory) != len(set(inventory)):
-        raise ValueError("Duplicate retained package identity")
+    retained_identities = prepared["package_inventory"]["identities"]
     package_identities = {}
     for name in PACKAGE_NAMES:
-        matches = [line for line in inventory if line.split("\t", 1)[0] == name]
-        if len(matches) != 1 or len(matches[0].split("\t")) != 5:
+        identity = retained_identities.get(name)
+        if not isinstance(identity, str) or len(identity.split("\t")) != 5:
             raise ValueError("Missing retained desktop package identity: " + name)
-        package_identities[name] = matches[0]
+        package_identities[name] = identity
     return {
         "preparation_sha256": preparation_sha,
         "files": component_files,

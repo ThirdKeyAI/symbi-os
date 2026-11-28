@@ -4,16 +4,14 @@ This manual hosted producer prepares an **unsigned, HIGHLY EXPERIMENTAL, short-l
 qcow2 so a human can evaluate the current graphical development image. It is not a
 release image, a security-qualified OS, or a safe place for real data or accounts.
 
-The selected generic target is image run `46107995231` at
-`c6bf3ed9eba34562d886b6b315dd9cb46340c525`. Its retained preparation, package
+The selected generic target is image run `46194690974` at
+`0dd0e60b2003bbca0f2133f22ddeb551127066be`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
 lock also preserves the newer NVIDIA entry. Atomic preflight run
-`46125049529` passed at the exact integrated head
-`65244ce3806a4ac4f0b1b3f9d576dc403e531da6` and is selected by the strict
-13-key lock. The preflight authenticated the complete retained generic OCI and
-its current verifier without making an installation, boot, OS, signature or
-release claim. The appliance producer's reviewed pre-download prerequisite is
-therefore present.
+`46199320974` passed at exact controller head
+`efce753d2f0e5e487d81970a581b71334c44cec1`. It authenticated the complete
+retained OCI, compact controller inputs, and current verifier for this exact
+selector. The strict pre-download prerequisite is therefore present.
 
 No downloadable appliance has passed validation yet. Hosted run `46167625881` at
 source commit `42db24b80ac04741fdced8dbce38e72ef45c7962` timed out while selecting the
@@ -57,8 +55,8 @@ only. Nothing adds those units or scripts to the production image or to the reta
 disk.
 
 Before any download, the workflow invokes the same retained-preflight validator as
-the controller and requires selected run `46125049529`. It also requires the
-60 GiB controller floor plus the exact 4,177,421,526-byte retained ZIP and a 1 GiB
+the controller and requires a preflight selected by the current strict lock. It also
+requires the 60 GiB controller floor plus the exact 4,187,338,962-byte retained ZIP and a 1 GiB
 preparation margin. The nine workflow steps have hard limits of 5, 1, 2, 20, 20,
 130, 10, 10, and 30 minutes: 228 minutes total inside a 240-minute job, leaving 12
 minutes of outer margin. The download's 30-second metadata and 900-second archive caps leave
@@ -347,8 +345,8 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-Run the `HIGHLY EXPERIMENTAL interactive appliance` workflow manually only at a
-reviewed commit whose strict lock selects preflight run `46125049529`. Ordinary
+Run the `HIGHLY EXPERIMENTAL interactive appliance` workflow manually only when a
+reviewed commit's strict lock selects preflight run `46199320974`. Ordinary
 pushes and pull requests never schedule it. A controller failure before the evidence
 upload can retain only a bounded all-false receipt and the systemd record after the
 wrapper validates both files. If the appliance controller produced the receipt, it

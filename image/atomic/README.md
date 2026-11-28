@@ -10,18 +10,18 @@ predecessor, signed switch and booted rollback. Passing it does not establish
 desktop, sandbox, release or NVIDIA qualification.
 
 The current generic image target is retained run
-[`46107995231`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46107995231)
-at `c6bf3ed9eba34562d886b6b315dd9cb46340c525`, with 213 installed files and
+[`46194690974`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46194690974)
+at `0dd0e60b2003bbca0f2133f22ddeb551127066be`, with 217 installed files and
 2,184 packages in its reviewed evidence. The combined desktop-image lock preserves
 the newer NVIDIA entry and has SHA-256
-`1a268651cccc61a5693ec9c3a519680b9cffc1844ffeda852f4d151b4b7d670c`.
+`83f078acc9c319e795b285a366a008fa2349d0e48bddf47966197b32110e506d`.
 
 Atomic preflight
-[`46125049529`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46125049529)
-passed at the exact integrated head
-`65244ce3806a4ac4f0b1b3f9d576dc403e531da6`. It authenticated and fully
+[`46199320974`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46199320974)
+passed at the exact controller head
+`efce753d2f0e5e487d81970a581b71334c44cec1`. It authenticated and fully
 streamed the selected generic image, reproduced the outer and inner archive
-digests, and inspected the 213 installed files, all 2,184 package identities,
+digests, and inspected the 217 installed files, all 2,184 package identities,
 protected kernel inputs, bootc options, enforcing SELinux configuration and
 trust files. The repository retains the exact prepare and inspect reports plus
 an independent reconciliation. `preflight.lock.json` binds those report bytes,
@@ -694,3 +694,125 @@ absent-or-empty report identity, injected input hashes, cleanup state and bounde
 resource counters. Raw serial, QEMU output and private overlays remain excluded.
 The compact audited summary is `missing-report-review.json`; this instrumentation
 does not relax acceptance or claim that the SELinux transition succeeded.
+
+Run 46011664138 produced the bounded transition report and stopped before every
+update action. The fixed explicit `runcon` probe exited 126, but the retained
+journal contained no AVC. Status 126 alone does not identify the denied SELinux
+source, target, class or permission and must not be used to write an allow rule.
+
+For a failed probe, `b.service` now reads `/proc/self/attr/current` with a fixed
+`/usr/bin/cat` `ExecStartPre` immediately before its unchanged `ExecStart`. The
+failure reporter finds exactly one JSON journal record for that executable,
+unit and systemd invocation, identified by `cat`, its trusted PID and stdout
+transport rather than a non-guaranteed `_EXE` field. It retains the validated
+context, journal receipt time and a cursor hash. A separate query selects
+current-boot audit and kernel AVC denials whose message names both `runcon` and
+`/usr/bin/bootc`.
+
+Each AVC must be enforcing, match the failed main PID and fall between the
+main-process timestamps plus a 120-second journal receipt margin. The margin
+does not treat receipt order across stdout, audit and kernel transports as
+execution order. Its source must be either the observed service context or the
+requested `install_t` context, covering both a denied domain transition and a
+later entrypoint or file check. The report retains only the audit serial,
+transport, receipt time, PID, command, path, source and
+target contexts, class, permissions, enforcing flag and cursor hash. It retains
+no raw cursor, raw AVC message or unrelated field. More than 24 source records,
+more than 32 AVC records, duplicate JSON keys, malformed fields, an overlong
+record, a permissive denial or any identity/time mismatch rejects the report.
+
+The controller validates the same schema and correlations before publishing the
+sanitized report, then fails the phase as before. The update service cannot run
+after probe failure. This diagnostic changes no SELinux policy, signature rule,
+resource limit or qualification claim. A fresh hosted run must identify the
+actual denial before the launcher design changes.
+
+The same-path positive VM also exposes a second, isolated virtio-serial port for
+collector progress. The failure reporter opens that port once with
+`O_NONBLOCK`; absence, a short write, `EAGAIN`, close failure or any other
+auxiliary error disables progress reporting without delaying or masking the
+primary transition report. Other update VMs do not expose this port. The
+positive host bounds it to 16 KiB and treats its raw JSONL as private
+intermediate data.
+
+After the fixed environment and runner-identity checks, the reporter emits a
+canonical receipt and then one ordered receipt before each fallible operation:
+service properties, source journal, monitor binding, identity correlation, AVC
+journal, bounded journal, report construction and primary report transfer. A
+terminal event contains only a fixed failure kind, or the byte count and
+SHA-256 of a completed primary report. Sequence numbers, field types, runner
+hash, order, canonical encoding and false qualification claims are validated
+exactly. A complete valid prefix survives a partial or malformed suffix; only
+the suffix byte count and SHA-256 are published. Raw progress, serial, QEMU
+output and overlays are never published by this path.
+
+The primary report remains authoritative. A valid primary transition report is
+accepted even if auxiliary progress is absent or malformed. When the primary
+report is absent or empty, the publisher binds normalized progress to the exact
+positive command, endpoint observation, QEMU exit, input hashes, cleanup state
+and resource counters. An invalid first progress event cannot suppress the
+independently validated content-free missing-report diagnostic. Every such path
+still fails the gate and makes no transition, update, release or OS claim.
+
+A service can also report a clean systemd exit before the collector has written a
+terminal event. For a persisted nonterminal state, stop-post now converts only
+exact `SERVICE_RESULT=success`, `EXIT_CODE=exited`, `EXIT_STATUS=0` metadata into
+the existing `service-exit` emergency frame. The frame preserves the last stage,
+fixed command hash and any validated content-free command result already saved in
+the private state file. Inconsistent success metadata becomes
+`service-protocol`; a completed or previously recovered state emits nothing.
+
+## Dedicated image-owned update domain prepared
+
+The retained `runcon` experiments above established the failure boundary but
+are no longer the proposed execution path. The current patch builds a minimal
+`symbi_atomic_update` SELinux module into the image. Systemd may enter only its
+dedicated controller domain through the root-owned compiled
+`/usr/libexec/symbi-atomic-update` entrypoint. That launcher accepts exactly the
+nonmutating `--probe` operation or `--advance` with the two fixed systemd
+credential paths. The Python controller is installed read-only in the image;
+it is no longer transported as a firmware credential.
+
+The controller can enter `install_t` only by executing the separately compiled,
+image-owned `/usr/libexec/symbi-bootc-transition`, labeled with the dedicated
+`symbi_bootc_transition_exec_t` type. Bootc and ostree retain their shared
+`install_exec_t` label, for which the module deliberately defines no controller
+transition.
+That bridge accepts only `probe`, `negative`, `positive` or `rollback`, maps
+each name to a fixed bootc argument vector, and rejects every other path or
+argument. Before executing bootc it verifies its own exact `install_t` context
+and writes an operation-and-manifest-digest receipt to a caller-created pipe.
+It then sets `FD_CLOEXEC`; the controller accepts the receipt only after the
+pipe reaches EOF at exec. Switches bind the selected new manifest digest and
+rollback binds the exact predecessor digest.
+
+If the fixed probe fails, the existing failure-only service now binds its
+source-context observation and AVC query to this compiled launcher entrypoint,
+then retains only the existing bounded, redacted diagnostic. It does not run an
+alternate transition or authorize a bootc operation.
+
+The installed-image inspection, retained preflight, guest expectation and host
+validator all require the same launcher, bridge, controller, manifest, source
+hashes, SELinux labels and expanded-policy result. The predecessor and current
+images must carry byte-identical controller identities before any update test
+can start. The checked-in predecessor predates this boundary and intentionally
+fails that gate; a newly built and independently retained preflight must replace
+it before production-mode update testing.
+
+The module adds no generic `unconfined_service_t` to `install_t` transition. A
+bounded complete query inventories every process `type_transition` from
+`symbi_atomic_update_t` and records every rule whose destination is `install_t`.
+The manifest and all installed-image, guest and host validators require that
+inventory to contain exactly the dedicated `symbi_bootc_transition_exec_t`
+bridge rule. A shared `install_exec_t` rule or any other executable-type route
+to `install_t` fails closed. It grants the controller neither policy-load nor
+enforcement-changing authority. Both desktop workflow event filters include the
+controller and policy sources. It does not enable a fallback, load policy at
+runtime, execute a local privileged test, or claim update, rollback, release or
+OS qualification. The 108 focused policy and update fixtures and the bounded C
+and Python static checks pass with zero process swap. Static checks and fixture
+tests cannot prove the native domain transition. After the boundary receives
+human approval, disposable hosted image build and preflight must establish the
+installed policy and controller identity; a later exact predecessor/current
+pair must complete probe, signed switch, signature refusal, reboot and rollback
+under enforcing SELinux.

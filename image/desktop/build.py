@@ -1,4 +1,5 @@
 """Build and retain the real desktop OCI image in a capped disposable runner."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,8 @@ import re
 import shutil
 
 from image.desktop.files import inventory
+from image.desktop.controller_inputs import (derive_controller_inputs,
+                                             render_controller_inputs)
 from image.desktop.recipe import review_containerfile
 from image.hyprland.inventory import require_subject
 from image.launcher.probes.bounded_process import run_bounded
@@ -148,6 +151,17 @@ def main():
                 raise ValueError('Offline media installation did not preserve package trust')
             record['media_installation'] = media_installed
             package_inventory = install_output/'media/installed-after-stdout.log'
+        controller_inputs = derive_controller_inputs(
+            (evidence/'preparation.json').read_bytes(), package_inventory.read_bytes())
+        controller_raw = render_controller_inputs(controller_inputs)
+        controller_path = evidence/'controller-inputs.json'
+        controller_path.write_bytes(controller_raw)
+        record['controller_inputs'] = {
+            'bytes': len(controller_raw),
+            'sha256': hashlib.sha256(controller_raw).hexdigest(),
+            'producer_bound': True,
+        }
+        save()
         # Retain a successful assembly before later runtime checks, so a probe
         # correction can reuse the image instead of repeating the build.
         archive=outputs/('symbiont-os-'+variant+'.oci.tar')
@@ -157,7 +171,8 @@ def main():
         record['image_archive']={'name':archive.name,'bytes':archive.stat().st_size,'sha256':digest(archive),'image_id':image_id}
         image_manifest = {'schema':1,'built':True,'os_qualified':False,
             'source_commit':record['source_commit'],'base':base['image'],'variant':variant,'archive':record['image_archive'],
-            'preparation_sha256':digest(evidence/'preparation.json')}
+            'preparation_sha256':digest(evidence/'preparation.json'),
+            'controller_inputs_sha256':record['controller_inputs']['sha256']}
         if prepared.get('media_packages', {}).get('install_ready') is True:
             selection = prepared['media_packages'].get('selection_sha256')
             if not isinstance(selection, str) or not re.fullmatch(r'[0-9a-f]{64}', selection):
@@ -167,8 +182,8 @@ def main():
         shutil.copyfile(outputs/'manifest.json', evidence/'image-manifest.json')
         qualification=storage/'qualification'
         qualification.mkdir(mode=0o755)
-        for source, name in [(evidence/'preparation.json','preparation.json'),
-                             (package_inventory,'installed-after-stdout.log'),
+        for source, name in [(controller_path,'controller-inputs.json'),
+                             (root/'image/desktop/controller_inputs.py','controller_inputs.py'),
                              (root/'image/desktop/verify.py','verify.py'),
                              (root/'image/fonts/verify.py','font_verify.py'),
                              (root/'image/desktop/portal.py','portal.py'),

@@ -15,8 +15,14 @@ from image.atomic.update_contract import (NEGATIVE_CASES, NEGATIVE_UPDATE_SOURCE
                                           POSITIVE_OVERLAY_CASE,
                                           negative_signature_payloads,
                                           require_update_base, update_policy,
-                                          validate_artifact_metadata, validate_report)
-from image.atomic.update_boot import (positive_qemu_command,
+                                          validate_artifact_metadata,
+                                          validate_controller_identity,
+                                          validate_report)
+from image.atomic.update_boot import (MAX_COLLECTOR_DIAGNOSTIC, MAX_QEMU_LOG,
+                                      MAX_SERIAL_LOG,
+                                      TRANSITION_COLLECTOR_STAGES,
+                                      positive_qemu_command,
+                                      validate_collector_diagnostic,
                                       validate_transition_failure_report)
 from image.atomic.update_process import TIMEOUT_SECONDS
 from image.boot.inputs import unpack_desktop_image
@@ -24,11 +30,88 @@ from image.boot.inputs import unpack_desktop_image
 
 MAX_SOURCE_BYTES = 13 * 1024**3
 MAX_PUBLIC_OUTPUT_BYTES = 2 * 1024**2
+LIFECYCLE_MARKER = b"SYMBI_UPDATE_LIFECYCLE="
+LIFECYCLE_BOUNDARIES = {
+    (): "unobserved",
+    ("b-enter",): "b-entered",
+    ("b-enter", "b-success"): "b-succeeded",
+    ("b-enter", "f-enter"): "f-entered",
+    ("b-enter", "f-enter", "f-success"): "f-succeeded",
+    ("b-enter", "f-enter", "f-stop"): "f-stopped",
+    ("b-enter", "f-enter", "f-success", "f-stop"): "f-stopped",
+    ("b-enter", "b-success", "o-enter"): "o-entered",
+    ("b-enter", "b-success", "o-enter", "o-success"): "o-succeeded",
+    ("b-enter", "b-success", "o-enter", "o-stop"): "o-stopped",
+    ("b-enter", "b-success", "o-enter", "o-success", "o-stop"): "o-stopped",
+}
+
+
+def _output_observation(name, raw, maximum):
+    if raw is None:
+        return {"name": name, "state": "absent", "bytes": 0, "sha256": None}
+    if not isinstance(raw, bytes):
+        raise ValueError("output observation requires bytes")
+    if raw == b"":
+        return {"name": name, "state": "empty", "bytes": 0,
+                "sha256": hashlib.sha256(b"").hexdigest()}
+    if len(raw) > maximum:
+        return {"name": name, "state": "oversized", "bytes": len(raw),
+                "sha256": None}
+    return {"name": name, "state": "ready", "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def _matches_output_observation(candidate, expected):
+    return (isinstance(candidate, dict)
+            and set(candidate) == {"name", "state", "bytes", "sha256"}
+            and isinstance(candidate.get("name"), str)
+            and isinstance(candidate.get("state"), str)
+            and type(candidate.get("bytes")) is int
+            and (candidate.get("sha256") is None
+                 or isinstance(candidate.get("sha256"), str))
+            and candidate == expected)
+
+
+def _lifecycle_observation(raw):
+    """Normalize fixed console receipts without retaining surrounding output."""
+    if not isinstance(raw, bytes):
+        raise ValueError("lifecycle observation requires bytes")
+    events = []
+    marker_count = 0
+    invalid = False
+    for line in raw.split(b"\n"):
+        line = line.removesuffix(b"\r")
+        occurrences = line.count(LIFECYCLE_MARKER)
+        if occurrences == 0:
+            continue
+        marker_count += occurrences
+        if occurrences != 1:
+            invalid = True
+            continue
+        value = line.split(LIFECYCLE_MARKER, 1)[1]
+        try:
+            event = value.decode("ascii")
+        except UnicodeDecodeError:
+            invalid = True
+            continue
+        events.append(event)
+    sequence = tuple(events)
+    if invalid or sequence not in LIFECYCLE_BOUNDARIES:
+        return {"state": "invalid", "events": [], "last_event": None,
+                "boundary": "invalid", "marker_count": marker_count}
+    if not sequence:
+        return {"state": "absent", "events": [], "last_event": None,
+                "boundary": LIFECYCLE_BOUNDARIES[sequence], "marker_count": 0}
+    return {"state": "valid", "events": list(sequence),
+            "last_event": sequence[-1],
+            "boundary": LIFECYCLE_BOUNDARIES[sequence],
+            "marker_count": marker_count}
 
 
 def _controller_output_names():
     public = {"result.json"}
-    overlays = {"same-path-positive.qcow2", "guest.qcow2"}
+    overlays = {"same-path-positive.qcow2", "guest.qcow2",
+                "same-path-positive-collector.jsonl"}
     public.update({"prepare-same-path-positive.qcow2.log",
                    "qemu-same-path-positive.log",
                    "same-path-positive-serial.log", "same-path-positive.json",
@@ -45,7 +128,7 @@ def _controller_output_names():
     return public, overlays
 
 
-def _read_bounded_regular(path):
+def _read_bounded_regular(path, maximum=MAX_PUBLIC_OUTPUT_BYTES):
     flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -53,10 +136,10 @@ def _read_bounded_regular(path):
     try:
         before = os.fstat(descriptor)
         if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
-                or before.st_size > MAX_PUBLIC_OUTPUT_BYTES):
+                or before.st_size > maximum):
             raise ValueError("unsafe or oversized update controller output: " + path.name)
         chunks = []
-        remaining = MAX_PUBLIC_OUTPUT_BYTES + 1
+        remaining = maximum + 1
         while remaining:
             chunk = os.read(descriptor, min(128 * 1024, remaining))
             if not chunk:
@@ -87,7 +170,7 @@ def _missing_report_diagnostic(controller, payloads):
         return None
     inputs = controller.get("inputs")
     expected_inputs = {
-        "update_boot.py", "update_guest.py", "update_boot_failure.py",
+        "update_boot.py", "update_boot_failure.py",
         "expected.json", "update-policy.json", "update-o.service", "s.service",
         "update-b.service", "update-f.service", "expected-positive.json",
         *("expected-" + case + ".json" for case in NEGATIVE_CASES),
@@ -101,32 +184,62 @@ def _missing_report_diagnostic(controller, payloads):
     report_raw = payloads.get(report_name) if report_name in payloads else None
     if report_raw is not None and not isinstance(report_raw, bytes):
         return None
-    report = ({"name": report_name, "state": "absent", "bytes": 0,
-               "sha256": None} if report_raw is None else
-              {"name": report_name, "state": "empty", "bytes": len(report_raw),
-               "sha256": hashlib.sha256(report_raw).hexdigest()})
+    report = _output_observation(report_name, report_raw, 128 * 1024)
     if report_raw not in (None, b""):
         return None
+    collector_name = "same-path-positive-collector.jsonl"
+    collector_raw = payloads.get(collector_name)
+    if collector_raw is not None and not isinstance(collector_raw, bytes):
+        return None
+    collector = _output_observation(
+        collector_name, collector_raw, MAX_COLLECTOR_DIAGNOSTIC)
+    collector_events = None
+    collector_prefix_validated = False
+    collector_stream_validated = False
+    if collector["state"] == "ready":
+        try:
+            collector_events = validate_collector_diagnostic(
+                collector_raw, inputs["update_boot_failure.py"])
+        except ValueError:
+            collector_events = None
+        if collector_events is not None:
+            collector_prefix_validated = True
+            collector_stream_validated = collector_events["suffix"] is None
+            if (isinstance(collector_events.get("terminal"), dict)
+                    and collector_events["terminal"].get("event")
+                    == "collector-completed"):
+                return None
+    elif collector["state"] not in {"absent", "empty"}:
+        return None
+    log_name = "qemu-same-path-positive.log"
+    log_raw = payloads.get(log_name) if log_name in payloads else None
+    serial_name = "same-path-positive-serial.log"
+    serial_raw = payloads.get(serial_name) if serial_name in payloads else None
+    if ((log_raw is not None and not isinstance(log_raw, bytes))
+            or (serial_raw is not None and not isinstance(serial_raw, bytes))):
+        return None
+    log = _output_observation(log_name, log_raw, MAX_QEMU_LOG)
+    serial = _output_observation(serial_name, serial_raw, MAX_SERIAL_LOG)
+    lifecycle = _lifecycle_observation(serial_raw or b"")
     phase = controller.get("phase_failure")
     phase_report = phase.get("report") if isinstance(phase, dict) else None
+    phase_collector = phase.get("collector") if isinstance(phase, dict) else None
+    phase_log = phase.get("log") if isinstance(phase, dict) else None
+    phase_serial = phase.get("serial") if isinstance(phase, dict) else None
     if (not isinstance(phase, dict) or set(phase) != {
             "label", "command_sha256", "exit_code", "log_name", "serial_name",
-            "report",
+            "log", "serial", "report", "collector",
             }
             or phase.get("label") != "same-path-positive"
             or phase.get("command_sha256") != command_hash
             or type(phase.get("exit_code")) is not int
             or phase.get("exit_code") != 0
-            or phase.get("log_name") != "qemu-same-path-positive.log"
-            or phase.get("serial_name") != "same-path-positive-serial.log"
-            or not isinstance(phase_report, dict)
-            or set(phase_report) != {"name", "state", "bytes", "sha256"}
-            or not isinstance(phase_report.get("name"), str)
-            or not isinstance(phase_report.get("state"), str)
-            or type(phase_report.get("bytes")) is not int
-            or (phase_report.get("sha256") is not None
-                and not isinstance(phase_report.get("sha256"), str))
-            or phase_report != report):
+            or phase.get("log_name") != log_name
+            or phase.get("serial_name") != serial_name
+            or not _matches_output_observation(phase_log, log)
+            or not _matches_output_observation(phase_serial, serial)
+            or not _matches_output_observation(phase_report, report)
+            or not _matches_output_observation(phase_collector, collector)):
         return None
     cleanup = controller.get("child_cleanup")
     if (not isinstance(cleanup, dict)
@@ -171,8 +284,12 @@ def _missing_report_diagnostic(controller, payloads):
         "process": {"command_sha256": command_hash, "exit_code": 0,
                     "cleanup_signal_sent": False},
         "report": report,
-        "outputs": {"serial_name": phase["serial_name"],
-                    "qemu_log_name": phase["log_name"]},
+        "outputs": {"qemu": log, "serial": serial,
+                    "lifecycle": lifecycle},
+        "collector": {"observation": collector,
+                      "prefix_validated": collector_prefix_validated,
+                      "stream_validated": collector_stream_validated,
+                      "events": collector_events},
         "inputs": inputs,
         "resources": {"cpu.max": final["cpu.max"],
                       "memory.max": final["memory.max"],
@@ -182,22 +299,58 @@ def _missing_report_diagnostic(controller, payloads):
                       "memory.events": {name: events[name]
                                         for name in sorted(published_event_names)}},
     }
-    return (json.dumps(diagnostic, sort_keys=True, separators=(",", ":"))
-            + "\n").encode()
+    raw = (json.dumps(diagnostic, sort_keys=True, separators=(",", ":"))
+           + "\n").encode()
+    return raw, collector_prefix_validated, collector_stream_validated
 
 
-def _fixed_missing_report_controller(inputs):
+def _fixed_missing_report_controller(inputs, collector_prefix_validated,
+                                     collector_stream_validated):
     result = {
         "schema": 1, "passed": False, "guest_booted": False,
         "release_qualified": False, "active_phase": "same-path-positive",
         "failure": "same-path-positive exited without a report; compact diagnostic validated",
         "negative_reports": [], "phase_reports": [],
         "inputs": {name: inputs[name] for name in (
-            "update_boot.py", "update_guest.py", "update_boot_failure.py")},
+            "update_boot.py", "update_boot_failure.py")},
         "phase_diagnostic_validated": True,
+        "collector_prefix_validated": collector_prefix_validated,
+        "collector_stream_validated": collector_stream_validated,
         "transition_failure_validated": False,
     }
     return (json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def _validated_transition_report_evidence(report_raw, collector_raw, runner_hash):
+    """Bind the retained report bytes to its completed diagnostic stages."""
+    report_observation = {
+        "name": "same-path-positive.json",
+        "state": "ready",
+        "bytes": len(report_raw),
+        "sha256": hashlib.sha256(report_raw).hexdigest(),
+    }
+    if not isinstance(collector_raw, bytes):
+        return None
+    try:
+        collector = validate_collector_diagnostic(collector_raw, runner_hash)
+    except (TypeError, ValueError):
+        return None
+    expected_terminal = {
+        "event": "collector-completed",
+        "stage": TRANSITION_COLLECTOR_STAGES[-1],
+        "report": {key: report_observation[key]
+                   for key in ("bytes", "sha256")},
+    }
+    if (collector.get("suffix") is not None
+            or collector.get("stages") != list(TRANSITION_COLLECTOR_STAGES)
+            or collector.get("terminal") != expected_terminal):
+        return None
+    return {
+        "report_declared_stages": list(TRANSITION_COLLECTOR_STAGES[:-1]),
+        "collector_observed_stages": list(TRANSITION_COLLECTOR_STAGES),
+        "report": report_observation,
+        "collector_terminal": expected_terminal,
+    }
 
 
 def _transition_failure_publication(payloads):
@@ -246,10 +399,13 @@ def _transition_failure_publication(payloads):
     if embedded is not None:
         validated_embedded = validate_transition_failure_report(embedded, runner_hash)
     if not report_claimed:
-        diagnostic = _missing_report_diagnostic(controller, payloads)
-        if diagnostic is not None:
+        diagnostic_result = _missing_report_diagnostic(controller, payloads)
+        if diagnostic_result is not None:
+            diagnostic, prefix_validated, stream_validated = diagnostic_result
             return [("controller-result.json",
-                     _fixed_missing_report_controller(controller["inputs"])),
+                     _fixed_missing_report_controller(
+                         controller["inputs"], prefix_validated,
+                         stream_validated)),
                     ("same-path-positive-diagnostic.json", diagnostic)]
         return [("controller-result.json",
                  _fixed_transition_failure_controller(runner_hash, False))]
@@ -265,15 +421,25 @@ def _transition_failure_publication(payloads):
             != "RuntimeError: bootc transition probe failed; inspect bounded report"):
         return [("controller-result.json",
                  _fixed_transition_failure_controller(runner_hash, False))]
+    diagnostic_evidence = _validated_transition_report_evidence(
+        report_raw, payloads.get("same-path-positive-collector.jsonl"),
+        runner_hash)
+    if diagnostic_evidence is None:
+        return [("controller-result.json",
+                 _fixed_transition_failure_controller(runner_hash, False))]
     return [
         ("controller-result.json",
-         _fixed_transition_failure_controller(runner_hash, True)),
+         _fixed_transition_failure_controller(
+             runner_hash, True, diagnostic_evidence)),
         ("same-path-positive.json", report_raw),
     ]
 
 
-def _fixed_transition_failure_controller(runner_hash, report_validated):
+def _fixed_transition_failure_controller(runner_hash, report_validated,
+                                         diagnostic_evidence=None):
     """Serialize only fixed controller facts for the diagnostic publication path."""
+    if report_validated != (diagnostic_evidence is not None):
+        raise ValueError("transition diagnostic publication is inconsistent")
     result = {
         "schema": 1,
         "passed": False,
@@ -288,6 +454,8 @@ def _fixed_transition_failure_controller(runner_hash, report_validated):
         "inputs": {"update_boot_failure.py": runner_hash},
         "transition_failure_validated": report_validated,
     }
+    if diagnostic_evidence is not None:
+        result["diagnostic_evidence"] = diagnostic_evidence
     return (json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
@@ -302,8 +470,19 @@ def retain_controller_output(output, evidence):
             raise ValueError("unexpected update controller output: " + path.name)
         names.add(path.name)
     retained = []
-    cached = {name: _read_bounded_regular(output / name)
-              for name in ("result.json", "same-path-positive.json")
+    def retained_maximum(name):
+        if name.endswith("-collector.jsonl"):
+            return MAX_COLLECTOR_DIAGNOSTIC
+        if name == "qemu-same-path-positive.log":
+            return MAX_QEMU_LOG
+        return MAX_PUBLIC_OUTPUT_BYTES
+
+    cached = {name: _read_bounded_regular(
+                  output / name, retained_maximum(name))
+              for name in ("result.json", "same-path-positive.json",
+                           "same-path-positive-collector.jsonl",
+                           "qemu-same-path-positive.log",
+                           "same-path-positive-serial.log")
               if name in names}
     payloads = _transition_failure_publication(cached)
     if payloads is None:
@@ -420,9 +599,60 @@ def _prepare_source_disk(source, storage, run):
         shutil.rmtree(staging)
 
 
+def _retained_predecessor_controller(config, selected, reports):
+    """Bind the promoted controller to the exact predecessor preflight."""
+    try:
+        manifest = selected["manifest"]
+        preflight = config["preflight"]
+        inspect = reports["inspect"]
+        prepare = reports["prepare"]
+        common = {
+            "source_commit": preflight["source_commit"],
+            "image_source_commit": selected["tested_commit"],
+            "variant": "generic",
+            "base": manifest["base"],
+        }
+        for phase, report in reports.items():
+            if (not isinstance(report, dict)
+                    or type(report.get("schema")) is not int
+                    or report["schema"] != 1
+                    or report.get("phase") != phase
+                    or report.get("passed") is not True
+                    or report.get("guest_booted") is not False
+                    or report.get("os_qualified") is not False
+                    or report.get("installation_attempted") is not False
+                    or any(report.get(key) != value
+                           for key, value in common.items())):
+                raise ValueError(
+                    "retained predecessor preflight envelope differs")
+        loaded = inspect.get("loaded_image")
+        if (not isinstance(loaded, dict)
+                or set(loaded) != {"Id", "Digest", "Architecture", "Os"}
+                or not isinstance(loaded.get("Id"), str)
+                or re.fullmatch(r"(?:sha256:)?[a-f0-9]{64}", loaded["Id"])
+                   is None
+                or "sha256:" + loaded["Id"].removeprefix("sha256:")
+                   != manifest["archive"]["image_id"]
+                or loaded.get("Digest") != config["manifest_digest"]
+                or loaded.get("Architecture") != "amd64"
+                or loaded.get("Os") != "linux"
+                or prepare.get("verified_archive") != manifest["archive"]):
+            raise ValueError("retained predecessor image identity differs")
+        installed = inspect.get("installed_files")
+        controller = validate_controller_identity(
+            installed.get("atomic_update_controller")
+            if isinstance(installed, dict) else None)
+        if controller != validate_controller_identity(preflight["controller"]):
+            raise ValueError("retained predecessor controller identity differs")
+        return controller
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("malformed retained predecessor preflight") from error
+
+
 def run_update(root, group, podman, image_id, storage, containers, run, pins,
                current_lock, current_digest, current_source, current_signing,
-               current_authentication, release_policy, release_policy_bytes):
+               current_authentication, release_policy, release_policy_bytes,
+               current_controller):
     """Install the retained predecessor, switch to current, then boot rollback."""
     root, storage = Path(root), Path(storage)
     evidence = root / ".cache/atomic-update-evidence"
@@ -432,11 +662,36 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
               "scope": "Disposable exact predecessor, fixture-signed update and booted rollback"}
     output = None
     try:
-        record["disk_free_before_update"] = shutil.disk_usage(storage).free
-        if record["disk_free_before_update"] < 30 * 1024**3:
-            raise ValueError("Need 30 GiB free for predecessor install and persistent update boots")
         config = unique_json((root / "image/atomic/update-base.lock.json").read_bytes())
         selected = require_update_base(config, pins, current_lock)
+        preflight = (root / "docs/security/reports/P0-03-atomic-preflight"
+                     / str(config["preflight"]["run_id"]))
+        old_original_policy_sha256 = None
+        retained_reports = {}
+        for phase in ("inspect", "prepare"):
+            report_raw = _read_bounded_regular(
+                preflight / (phase + ".json"))
+            if (hashlib.sha256(report_raw).hexdigest()
+                    != config["preflight"][phase + "_sha256"]):
+                raise ValueError("retained predecessor preflight evidence changed")
+            retained_reports[phase] = unique_json(report_raw)
+            if phase == "inspect":
+                old_original_policy_sha256 = retained_reports[phase][
+                    "expected_inputs"]["trust"]["etc/containers/policy.json"]
+        controller = _retained_predecessor_controller(
+            config, selected, retained_reports)
+        if controller != validate_controller_identity(current_controller):
+            raise ValueError(
+                "predecessor and current Atomic update controllers differ")
+        if (not isinstance(old_original_policy_sha256, str)
+                or len(old_original_policy_sha256) != 64
+                or any(character not in "0123456789abcdef"
+                       for character in old_original_policy_sha256)):
+            raise ValueError("retained predecessor policy identity is invalid")
+        record["disk_free_before_update"] = shutil.disk_usage(storage).free
+        if record["disk_free_before_update"] < 30 * 1024**3:
+            raise ValueError(
+                "Need 30 GiB free for predecessor install and persistent update boots")
         metadata = unique_json((root / ".cache/atomic-update-artifact.json").read_bytes())
         validate_artifact_metadata(config, metadata)
         wrapper = {"schema": 1, "os_qualified": False, "signature_qualified": False,
@@ -452,19 +707,8 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
                                  "run_id": selected["run_id"],
                                  "artifact_id": selected["artifact"]["id"],
                                  "manifest_digest": old_digest,
-                                 "image_id": old_image_id}
-        preflight = root / "docs/security/reports/P0-03-atomic-preflight" / str(config["preflight"]["run_id"])
-        old_original_policy_sha256 = None
-        for phase in ("inspect", "prepare"):
-            if sha256(preflight / (phase + ".json")) != config["preflight"][phase + "_sha256"]:
-                raise ValueError("retained predecessor preflight evidence changed")
-            if phase == "inspect":
-                old_preflight = unique_json((preflight / "inspect.json").read_bytes())
-                old_original_policy_sha256 = old_preflight["expected_inputs"]["trust"]["etc/containers/policy.json"]
-        if (not isinstance(old_original_policy_sha256, str)
-                or len(old_original_policy_sha256) != 64
-                or any(character not in "0123456789abcdef" for character in old_original_policy_sha256)):
-            raise ValueError("retained predecessor policy identity is invalid")
+                                 "image_id": old_image_id,
+                                 "controller": controller}
         record["old_oci"] = unpack_oci(old_archive, storage / "update-old-oci",
                                         old_digest, old_image_id)
         old_source = storage / "update-old-signed"
@@ -523,7 +767,7 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
                                      current_digest)
         inputs = storage / "update-boot-input"
         inputs.mkdir(mode=0o755)
-        for name in ("update_boot.py", "update_guest.py", "update_boot_failure.py",
+        for name in ("update_boot.py", "update_boot_failure.py",
                      "update-o.service", "s.service", "update-b.service",
                      "update-f.service"):
             shutil.copyfile(root / "image/atomic" / name, inputs / name)
@@ -534,6 +778,7 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
         expected = {"schema": 1, "nonce": uuid.uuid4().hex,
                     "old_digest": old_digest, "new_digest": current_digest,
                     "source_disk": source_disk,
+                    "controller": controller,
                     "signature_sha256": current_authentication["signature_sha256"],
                     "policy_sha256": sha256(inputs / "update-policy.json"),
                     "original_policy_sha256": old_original_policy_sha256}
