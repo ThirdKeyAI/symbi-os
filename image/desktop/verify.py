@@ -19,6 +19,7 @@ CONTROLLER_ENTRYPOINT_CONTEXT = (
 CONTROLLER_BRIDGE_CONTEXT = (
     'system_u:object_r:symbi_bootc_transition_exec_t:s0')
 INSTALL_CONTEXT = 'system_u:system_r:install_t:s0'
+DEFAULT_CONTEXT_MAX_BYTES = 4096
 
 
 def unique_json(raw):
@@ -60,12 +61,39 @@ def fixed_file(path, mode, maximum):
         os.close(descriptor)
 
 
+def require_default_file_context(path, expected, *, runner=None):
+    """Require the exact default context recorded in the installed image policy."""
+    runner = subprocess.run if runner is None else runner
+    result = runner(
+        ['/usr/bin/matchpathcon', '-N', '-n', '-m', 'file', str(path)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, timeout=15, check=False,
+        env={'LANG': 'C.UTF-8', 'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'})
+    try:
+        returncode = result.returncode
+        stdout = result.stdout
+        stderr = result.stderr
+    except AttributeError as error:
+        raise ValueError(
+            'Installed Atomic update default file context differs') from error
+    if (type(returncode) is not int or returncode != 0
+            or not isinstance(stdout, bytes) or not isinstance(stderr, bytes)
+            or len(stdout) > DEFAULT_CONTEXT_MAX_BYTES
+            or len(stderr) > DEFAULT_CONTEXT_MAX_BYTES or stderr
+            or stdout != (expected + '\n').encode('ascii')):
+        raise ValueError('Installed Atomic update default file context differs')
+
+
 def verify_atomic_update_controller(source):
     """Bind the immutable controller and minimal expanded SELinux policy."""
     entrypoint = fixed_file(CONTROLLER_ENTRYPOINT, 0o755, 256 * 1024)
     bridge = fixed_file(CONTROLLER_BRIDGE, 0o755, 256 * 1024)
     controller = fixed_file(CONTROLLER, 0o444, 256 * 1024)
     manifest_file = fixed_file(CONTROLLER_MANIFEST, 0o444, 128 * 1024)
+    require_default_file_context(
+        CONTROLLER_ENTRYPOINT, CONTROLLER_ENTRYPOINT_CONTEXT)
+    require_default_file_context(
+        CONTROLLER_BRIDGE, CONTROLLER_BRIDGE_CONTEXT)
     manifest = unique_json(manifest_file['raw'])
     expansion = {
         'schema': 2, 'policy': 'symbi_atomic_update',

@@ -57,15 +57,24 @@ def fixed_file(path, *, mode, maximum):
         os.close(descriptor)
 
 
-def run(command, *, cwd=None):
+def run(command, *, cwd=None, require_empty_stderr=False):
     result = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             timeout=120, check=False,
                             env={"LANG": "C.UTF-8", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
     if (len(result.stdout) > QUERY_MAX_BYTES or len(result.stderr) > QUERY_MAX_BYTES
-            or result.returncode != 0):
+            or result.returncode != 0
+            or (require_empty_stderr and result.stderr)):
         raise ValueError("Atomic update policy build/query command failed")
     return result.stdout.decode("utf-8", "strict")
+
+
+def require_default_file_context(path, expected):
+    """Require the exact file context bootc will apply when deploying the image."""
+    value = run(["/usr/bin/matchpathcon", "-N", "-n", "-m", "file",
+                 str(path)], require_empty_stderr=True)
+    if value != expected + "\n":
+        raise ValueError("Atomic update default file context differs")
 
 
 def query(policy, mode, source, target, klass, permission=None):
@@ -293,24 +302,14 @@ def main():
     module = ROOT / (POLICY_NAME + ".pp")
     fixed_file(module, mode=0o644, maximum=POLICY_MAX_BYTES)
     run(["/usr/sbin/semodule", "-n", "-X", "400", "-i", str(module)])
-    run(["/usr/sbin/restorecon", "-F", str(ENTRYPOINT_PATH),
-         str(BRIDGE_PATH)])
     policy_files = sorted(Path("/etc/selinux/targeted/policy").glob("policy.*"))
     if len(policy_files) != 1:
         raise ValueError("installed SELinux policy image is ambiguous")
     candidate = collect_expanded_evidence(policy_files[0])
     evidence = validate_and_retain_expanded_evidence(
         candidate, Path("/symbi-build-evidence"))
-    label = os.getxattr(ENTRYPOINT_PATH, "security.selinux")
-    if label.endswith(b"\0"):
-        label = label[:-1]
-    if label.decode("ascii", "strict") != ENTRYPOINT_CONTEXT:
-        raise ValueError("Atomic update entrypoint label differs")
-    bridge_label = os.getxattr(BRIDGE_PATH, "security.selinux")
-    if bridge_label.endswith(b"\0"):
-        bridge_label = bridge_label[:-1]
-    if bridge_label.decode("ascii", "strict") != BRIDGE_CONTEXT:
-        raise ValueError("bootc transition bridge label differs")
+    require_default_file_context(ENTRYPOINT_PATH, ENTRYPOINT_CONTEXT)
+    require_default_file_context(BRIDGE_PATH, BRIDGE_CONTEXT)
     manifest = {
         "schema": 1, "policy": POLICY_NAME,
         "entrypoint": {"path": str(ENTRYPOINT_PATH), "sha256": entrypoint_hash,

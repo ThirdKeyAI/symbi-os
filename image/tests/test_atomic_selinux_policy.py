@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -73,6 +74,117 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_policy_sources(te, fc.replace(
                 b"/usr/libexec/symbi-atomic-update", b"/usr/libexec/copied-update"))
+
+    def test_default_file_context_query_requires_exact_untranslated_mapping(self):
+        with patch.object(
+                selinux_install, "run",
+                return_value=ENTRYPOINT_CONTEXT + "\n") as runner:
+            self.assertIsNone(selinux_install.require_default_file_context(
+                ENTRYPOINT_PATH, ENTRYPOINT_CONTEXT))
+        runner.assert_called_once_with([
+            "/usr/bin/matchpathcon", "-N", "-n", "-m", "file",
+            str(ENTRYPOINT_PATH),
+        ], require_empty_stderr=True)
+
+        for value in (
+                "",
+                ENTRYPOINT_CONTEXT,
+                ENTRYPOINT_CONTEXT + "\n\n",
+                f"{ENTRYPOINT_PATH} {ENTRYPOINT_CONTEXT}\n",
+                BRIDGE_CONTEXT + "\n",
+                ENTRYPOINT_CONTEXT + " \n",
+                ENTRYPOINT_CONTEXT + "\0\n",
+        ):
+            with self.subTest(value=repr(value)), \
+                    patch.object(selinux_install, "run", return_value=value), \
+                    self.assertRaisesRegex(
+                        ValueError, "default file context differs"):
+                selinux_install.require_default_file_context(
+                    ENTRYPOINT_PATH, ENTRYPOINT_CONTEXT)
+
+        completed = subprocess.CompletedProcess(
+            [], 0, (ENTRYPOINT_CONTEXT + "\n").encode(), b"warning")
+        with patch.object(
+                selinux_install.subprocess, "run", return_value=completed), \
+                self.assertRaisesRegex(
+                    ValueError, "policy build/query command failed"):
+            selinux_install.require_default_file_context(
+                ENTRYPOINT_PATH, ENTRYPOINT_CONTEXT)
+
+    def test_image_build_checks_mapping_instead_of_layer_xattrs(self):
+        installer = (
+            ROOT / "image/atomic/selinux/install.py").read_text()
+        hardener = (ROOT / "image/harden-image.sh").read_text()
+        self.assertNotIn("os.getxattr(", installer)
+        self.assertNotIn("/usr/sbin/restorecon", installer)
+        self.assertIn(
+            "require_default_file_context(ENTRYPOINT_PATH, ENTRYPOINT_CONTEXT)",
+            installer)
+        self.assertIn(
+            "require_default_file_context(BRIDGE_PATH, BRIDGE_CONTEXT)",
+            installer)
+        self.assertIn("gcc make semodule sesearch python3", hardener)
+        self.assertIn("test -x /usr/bin/matchpathcon", hardener)
+        self.assertNotIn(
+            "gcc make matchpathcon semodule sesearch python3", hardener)
+        self.assertNotIn("gcc make semodule restorecon", hardener)
+
+    def test_installed_image_default_context_query_is_bounded_and_exact(self):
+        expected = (ENTRYPOINT_CONTEXT + "\n").encode("ascii")
+        calls = []
+
+        def passing_runner(command, **kwargs):
+            calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, 0, expected, b"")
+
+        self.assertIsNone(desktop_verify.require_default_file_context(
+            desktop_verify.CONTROLLER_ENTRYPOINT,
+            desktop_verify.CONTROLLER_ENTRYPOINT_CONTEXT,
+            runner=passing_runner))
+        self.assertEqual(calls[0][0], [
+            "/usr/bin/matchpathcon", "-N", "-n", "-m", "file",
+            str(desktop_verify.CONTROLLER_ENTRYPOINT),
+        ])
+        self.assertEqual(calls[0][1], {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "timeout": 15,
+            "check": False,
+            "env": {
+                "LANG": "C.UTF-8",
+                "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+            },
+        })
+
+        adversaries = {
+            "absent": subprocess.CompletedProcess([], 0, b"", b""),
+            "wrong": subprocess.CompletedProcess(
+                [], 0, (BRIDGE_CONTEXT + "\n").encode(), b""),
+            "extra-line": subprocess.CompletedProcess(
+                [], 0, expected + b"\n", b""),
+            "nul": subprocess.CompletedProcess(
+                [], 0, expected[:-1] + b"\0\n", b""),
+            "stderr": subprocess.CompletedProcess([], 0, expected, b"warning"),
+            "failed": subprocess.CompletedProcess([], 1, expected, b""),
+            "boolean-status": subprocess.CompletedProcess([], True, expected, b""),
+            "text-output": subprocess.CompletedProcess(
+                [], 0, expected.decode(), ""),
+            "stdout-over-limit": subprocess.CompletedProcess(
+                [], 0, b"x" * (desktop_verify.DEFAULT_CONTEXT_MAX_BYTES + 1),
+                b""),
+            "stderr-over-limit": subprocess.CompletedProcess(
+                [], 0, expected,
+                b"x" * (desktop_verify.DEFAULT_CONTEXT_MAX_BYTES + 1)),
+            "malformed-result": object(),
+        }
+        for name, result in adversaries.items():
+            with self.subTest(name=name), self.assertRaisesRegex(
+                    ValueError, "default file context differs"):
+                desktop_verify.require_default_file_context(
+                    desktop_verify.CONTROLLER_ENTRYPOINT,
+                    desktop_verify.CONTROLLER_ENTRYPOINT_CONTEXT,
+                    runner=lambda *_args, result=result, **_kwargs: result)
 
     def test_expanded_policy_evidence_rejects_broad_or_forbidden_authority(self):
         evidence = {
@@ -644,9 +756,32 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                     "raw": (json.dumps(candidate) + "\n").encode(),
                 },
             }
-            with patch.object(desktop_verify, "fixed_file",
-                              side_effect=lambda path, _mode, _maximum: values[path]):
-                return desktop_verify.verify_atomic_update_controller(source)
+            expected_contexts = {
+                str(desktop_verify.CONTROLLER_ENTRYPOINT): ENTRYPOINT_CONTEXT,
+                str(desktop_verify.CONTROLLER_BRIDGE): BRIDGE_CONTEXT,
+            }
+            mapping_calls = []
+
+            def context_runner(command, **_kwargs):
+                mapping_calls.append(command)
+                context = expected_contexts[command[-1]]
+                return subprocess.CompletedProcess(
+                    command, 0, (context + "\n").encode("ascii"), b"")
+
+            with patch.object(
+                    desktop_verify, "fixed_file",
+                    side_effect=lambda path, _mode, _maximum: values[path]), \
+                    patch.object(
+                        desktop_verify.subprocess, "run",
+                        side_effect=context_runner):
+                result = desktop_verify.verify_atomic_update_controller(source)
+            self.assertEqual(mapping_calls, [
+                ["/usr/bin/matchpathcon", "-N", "-n", "-m", "file",
+                 str(desktop_verify.CONTROLLER_ENTRYPOINT)],
+                ["/usr/bin/matchpathcon", "-N", "-n", "-m", "file",
+                 str(desktop_verify.CONTROLLER_BRIDGE)],
+            ])
+            return result
 
         self.assertEqual(validate(manifest)["expanded_policy"], expansion)
         for name, mutate in (

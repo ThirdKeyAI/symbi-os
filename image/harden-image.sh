@@ -15,9 +15,10 @@ source /etc/os-release
 for executable in Hyprland waybar walker foot bootc; do
   command -v "$executable" >/dev/null
 done
-for executable in gcc make semodule restorecon sesearch python3; do
+for executable in gcc make semodule sesearch python3; do
   command -v "$executable" >/dev/null
 done
+test -x /usr/bin/matchpathcon
 /usr/bin/python3 /tmp/symbi-atomic-update-policy/install.py
 rm -rf /tmp/symbi-atomic-update-policy
 # The selected base uses run0 and contains neither sudo nor visudo. Do not add
