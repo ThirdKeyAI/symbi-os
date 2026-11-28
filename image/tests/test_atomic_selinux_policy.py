@@ -139,6 +139,12 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         def evidence_query(_policy, mode, source, target, klass,
                            permission=None):
             calls.append((mode, source, target, klass, permission))
+            if (mode == "-A" and source is None
+                    and target == "symbi_atomic_update_t"
+                    and klass == "process"
+                    and permission in {"noatsecure", "rlimitinh", "sigkill"}):
+                return [
+                    f"allow init_t symbi_atomic_update_t:process {permission};"]
             rules = {
                 ("-A", "symbi_atomic_update_t",
                  "symbi_atomic_update_exec_t", "file", "entrypoint"): [
@@ -181,6 +187,36 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         self.assertNotIn(
             ("-T", "symbi_atomic_update_t", "install_exec_t", "process", None),
             calls)
+        for permission in (
+                "noatsecure", "setexec", "setcurrent", "dyntransition",
+                "siginh", "rlimitinh", "sigkill"):
+            self.assertNotIn(
+                ("-A", None, "symbi_atomic_update_t", "process", permission),
+                calls)
+
+        def outgoing_controller_permission(_policy, mode, source, target,
+                                           klass, permission=None):
+            if (mode, source, target, klass, permission) == (
+                    "-A", "symbi_atomic_update_t", None, "process", "sigkill"):
+                return [
+                    "allow symbi_atomic_update_t other_t:process sigkill;"]
+            return evidence_query(_policy, mode, source, target, klass,
+                                  permission)
+
+        with patch.object(
+                selinux_install, "query",
+                side_effect=outgoing_controller_permission):
+            candidate = selinux_install.collect_expanded_evidence(
+                Path("/fixed/policy"))
+        self.assertTrue(candidate["forbidden"][
+            "controller_forbidden_process_permissions"])
+        with patch.object(
+                selinux_install, "query",
+                side_effect=outgoing_controller_permission), \
+                self.assertRaisesRegex(
+                    ValueError,
+                    "expanded Atomic update policy evidence differs"):
+            selinux_install.expanded_evidence(Path("/fixed/policy"))
 
         def extra_transition(executable):
             def query_with_extra(_policy, mode, source, target, klass,
@@ -216,6 +252,92 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         with patch.object(selinux_install, "query", side_effect=malformed_transition), \
                 self.assertRaises(ValueError):
             selinux_install.expanded_evidence(Path("/fixed/policy"))
+
+    def test_native_policy_mismatch_retains_bounded_candidate(self):
+        candidate = {
+            "schema": 2,
+            "policy": POLICY_NAME,
+            "install_transition_inventory": copy.deepcopy(
+                INSTALL_TRANSITION_INVENTORY),
+            "required": {
+                "init_entrypoint": False,
+                "init_transition": True,
+                "bridge_entrypoint": True,
+                "bridge_transition": True,
+                "bridge_type_transition": True,
+                "install_sigchld": True,
+            },
+            "forbidden": {
+                "shared_install_type_transition": False,
+                "generic_install_transition": False,
+                "controller_forbidden_process_permissions": False,
+                "controller_policy_load": False,
+                "controller_enforcing_change": False,
+            },
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            with self.assertRaisesRegex(
+                    ValueError, "expanded Atomic update policy evidence differs"):
+                selinux_install.validate_and_retain_expanded_evidence(
+                    candidate, output)
+            retained = json.loads(
+                (output / "atomic-update-policy.json").read_text())
+            self.assertEqual(retained, {
+                "schema": 1,
+                "passed": False,
+                "failure": "expanded-policy-mismatch",
+                "candidate": candidate,
+            })
+            self.assertEqual(
+                (output / "atomic-update-policy.json").stat().st_mode & 0o777,
+                0o600)
+            with self.assertRaises(FileExistsError):
+                selinux_install.validate_and_retain_expanded_evidence(
+                    candidate, output)
+        oversized = copy.deepcopy(candidate)
+        oversized["install_transition_inventory"]["rules"] = [
+            "x" * selinux_install.POLICY_MAX_BYTES]
+        with tempfile.TemporaryDirectory() as temporary, self.assertRaisesRegex(
+                ValueError, "result exceeds its evidence bound"):
+            selinux_install.validate_and_retain_expanded_evidence(
+                oversized, Path(temporary))
+
+    def test_native_policy_success_retains_validated_candidate(self):
+        candidate = {
+            "schema": 2,
+            "policy": POLICY_NAME,
+            "install_transition_inventory": copy.deepcopy(
+                INSTALL_TRANSITION_INVENTORY),
+            "required": {
+                "init_entrypoint": True,
+                "init_transition": True,
+                "bridge_entrypoint": True,
+                "bridge_transition": True,
+                "bridge_type_transition": True,
+                "install_sigchld": True,
+            },
+            "forbidden": {
+                "shared_install_type_transition": False,
+                "generic_install_transition": False,
+                "controller_forbidden_process_permissions": False,
+                "controller_policy_load": False,
+                "controller_enforcing_change": False,
+            },
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            self.assertEqual(
+                selinux_install.validate_and_retain_expanded_evidence(
+                    candidate, output), candidate)
+            retained = json.loads(
+                (output / "atomic-update-policy.json").read_text())
+            self.assertEqual(retained, {
+                "schema": 1,
+                "passed": True,
+                "failure": None,
+                "candidate": candidate,
+            })
 
     def test_compiled_launcher_has_only_fixed_paths_and_arguments(self):
         source = (ROOT / "image/atomic/selinux/symbi-atomic-update.c").read_text()

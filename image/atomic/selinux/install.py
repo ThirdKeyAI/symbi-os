@@ -129,7 +129,8 @@ def install_transition_inventory(lines):
     }
 
 
-def expanded_evidence(policy):
+def collect_expanded_evidence(policy):
+    """Collect a bounded semantic candidate before applying the exact contract."""
     transition_inventory = install_transition_inventory(query(
         policy, "-T", "symbi_atomic_update_t", None, "process"))
     required = {
@@ -170,22 +171,72 @@ def expanded_evidence(policy):
         "generic_install_transition": bool(query(
             policy, "-A", "unconfined_service_t", "install_t",
             "process", "transition")),
+        # These are authorities the controller must not hold. Fedora deliberately
+        # grants init_t lifecycle permissions targeting every domain; those
+        # incoming rules do not authorize the controller to act on another domain.
         "controller_forbidden_process_permissions": any(
             query(policy, "-A", "symbi_atomic_update_t", None,
                   "process", permission)
-            or query(policy, "-A", None, "symbi_atomic_update_t",
-                     "process", permission)
             for permission in forbidden_permissions),
         "controller_policy_load": bool(query(
             policy, "-A", "symbi_atomic_update_t", None, "security", "load_policy")),
         "controller_enforcing_change": bool(query(
             policy, "-A", "symbi_atomic_update_t", None, "security", "setenforce")),
     }
-    return validate_sesearch_evidence({
+    return {
         "schema": 2, "policy": POLICY_NAME,
         "install_transition_inventory": transition_inventory,
         "required": required, "forbidden": forbidden,
-    })
+    }
+
+
+def expanded_evidence(policy):
+    """Return only an exact reviewed semantic result."""
+    return validate_sesearch_evidence(collect_expanded_evidence(policy))
+
+
+def validate_and_retain_expanded_evidence(candidate, output):
+    """Retain the bounded native result even when the exact contract rejects it."""
+    passed = False
+    failure = "expanded-policy-mismatch"
+    try:
+        evidence = validate_sesearch_evidence(candidate)
+        passed = True
+        failure = None
+    except ValueError:
+        evidence = None
+    record = {
+        "schema": 1,
+        "passed": passed,
+        "failure": failure,
+        "candidate": candidate,
+    }
+    raw = (json.dumps(record, sort_keys=True, separators=(",", ":"))
+           + "\n").encode("utf-8")
+    if len(raw) > POLICY_MAX_BYTES:
+        raise ValueError("Atomic update policy result exceeds its evidence bound")
+    directory = os.open(
+        Path(output), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        descriptor = os.open(
+            "atomic-update-policy.json",
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600, dir_fd=directory)
+        try:
+            view = memoryview(raw)
+            while view:
+                written = os.write(descriptor, view)
+                if written <= 0:
+                    raise OSError("Atomic update policy evidence write stopped")
+                view = view[written:]
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory)
+    if not passed:
+        validate_sesearch_evidence(candidate)
+    return evidence
 
 
 def main():
@@ -223,7 +274,9 @@ def main():
     policy_files = sorted(Path("/etc/selinux/targeted/policy").glob("policy.*"))
     if len(policy_files) != 1:
         raise ValueError("installed SELinux policy image is ambiguous")
-    evidence = expanded_evidence(policy_files[0])
+    candidate = collect_expanded_evidence(policy_files[0])
+    evidence = validate_and_retain_expanded_evidence(
+        candidate, Path("/symbi-build-evidence"))
     label = os.getxattr(ENTRYPOINT_PATH, "security.selinux")
     if label.endswith(b"\0"):
         label = label[:-1]
