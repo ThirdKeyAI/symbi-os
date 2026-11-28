@@ -1,0 +1,55 @@
+name: Headless securecore base verification
+
+on:
+  push:
+    branches: [main, card/P0-07-headless-image]
+    paths:
+      - "image/headless/base-images.json"
+      - "image/headless/verify_base.py"
+      - "scripts/check-headless-base.sh"
+      - "image/keys/secureblue-2026.pub"
+      - "image/toolchain/bootstrap_cosign.py"
+      - "image/toolchain/cosign.json"
+      - "image/toolchain/reuse.py"
+      - "image/toolchain/keys/**"
+      - ".github/workflows/headless-base.yml"
+  pull_request:
+    paths:
+      - "image/headless/base-images.json"
+      - "image/headless/verify_base.py"
+      - "scripts/check-headless-base.sh"
+      - "image/keys/secureblue-2026.pub"
+      - "image/toolchain/bootstrap_cosign.py"
+      - "image/toolchain/cosign.json"
+      - "image/toolchain/reuse.py"
+      - "image/toolchain/keys/**"
+      - ".github/workflows/headless-base.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: headless-base-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the proposed OS revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Verify the selected securecore tag and digest
+        run: bash scripts/check-headless-base.sh
+      - name: Retain public base-verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: headless-base-evidence
+          path: .cache/headless-base-evidence/
+          retention-days: 14
+          if-no-files-found: error

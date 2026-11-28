@@ -19,6 +19,17 @@ Actual image boot, desktop interaction, Fedora sandbox qualification and signed
 updates/rollback remain open. No OS release has been published. The desktop
 trusted approval surface and OS agent services are planned in later phases.
 
+A separate [headless host profile](docs/headless-profile.md), with its
+[image preparation contract](image/headless/README.md), is now planned for
+machines that host Symbiont and governed workers without a desktop environment.
+It will use secureblue's `securecore-main-hardened` server family, its own exact
+base and release trust, key-only per-machine Ignition provisioning, and no live
+grant or approval surface. The first fail-closed preparation tranche records an
+exact discovered base candidate, separate pending release trust and a closed
+recipe, but the base has not been authenticated and the recipe cannot yet emit
+an image. Nothing has been built, booted, signed or released. Its implementation
+and acceptance gates are tracked in [P0-07](docs/cards/P0-07.md).
+
 The current generic image includes the initial Tokyo Night defaults and 98
 JetBrains Mono/Symbols Nerd Font faces. The rest of the requested
 [Ombuntu desktop profile](docs/desktop-profile.md), including full shortcut
@@ -61,6 +72,7 @@ containment and update behavior have passed the same installed-image checks.
 - [Build plan and task cards](docs/build-plan.md)
 - [P0-01 implementation and handoff](docs/cards/P0-01.md)
 - [P0-02 design models and verification](formal/VERIFY.md)
+- [P0-07 headless image and release profile](docs/cards/P0-07.md)
 - [Security invariants and evidence status](docs/security/invariants.md)
 - [Open implementation questions](docs/open-questions.md)
 - [Pinned dependencies and tools](docs/dependencies.md)

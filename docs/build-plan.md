@@ -671,6 +671,7 @@ Open questions raised: <links, or none>
 | P0-04 | Qualify Symbiont 3.0's Landlock route on the Fedora Atomic image (platform diagnostic and release driver); retain the report | P0-03 | INV-1, 7 | Implementation agent | In review; pidfd process identity corrected, exact rerun pending |
 | P0-05 | Container tier on Fedora Atomic: moby-engine or Podman for Symbiont's Docker and gVisor routes; qualify the choice | P0-03 | INV-1 | Implementation agent | In review; Moby candidate boot path, authenticated fixture intake and six-run controller prepared; no candidate boot has run; producer prerequisites, native second qualification boot and managed route pending |
 | P0-06 | HIGHLY EXPERIMENTAL offline interactive development-appliance VM handoff | P0-03 | INV-12 | Implementation agent | In review; controller prepared; blocked on fresh reviewed generic Atomic preflight and hosted runtime evidence |
+| P0-07 | Separate securecore-based headless image and release stream for Symbiont and governed workers | P0-01; shared P0-03 Atomic machinery; P0-04 and P0-05 before release | INV-1, 2, 5, 7, 12 | Implementation agent | In review; fail-closed base/trust/recipe preparation present; hosted base authentication, build, boot, native qualification and release pending |
 | P1-01 | symbi-common: principal IDs, D-Bus types, Symbiont API and journal clients | P0-01 | INV-5 |  | Not started |
 | P1-02 | symbi-run: desktop launcher over Symbiont's managed CLI route (governed mode) | P1-01, P0-04 | INV-7, 13 |  | Not started |
 | P1-03 | symbi-egressd: Symbiont outbound capabilities for APIs; allowlisted CONNECT proxy for workspace mode | P1-01 | INV-1, 5, 6, 7 |  | Not started |
@@ -703,6 +704,7 @@ Open questions raised: <links, or none>
 | P5-05 | Trace monitor | P0-02, P3-02 | INV-5 |  | Not started |
 | P5-06 | Unified kernel images, dm-verity, measured boot | P0-03 | INV-12 |  | Not started |
 | P5-07 | OS-shipped skills: symbi-doctor, symbi-policy-author, flight-recorder-review, os-agent-guide | P5-01 | INV-11, 12 |  | Not started |
+| P5-08 | Optional headless microVM worker tier on Symbiont's supported Firecracker route | P0-07, P1-03, P1-10, P1-11 | INV-1, 3, 5, 6, 7, 10, 12 |  | Not started; outside the first headless release |
 | V-01 | symbi-voiced: Rust wake-word pipeline and VAD, no network | P2-03 | INV-12, 14 |  | Not started |
 | V-02 | Voice pipeline: capture, whisper.cpp, Piper, mic indicator | V-01, P1-05 | INV-8, 14 |  | Not started |
 | V-03 | Voice provider modes: API key, subscription CLI, vendor app | V-02 | INV-6, 8 |  | Not started |

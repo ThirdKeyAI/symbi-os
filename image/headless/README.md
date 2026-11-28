@@ -1,0 +1,132 @@
+# Headless image profile
+
+**Current state:** fail-closed design and input preparation only. This directory
+records an exact discovered base candidate, separate pending release trust, a
+closed recipe, minimal hardening overlay and hosted-verification controller.
+The base signature and compatibility fields remain false, so the recipe refuses
+to render. No recipe output, build context, image, boot, signature or release
+exists.
+
+The planned headless profile runs the Symbiont runtime and governed workers on a
+signed Fedora Atomic server without carrying the desktop environment. It uses
+secureblue's maintained `securecore-main-hardened` family as a new, exact,
+publisher-verified base. It is not produced by removing packages from either
+Sericea desktop image.
+
+The first output is one generic `linux/amd64` stream in the planned
+`ghcr.io/thirdkeyai/symbiont-os-headless` repository. A future GPU or additional
+architecture profile needs its own base, package, boot and hardware evidence.
+The optional [P5-08 microVM worker tier](../../docs/cards/P5-08.md) is also
+future work. The first headless release has no Firecracker guest bundle, does
+not expose `/dev/kvm` to workers and does not depend on virtualization support.
+
+## Separation from the desktop
+
+Headless inputs and evidence will live under a distinct namespace:
+
+- `image/headless/base-images.json` and `image/headless/release-trust.json` for
+  exact base and release repository scopes;
+- `image/headless/images.lock.json` and `image/headless/preflight.lock.json` for
+  retained development subjects and reviewed readiness;
+- headless preparation, package installation, installed-payload verification and
+  build controllers that do not import desktop recipes or controller schemas;
+- separate base-intake, image, preflight, boot and release evidence artifacts.
+
+Generic archive streaming, resource controls, signature-policy rendering, the
+Atomic update controller and its SELinux policy should be extracted or
+parameterised as shared machinery. Shared code must receive the profile and
+exact configuration paths explicitly. It must never infer a desktop lock,
+repository or payload for a headless operation.
+
+The installed headless policy permits only its exact release repository and the
+selected securecore base digest. The desktop policy remains limited to the
+desktop repositories and Sericea bases. This prevents a valid signature made for
+one profile from authorising a transition to the other.
+
+## Minimum implementation file boundary
+
+The first implementation should stay inside this file boundary. A module may be
+combined during review, but doing so must not merge headless pins, locks, trust
+or evidence with the desktop profile.
+
+| Tranche | Files to add or change | Result, not a wider claim |
+| --- | --- | --- |
+| Present preparation | `image/headless/base-images.json`, `image/headless/release-trust.json`, `image/headless/verify_base.py`, `image/headless/recipe.py`, `image/headless/harden-image.sh`, `image/headless/overlay/`, `image/tests/test_headless_image.py`, `scripts/check-headless-base.sh`, `.github/workflows/headless-base.yml`; profile separation in `image/signing.py` | Exact untrusted candidate and repository schemas, publisher-verification controller, pending release trust, closed recipe and rejection tests; emits no image |
+| Prepare and assemble | `image/headless/inputs.py`, `image/headless/prepare.py`, `image/headless/build.py`, `image/headless/verify.py`, `image/headless/images.lock.json`, `image/tests/test_headless_image.py`, `.github/workflows/headless-image.yml` | Offline payload, one resource-bounded hosted build, complete installed-payload verification and an unprivileged preflight candidate |
+| Install and qualify | `image/headless/preflight.py`, `image/headless/preflight.lock.json`, `image/headless/provision.py`, `image/headless/fixtures/qualification.bu`, `image/tests/test_headless_qualification.py`; parameterise the shared `image/atomic/` update and SELinux controllers with explicit profile paths | Non-graphical install/boot, key-only fixture, negative listener/grant checks, native runtime qualification and signed update/rollback evidence |
+| Protect release | `image/headless/release.py`, `image/tests/test_headless_release.py`; add an explicit closed `headless` profile to `.github/workflows/release-images.yml` | Protected signing and publication to only `ghcr.io/thirdkeyai/symbiont-os-headless`, consuming only the exact headless locks and evidence |
+
+The path-filtered base-authentication workflow, one later headless image workflow
+and the existing protected release workflow are enough. The implementation
+should not add separate workflows for each internal image stage. Every hosted
+image or VM job uses a profile-specific concurrency group of one and explicit
+CPU, memory, task, disk and timeout caps.
+
+## Payload contract
+
+| Retain | Exclude |
+| --- | --- |
+| Release-mode `symbi` and `symbi-sandbox-supervisor` from the pinned upstream revision | Hyprland, Wayland/X11 sessions and display managers |
+| Only native runtime libraries missing from the authenticated securecore base | Walker, Elephant, Waybar and desktop portals |
+| Atomic update controller, dedicated SELinux policy and signed image trust | Fonts, browser policy, media packages and desktop defaults |
+| OS/runtime licences and subject-bound provenance | Tolaria, Yazi, Glum, Tootles and other human applications |
+| Bounded native qualification helpers | Compilers, build caches, marketplace extensions and task-specific tools |
+
+The existing development runtime is an input candidate, not a release payload.
+Release packaging still needs a tested release-mode build, exact binary and
+licence inventory, loader checks and provenance. Runtime compatibility packages
+currently selected against Sericea cannot be assumed to match securecore; the
+target-base dependency closure must be rediscovered and signed independently.
+
+## Administration and grants
+
+Each machine is provisioned with a strict, per-machine Butane configuration that
+is converted to Ignition. The OS image contains no user password, private key,
+machine public key, provider credential or enabled agent job. The provisioning
+document supplies operator-selected public SSH keys and explicit network policy.
+It supplies no runtime grant, approval receipt or policy widening.
+
+The booted effective SSH configuration must allow public-key authentication
+only, deny direct root and password or keyboard-interactive login, and disable
+agent/X11/TCP forwarding, tunnels and gateway ports. Agent service identities
+have locked passwords, no interactive shell, no SSH key and no administrative
+group membership. The firewall opens SSH only for an explicitly provisioned
+management path. No runtime, worker or approval API listens on an external
+socket by default.
+
+The prepared SSH drop-in does not provision or enable remote access. The sshd
+service and socket require `/etc/symbi/headless-provisioned`, and the image does
+not contain that marker, an administrator or an authorized key. A validated
+per-machine Ignition document must create all four deliberately and open only
+the selected management path; until then SSH stays unavailable.
+
+There is no trusted approval surface in this profile. SSH and remote consoles do
+not count as physical trusted input. Runtime grant creation, widening and
+extension therefore fail closed. Provisioned configuration can only narrow the
+signed image policy; a request outside that policy or one that requires a grant
+is denied and reported. A future paired desktop or local physical-console
+protocol is separate TCB work.
+
+## Qualification before release
+
+Development assembly and an unprivileged preflight may land first, but neither
+is an OS or release result. Publication requires all of the following on one
+exact headless subject:
+
+1. publisher signature verification and passive inventory of the securecore
+   base before use;
+2. offline image assembly with an exact package delta and complete payload and
+   package-set verification;
+3. a non-graphical install and boot with enforcing SELinux, immutable system
+   paths and the key-only Ignition administration fixture;
+4. negative checks for graphical payload, unexpected listeners, runtime approval
+   routes, dynamic grant mutation and cross-profile rebase;
+5. native P0-04 and P0-05 runtime, journal, Landlock, managed-container and
+   escape-suite evidence;
+6. signature-enforced update and booted rollback, plus the wrong-key,
+   wrong-repository, unsigned and altered-manifest controls;
+7. a subject-bound SPDX SBOM, provenance statement, image signature and
+   attestation consumed by the protected release environment.
+
+Headless release evidence is separate from desktop P0-03 evidence. Structural
+documents or host checks cannot replace booted native results.

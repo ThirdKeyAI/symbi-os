@@ -97,6 +97,21 @@ class SigningPolicy(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.bundle()
 
+    def test_duplicate_release_repositories_and_cross_profile_inputs_fail(self):
+        release = copy.deepcopy(self.release)
+        bases = copy.deepcopy(self.bases)
+        release["repositories"]["nvidia"] = release["repositories"]["generic"]
+        bases["variants"]["nvidia"] = {
+            **bases["variants"]["generic"],
+            "image": "ghcr.io/example/base-nvidia@sha256:" + "b" * 64,
+        }
+        with self.assertRaisesRegex(ValueError, "repositories must be unique"):
+            self.module.render(release, bases, self.root)
+        release = copy.deepcopy(self.release)
+        release["profile"] = "headless"
+        with self.assertRaisesRegex(ValueError, "profiles must match"):
+            self.module.render(release, self.bases, self.root)
+
     def test_only_approved_digest_rebases_are_emitted(self):
         ref = "ghcr.io/example/symbi@sha256:" + "b" * 64
         self.assertEqual(self.module.rebase_command(self.bundle(), ref),
