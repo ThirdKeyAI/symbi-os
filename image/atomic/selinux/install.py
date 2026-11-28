@@ -117,13 +117,13 @@ def contains_queried_permission(lines, klass, permission):
 
 
 def controller_has_forbidden_process_permission(lines, permission):
-    """Reject controller authority except the baseline domain self-sigkill rule."""
+    """Reject controller authority except compiled same-domain sigkill."""
     targets = [queried_permission_target(line, "process", permission)
                for line in lines]
     if any(target is None for target in targets):
         return bool(lines)
     if permission == "sigkill":
-        return any(target != "self" for target in targets)
+        return any(target != "symbi_atomic_update_t" for target in targets)
     return bool(targets)
 
 

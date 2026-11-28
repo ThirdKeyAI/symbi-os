@@ -133,21 +133,23 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             with self.subTest(inventory=mutation), self.assertRaises(ValueError):
                 validate_sesearch_evidence(changed)
 
-    def test_compiled_rule_parser_allows_only_baseline_self_sigkill(self):
-        self_rule = (
-            "allow domain self:process { getcap fork getsched sigchld sigkill "
-            "sigstop signull signal };")
+    def test_compiled_rule_parser_allows_only_same_domain_sigkill(self):
+        same_domain_rule = (
+            "allow symbi_atomic_update_t symbi_atomic_update_t:process "
+            "{ fork getcap getsched sigchld sigkill signal signull sigstop };")
         self.assertEqual(
             selinux_install.queried_permission_target(
-                self_rule, "process", "sigkill"),
-            "self")
+                same_domain_rule, "process", "sigkill"),
+            "symbi_atomic_update_t")
         self.assertFalse(
             selinux_install.controller_has_forbidden_process_permission(
-                [self_rule], "sigkill"))
-        self.assertTrue(
-            selinux_install.controller_has_forbidden_process_permission(
-                ["allow symbi_atomic_update_t other_t:process sigkill;"],
-                "sigkill"))
+                [same_domain_rule], "sigkill"))
+        for target in ("self", "domain", "other_t"):
+            with self.subTest(target=target):
+                self.assertTrue(
+                    selinux_install.controller_has_forbidden_process_permission(
+                        [f"allow symbi_atomic_update_t {target}:process "
+                         "sigkill;"], "sigkill"))
         self.assertTrue(
             selinux_install.controller_has_forbidden_process_permission(
                 ["allow domain self:process setexec;"], "setexec"))
@@ -197,8 +199,9 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                     "allow daemon initrc_domain:process sigchld;"],
                 ("-A", "symbi_atomic_update_t", None, "process",
                  "sigkill"): [
-                    "allow domain self:process { getcap fork getsched sigchld "
-                    "sigkill sigstop signull signal };"],
+                    "allow symbi_atomic_update_t "
+                    "symbi_atomic_update_t:process { fork getcap getsched "
+                    "sigchld sigkill signal signull sigstop };"],
             }
             return rules.get(calls[-1], [])
 
