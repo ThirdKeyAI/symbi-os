@@ -1,9 +1,9 @@
 """Select and materialize one exact offline fixture package candidate.
 
-The committed schema-2 slot is deliberately pending.  A later reviewed change
-must bind one successful producer run, both artifact API identities, both ZIP
-files, the candidate manifest, the producer result and every retained package
-row.  No value accepted here is a qualification or release claim.
+The committed schema-2 selection binds one successful producer run, both
+artifact API identities, both ZIP files, the candidate manifest, the producer
+result and every retained package row.  No value accepted here is a
+verification, qualification or release claim.
 """
 import argparse
 import hashlib

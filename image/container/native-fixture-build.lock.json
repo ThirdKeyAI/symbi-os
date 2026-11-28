@@ -1,6 +1,6 @@
 {
-  "schema": 1,
-  "state": "pending",
+  "schema": 2,
+  "state": "run-ready",
   "selected": false,
   "built": false,
   "qualified": false,
@@ -17,24 +17,36 @@
       "test-git-source.py": "82a02079c1a13799d03295e33ea4bc6f6120af7b8c4d25a840dcf023b4e0a075"
     }
   },
+  "package_selection": {
+    "path": "image/container/ubuntu-fixture-packages.lock.json",
+    "sha256": "dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4",
+    "state": "selected"
+  },
   "limits": {
     "compressed_oci_bytes": 536870912,
     "expanded_oci_bytes": 1073741824,
     "manifest_bytes": 65536,
     "producer_cpu": 1
   },
+  "execution": {
+    "authorized": true,
+    "network": "none",
+    "offline_install": true,
+    "fixture_profiles": 6,
+    "deterministic_export": true,
+    "remove_before_cold_load": true
+  },
   "cold_load": {
     "required": true,
+    "timing": "same-run",
     "network": "none",
     "reference": "manifest-digest",
-    "repository": "localhost/symbi-ci/native-fixture",
-    "verified": false
+    "repository": "localhost/symbi-ci/native-fixture"
   },
-  "blockers": [
-    "offline-ubuntu-package-selection",
-    "fixture-source-alignment",
-    "cold-load-by-manifest-digest",
-    "artifact-upload-approval"
-  ],
-  "scope": "Native fixture producer remains disabled until authenticated offline packages, exact source alignment, cold load and upload approval exist"
+  "artifact_upload": {
+    "enabled": false,
+    "approval": "pending-evidence-review",
+    "name": "container-native-fixture-image"
+  },
+  "scope": "Reviewed evidence-only native fixture run; exact offline packages, six profiles, deterministic export, removal and same-run cold load are authorized; OCI upload and every qualification claim remain disabled"
 }

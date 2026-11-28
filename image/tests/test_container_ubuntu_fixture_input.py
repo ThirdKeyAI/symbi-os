@@ -1155,8 +1155,19 @@ class UbuntuFixtureInputContract(unittest.TestCase):
         self.assertIn("def preflight_fixture_output", native)
         prerequisites = json.loads((
             ROOT / "image/container/native-fixture-build.lock.json").read_text())
-        self.assertEqual(prerequisites["state"], "pending")
-        self.assertIs(prerequisites["cold_load"]["verified"], False)
+        self.assertEqual(prerequisites["schema"], 2)
+        self.assertEqual(prerequisites["state"], "run-ready")
+        self.assertEqual(prerequisites["package_selection"], {
+            "path": "image/container/ubuntu-fixture-packages.lock.json",
+            "sha256": "dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4",
+            "state": "selected",
+        })
+        self.assertEqual(prerequisites["cold_load"]["timing"], "same-run")
+        self.assertIs(prerequisites["cold_load"]["required"], True)
+        self.assertIs(prerequisites["artifact_upload"]["enabled"], False)
+        self.assertEqual(
+            prerequisites["artifact_upload"]["approval"],
+            "pending-evidence-review")
         for claim in (
                 "selected", "built", "qualified", "container_qualified",
                 "signature_qualified", "os_qualified", "release_qualified"):
