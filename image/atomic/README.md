@@ -10,18 +10,18 @@ predecessor, signed switch and booted rollback. Passing it does not establish
 desktop, sandbox, release or NVIDIA qualification.
 
 The current generic image target is retained run
-[`46107995231`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46107995231)
-at `c6bf3ed9eba34562d886b6b315dd9cb46340c525`, with 213 installed files and
+[`46194690974`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46194690974)
+at `0dd0e60b2003bbca0f2133f22ddeb551127066be`, with 217 installed files and
 2,184 packages in its reviewed evidence. The combined desktop-image lock preserves
 the newer NVIDIA entry and has SHA-256
-`1a268651cccc61a5693ec9c3a519680b9cffc1844ffeda852f4d151b4b7d670c`.
+`83f078acc9c319e795b285a366a008fa2349d0e48bddf47966197b32110e506d`.
 
 Atomic preflight
-[`46125049529`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46125049529)
-passed at the exact integrated head
-`65244ce3806a4ac4f0b1b3f9d576dc403e531da6`. It authenticated and fully
+[`46199320974`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46199320974)
+passed at the exact controller head
+`efce753d2f0e5e487d81970a581b71334c44cec1`. It authenticated and fully
 streamed the selected generic image, reproduced the outer and inner archive
-digests, and inspected the 213 installed files, all 2,184 package identities,
+digests, and inspected the 217 installed files, all 2,184 package identities,
 protected kernel inputs, bootc options, enforcing SELinux configuration and
 trust files. The repository retains the exact prepare and inspect reports plus
 an independent reconciliation. `preflight.lock.json` binds those report bytes,

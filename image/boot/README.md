@@ -17,13 +17,13 @@ loaded image must be removed and verified absent. No disk is created or installe
 
 Preparation is limited to 1 GiB/one CPU/64 tasks; the delegated controller has
 4 GiB/two CPUs/256 tasks and each inspection has 512 MiB/one CPU/64 tasks. All use
-zero swap. The 4.03/5.03 GB archives stay hosted; only bounded public logs and
+zero swap. The 4.19/5.17 GB archives stay hosted; only bounded public logs and
 reports are retained. Existing live preflights are never cancelled by another run.
 Six acceptance tests refuse policy/package/kernel drift, missing observations,
 unsafe isolation, false qualification claims, wrong loaded images and local use.
-The current strict selector retains successful preflight run `46125049529` for
+The current strict selector retains successful preflight run `46199320974` for
 the selected generic image manifest
-`sha256:5391751ede2c156e970e6708d603f0c2fb59e1ddba3cab0b075d53c725a5b624`.
+`sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d`.
 It binds the exact evidence artifact and bytes, source commit, complete desktop
 image lock, kernel observation and current verifier inputs. Any selected image
 or verifier-input change requires another retained preflight and lock review.

@@ -2538,7 +2538,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_current_preflight_is_stale_for_the_dedicated_controller(self):
+    def test_current_preflight_is_bound_to_the_dedicated_controller(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2561,23 +2561,25 @@ class AtomicUpdateTests(unittest.TestCase):
             "prepare_sha256", "independent_check_sha256",
             "kernel_observation_sha256", "manifest_digest",
         })
-        self.assertEqual(readiness["preflight_run"], 46125049529)
+        self.assertEqual(readiness["preflight_run"], 46199320974)
         self.assertEqual(readiness["source_commit"],
-                         "65244ce3806a4ac4f0b1b3f9d576dc403e531da6")
+                         "efce753d2f0e5e487d81970a581b71334c44cec1")
         self.assertEqual((readiness["evidence_artifact_id"],
                           readiness["evidence_artifact_bytes"],
                           readiness["evidence_artifact_sha256"]),
-                         (15254779126, 62593,
-                          "bed16595c33b40db9aa7650d091f1af532b374ae0df4efc5f0bb15476cb2eb68"))
+                         (15285226406, 64430,
+                          "cf32d1eb17b795e323910aa80a9d6a11cb3d96d852b9dc572ae1e74fddd1f1fe"))
         self.assertEqual(readiness["manifest_digest"],
-                         "sha256:5391751ede2c156e970e6708d603f0c2fb59e1ddba3cab0b075d53c725a5b624")
+                         "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d")
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
-        with self.assertRaisesRegex(
-                ValueError, "Exact saved-image preflight has not passed"):
-            validate_retained_preflight(
-                root, readiness, selected, manifest, expected)
+        reports = validate_retained_preflight(
+            root, readiness, selected, manifest, expected)
+        self.assertEqual(reports["inspect"]["installed_files"]
+                         ["installed_files_checked"], 217)
+        self.assertEqual(reports["inspect"]["installed_files"]
+                         ["installed_package_count"], 2184)
 
     def test_synthetic_retained_preflight_matches_complete_image_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
