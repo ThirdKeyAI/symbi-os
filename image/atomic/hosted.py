@@ -16,6 +16,7 @@ from image.atomic.update_contract import (negative_signature_payloads,
 from image.atomic.update_process import TIMEOUT_SECONDS,run_update_controller
 from image.boot.inputs import require_desktop_image
 from image.boot.preflight import expected_inputs,validate_loaded_image,validate_report as validate_preflight
+from image.desktop.controller_inputs import load_controller_inputs
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification.hosted_process import (TIMEOUT_SECONDS as LANDLOCK_TIMEOUT_SECONDS,
                                                 run_landlock_controller)
@@ -322,29 +323,12 @@ def _validate_retained_boot_inputs(item, expected):
 
 
 def _retained_image_file_count(root, selected, manifest):
-    """Bind the installed-file count to the selected image preparation bytes."""
-    evidence = root / 'docs/security/reports/P0-03-desktop' / str(selected['run_id'])
-    preparation = evidence / 'preparation.json'
-    if evidence.resolve() != evidence:
-        raise ValueError('Linked retained desktop evidence path')
-    try:
-        preparation_info = preparation.lstat()
-    except OSError as error:
-        raise ValueError('Missing retained desktop evidence') from error
-    if (preparation.is_symlink() or not stat.S_ISREG(preparation_info.st_mode)
-            or preparation_info.st_nlink != 1 or preparation_info.st_size > 4*1024**2):
-        raise ValueError('Unsafe retained desktop evidence')
-    raw = preparation.read_bytes()
-    prepared = unique_json(raw)
-    payload = prepared.get('payload') if isinstance(prepared, dict) else None
-    overlay = prepared.get('overlay') if isinstance(prepared, dict) else None
-    if (hashlib.sha256(raw).hexdigest() != manifest['preparation_sha256']
-            or prepared.get('passed') is not True
-            or prepared.get('source_commit') != selected['tested_commit']
-            or not isinstance(payload, dict) or not isinstance(overlay, dict)
-            or set(payload).intersection(overlay)):
-        raise ValueError('Retained desktop preparation changed')
-    return len(payload) + len(overlay)
+    """Bind the installed-file count to the selected compact controller input."""
+    lock = unique_json((root / 'image/desktop-images.lock.json').read_bytes())
+    if lock.get('images', {}).get('generic') != selected:
+        raise ValueError('Retained preflight selected a stale desktop image')
+    prepared = load_controller_inputs(root, lock, manifest, 'generic')
+    return len(prepared['payload']) + len(prepared['overlay'])
 
 
 def validate_retained_preflight(root, readiness, selected, manifest, expected):
@@ -487,6 +471,8 @@ def validate_retained_preflight(root, readiness, selected, manifest, expected):
     expected_probe_hashes = {
         'probe.py': sha256(root / 'image/boot/probe.py'),
         'verify.py': sha256(root / 'image/desktop/verify.py'),
+        'controller_inputs.py': sha256(root / 'image/desktop/controller_inputs.py'),
+        'controller-inputs.json': selected['controller_inputs']['sha256'],
         'font_verify.py': sha256(root / 'image/fonts/verify.py'),
         'expected.json': hashlib.sha256((json.dumps(expected) + '\n').encode()).hexdigest(),
     }
@@ -798,13 +784,12 @@ def main():
                                   record['artifact_retained'],record['independent_reboot_passed']))
             return
         expected['manifest_digest']=manifest_digest
-        payload=unique_json((root/'docs/security/reports/P0-03-desktop'/str(selected['run_id'])/'preparation.json').read_bytes())
+        payload=load_controller_inputs(root,lock,manifest,'generic')
         expected['payload']={**payload['payload'],**payload['overlay']}
         expected['payload_count']=len(expected['payload'])
-        inventory=(root/'docs/security/reports/P0-03-desktop'/str(selected['run_id'])/'install/installed-after-stdout.log').read_text().splitlines()
-        if len(set(inventory))!=len(inventory): raise ValueError('Duplicate retained package identity')
-        expected['inventory_count']=len(inventory)
-        expected['inventory_sha256']=hashlib.sha256(('\n'.join(sorted(inventory))+'\n').encode()).hexdigest()
+        inventory=payload['package_inventory']
+        expected['inventory_count']=inventory['entries']
+        expected['inventory_sha256']=inventory['sorted_sha256']
         if container_candidate is not None:
             if expected['inventory_sha256']!=container_candidate['inventory_sha256']:
                 raise ValueError('Generated container contract uses a different source package inventory')

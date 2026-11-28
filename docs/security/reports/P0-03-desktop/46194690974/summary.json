@@ -117,5 +117,48 @@
     "base_pull_reported_missing_cni_warning": true,
     "font_intake_was_passive_before_installed_font_parsing": true
   },
-  "limitations": "This is exact-head generic OCI assembly and installed-image inspection evidence. The large image artifact was not downloaded or independently streamed, so its internal OCI digest and layers are not independently verified. The reported image ID is a config digest, not an OCI manifest digest. MPlayer and mpv remained blocked and are absent. Preflight reconciliation, native installation and boot, graphical interaction, enforcing SELinux behavior, containment, signed update, rollback and release qualification remain separate gates."
+  "limitations": "This is exact-head generic OCI assembly and installed-image inspection evidence. The large image artifact was not downloaded or independently streamed, so its internal OCI digest and layers are not independently verified. The reported image ID is a config digest, not an OCI manifest digest. MPlayer and mpv remained blocked and are absent. Preflight reconciliation, native installation and boot, graphical interaction, enforcing SELinux behavior, containment, signed update, rollback and release qualification remain separate gates.",
+  "controller_inputs": {
+    "path": "docs/security/reports/P0-03-desktop/46194690974/controller-inputs.json",
+    "bytes": 55029,
+    "sha256": "6c474f66991d03df002b2654477dbceb18299d9f6ce0f935bbc16747fafffe94",
+    "producer_bound": false,
+    "derived_from": {
+      "preparation": {
+        "bytes": 148777,
+        "sha256": "1ffcd87c7bf4265642a9d778f43a50537e418cc314815037a4fc3c4e57693f60"
+      },
+      "installed_package_inventory": {
+        "bytes": 88016,
+        "sha256": "4142fa70cff7227a164225f6ebff5bbbaf7816c5d5d864a4a47c454969445387",
+        "entries": 2184,
+        "unique_entries": 2184,
+        "sorted_sha256": "7af38020fc34399648c491a007e089982395582ad2f79448fb853a57c93effc4"
+      }
+    },
+    "raw_inputs_committed": false
+  },
+  "next_gate": {
+    "atomic_preflight_required": true,
+    "atomic_preflight_requirement_satisfied": false,
+    "current_preflight_lock_run": 46125049529,
+    "current_preflight_lock_source_commit": "65244ce3806a4ac4f0b1b3f9d576dc403e531da6",
+    "current_preflight_lock_matches_this_image": false,
+    "landlock_ready": false
+  },
+  "manifest": {
+    "schema": 1,
+    "built": true,
+    "os_qualified": false,
+    "source_commit": "0dd0e60b2003bbca0f2133f22ddeb551127066be",
+    "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "variant": "generic",
+    "archive": {
+      "name": "symbiont-os-generic.oci.tar.gz",
+      "bytes": 4187338042,
+      "sha256": "9da1b6fe5c81b52b4ec6ce0e9a8d3feddd6a11ec271d8e76496228e7fcfaf9f6",
+      "image_id": "sha256:48ae05d969363e9782e667f74b5411578243ffbb702b79985c17fcd13468a2cf"
+    },
+    "preparation_sha256": "1ffcd87c7bf4265642a9d778f43a50537e418cc314815037a4fc3c4e57693f60"
+  }
 }

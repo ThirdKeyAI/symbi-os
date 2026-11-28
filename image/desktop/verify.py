@@ -206,7 +206,10 @@ def verify_font_payload(source):
 def main():
     if os.geteuid() != 10001 or not Path('/run/.containerenv').exists():
         raise SystemExit('Use the unprivileged installed-image inspection container')
-    source = json.loads(Path('/qualification/preparation.json').read_text())
+    from controller_inputs import (parse_controller_inputs,
+                                   validate_installed_package_inventory)
+    source = parse_controller_inputs(
+        Path('/qualification/controller-inputs.json').read_bytes())
     group = Path('/sys/fs/cgroup')/Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     limits = {n: (group/n).read_text().strip() for n in ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')}
     status = dict(row.split(':', 1) for row in Path('/proc/self/status').read_text().splitlines() if ':' in row)
@@ -240,9 +243,7 @@ def main():
         if not os.access('/usr/libexec/'+name, os.X_OK): raise ValueError('Desktop helper is not executable')
     fmt = '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n'
     inventory = subprocess.check_output(['rpm', '-qa', '--qf', fmt], text=True, timeout=30).splitlines()
-    expected = Path('/qualification/installed-after-stdout.log').read_text().splitlines()
-    if len(set(inventory)) != len(inventory) or set(inventory) != set(expected):
-        raise ValueError('Final image package inventory changed after installation')
+    validate_installed_package_inventory(inventory, source['package_inventory'])
     fonts = verify_font_payload(source)
     atomic_update_controller = verify_atomic_update_controller(source)
     scope = 'Installed bytes and native font parsing only; no boot or containment qualification'

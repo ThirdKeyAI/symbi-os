@@ -2461,7 +2461,10 @@ class AtomicUpdateTests(unittest.TestCase):
         fixture = source / "image/tests/fixtures/retained-preflight"
         shutil.copyfile(fixture / "desktop-images.lock.json",
                         root / "image/desktop-images.lock.json")
+        current_lock_sha256 = hashlib.sha256(
+            (root / "image/desktop-images.lock.json").read_bytes()).hexdigest()
         for relative in ("image/boot/probe.py", "image/desktop/verify.py",
+                         "image/desktop/controller_inputs.py",
                          "image/fonts/verify.py"):
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -2478,27 +2481,41 @@ class AtomicUpdateTests(unittest.TestCase):
         desktop_evidence = (root / "docs/security/reports/P0-03-desktop"
                             / str(selected["run_id"]))
         desktop_evidence.mkdir(parents=True)
-        shutil.copyfile(desktop_source / "preparation.json",
-                        desktop_evidence / "preparation.json")
+        shutil.copyfile(desktop_source / "controller-inputs.json",
+                        desktop_evidence / "controller-inputs.json")
 
         # The checked-in retained preflight predates the dedicated controller
         # and must remain invalid.  Unit tests use a private synthetic copy so
         # mutation coverage can exercise every later predicate without
         # fabricating a repository-trusted predecessor identity.
+        prepare_path = evidence / "prepare.json"
+        prepare = json.loads(prepare_path.read_text())
+        prepare["lock_sha256"] = current_lock_sha256
+        prepare_raw = (json.dumps(prepare, indent=2) + "\n").encode()
+        prepare_path.write_bytes(prepare_raw)
+        readiness = copy.deepcopy(readiness)
+        readiness["prepare_sha256"] = hashlib.sha256(prepare_raw).hexdigest()
+
         inspect_path = evidence / "inspect.json"
         inspect = json.loads(inspect_path.read_text())
+        inspect["lock_sha256"] = current_lock_sha256
         inspect["installed_files"]["atomic_update_controller"] = \
             self.controller_identity()
         inspect["probe_hashes"]["verify.py"] = hashlib.sha256(
             (root / "image/desktop/verify.py").read_bytes()).hexdigest()
+        inspect["probe_hashes"]["controller_inputs.py"] = hashlib.sha256(
+            (root / "image/desktop/controller_inputs.py").read_bytes()).hexdigest()
+        inspect["probe_hashes"]["controller-inputs.json"] = \
+            selected["controller_inputs"]["sha256"]
         inspect_raw = (json.dumps(inspect, indent=2) + "\n").encode()
         inspect_path.write_bytes(inspect_raw)
-        readiness = copy.deepcopy(readiness)
         readiness["inspect_sha256"] = hashlib.sha256(inspect_raw).hexdigest()
 
         check_path = evidence / "independent-check.json"
         check = json.loads(check_path.read_text())
+        check["desktop_images_lock_sha256"] = current_lock_sha256
         check["retained_reports"]["inspect.json"] = readiness["inspect_sha256"]
+        check["retained_reports"]["prepare.json"] = readiness["prepare_sha256"]
         check_raw = (json.dumps(check, indent=2) + "\n").encode()
         check_path.write_bytes(check_raw)
         readiness["independent_check_sha256"] = hashlib.sha256(
@@ -2530,8 +2547,8 @@ class AtomicUpdateTests(unittest.TestCase):
         selected = lock["images"]["generic"]
         self.assertEqual((selected["tested_commit"], selected["run_id"],
                           selected["artifact"]["id"]),
-                         ("c6bf3ed9eba34562d886b6b315dd9cb46340c525",
-                          46107995231, 15247719935))
+                         ("0dd0e60b2003bbca0f2133f22ddeb551127066be",
+                          46194690974, 15282949200))
         nvidia = lock["images"]["nvidia"]
         self.assertEqual((nvidia["tested_commit"], nvidia["run_id"],
                           nvidia["artifact"]["id"]),
@@ -2557,7 +2574,8 @@ class AtomicUpdateTests(unittest.TestCase):
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
-        with self.assertRaisesRegex(ValueError, "preflight is incomplete"):
+        with self.assertRaisesRegex(
+                ValueError, "Exact saved-image preflight has not passed"):
             validate_retained_preflight(
                 root, readiness, selected, manifest, expected)
 
@@ -2771,24 +2789,24 @@ class AtomicUpdateTests(unittest.TestCase):
                     validate_retained_preflight(
                         root, readiness, selected, manifest, expected)
 
-    def test_retained_preflight_binds_the_desktop_preparation_file_count(self):
-        for case in ("changed preparation", "linked evidence"):
+    def test_retained_preflight_binds_the_compact_controller_file_count(self):
+        for case in ("changed controller inputs", "linked evidence"):
             with self.subTest(case), tempfile.TemporaryDirectory() as temporary:
                 root, selected, manifest, expected, readiness, _evidence = \
                     self.retained_preflight_fixture(temporary)
                 desktop = (root / "docs/security/reports/P0-03-desktop"
                            / str(selected["run_id"]))
-                if case == "changed preparation":
-                    path = desktop / "preparation.json"
+                if case == "changed controller inputs":
+                    path = desktop / "controller-inputs.json"
                     prepared = json.loads(path.read_text())
                     prepared["overlay"].pop(next(iter(prepared["overlay"])))
                     path.write_text(json.dumps(prepared) + "\n")
-                    message = "Retained desktop preparation changed"
+                    message = "Unsafe retained controller-input file"
                 else:
                     target = desktop.with_name(desktop.name + "-target")
                     desktop.rename(target)
                     desktop.symlink_to(target.name, target_is_directory=True)
-                    message = "Linked retained desktop evidence"
+                    message = "Linked retained controller inputs"
                 with self.assertRaisesRegex(ValueError, message):
                     validate_retained_preflight(
                         root, readiness, selected, manifest, expected)
@@ -2896,7 +2914,7 @@ class AtomicUpdateTests(unittest.TestCase):
                          current["images"]["generic"]["artifact"]["id"])
         self.assertEqual(evidence["image_artifact"]["server_digest"],
                          "sha256:" + current["images"]["generic"]["artifact"]["sha256"])
-        self.assertEqual(evidence["checks"]["installed_files_checked"], 213)
+        self.assertEqual(evidence["checks"]["installed_files_checked"], 217)
 
         changed = copy.deepcopy(config)
         changed["image"]["tested_commit"] = current["images"]["generic"]["tested_commit"]

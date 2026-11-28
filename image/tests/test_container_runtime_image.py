@@ -134,7 +134,7 @@ class ContainerRuntimeImage(unittest.TestCase):
 
     def test_source_image_producer_and_artifact_metadata_are_exact(self):
         images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
-        selected = images["images"]["generic"]
+        current = images["images"]["generic"]
         producer = self.lock["source_image_producer"]
         run = {
             "id": producer["run_id"], "run_attempt": producer["run_attempt"],
@@ -144,6 +144,16 @@ class ContainerRuntimeImage(unittest.TestCase):
             "conclusion": producer["conclusion"], "repository": producer["repository"],
             "head_repository": producer["head_repository"],
         }
+        with self.assertRaisesRegex(
+                ValueError, "desktop image workflow metadata differs"):
+            inputs.validate_source_workflow_metadata(run, current, self.lock)
+
+        # Retain mutation coverage for a coherent synthetic copy without
+        # pretending that the historical candidate closure selects the current
+        # generic image.  Production remains fail-closed until P0-05 is rerun.
+        selected = copy.deepcopy(current)
+        selected["run_id"] = producer["run_id"]
+        selected["tested_commit"] = producer["head_sha"]
         artifact = selected["artifact"]
         metadata = {
             "id": artifact["id"], "name": artifact["name"],
