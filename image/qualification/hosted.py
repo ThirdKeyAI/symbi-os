@@ -30,6 +30,8 @@ QUALIFICATION_FILES = {
     "o.service": "image/qualification/o.service",
     "m.service": "image/qualification/m.service",
     "p.service": "image/qualification/p.service",
+    "activate_user.py": "image/qualification/activate_user.py",
+    "u.service": "image/qualification/u.service",
     "q.service": "image/qualification/q.service",
     "l.service": "image/qualification/l.service",
     "sysusers.conf": "image/qualification/sysusers.conf",

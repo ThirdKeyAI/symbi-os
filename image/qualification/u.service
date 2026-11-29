@@ -1,0 +1,47 @@
+[Unit]
+Description=Activate the fixed disposable qualification user manager
+ConditionPathExists=!/etc/initrd-release
+Requires=p.service
+After=p.service
+Before=q.service l.service
+FailureAction=poweroff-force
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ImportCredential=symbi-activate-user.py
+ExecStart=/usr/bin/python3 -I -B %d/symbi-activate-user.py
+Environment=LANG=C.UTF-8
+User=root
+Group=root
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivatePIDs=no
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+InaccessiblePaths=/home /root
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+ReadOnlyPaths=/run
+MemoryMax=128M
+MemorySwapMax=0
+CPUQuota=25%
+TasksMax=16
+TimeoutStartSec=60
+TimeoutStopSec=5
+StandardOutput=journal+console
+StandardError=journal+console

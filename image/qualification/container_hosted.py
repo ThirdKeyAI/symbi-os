@@ -31,6 +31,7 @@ FEDORA_INSTALLATION_FIELDS = {
 }
 REPOSITORY_FINGERPRINT = "6F1DF85E3A71C24918E727D56FC6D554E32BD943"
 SHARED_BOOT_STATUS_INPUTS = {
+    "activate_user.py": "image/qualification/activate_user.py",
     "d.service": "image/qualification/d.service",
     "fstab.extra": "image/qualification/fstab.extra",
     "m.service": "image/qualification/m.service",
@@ -41,6 +42,7 @@ SHARED_BOOT_STATUS_INPUTS = {
     "source_mount.py": "image/qualification/source_mount.py",
     "status_server.py": "image/qualification/status_server.py",
     "sysusers.conf": "image/qualification/sysusers.conf",
+    "u.service": "image/qualification/u.service",
 }
 RETAINED_GVISOR_INPUTS = (
     "gvisor/Release.gpg",

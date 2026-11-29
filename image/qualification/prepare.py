@@ -79,20 +79,13 @@ def main():
     try:
         os.fchown(descriptor, 0, 0)
         os.fsync(descriptor)
+        info = os.fstat(descriptor)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
+                and info.st_nlink == 1 and info.st_size == 0
+                and stat.S_IMODE(info.st_mode) == 0o644,
+                "unsafe qualification linger marker")
     finally:
         os.close(descriptor)
-    subprocess.run(["/usr/bin/systemctl", "start", "user-runtime-dir@10001.service",
-                    "user@10001.service"], stdin=subprocess.DEVNULL, check=True, timeout=30,
-                   env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
-    active = subprocess.run(["/usr/bin/systemctl", "is-active", "user@10001.service"],
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
-                            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
-    require(active.returncode == 0 and active.stdout.strip() == "active",
-            "qualification user manager did not become active")
-    runtime = RUNTIME.lstat()
-    require(stat.S_ISDIR(runtime.st_mode) and runtime.st_uid == UID and runtime.st_gid == UID
-            and stat.S_IMODE(runtime.st_mode) == 0o700,
-            "qualification user runtime directory is unsafe")
 
 
 if __name__ == "__main__":

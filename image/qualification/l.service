@@ -1,8 +1,8 @@
 [Unit]
 Description=Disposable non-root Symbiont Landlock qualification
 ConditionPathExists=!/etc/initrd-release
-Requires=p.service q.service
-After=p.service q.service user@10001.service
+Requires=p.service u.service q.service
+After=p.service u.service q.service user@10001.service
 SuccessAction=poweroff
 FailureAction=poweroff
 
@@ -30,7 +30,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 PrivateDevices=yes
 ProtectSystem=strict
-ProtectHome=yes
+ProtectHome=read-only
+InaccessiblePaths=/home /root
 ReadWritePaths=/var/lib/symbi-qualification /tmp /run/user/10001
 MemoryMax=1536M
 MemorySwapMax=0

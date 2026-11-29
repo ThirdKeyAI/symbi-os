@@ -78,6 +78,15 @@ ROOT_BACKEND_QDEV = (
     "/machine/peripheral/symbi-atomic-root-device/virtio-backend")
 SOURCE_BACKEND_QDEV = (
     "/machine/peripheral/symbi-qualification-source-device/virtio-backend")
+ACTIVATE_USER_PATH = ROOT / "image/qualification/activate_user.py"
+
+
+def activate_user_module():
+    spec = importlib.util.spec_from_file_location(
+        "symbi_qualification_activate_user", ACTIVATE_USER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def settings(name):
@@ -207,6 +216,7 @@ class HostedLandlock(unittest.TestCase):
             "opt/io.systemd.credentials/systemd.extra-unit.o.service",
             "opt/io.systemd.credentials/systemd.extra-unit.m.service",
             "opt/io.systemd.credentials/systemd.extra-unit.p.service",
+            "opt/io.systemd.credentials/systemd.extra-unit.u.service",
             "opt/io.systemd.credentials/systemd.extra-unit.q.service",
             "opt/io.systemd.credentials/systemd.extra-unit.l.service",
             "opt/io.systemd.credentials/symbi-status-server.py",
@@ -214,6 +224,7 @@ class HostedLandlock(unittest.TestCase):
             "opt/io.systemd.credentials/vertical_slice.py",
             "opt/io.systemd.credentials/symbi-runner.py",
             "opt/io.systemd.credentials/symbi-prepare.py",
+            "opt/io.systemd.credentials/symbi-activate-user.py",
             "opt/io.systemd.credentials/symbi-source-mount.py",
             "opt/io.systemd.credentials/symbi_mountinfo.py",
             "opt/io.systemd.credentials/symbi-expected.json",
@@ -235,6 +246,7 @@ class HostedLandlock(unittest.TestCase):
         prepare = settings("p.service")
         self.assertEqual(prepare["Requires"], ["m.service"])
         self.assertEqual(prepare["After"], ["m.service"])
+        self.assertEqual(prepare["Before"], ["u.service q.service l.service"])
         self.assertEqual(set(prepare["ImportCredential"]),
                          {"symbi-sysusers.conf", "symbi-prepare.py"})
         self.assertTrue(all("/bin/sh" not in command and "/bin/bash" not in command
@@ -244,6 +256,7 @@ class HostedLandlock(unittest.TestCase):
         mount = settings("m.service")
         diagnostic = settings("d.service")
         orchestrator = settings("o.service")
+        activation = settings("u.service")
         self.assertEqual(diagnostic["ExecStart"],
                          ["/usr/libexec/symbi-qualification-source-diagnostic.py"])
         self.assertEqual(diagnostic["RemainAfterExit"], ["yes"])
@@ -283,6 +296,43 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(prepare["FailureAction"], ["poweroff-force"])
         self.assertNotIn("OnFailure", mount)
         self.assertNotIn("OnFailure", prepare)
+        self.assertEqual(prepare["PrivatePIDs"], ["yes"])
+        self.assertEqual(activation["Requires"], ["p.service"])
+        self.assertEqual(activation["After"], ["p.service"])
+        self.assertEqual(activation["Before"], ["q.service l.service"])
+        self.assertEqual(activation["ImportCredential"],
+                         ["symbi-activate-user.py"])
+        self.assertEqual(activation["ExecStart"],
+                         ["/usr/bin/python3 -I -B %d/symbi-activate-user.py"])
+        self.assertEqual(activation["PrivatePIDs"], ["no"])
+        self.assertEqual(activation["PrivateNetwork"], ["yes"])
+        self.assertEqual(activation["PrivateDevices"], ["yes"])
+        self.assertEqual(activation["NoNewPrivileges"], ["yes"])
+        self.assertEqual(activation["CapabilityBoundingSet"], [""])
+        self.assertEqual(activation["AmbientCapabilities"], [""])
+        self.assertEqual(activation["ProtectControlGroups"], ["yes"])
+        self.assertEqual(activation["RestrictNamespaces"], ["yes"])
+        self.assertEqual(activation["RestrictAddressFamilies"], ["AF_UNIX"])
+        self.assertEqual(activation["ProtectHome"], ["read-only"])
+        self.assertEqual(activation["InaccessiblePaths"], ["/home /root"])
+        self.assertEqual(activation["ReadOnlyPaths"], ["/run"])
+        self.assertNotIn("ReadWritePaths", activation)
+        self.assertEqual(activation["MemoryMax"], ["128M"])
+        self.assertEqual(activation["MemorySwapMax"], ["0"])
+        self.assertEqual(activation["CPUQuota"], ["25%"])
+        self.assertEqual(activation["TasksMax"], ["16"])
+        self.assertEqual(activation["TimeoutStartSec"], ["60"])
+        self.assertEqual(activation["FailureAction"], ["poweroff-force"])
+        self.assertNotIn("OnFailure", activation)
+        status = settings("q.service")
+        runner = settings("l.service")
+        self.assertEqual(status["Requires"], ["p.service u.service"])
+        self.assertEqual(status["After"], ["local-fs.target p.service u.service"])
+        self.assertEqual(runner["Requires"], ["p.service u.service q.service"])
+        self.assertEqual(
+            runner["After"],
+            ["p.service u.service q.service user@10001.service"],
+        )
         self.assertNotIn("Wants", orchestrator)
         self.assertNotIn("After", orchestrator)
         self.assertEqual(orchestrator["FailureAction"], ["poweroff-force"])
@@ -309,15 +359,22 @@ class HostedLandlock(unittest.TestCase):
         self.assertNotIn("/bin/sh", " ".join(orchestrator["ExecStart"]))
         contract = (ROOT / "image/atomic/contract.py").read_text()
         self.assertEqual(contract.count("'--karg=systemd.wants=o.service'"), 1)
-        for name in ("d.service", "m.service", "p.service", "q.service", "l.service"):
+        for name in ("d.service", "m.service", "p.service", "u.service",
+                     "q.service", "l.service"):
             self.assertNotIn("o.service", (ROOT / "image/qualification" / name).read_text())
         self.assertNotIn('"/usr/bin/mount"',
                          (ROOT / "image/qualification/source_mount.py").read_text())
         setup = (ROOT / "image/qualification/prepare.py").read_text()
         for control in ("pwd.getpwuid", "grp.getgrgid", "os.O_EXCL", "os.O_NOFOLLOW",
                         'user.pw_uid == UID', 'group.gr_gid == UID',
-                        'not RUNTIME.exists()', 'stat.S_IMODE(runtime.st_mode) == 0o700'):
+                        'not RUNTIME.exists()'):
             self.assertIn(control, setup)
+        self.assertNotIn("/usr/bin/systemctl", setup)
+        activator = ACTIVATE_USER_PATH.read_text()
+        for control in ('user.pw_uid == UID', 'group.gr_gid == UID',
+                        'stat.S_IMODE(runtime["mode"]) == 0o700',
+                        'user-runtime-dir@10001.service', 'user@10001.service'):
+            self.assertIn(control, activator)
         guest = (ROOT / "image/qualification/guest.py").read_text()
         self.assertNotIn("stderr.decode", guest)
         self.assertIn('record["driver_stderr_sha256"]', guest)
@@ -326,6 +383,9 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(runner["CapabilityBoundingSet"], [""])
         self.assertEqual(runner["AmbientCapabilities"], [""])
         self.assertEqual(runner["NoNewPrivileges"], ["yes"])
+        self.assertEqual(runner["ProtectHome"], ["read-only"])
+        self.assertEqual(runner["InaccessiblePaths"], ["/home /root"])
+        self.assertIn("/run/user/10001", runner["ReadWritePaths"][0].split())
         self.assertEqual(runner["MemorySwapMax"], ["0"])
         self.assertEqual(runner["SuccessAction"], ["poweroff"])
         self.assertEqual(runner["FailureAction"], ["poweroff"])
@@ -337,6 +397,87 @@ class HostedLandlock(unittest.TestCase):
             "/usr/bin/python3 %d/symbi-runner.py %d/symbi-landlock.py "
             "%d/vertical_slice.py %d/symbi-expected.json",
         ])
+
+    def test_user_manager_activation_is_fixed_bounded_and_identity_stable(self):
+        activate = activate_user_module()
+        runtime = {"device": 17, "inode": 23, "mode": 0o040700,
+                   "uid": 10001, "gid": 10001, "links": 2}
+        observations = iter((None, runtime, runtime))
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            stdout = b"active\n" if command[1] == "is-active" else b""
+            return subprocess.CompletedProcess(command, 0, stdout, b"")
+
+        result = activate.activate_user_manager(
+            runner=runner, observe_runtime=lambda: next(observations))
+        self.assertEqual(result, runtime)
+        self.assertEqual([call[0] for call in calls], [
+            ["/usr/bin/systemctl", "start", "user-runtime-dir@10001.service"],
+            ["/usr/bin/systemctl", "start", "user@10001.service"],
+            ["/usr/bin/systemctl", "is-active", "user@10001.service"],
+        ])
+        for _command, kwargs in calls:
+            self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertTrue(kwargs["capture_output"])
+            self.assertEqual(kwargs["timeout"], 30)
+            self.assertEqual(kwargs["env"],
+                             {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+
+    def test_user_manager_activation_fails_closed_before_widening_work(self):
+        activate = activate_user_module()
+        safe = {"device": 17, "inode": 23, "mode": 0o040700,
+                "uid": 10001, "gid": 10001, "links": 2}
+
+        calls = []
+
+        def failed_runner(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 1, b"", b"failed")
+
+        with self.assertRaisesRegex(ValueError, "user runtime service failed"):
+            activate.activate_user_manager(
+                runner=failed_runner, observe_runtime=lambda: None)
+        self.assertEqual(calls, [["/usr/bin/systemctl", "start",
+                                  "user-runtime-dir@10001.service"]])
+
+        with self.assertRaisesRegex(ValueError, "must be absent"):
+            activate.activate_user_manager(
+                runner=lambda *_args, **_kwargs: self.fail("systemctl ran"),
+                observe_runtime=lambda: safe)
+
+        observations = iter((None, {**safe, "uid": 0}))
+        calls.clear()
+        with self.assertRaisesRegex(ValueError, "runtime directory is unsafe"):
+            activate.activate_user_manager(
+                runner=lambda command, **_kwargs: (
+                    calls.append(command) or subprocess.CompletedProcess(
+                        command, 0, b"", b"")),
+                observe_runtime=lambda: next(observations))
+        self.assertEqual(len(calls), 1)
+
+    def test_user_manager_activation_rejects_path_replacement_and_output_abuse(self):
+        activate = activate_user_module()
+        safe = {"device": 17, "inode": 23, "mode": 0o040700,
+                "uid": 10001, "gid": 10001, "links": 2}
+        changed = {**safe, "inode": 24}
+        observations = iter((None, safe, changed))
+
+        def runner(command, **_kwargs):
+            stdout = b"active\n" if command[1] == "is-active" else b""
+            return subprocess.CompletedProcess(command, 0, stdout, b"")
+
+        with self.assertRaisesRegex(ValueError, "runtime directory changed"):
+            activate.activate_user_manager(
+                runner=runner, observe_runtime=lambda: next(observations))
+
+        def noisy_runner(command, **_kwargs):
+            return subprocess.CompletedProcess(command, 0, b"x" * 4097, b"")
+
+        with self.assertRaisesRegex(ValueError, "output exceeded"):
+            activate.activate_user_manager(
+                runner=noisy_runner, observe_runtime=lambda: None)
 
     def test_staged_driver_imports_validator_without_repository_package(self):
         with tempfile.TemporaryDirectory() as directory:
