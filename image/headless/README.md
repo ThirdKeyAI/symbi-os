@@ -2,10 +2,11 @@
 
 **Current state:** authenticated input and fail-closed preparation only. This
 directory records an exact publisher-authenticated base candidate, separate
-pending release trust, a closed recipe, minimal hardening overlay and hosted
-verification controller. Compatibility remains false, so the recipe refuses to
-render. No recipe output, build context, image, boot, OS signature or release
-exists.
+pending release trust, a closed recipe, minimal hardening overlay, hosted
+verification controller and a qualification-only provisioning template.
+Compatibility remains false, so the recipe refuses to render. No recipe
+output, build context, converter-produced Ignition result, image, boot, OS
+signature or release exists.
 
 The planned headless profile runs the Symbiont runtime and governed workers on a
 signed Fedora Atomic server without carrying the desktop environment. It uses
@@ -188,8 +189,46 @@ socket by default.
 The prepared SSH drop-in does not provision or enable remote access. The sshd
 service and socket require `/etc/symbi/headless-provisioned`, and the image does
 not contain that marker, an administrator or an authorized key. A validated
-per-machine Ignition document must create all four deliberately and open only
-the selected management path; until then SSH stays unavailable.
+per-machine Ignition document must create the administrator, authorized key and
+bounded provisioning request and open only the selected management path. The
+image-owned activation service creates the final marker after its runtime
+checks; until then SSH stays unavailable.
+
+`fixtures/qualification.bu` is a JSON-formatted Butane document for the future
+disposable QEMU qualification machine. JSON is a strict subset of YAML, so the
+trusted local preparation path does not need a YAML parser. The committed file
+contains a placeholder rather than an identity. `provision.py prepare` accepts
+one single-line Ed25519 public key generated for that hosted run, rejects key
+options and comments, and writes a mode-0600 materialized document without
+printing the key. The fixture creates only `symbi-admin`, adds it to `wheel`
+without a password or passwordless-sudo rule, writes a provisioning request and
+qualification marker, binds SSH to the QEMU management address `10.0.2.15`,
+enables the activation and SSH services, and masks socket activation. The
+request, qualification marker and key remain outside the immutable image
+overlay.
+
+The image-owned activation service is required before `sshd.service`. It checks
+the exact request and listener, locked account, one option-free Ed25519 key,
+generated per-machine Ed25519 host key and effective authentication, forwarding
+and listener controls. Only after every check passes does it create
+`/etc/symbi/headless-provisioned` with an exclusive, directory-bound write. A
+failed or partial activation leaves that final marker absent, so the SSH service
+condition remains false. The image build checks the SSH configuration in
+extended test mode and never creates a host private key.
+
+A later hosted boot workflow must authenticate and pin a real Butane converter,
+run it with `--strict`, and pass the rendered document to
+`provision.py verify`. The verifier accepts only Ignition 3.5.0 with the exact
+administrator, inline files and service controls. Retained evidence contains
+the document hashes and SSH-key fingerprint, never the public-key bytes. The
+current tests exercise the preparation and verifier with synthetic rendered
+Ignition and a temporary activation filesystem. They do not prove that a
+converter ran, a VM booted, SSH worked, host keys were unique across machines,
+firewall policy held or failed provisioning rolled back on Fedora CoreOS.
+Butane and Ignition document the generated authorized-key fragment as
+`.ssh/authorized_keys.d/ignition`; the activation service checks the resulting
+`/home/symbi-admin` path. Only the hosted strict conversion and native boot can
+prove that path and ownership on the selected securecore subject.
 
 There is no trusted approval surface in this profile. SSH and remote consoles do
 not count as physical trusted input. Runtime grant creation, widening and

@@ -853,12 +853,17 @@ class HeadlessPolicy(unittest.TestCase):
         ssh = (HEADLESS / "overlay/etc/ssh/sshd_config.d/40-symbi-headless.conf").read_text()
         for directive in ("AuthenticationMethods publickey", "PasswordAuthentication no",
                           "KbdInteractiveAuthentication no", "PermitRootLogin no",
-                          "AllowAgentForwarding no", "AllowTcpForwarding no", "PermitTunnel no"):
+                          "AllowAgentForwarding no", "AllowTcpForwarding no",
+                          "DisableForwarding yes", "PermitTunnel no"):
             self.assertIn(directive, ssh)
         condition = (HEADLESS / "overlay/usr/lib/systemd/system/sshd.service.d/40-symbi-provisioning.conf").read_text()
         self.assertIn("ConditionPathExists=/etc/symbi/headless-provisioned", condition)
+        self.assertIn("Requires=symbi-headless-provision.service", condition)
+        self.assertIn("After=symbi-headless-provision.service", condition)
         socket_condition = (HEADLESS / "overlay/usr/lib/systemd/system/sshd.socket.d/40-symbi-provisioning.conf").read_text()
-        self.assertEqual(socket_condition, condition)
+        self.assertIn("ConditionPathExists=/etc/symbi/headless-provisioned",
+                      socket_condition)
+        self.assertNotIn("Requires=", socket_condition)
 
     def test_overlay_contains_no_baked_identity_or_desktop_payload(self):
         forbidden_names = {"authorized_keys", "shadow", "passwd"}
@@ -880,6 +885,8 @@ class HeadlessPolicy(unittest.TestCase):
                            "sshd", "gcc", "make"):
             self.assertIn(executable, script)
         self.assertIn("/usr/share/selinux/devel/Makefile", script)
+        self.assertIn("sshd -T -f /etc/ssh/sshd_config", script)
+        self.assertNotIn("sshd -t -f /etc/ssh/sshd_config", script)
 
 
 if __name__ == "__main__":

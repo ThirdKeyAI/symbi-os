@@ -1,0 +1,14 @@
+[Unit]
+Description=Validate headless provisioning before enabling remote administration
+ConditionPathExists=/etc/symbi/headless-provision-request
+ConditionPathExists=!/etc/symbi/headless-provisioned
+After=local-fs.target
+Before=sshd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/symbi-headless-activate
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

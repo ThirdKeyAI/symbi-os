@@ -1,0 +1,411 @@
+#!/usr/bin/python3
+"""Fail-closed activation for the P0-07 qualification SSH fixture."""
+
+import base64
+import binascii
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+import struct
+import subprocess
+import sys
+
+
+ADMIN = "symbi-admin"
+LISTEN_ADDRESS = "10.0.2.15"
+REQUEST = "/etc/symbi/headless-provision-request"
+MARKER = "/etc/symbi/headless-provisioned"
+QUALIFICATION = "/etc/symbi/qualification-fixture"
+LISTENER = "/etc/ssh/sshd_config.d/50-symbi-qualification-listen.conf"
+EXPECTED = {
+    REQUEST: b"qualification-only\n",
+    QUALIFICATION: b"P0-07 qualification fixture; never production\n",
+    LISTENER: b"AddressFamily inet\nListenAddress 10.0.2.15\n",
+}
+KEY_ENTRY = re.compile(r"ssh_host_(ed25519|ecdsa|rsa)_key(\.pub)?")
+KEY_TYPES = {
+    "ed25519": "ssh-ed25519",
+    "ecdsa": "ecdsa-sha2-nistp256",
+    "rsa": "ssh-rsa",
+}
+SSHD_VALUES = {
+    "authenticationmethods": "publickey",
+    "pubkeyauthentication": "yes",
+    "passwordauthentication": "no",
+    "kbdinteractiveauthentication": "no",
+    "permitemptypasswords": "no",
+    "permitrootlogin": "no",
+    "allowagentforwarding": "no",
+    "allowtcpforwarding": "no",
+    "disableforwarding": "yes",
+    "gatewayports": "no",
+    "permittunnel": "no",
+    "x11forwarding": "no",
+    "permituserenvironment": "no",
+}
+MAX_TEXT = 256 * 1024
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def rooted(root, path):
+    require(isinstance(path, str) and path.startswith("/") and ".." not in Path(path).parts,
+            "activation path escaped the root")
+    return Path(root) / path.removeprefix("/")
+
+
+def read_regular(root, path, maximum, *, exact_mode=None, root_owned=False):
+    target = rooted(root, path)
+    relative = target.relative_to(Path(root))
+    require(relative.parts and relative.parts[-1] not in ("", ".", ".."),
+            "activation input basename changed")
+    root_info = Path(root).lstat()
+    parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY
+                     | os.O_CLOEXEC | os.O_NOFOLLOW)
+    descriptor = None
+    try:
+        opened_root = os.fstat(parent)
+        require((opened_root.st_dev, opened_root.st_ino)
+                == (root_info.st_dev, root_info.st_ino),
+                "activation root changed while opening")
+        for part in relative.parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY
+                            | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        info = os.stat(relative.parts[-1], dir_fd=parent,
+                       follow_symlinks=False)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and 0 < info.st_size <= maximum,
+                "activation input is not one bounded regular file")
+        if exact_mode is not None:
+            require(stat.S_IMODE(info.st_mode) == exact_mode,
+                    "activation input mode changed")
+        if root_owned:
+            require(info.st_uid == 0 and info.st_gid == 0,
+                    "activation input ownership changed")
+        descriptor = os.open(relative.parts[-1],
+            os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=parent)
+        opened = os.fstat(descriptor)
+        identity = lambda value: (value.st_dev, value.st_ino, value.st_size,
+                                  value.st_mode, value.st_uid, value.st_gid,
+                                  value.st_nlink)
+        require(identity(opened) == identity(info),
+                "activation input changed while opening")
+        raw = b""
+        while len(raw) < opened.st_size:
+            chunk = os.read(descriptor, opened.st_size - len(raw))
+            require(chunk, "activation input read made no progress")
+            raw += chunk
+        require(identity(os.fstat(descriptor)) == identity(opened)
+                and opened.st_size == len(raw),
+                "activation input changed while reading")
+        return raw, info
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(parent)
+
+
+def records(root, path, fields):
+    raw, _ = read_regular(root, path, MAX_TEXT,
+                          root_owned=(Path(root) == Path("/")))
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("account database is not UTF-8") from error
+    result = []
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        row = line.split(":")
+        require(len(row) == fields, "account database row is malformed")
+        result.append(row)
+    return result
+
+
+def one_named(rows, name):
+    selected = [row for row in rows if row[0] == name]
+    require(len(selected) == 1, "qualification administrator identity is ambiguous")
+    return selected[0]
+
+
+def validate_account(root):
+    user = one_named(records(root, "/etc/passwd", 7), ADMIN)
+    try:
+        uid, gid = int(user[2]), int(user[3])
+    except ValueError as error:
+        raise ValueError("qualification administrator numeric identity is malformed") from error
+    require(uid > 0 and gid > 0 and user[5] == "/home/symbi-admin"
+            and user[6] == "/bin/bash",
+            "qualification administrator account boundary changed")
+    wheel = one_named(records(root, "/etc/group", 4), "wheel")
+    members = [] if not wheel[3] else wheel[3].split(",")
+    require(members.count(ADMIN) == 1,
+            "qualification administrator is not exactly one wheel member")
+    shadow = one_named(records(root, "/etc/shadow", 9), ADMIN)
+    require(shadow[1].startswith(("!", "*")),
+            "qualification administrator has a usable password hash")
+    return uid, gid
+
+
+def ssh_field(blob, offset):
+    require(offset + 4 <= len(blob), "authorized key is truncated")
+    length = struct.unpack(">I", blob[offset:offset + 4])[0]
+    offset += 4
+    require(length <= 1024 and offset + length <= len(blob),
+            "authorized key is malformed")
+    return blob[offset:offset + length], offset + length
+
+
+def validate_authorized_key(root, uid, gid):
+    path = "/home/symbi-admin/.ssh/authorized_keys.d/ignition"
+    raw, info = read_regular(root, path, 4096)
+    require((Path(root) != Path("/") or (info.st_uid == uid and info.st_gid == gid))
+            and stat.S_IMODE(info.st_mode) & 0o077 == 0,
+            "authorized key ownership or mode changed")
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as error:
+        raise ValueError("authorized key must be ASCII") from error
+    require(text.endswith("\n") and "\n" not in text[:-1] and "\r" not in text,
+            "authorized key must contain exactly one line")
+    fields = text[:-1].split(" ")
+    require(len(fields) == 2 and fields[0] == "ssh-ed25519" and all(fields),
+            "authorized key options, comments or algorithm changed")
+    try:
+        blob = base64.b64decode(fields[1], validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ValueError("authorized key base64 is malformed") from error
+    kind, offset = ssh_field(blob, 0)
+    key, offset = ssh_field(blob, offset)
+    require(kind == b"ssh-ed25519" and len(key) == 32 and any(key)
+            and offset == len(blob)
+            and base64.b64encode(blob).decode("ascii") == fields[1],
+            "authorized key wire value changed")
+
+
+def run_bounded(command, runner=subprocess.run):
+    result = runner(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, timeout=15, check=False,
+                    env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                         "LANG": "C", "LC_ALL": "C"})
+    require(type(result.returncode) is int and result.returncode == 0
+            and isinstance(result.stdout, bytes) and isinstance(result.stderr, bytes)
+            and len(result.stdout) <= 65536 and len(result.stderr) <= 65536,
+            "headless activation command failed or exceeded output bounds")
+    return result.stdout
+
+
+def host_key_entries(root):
+    directory = rooted(root, "/etc/ssh")
+    info = directory.lstat()
+    require(stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode),
+            "SSH host-key directory changed")
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY
+                         | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(descriptor)
+        require((opened.st_dev, opened.st_ino) == (info.st_dev, info.st_ino),
+                "SSH host-key directory changed while opening")
+        observed = sorted(name for name in os.listdir(descriptor)
+                          if name.startswith("ssh_host_")
+                          and ("_key" in name or name.endswith(".pub")))
+        require(all(KEY_ENTRY.fullmatch(name) for name in observed),
+                "unexpected SSH host-key filename is present")
+        return observed
+    finally:
+        os.close(descriptor)
+
+
+def validate_public_host_key(raw, algorithm):
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as error:
+        raise ValueError("generated SSH host public key is not ASCII") from error
+    require(text.endswith("\n") and "\n" not in text[:-1] and "\r" not in text,
+            "generated SSH host public key must be one line")
+    fields = text[:-1].split(" ")
+    require(len(fields) in (2, 3) and all(fields[:2])
+            and fields[0] == KEY_TYPES[algorithm],
+            "generated SSH host public-key algorithm changed")
+    try:
+        blob = base64.b64decode(fields[1], validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ValueError("generated SSH host public key is malformed") from error
+    kind, offset = ssh_field(blob, 0)
+    require(kind.decode("ascii", "strict") == fields[0] and offset < len(blob)
+            and base64.b64encode(blob).decode("ascii") == fields[1],
+            "generated SSH host public-key wire value changed")
+    if algorithm == "ed25519":
+        key, offset = ssh_field(blob, offset)
+        require(len(key) == 32 and any(key) and offset == len(blob),
+                "generated Ed25519 host public key is malformed")
+    fingerprint = "SHA256:" + base64.b64encode(
+        hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
+    require(re.fullmatch(r"SHA256:[A-Za-z0-9+/]+", fingerprint) is not None,
+            "generated SSH host-key fingerprint is malformed")
+    return fingerprint
+
+
+def validate_host_keys(root):
+    entries = host_key_entries(root)
+    private = {name for name in entries if not name.endswith(".pub")}
+    public = {name.removesuffix(".pub") for name in entries if name.endswith(".pub")}
+    require(private == public and "ssh_host_ed25519_key" in private,
+            "per-machine SSH host-key pair set changed")
+    observed = []
+    for name in sorted(private):
+        algorithm = KEY_ENTRY.fullmatch(name)[1]
+        _, info = read_regular(root, "/etc/ssh/" + name, 16384,
+                               exact_mode=0o600,
+                               root_owned=(Path(root) == Path("/")))
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                    and (Path(root) != Path("/")
+                         or (info.st_uid == 0 and info.st_gid == 0))
+                    and stat.S_IMODE(info.st_mode) == 0o600
+                    and 32 <= info.st_size <= 16384,
+                    "generated SSH host private-key controls changed")
+        public_raw, _ = read_regular(root, "/etc/ssh/" + name + ".pub", 16384,
+                                     exact_mode=0o644,
+                                     root_owned=(Path(root) == Path("/")))
+        observed.append({"name": name,
+                         "fingerprint": validate_public_host_key(
+                             public_raw, algorithm)})
+    return observed
+
+
+def validate_effective_sshd(raw):
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as error:
+        raise ValueError("effective sshd configuration is not ASCII") from error
+    values = {}
+    listeners = []
+    for line in text.splitlines():
+        name, separator, value = line.partition(" ")
+        if not separator:
+            continue
+        if name == "listenaddress":
+            listeners.append(value)
+        elif name in SSHD_VALUES:
+            require(name not in values, "effective sshd directive is ambiguous")
+            values[name] = value
+    require(values == SSHD_VALUES,
+            "effective sshd authentication or forwarding policy changed")
+    require(listeners in ([LISTEN_ADDRESS + ":22"], [LISTEN_ADDRESS]),
+            "effective sshd listener escaped the qualification address")
+
+
+def write_marker(root):
+    target = rooted(root, MARKER)
+    require(not target.exists() and not target.is_symlink(),
+            "headless provisioning marker must start absent")
+    parent_info = target.parent.lstat()
+    require(stat.S_ISDIR(parent_info.st_mode) and not stat.S_ISLNK(parent_info.st_mode),
+            "headless provisioning marker parent changed")
+    parent = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY
+                     | os.O_CLOEXEC | os.O_NOFOLLOW)
+    candidate = ".headless-provisioned.candidate"
+    descriptor = None
+    candidate_created = False
+    marker_linked = False
+    complete = False
+    try:
+        opened_parent = os.fstat(parent)
+        require((opened_parent.st_dev, opened_parent.st_ino)
+                == (parent_info.st_dev, parent_info.st_ino),
+                "headless provisioning marker parent changed while opening")
+        descriptor = os.open(candidate,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o600, dir_fd=parent)
+        candidate_created = True
+        raw = b"validated-qualification-only\n"
+        view = memoryview(raw)
+        while view:
+            written = os.write(descriptor, view)
+            require(written > 0, "provisioning marker write made no progress")
+            view = view[written:]
+        os.fchmod(descriptor, 0o600)
+        os.fsync(descriptor)
+        candidate_info = os.fstat(descriptor)
+        require(stat.S_ISREG(candidate_info.st_mode)
+                and candidate_info.st_nlink == 1
+                and candidate_info.st_size == len(raw)
+                and stat.S_IMODE(candidate_info.st_mode) == 0o600,
+                "provisioning marker candidate controls changed")
+        os.link(candidate, Path(MARKER).name, src_dir_fd=parent,
+                dst_dir_fd=parent, follow_symlinks=False)
+        marker_linked = True
+        os.unlink(candidate, dir_fd=parent)
+        candidate_created = False
+        info = os.stat(Path(MARKER).name, dir_fd=parent, follow_symlinks=False)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and info.st_size == len(raw)
+                and stat.S_IMODE(info.st_mode) == 0o600,
+                "provisioning marker controls changed")
+        os.fsync(parent)
+        complete = True
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if candidate_created:
+            try:
+                os.unlink(candidate, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+        if marker_linked and not complete:
+            try:
+                os.unlink(Path(MARKER).name, dir_fd=parent)
+                os.fsync(parent)
+            except FileNotFoundError:
+                pass
+        os.close(parent)
+
+
+def activate(root=Path("/"), runner=subprocess.run):
+    root = Path(root).resolve(strict=True)
+    require(os.geteuid() == 0 or root != Path("/"),
+            "headless activation requires root")
+    for path, expected in EXPECTED.items():
+        mode = 0o644 if path == LISTENER else 0o600
+        raw, _ = read_regular(root, path, len(expected), exact_mode=mode,
+                              root_owned=(root == Path("/")))
+        require(raw == expected, "headless provisioning request changed")
+    uid, gid = validate_account(root)
+    validate_authorized_key(root, uid, gid)
+    require(not rooted(root, MARKER).exists() and not rooted(root, MARKER).is_symlink(),
+            "headless provisioning marker must start absent")
+    require(root == Path("/") or runner is not subprocess.run,
+            "test roots require an injected command runner")
+    require(host_key_entries(root) == [],
+            "SSH host keys must start absent before per-machine generation")
+    run_bounded(["/usr/bin/ssh-keygen", "-A"], runner=runner)
+    validate_host_keys(root)
+    run_bounded(["/usr/sbin/sshd", "-t", "-f", "/etc/ssh/sshd_config"],
+                runner=runner)
+    effective = run_bounded([
+        "/usr/sbin/sshd", "-T", "-f", "/etc/ssh/sshd_config", "-C",
+        "user=symbi-admin,addr=10.0.2.2,host=qualification",
+    ], runner=runner)
+    validate_effective_sshd(effective)
+    write_marker(root)
+
+
+def main():
+    try:
+        activate()
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        print(f"Headless provisioning activation refused: {error}", file=sys.stderr)
+        return 1
+    print("Headless qualification provisioning inputs validated.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

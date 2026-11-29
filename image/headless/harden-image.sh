@@ -30,6 +30,11 @@ done
 /usr/bin/python3 /tmp/symbi-atomic-update-policy/install.py
 rm -rf /tmp/symbi-atomic-update-policy
 ln -sfn /usr/lib/systemd/system/multi-user.target /etc/systemd/system/default.target
-sshd -t -f /etc/ssh/sshd_config
+# Extended test mode validates the effective configuration without requiring or
+# generating a host-specific private key in the immutable image.
+sshd -T -f /etc/ssh/sshd_config >/dev/null
 chmod 0644 /etc/ssh/sshd_config.d/40-symbi-headless.conf
 chmod 0644 /usr/lib/systemd/system/sshd.service.d/40-symbi-provisioning.conf
+chmod 0644 /usr/lib/systemd/system/sshd.socket.d/40-symbi-provisioning.conf
+chmod 0755 /usr/libexec/symbi-headless-activate
+chmod 0644 /usr/lib/systemd/system/symbi-headless-provision.service

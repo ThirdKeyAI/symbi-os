@@ -54,6 +54,20 @@ root/password/keyboard-interactive refusal, forwarding and tunnel refusal, and
 failure rollback. Public evidence may contain key fingerprints but never key
 bytes, credentials or host private material.
 
+The prepared qualification fixture is stored outside the immutable overlay and
+contains an SSH-key placeholder. Its controller accepts only one Ed25519 public
+key generated for the disposable hosted run, writes the materialized Butane
+document mode 0600, and verifies the exact rendered Ignition structure before
+installation. The fixture uses the QEMU management address `10.0.2.15`, enables
+an image-owned activation service and the conditioned SSH service, and masks
+socket activation. Activation creates the final provisioned marker only after
+the locked account, authorized key, per-machine host key and effective SSH
+controls pass. These offline contract checks are preparation for the fresh-VM
+tests above; they are not an observed Butane conversion, provisioning result or
+SSH qualification. The documented Ignition authorized-key fragment path is
+checked by activation, but the selected securecore subject must prove its actual
+path and ownership during the hosted strict-conversion and native boot gate.
+
 ## Release and qualification gates
 
 The headless repository is `ghcr.io/thirdkeyai/symbiont-os-headless`. Its signing
