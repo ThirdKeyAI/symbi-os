@@ -6,6 +6,7 @@ successful run creates a fresh candidate tree whose paths match the eventual
 repository paths; review and a separate commit are still required.
 """
 import argparse
+import base64
 import ctypes
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -45,20 +47,42 @@ REQUIRED_STEPS = (
 MAX_API_BYTES = 4 * 1024**2
 MAX_ARCHIVE_MEMBERS = 128
 MAX_EXPANDED_BYTES = 4 * 1024**2
+MAX_SNAPSHOT_REQUEST_BYTES = 8 * 1024**2
 SHA40 = re.compile(r"[0-9a-f]{40}")
 GIT = Path("/usr/bin/git")
 _RENAME_NOREPLACE = 1
+EXECUTED_VALIDATOR_MODULES = (
+    ("image.atomic.preflight_reconcile",
+     "image/atomic/preflight_reconcile.py"),
+    ("image.atomic.hosted", "image/atomic/hosted.py"),
+    ("image.atomic.contract", "image/atomic/contract.py"),
+    ("image.atomic.update_contract", "image/atomic/update_contract.py"),
+    ("image.atomic.update_process", "image/atomic/update_process.py"),
+    ("image.boot.inputs", "image/boot/inputs.py"),
+    ("image.boot.preflight", "image/boot/preflight.py"),
+    ("image.desktop.controller_inputs",
+     "image/desktop/controller_inputs.py"),
+    ("image.launcher.probes.bounded_process",
+     "image/launcher/probes/bounded_process.py"),
+    ("image.qualification.hosted_process",
+     "image/qualification/hosted_process.py"),
+    ("image.signing", "image/signing.py"),
+    ("image.toolchain.reuse", "image/toolchain/reuse.py"),
+)
 VALIDATOR_PATHS = (
     "image/atomic/preflight_reconcile.py",
     "image/atomic/hosted.py",
     "image/atomic/contract.py",
     "image/atomic/update_contract.py",
+    "image/atomic/update_process.py",
     "image/boot/inputs.py",
     "image/boot/preflight.py",
     "image/desktop/controller_inputs.py",
     "image/desktop/verify.py",
     "image/fonts/verify.py",
     "image/signing.py",
+    "image/launcher/probes/bounded_process.py",
+    "image/qualification/hosted_process.py",
     "image/toolchain/reuse.py",
     "image/atomic/update_guest.py",
     "image/atomic/selinux/symbi_atomic_update.te",
@@ -507,6 +531,200 @@ def _verify_materialized_snapshot(root, snapshots):
                 "reconciler materialized snapshot input changed: " + relative)
 
 
+def _snapshot_module_hashes(root):
+    """Bind every loaded repository module to its captured source bytes."""
+    expected = dict(EXECUTED_VALIDATOR_MODULES)
+    namespaces = {
+        ".".join(name.split(".")[:count])
+        for name in expected
+        for count in range(1, len(name.split(".")))
+    }
+    loaded = {}
+    for name, module in tuple(sys.modules.items()):
+        if name != "image" and not name.startswith("image."):
+            continue
+        source = getattr(module, "__file__", None)
+        if source is None:
+            require(name in namespaces
+                    and hasattr(module, "__path__"),
+                    "snapshot validator namespace escaped its private root")
+            continue
+        require(name in expected,
+                "snapshot validator loaded an unrecorded repository module: "
+                + name)
+        path = Path(source).resolve(strict=True)
+        intended = (root / expected[name]).resolve(strict=True)
+        digest = getattr(module, "__snapshot_sha256__", None)
+        relative = getattr(module, "__snapshot_relative__", None)
+        loader = getattr(module, "__loader__", None)
+        require(path == intended and path.suffix == ".py"
+                and relative == expected[name]
+                and isinstance(digest, str)
+                and re.fullmatch(r"[0-9a-f]{64}", digest)
+                and getattr(loader, "snapshot_source_loader", False) is True,
+                "snapshot validator module escaped its captured source: " + name)
+        loaded[name] = digest
+    require(set(loaded) == set(expected),
+            "snapshot validator executable import closure is incomplete")
+    return {expected[name]: loaded[name] for name in sorted(loaded)}
+
+
+def _snapshot_worker(root, request, response_path):
+    """Validate one request in the isolated captured-source interpreter."""
+    root = Path(root).resolve(strict=True)
+    response_path = Path(response_path)
+    require(response_path.parent == root and _safe_leaf(response_path.name),
+            "snapshot validator response path is not direct")
+    try:
+        require(isinstance(request, dict)
+                and set(request) == {"candidate_bytes", "readiness"}
+                and isinstance(request["candidate_bytes"], dict)
+                and set(request["candidate_bytes"])
+                == {"inspect", "prepare", "independent_check"},
+                "snapshot validator request is malformed")
+        candidate_bytes = {}
+        for name, encoded in request["candidate_bytes"].items():
+            require(isinstance(encoded, str),
+                    "snapshot validator report encoding is malformed")
+            raw = base64.b64decode(encoded, validate=True)
+            require(0 < len(raw) <= RETAINED_REPORT_MAX_BYTES,
+                    "snapshot validator report is oversized")
+            candidate_bytes[name] = raw
+        lock = unique_json((root / RECONCILIATION_INPUT_PATHS[0]).read_bytes())
+        pins = unique_json((root / RECONCILIATION_INPUT_PATHS[1]).read_bytes())
+        selected = lock["images"]["generic"]
+        manifest = require_desktop_image(lock, pins, "generic")
+        expected = expected_inputs(root, lock, pins, "generic")
+        validated = validate_retained_preflight(
+            root, request["readiness"], selected, manifest, expected,
+            candidate_bytes)
+        response = {
+            "ok": True,
+            "expected": expected,
+            "manifest": manifest,
+            "module_sha256": _snapshot_module_hashes(root),
+            "selected": selected,
+            "validated": validated,
+        }
+    except Exception as error:
+        response = {
+            "ok": False,
+            "error": (type(error).__name__ + ": " + str(error))[:512],
+        }
+    raw = (json.dumps(response, sort_keys=True, separators=(",", ":"))
+           + "\n").encode()
+    require(len(raw) <= MAX_API_BYTES,
+            "snapshot validator response is oversized")
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                        | os.O_NOFOLLOW)
+    try:
+        _write_new_at(directory, response_path.name, raw)
+    finally:
+        os.close(directory)
+
+
+def _trusted_python():
+    """Return the resolved non-writable interpreter running this command."""
+    executable = Path(sys.executable).resolve(strict=True)
+    info = executable.stat()
+    parents = tuple(executable.parents)
+    require(executable.is_absolute() and stat.S_ISREG(info.st_mode)
+            and not info.st_mode & 0o022
+            and all(stat.S_ISDIR(parent.lstat().st_mode)
+                    and not parent.lstat().st_mode & 0o022
+                    for parent in parents),
+            "trusted absolute Python interpreter is unavailable")
+    return executable
+
+
+def _run_snapshot_validator(root, snapshots, readiness, candidate_bytes):
+    """Run validators in a fresh interpreter rooted only at captured sources."""
+    request = {
+        "readiness": readiness,
+        "candidate_bytes": {
+            name: base64.b64encode(raw).decode("ascii")
+            for name, raw in candidate_bytes.items()
+        },
+    }
+    sources = {
+        name: {
+            "path": relative,
+            "raw": base64.b64encode(snapshots[relative]).decode("ascii"),
+        }
+        for name, relative in EXECUTED_VALIDATOR_MODULES
+    }
+    payload_raw = (json.dumps(
+        {"request": request, "sources": sources},
+        sort_keys=True, separators=(",", ":")) + "\n").encode()
+    require(len(payload_raw) <= MAX_SNAPSHOT_REQUEST_BYTES,
+            "snapshot validator request is oversized")
+    response_path = root / ".validation-response.json"
+    bootstrap = (
+        "import base64,hashlib,importlib.abc,importlib.machinery,"
+        "importlib.util,json,pathlib,sys;"
+        "payload=json.loads(sys.stdin.buffer.read());"
+        "root=pathlib.Path(sys.argv[1]).resolve(strict=True);"
+        "sources={name:(row['path'],base64.b64decode(row['raw'],validate=True))"
+        " for name,row in payload['sources'].items()};"
+        "packages={'.'.join(name.split('.')[:count]) for name in sources"
+        " for count in range(1,len(name.split('.')))};"
+        "exec("
+        "'class SnapshotLoader(importlib.abc.Loader):\\n'"
+        "+'    snapshot_source_loader=True\\n'"
+        "+'    def __init__(self,name): self.name=name\\n'"
+        "+'    def exec_module(self,module):\\n'"
+        "+'        relative,raw=sources[self.name]\\n'"
+        "+'        filename=str(root/relative)\\n'"
+        "+'        module.__file__=filename\\n'"
+        "+'        exec(compile(raw,filename,\\\"exec\\\",dont_inherit=True),module.__dict__)\\n'"
+        "+'        module.__snapshot_relative__=relative\\n'"
+        "+'        module.__snapshot_sha256__=hashlib.sha256(raw).hexdigest()\\n'"
+        "+'class SnapshotFinder(importlib.abc.MetaPathFinder):\\n'"
+        "+'    def find_spec(self,fullname,path=None,target=None):\\n'"
+        "+'        if fullname in sources:\\n'"
+        "+'            return importlib.util.spec_from_loader(fullname,SnapshotLoader(fullname))\\n'"
+        "+'        if fullname in packages:\\n'"
+        "+'            spec=importlib.machinery.ModuleSpec(fullname,None,is_package=True)\\n'"
+        "+'            spec.submodule_search_locations=[]\\n'"
+        "+'            return spec\\n'"
+        "+'        return None\\n');"
+        "sys.meta_path.insert(0,SnapshotFinder());"
+        "from image.atomic.preflight_reconcile import _snapshot_worker;"
+        "_snapshot_worker(root,payload['request'],pathlib.Path(sys.argv[2]))"
+    )
+    environment = {
+        "HOME": "/nonexistent",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    process = subprocess.run(
+        [str(_trusted_python()), "-I", "-S", "-B", "-c", bootstrap,
+         str(root), str(response_path)],
+        input=payload_raw, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, timeout=20, env=environment)
+    require(process.returncode == 0,
+            "captured snapshot validator process failed")
+    _verify_materialized_snapshot(root, snapshots)
+    response = unique_json(_read_direct_file(
+        response_path, MAX_API_BYTES, "snapshot validator response"))
+    require(isinstance(response, dict) and response.get("ok") is True,
+            "captured snapshot validator rejected candidate: "
+            + (response.get("error", "unknown rejection")
+               if isinstance(response, dict) else "malformed response"))
+    require(set(response) == {"expected", "manifest", "module_sha256", "ok",
+                              "selected", "validated"},
+            "snapshot validator response is malformed")
+    module_sha256 = {
+        relative: digest_bytes(snapshots[relative])
+        for _name, relative in EXECUTED_VALIDATOR_MODULES
+    }
+    require(response["module_sha256"] == module_sha256,
+            "executed validator source identity differs from captured commit")
+    return response
+
+
 def _validate_snapshot_candidate(snapshots, lock, pins, readiness, selected,
                                  manifest, candidate_bytes):
     """Run every checkout-backed verifier against the captured Git snapshot."""
@@ -515,12 +733,13 @@ def _validate_snapshot_candidate(snapshots, lock, pins, readiness, selected,
         snapshot_root = Path(temporary).resolve(strict=True)
         _materialize_snapshot(snapshot_root, snapshots)
         _verify_materialized_snapshot(snapshot_root, snapshots)
-        expected = expected_inputs(snapshot_root, lock, pins, "generic")
-        validated = validate_retained_preflight(
-            snapshot_root, readiness, selected, manifest, expected,
-            candidate_bytes)
+        response = _run_snapshot_validator(
+            snapshot_root, snapshots, readiness, candidate_bytes)
+        require(response["selected"] == selected
+                and response["manifest"] == manifest,
+                "snapshot validator selected different committed inputs")
         _verify_materialized_snapshot(snapshot_root, snapshots)
-        return expected, validated
+        return response["expected"], response["validated"]
 
 
 def _events(final):
@@ -813,36 +1032,72 @@ def _rename_noreplace_at(source_parent, source_name, destination_parent,
             destination_name)
 
 
-def _remove_tree_at(parent, name, identity):
-    """Remove only the directory still bound to the reviewed name and inode."""
-    require(_safe_leaf(name), "candidate cleanup name is not direct")
-    directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
-                        | os.O_NOFOLLOW, dir_fd=parent)
+def _restore_cleanup_claim(parent, claimed, original):
+    """Best-effort restoration after an atomic cleanup claim found a swap."""
     try:
-        require(_named_directory_is_held(parent, name, directory, identity),
+        _rename_noreplace_at(parent, claimed, parent, original)
+    except OSError:
+        pass
+
+
+def _claim_cleanup_name(parent, name, identity, descriptor=None):
+    """Move a cleanup target to a private random name, then bind its inode."""
+    require(_safe_leaf(name), "candidate cleanup name is not direct")
+    claimed = ".candidate.cleanup-" + secrets.token_hex(12)
+    _rename_noreplace_at(parent, name, parent, claimed)
+    try:
+        current = os.stat(claimed, dir_fd=parent, follow_symlinks=False)
+        held = os.fstat(descriptor) if descriptor is not None else current
+        require(_directory_identity(current) == identity
+                and _directory_identity(held) == identity,
                 "candidate cleanup name changed")
-        for child in os.listdir(directory):
-            require(_safe_leaf(child), "candidate cleanup member is not direct")
-            info = os.stat(child, dir_fd=directory, follow_symlinks=False)
-            if stat.S_ISDIR(info.st_mode):
-                _remove_tree_at(directory, child, _directory_identity(info))
-            else:
-                current = os.stat(
-                    child, dir_fd=directory, follow_symlinks=False)
-                require((current.st_dev, current.st_ino, current.st_mode)
-                        == (info.st_dev, info.st_ino, info.st_mode),
-                        "candidate cleanup member changed")
-                os.unlink(child, dir_fd=directory)
+    except (OSError, ValueError):
+        _restore_cleanup_claim(parent, claimed, name)
+        raise
+    return claimed
+
+
+def _remove_tree_contents(directory):
+    """Remove entries only after atomically claiming private random names."""
+    for child in os.listdir(directory):
+        require(_safe_leaf(child), "candidate cleanup member is not direct")
+        info = os.stat(child, dir_fd=directory, follow_symlinks=False)
+        identity = _directory_identity(info)
+        if stat.S_ISDIR(info.st_mode):
+            held = os.open(child, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                           | os.O_NOFOLLOW, dir_fd=directory)
+            try:
+                require(_directory_identity(os.fstat(held)) == identity,
+                        "candidate cleanup member changed while opening")
+                claimed = _claim_cleanup_name(
+                    directory, child, identity, held)
+                _remove_tree_contents(held)
+                os.fsync(held)
+            finally:
+                os.close(held)
+            os.rmdir(claimed, dir_fd=directory)
+        else:
+            claimed = _claim_cleanup_name(directory, child, identity)
+            os.unlink(claimed, dir_fd=directory)
+
+
+def _remove_tree_at(parent, name, identity, descriptor=None):
+    """Atomically claim and remove one unpublished private staging tree."""
+    owned = descriptor is None
+    directory = descriptor
+    if directory is None:
+        directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                            | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        require(_directory_identity(os.fstat(directory)) == identity,
+                "candidate cleanup name changed while opening")
+        claimed = _claim_cleanup_name(parent, name, identity, directory)
+        _remove_tree_contents(directory)
         os.fsync(directory)
-        require(_named_directory_is_held(parent, name, directory, identity),
-                "candidate cleanup name changed")
     finally:
-        os.close(directory)
-    named = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    require(stat.S_ISDIR(named.st_mode)
-            and _directory_identity(named) == identity,
-            "candidate cleanup name changed")
-    os.rmdir(name, dir_fd=parent)
+        if owned:
+            os.close(directory)
+    os.rmdir(claimed, dir_fd=parent)
     os.fsync(parent)
 
 
@@ -868,8 +1123,10 @@ def write_candidate(destination, candidate):
     run_id = candidate["readiness"]["preflight_run"]
     parent_path = destination.parent
     parent_info = parent_path.lstat()
-    require(stat.S_ISDIR(parent_info.st_mode),
-            "candidate parent is not a direct directory")
+    require(stat.S_ISDIR(parent_info.st_mode)
+            and parent_info.st_uid == os.geteuid()
+            and not parent_info.st_mode & 0o022,
+            "candidate parent is not an owner-controlled directory")
     parent = os.open(parent_path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
                      | os.O_NOFOLLOW)
     opened = os.fstat(parent)
@@ -886,13 +1143,17 @@ def write_candidate(destination, candidate):
     try:
         os.mkdir(staging_name, mode=0o700, dir_fd=parent)
         created = True
-        os.fsync(parent)
+        created_info = os.stat(
+            staging_name, dir_fd=parent, follow_symlinks=False)
+        require(stat.S_ISDIR(created_info.st_mode),
+                "candidate staging path is not a directory")
+        stage_identity = _directory_identity(created_info)
         stage = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY
                         | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=parent)
-        stage_identity = _directory_identity(os.fstat(stage))
         require(_named_directory_is_held(
                     parent, staging_name, stage, stage_identity),
                 "candidate staging identity changed while opening")
+        os.fsync(parent)
         reports = _mkdirs_at(
             stage, ("docs", "security", "reports",
                     "P0-03-atomic-preflight"))
@@ -940,10 +1201,10 @@ def write_candidate(destination, candidate):
                 "candidate destination changed after publication")
         return destination
     except BaseException:
-        name = destination.name if published else staging_name
-        if (published or created) and stage_identity is not None:
+        if created and not published and stage_identity is not None:
             try:
-                _remove_tree_at(parent, name, stage_identity)
+                _remove_tree_at(
+                    parent, staging_name, stage_identity, descriptor=stage)
             except (OSError, ValueError):
                 pass
         raise

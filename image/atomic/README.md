@@ -13,18 +13,22 @@ desktop, sandbox, release or NVIDIA qualification.
 
 After a successful hosted preflight, download the authenticated run JSON, jobs
 JSON, artifact JSON and evidence ZIP into `.cache/`. Stage them with
-`python3 -m image.atomic.preflight_reconcile`, supplying the exact numeric run,
-full source commit and dispatched branch or tag plus a fresh absolute output
-directory. The command has no network client. It reads every API response and
-the ZIP through one bounded `O_NOFOLLOW` descriptor, checks the exact successful
-workflow job and required steps, validates the complete report bundle through
+`python3 -B -m image.atomic.preflight_reconcile`, supplying the exact numeric
+run, full source commit and dispatched branch or tag plus a fresh absolute
+output directory. The command has no network client. It reads every API
+response and the ZIP through one bounded `O_NOFOLLOW` descriptor, checks the
+exact workflow run, successful job and required steps, validates the complete
+report bundle through
 the downstream retained-preflight contract, and writes a review tree without
 changing this repository.
 
 The staged reconciliation captures one clean reconciler HEAD commit and derives
 its tree from that exact commit. Validator sources and every checkout-backed
 input used during validation come from direct regular-file blobs under the
-captured commit, through a private snapshot root. A final clean-status, HEAD
+captured commit. A fresh isolated interpreter compiles the complete recorded
+`image.*` import closure used by the retained-report validation from those
+captured source bytes. It rejects any other repository module, bypasses repository
+bytecode, and disables bytecode writes. A final clean-status, HEAD
 and blob-identity recheck rejects a commit, tree or input change during the
 complete candidate build. The reconciliation records the committed SHA-256 of
 every validator source and
@@ -37,12 +41,17 @@ by its API digest. The ZIP reader accepts at most 128 regular members,
 1 MiB per member and 4 MiB expanded in total, so bounded logs and systemd
 results remain covered by the artifact digest even though only the two report
 files are retained. Output is assembled under an opened parent directory with
-descriptor-relative creation and directory synchronization. Linux
+descriptor-relative creation and directory synchronization. The output parent
+must be owned by the caller and not writable by its group or other users. Linux
 `renameat2(RENAME_NOREPLACE)` publishes the staged directory without replacing
 a racing destination. The parent, staged inode and published name are checked
-before and after publication; failure cleanup removes only the same bound inode
-and leaves a changed name untouched. This staging command therefore requires a
-Linux kernel and C library that expose `renameat2` with `RENAME_NOREPLACE`. A
+before and after publication. Before publication, failure cleanup first moves
+the random staging name to a second no-replace private name and verifies the
+held inode. On a mismatch it refuses deletion and makes a best-effort restore
+of the claimed name. A failure detected
+after publication leaves the destination untouched for explicit review. This
+staging command therefore requires a Linux kernel and C library that expose
+`renameat2`, plus destination-filesystem support for `RENAME_NOREPLACE`. A
 result is not selected until a reviewer compares that tree with the
 authenticated inputs and commits the retained reports and
 `preflight.lock.json`. Never copy a partial staging directory or invent a

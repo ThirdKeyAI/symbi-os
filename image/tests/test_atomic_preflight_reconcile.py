@@ -18,6 +18,7 @@ from image.atomic import preflight_reconcile as reconcile
 from image.atomic.preflight_reconcile import (
     ApiResponse,
     ARTIFACT_NAME,
+    EXECUTED_VALIDATOR_MODULES,
     REPOSITORY,
     RECONCILIATION_INPUT_PATHS,
     RECONCILER_DATA_PATHS,
@@ -210,6 +211,9 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         self.assertFalse(candidate["reconciliation"]["claims"]["os_qualified"])
         identity = candidate["reconciliation"]["reconciler"]
         self.assertEqual(set(identity["validator_sha256"]), set(VALIDATOR_PATHS))
+        self.assertTrue(
+            {relative for _name, relative in EXECUTED_VALIDATOR_MODULES}
+            .issubset(identity["validator_sha256"]))
         release = json.loads((ROOT / RECONCILER_DATA_PATHS[0]).read_text())
         data_inputs = {
             *RECONCILIATION_INPUT_PATHS,
@@ -538,6 +542,11 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         existing.mkdir()
         with self.assertRaisesRegex(ValueError, "fresh absolute"):
             write_candidate(existing, candidate)
+        shared = self.stage / "shared-output-parent"
+        shared.mkdir(mode=0o700)
+        shared.chmod(0o770)
+        with self.assertRaisesRegex(ValueError, "owner-controlled directory"):
+            write_candidate(shared / "candidate", candidate)
         expired = copy.deepcopy(self.metadata.value)
         expired["expires_at"] = "2020-01-01T00:00:00Z"
         with self.assertRaisesRegex(ValueError, "already expired"):
@@ -546,11 +555,106 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
                 self.bind_api("expired-artifact", expired), self.archive,
                 self.run_id, self.source, self.source_ref, now=NOW)
 
-    def test_parent_swap_during_publication_fails_and_cleans_by_descriptor(self):
+    def test_cross_checkout_executes_only_captured_validator_sources(self):
+        repository = self.stage / "captured-validator-repo"
+        repository.mkdir()
+        release = json.loads((ROOT / RECONCILER_DATA_PATHS[0]).read_text())
+        dynamic_inputs = {
+            release["public_key"],
+            *(row["public_key"] for row in self.pins["variants"].values()),
+            ("docs/security/reports/P0-03-desktop/"
+             + str(self.selected["run_id"]) + "/controller-inputs.json"),
+        }
+        copied = set(VALIDATOR_PATHS + RECONCILIATION_INPUT_PATHS
+                     + RECONCILER_DATA_PATHS) | dynamic_inputs
+        for relative in sorted(copied):
+            target = repository / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, target)
+        git = "/usr/bin/git"
+        subprocess.run([git, "-C", str(repository), "init", "-q"], check=True)
+        subprocess.run([git, "-C", str(repository), "add", "--", "."], check=True)
+        subprocess.run([
+            git, "-C", str(repository), "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", "commit", "-qm",
+            "producer",
+        ], check=True)
+        source = subprocess.run(
+            [git, "-C", str(repository), "rev-parse", "HEAD"], check=True,
+            capture_output=True, text=True).stdout.strip()
+
+        validator = repository / "image/boot/preflight.py"
+        needle = "def expected_inputs(root, lock, pins, variant):\n"
+        raw = validator.read_text()
+        self.assertIn(needle, raw)
+        validator.write_text(raw.replace(
+            needle,
+            needle + "    raise ValueError("
+            "'captured cross-checkout validator executed')\n",
+            1))
+        subprocess.run([
+            git, "-C", str(repository), "add", "--",
+            "image/boot/preflight.py",
+        ], check=True)
+        subprocess.run([
+            git, "-C", str(repository), "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", "commit", "-qm",
+            "reconciler validator change",
+        ], check=True)
+
+        reports = []
+        for original in (self.prepare, self.inspect):
+            report = json.loads(original)
+            report["source_commit"] = source
+            reports.append((json.dumps(report, indent=2) + "\n").encode())
+        archive = self.stage / "cross-checkout-evidence.zip"
+        self.write_archive(archive, {
+            "prepare.json": reports[0],
+            "inspect.json": reports[1],
+        })
+        run = self.run_metadata()
+        run["head_sha"] = source
+        jobs = self.jobs_metadata()
+        jobs["jobs"][0]["head_sha"] = source
+        metadata = self.artifact_metadata(archive)
+        metadata["workflow_run"]["head_sha"] = source
+        with self.assertRaisesRegex(
+                ValueError, "captured cross-checkout validator executed"):
+            build_candidate(
+                repository,
+                self.bind_api("cross-run", run),
+                self.bind_api("cross-jobs", jobs),
+                self.bind_api("cross-artifact", metadata),
+                archive, self.run_id, source, self.source_ref, now=NOW)
+
+    def test_documented_isolated_invocation_writes_no_bytecode(self):
+        root = self.stage / "isolated-invocation"
+        for _name, relative in EXECUTED_VALIDATOR_MODULES:
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, target)
+        environment = {
+            "HOME": str(self.stage / "empty-home"),
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "PATH": "/usr/bin:/bin",
+        }
+        result = subprocess.run(
+            ["/usr/bin/python3", "-B", "-m",
+             "image.atomic.preflight_reconcile", "--help"],
+            cwd=root, env=environment, check=True, capture_output=True,
+            text=True, timeout=10)
+        self.assertIn("Validate one exact hosted preflight", result.stdout)
+        self.assertEqual(list(root.rglob("__pycache__")), [])
+        self.assertIn(
+            "python3 -B -m image.atomic.preflight_reconcile",
+            (ROOT / "image/atomic/README.md").read_text())
+
+    def test_parent_swap_after_publication_leaves_bound_candidate_for_review(self):
         candidate = self.candidate()
         parent = self.stage / "publish-parent"
         moved = self.stage / "publish-parent-moved"
-        parent.mkdir()
+        parent.mkdir(mode=0o700)
         output = parent / "candidate"
         real_publish = reconcile._rename_noreplace_at
         raced = False
@@ -561,7 +665,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             if not raced:
                 raced = True
                 os.rename(parent, moved)
-                parent.mkdir()
+                parent.mkdir(mode=0o700)
             return real_publish(
                 source_parent, source_name,
                 destination_parent, destination_name)
@@ -571,20 +675,23 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
                        ValueError, "parent changed during publication"):
             write_candidate(output, candidate)
         self.assertFalse((parent / "candidate").exists())
-        self.assertFalse((moved / "candidate").exists())
+        self.assertTrue(
+            (moved / "candidate/image/atomic/preflight.lock.json").is_file())
 
     def test_candidate_publication_never_replaces_a_racing_destination(self):
         candidate = self.candidate()
         parent = self.stage / "destination-race"
-        parent.mkdir()
+        parent.mkdir(mode=0o700)
         output = parent / "candidate"
         marker = output / "marker"
         real_publish = reconcile._rename_noreplace_at
 
         def race_destination(source_parent, source_name,
                              destination_parent, destination_name):
-            os.mkdir(destination_name, mode=0o700, dir_fd=destination_parent)
-            marker.write_text("racing destination\n")
+            if destination_name == output.name:
+                os.mkdir(destination_name, mode=0o700,
+                         dir_fd=destination_parent)
+                marker.write_text("racing destination\n")
             return real_publish(
                 source_parent, source_name,
                 destination_parent, destination_name)
@@ -597,10 +704,75 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         self.assertEqual(
             list(parent.glob(".candidate.staging-*")), [])
 
+    def test_cleanup_claim_refuses_a_swapped_unpublished_stage(self):
+        candidate = self.candidate()
+        parent = self.stage / "cleanup-claim-race"
+        parent.mkdir(mode=0o700)
+        output = parent / "candidate"
+        displaced = parent / "displaced-staged-candidate"
+        competitor = output / "marker"
+        real_publish = reconcile._rename_noreplace_at
+        cleanup_raced = False
+
+        def race_cleanup_claim(source_parent, source_name,
+                               destination_parent, destination_name):
+            nonlocal cleanup_raced
+            if destination_name == output.name:
+                os.mkdir(destination_name, mode=0o700,
+                         dir_fd=destination_parent)
+                competitor.write_text("competing destination\n")
+            elif (destination_name.startswith(".candidate.cleanup-")
+                  and not cleanup_raced):
+                cleanup_raced = True
+                os.rename(
+                    source_name, displaced.name,
+                    src_dir_fd=source_parent, dst_dir_fd=source_parent)
+                os.mkdir(source_name, mode=0o700, dir_fd=source_parent)
+                replacement = parent / source_name / "marker"
+                replacement.write_text("unrelated staging replacement\n")
+            return real_publish(
+                source_parent, source_name,
+                destination_parent, destination_name)
+
+        with patch.object(reconcile, "_rename_noreplace_at",
+                          side_effect=race_cleanup_claim), \
+                self.assertRaises(FileExistsError):
+            write_candidate(output, candidate)
+        self.assertTrue(cleanup_raced)
+        self.assertEqual(competitor.read_text(), "competing destination\n")
+        self.assertTrue(
+            (displaced / "image/atomic/preflight.lock.json").is_file())
+        replacements = list(parent.glob(".candidate.staging-*/marker"))
+        self.assertEqual(len(replacements), 1)
+        self.assertEqual(
+            replacements[0].read_text(), "unrelated staging replacement\n")
+
+    def test_stage_open_failure_cleans_the_just_created_directory(self):
+        candidate = self.candidate()
+        parent = self.stage / "stage-open-failure"
+        parent.mkdir(mode=0o700)
+        output = parent / "candidate"
+        real_open = os.open
+        failed = False
+
+        def fail_first_stage_open(path, flags, *args, **kwargs):
+            nonlocal failed
+            if (not failed and isinstance(path, str)
+                    and path.startswith(".candidate.staging-")):
+                failed = True
+                raise OSError("forced stage open failure")
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch.object(reconcile.os, "open", side_effect=fail_first_stage_open), \
+                self.assertRaisesRegex(OSError, "forced stage open failure"):
+            write_candidate(output, candidate)
+        self.assertTrue(failed)
+        self.assertEqual(list(parent.iterdir()), [])
+
     def test_post_publication_name_swap_is_rejected_without_deleting_it(self):
         candidate = self.candidate()
         parent = self.stage / "post-publication-race"
-        parent.mkdir()
+        parent.mkdir(mode=0o700)
         output = parent / "candidate"
         displaced = parent / "published-candidate"
         marker = output / "marker"
@@ -620,6 +792,9 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
 
         with patch.object(reconcile, "_rename_noreplace_at",
                           side_effect=swap_after_publish), \
+                patch.object(reconcile, "_remove_tree_at",
+                             side_effect=AssertionError(
+                                 "published destination cleanup attempted")), \
                 self.assertRaisesRegex(
                     ValueError, "destination changed during publication"):
             write_candidate(output, candidate)
