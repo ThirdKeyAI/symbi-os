@@ -37,6 +37,8 @@ QMP_SOCKET_MODE = 0o700
 QMP_CREDENTIALS = struct.Struct("=iII")
 MAX_PROCESS_CMDLINE_BYTES = 64 * 1024
 MAX_PROCESS_CGROUP_BYTES = 4096
+FW_CFG_FILE_SLOTS = 64
+FW_CFG_PLATFORM_FILE_RESERVE = 32
 QMP_STATES = frozenset({
     "colo", "debug", "finish-migrate", "guest-panicked", "inmigrate",
     "internal-error", "io-error", "paused", "postmigrate", "preconfig",
@@ -1209,6 +1211,8 @@ def firmware_arguments(directory):
         ("symbi-expected.json", "expected.json"),
         ("symbi-sysusers.conf", "sysusers.conf"),
     ]
+    if len(files) > FW_CFG_FILE_SLOTS - FW_CFG_PLATFORM_FILE_RESERVE:
+        raise ValueError("QEMU firmware file-slot budget exceeded")
     result = []
     for name, filename in files:
         name = "opt/io.systemd.credentials/" + name
@@ -1230,6 +1234,7 @@ def qemu_command(inputs=Path("/inputs"), output=Path("/output")):
         raise ValueError("fixed QEMU mounts required")
     return [
         "/usr/bin/qemu-system-x86_64", "-machine", "q35,dump-guest-core=off",
+        "-global", f"fw_cfg_io.x-file-slots={FW_CFG_FILE_SLOTS}",
         "-accel", "tcg,thread=multi", "-cpu", "max", "-m", "2048M",
         "-smp", "cpus=2,sockets=1,cores=2,threads=1",
         "-nodefaults", "-no-user-config", "-no-reboot", "-net", "none",

@@ -23,7 +23,9 @@ import zlib
 from image.atomic.hosted import LANDLOCK_PARENT_LIMITS, run_hosted_command
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification import landlock as landlock_driver
-from image.qualification.boot import (MAX_QMP_MESSAGE_BYTES,
+from image.qualification.boot import (FW_CFG_FILE_SLOTS,
+                                      FW_CFG_PLATFORM_FILE_RESERVE,
+                                      MAX_QMP_MESSAGE_BYTES,
                                       MAX_QMP_MESSAGES_PER_CALL,
                                       capture_process_identity,
                                       discard_control_socket, discard_overlay,
@@ -236,6 +238,23 @@ class HostedLandlock(unittest.TestCase):
                   for index in range(1, len(args), 2)}
         self.assertEqual(staged - {"expected.json"},
                          set(QUALIFICATION_FILES) - {"boot.py"})
+
+    def test_qemu_reserves_fw_cfg_slots_for_platform_files(self):
+        firmware = firmware_arguments(Path("/inputs"))
+        command = qemu_command(Path("/inputs"), Path("/output"))
+        credential_count = len(firmware) // 2
+        self.assertEqual(credential_count, 18)
+        self.assertGreaterEqual(FW_CFG_FILE_SLOTS - credential_count,
+                                FW_CFG_PLATFORM_FILE_RESERVE)
+        self.assertEqual(command.count("-global"), 1)
+        self.assertEqual(command[command.index("-global") + 1],
+                         f"fw_cfg_io.x-file-slots={FW_CFG_FILE_SLOTS}")
+        self.assertLess(command.index("-global"), command.index("-fw_cfg"))
+        with mock.patch("image.qualification.boot.FW_CFG_FILE_SLOTS",
+                        credential_count + FW_CFG_PLATFORM_FILE_RESERVE - 1):
+            with self.assertRaisesRegex(ValueError,
+                                        "QEMU firmware file-slot budget exceeded"):
+                firmware_arguments(Path("/inputs"))
 
     def test_guest_units_have_fixed_user_mount_and_authority(self):
         fstab = (ROOT / "image/qualification/fstab.extra").read_text().split()
