@@ -150,6 +150,7 @@ def run_with_install_retention(action, install_output, evidence, requested_paren
         installation, identity = retain_install_result(
             install_output, evidence)
         record["retained_install_result"] = identity
+        record["installer_cgroup_identity"] = installation.get("cgroup_identity")
         record["observed_installer_cgroup"] = installation.get("observed_cgroup")
     except Exception as error:
         record["install_evidence_retention_failure"] = (
@@ -330,7 +331,8 @@ def main():
         # descendant of this requested parent.
         build_command = ["/usr/bin/python3", "-m", "image.container.enter_build",
                          *podman, "build", "--pull=never", "--network=none",
-                         "--isolation=oci", "--jobs=1", "--layers=false", "--force-rm",
+                         "--isolation=oci", "--cgroupns=host", "--jobs=1",
+                         "--layers=false", "--force-rm",
                          "--memory=2g", "--memory-swap=2g", "--cpu-period=100000",
                          "--cpu-quota=100000",
                          "--cgroup-parent=" + record["image_run_cgroup_parent"],

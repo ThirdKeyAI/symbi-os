@@ -22,6 +22,8 @@ PACKAGE_FIELDS = {
 # controller separately verifies the exact enclosing 128-task cgroup.
 LIMITS = {"memory.max": "2147483648", "memory.swap.max": "0",
           "cpu.max": "100000 100000", "pids.max": "max"}
+MAX_CGROUP_PATH_BYTES = 4096
+MAX_CGROUP_IDENTITY_BYTES = MAX_CGROUP_PATH_BYTES + len("0::\n".encode())
 FORMAT = "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\\n"
 QUERY_FORMAT = "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{NEVRA}\\n"
 
@@ -31,19 +33,69 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def _safe_cgroup_path(path):
+    """Accept a bounded canonical path without restricting kernel leaf punctuation."""
+    if not isinstance(path, str):
+        return False
+    try:
+        encoded = path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if (not encoded or len(encoded) > MAX_CGROUP_PATH_BYTES
+            or not path.startswith("/") or path == "/" or "//" in path):
+        return False
+    parts = path.removeprefix("/").split("/")
+    return all(part and part not in (".", "..")
+               and part.isprintable()
+               for part in parts)
+
+
+def _cgroup_identity_bytes(raw):
+    if isinstance(raw, bytes):
+        encoded = raw
+    elif isinstance(raw, str):
+        try:
+            encoded = raw.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError("installer cgroup identity is not UTF-8") from error
+    else:
+        raise ValueError("installer cgroup identity is missing")
+    require(0 < len(encoded) <= MAX_CGROUP_IDENTITY_BYTES,
+            "installer cgroup identity exceeds its bound")
+    return encoded
+
+
+def cgroup_identity_observation(raw):
+    """Bind the exact bounded proc observation before interpreting its path."""
+    encoded = _cgroup_identity_bytes(raw)
+    return {"hex": encoded.hex(), "bytes": len(encoded),
+            "sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def read_cgroup_identity(path=Path("/proc/self/cgroup")):
+    """Read one proc identity with a hard byte limit."""
+    with Path(path).open("rb") as stream:
+        encoded = stream.read(MAX_CGROUP_IDENTITY_BYTES + 1)
+    require(0 < len(encoded) <= MAX_CGROUP_IDENTITY_BYTES,
+            "installer cgroup identity exceeds its bound")
+    return encoded
+
+
 def unified_cgroup_path(raw):
     """Return the one absolute cgroup-v2 path reported for this process."""
-    require(isinstance(raw, str), "installer cgroup identity is missing")
-    rows = raw.splitlines()
-    require(len(rows) == 1, "installer must run in one unified cgroup")
-    fields = rows[0].split(":", 2)
+    encoded = _cgroup_identity_bytes(raw)
+    try:
+        raw = encoded.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("installer cgroup identity is not UTF-8") from error
+    row = raw[:-1] if raw.endswith("\n") else raw
+    require(row and "\n" not in row and "\r" not in row,
+            "installer must run in one unified cgroup")
+    fields = row.split(":", 2)
     require(len(fields) == 3 and fields[:2] == ["0", ""],
             "installer is not running in the unified cgroup hierarchy")
     path = fields[2]
-    require(path.startswith("/") and "//" not in path
-            and all(part not in (".", "..")
-                    and re.fullmatch(r"[A-Za-z0-9_.:@+-]+", part) is not None
-                    for part in path.removeprefix("/").split("/")),
+    require(_safe_cgroup_path(path),
             "installer cgroup path is malformed")
     return path
 
@@ -243,7 +295,11 @@ def main():
     save()
     try:
         release = platform.freedesktop_os_release()
-        cgroup = unified_cgroup_path(Path("/proc/self/cgroup").read_text())
+        raw_cgroup_identity = read_cgroup_identity()
+        cgroup_identity = cgroup_identity_observation(raw_cgroup_identity)
+        record["cgroup_identity"] = cgroup_identity
+        save()
+        cgroup = unified_cgroup_path(raw_cgroup_identity)
         group = Path("/sys/fs/cgroup") / cgroup.removeprefix("/")
         limits = {name: (group / name).read_text().strip() for name in LIMITS}
         record.update(observed_cgroup=cgroup, limits=limits)

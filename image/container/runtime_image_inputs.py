@@ -23,6 +23,8 @@ INSTALL_DIRECT_LIMITS = {
     "memory.max": "2147483648", "memory.swap.max": "0",
     "cpu.max": "100000 100000", "pids.max": "max",
 }
+MAX_CGROUP_PATH_BYTES = 4096
+MAX_CGROUP_IDENTITY_BYTES = MAX_CGROUP_PATH_BYTES + len("0::\n".encode())
 MEMORY_EVENTS_BASELINE = {
     "low", "high", "max", "oom", "oom_kill", "oom_group_kill",
 }
@@ -612,11 +614,52 @@ def validate_cgroup_statistics(final, label):
 
 
 def _canonical_cgroup_path(value):
-    return (isinstance(value, str) and value.startswith("/")
-            and "//" not in value
-            and all(part not in (".", "..")
-                    and re.fullmatch(r"[A-Za-z0-9_.:@+-]+", part) is not None
-                    for part in value.removeprefix("/").split("/")))
+    """Accept a bounded canonical path without restricting kernel leaf punctuation."""
+    if not isinstance(value, str):
+        return False
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if (not encoded or len(encoded) > MAX_CGROUP_PATH_BYTES
+            or not value.startswith("/") or value == "/" or "//" in value):
+        return False
+    parts = value.removeprefix("/").split("/")
+    return all(part and part not in (".", "..")
+               and part.isprintable()
+               for part in parts)
+
+
+def _cgroup_identity_path(identity):
+    """Authenticate and parse one retained bounded /proc/self/cgroup value."""
+    require(isinstance(identity, dict)
+            and set(identity) == {"hex", "bytes", "sha256"},
+            "installer cgroup identity evidence is incomplete")
+    raw_hex = identity.get("hex")
+    require(isinstance(raw_hex, str) and raw_hex,
+            "installer cgroup identity evidence is incomplete")
+    try:
+        encoded = bytes.fromhex(raw_hex)
+    except ValueError as error:
+        raise ValueError("installer cgroup identity evidence is malformed") from error
+    require(raw_hex == encoded.hex()
+            and type(identity.get("bytes")) is int
+            and 0 < len(encoded) <= MAX_CGROUP_IDENTITY_BYTES
+            and identity.get("bytes") == len(encoded)
+            and identity.get("sha256") == hashlib.sha256(encoded).hexdigest(),
+            "installer cgroup identity evidence is incomplete")
+    try:
+        raw = encoded.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("installer cgroup identity is not UTF-8") from error
+    row = raw[:-1] if raw.endswith("\n") else raw
+    require(row and "\n" not in row and "\r" not in row,
+            "installer must report one unified cgroup")
+    fields = row.split(":", 2)
+    require(len(fields) == 3 and fields[:2] == ["0", ""]
+            and _canonical_cgroup_path(fields[2]),
+            "installer cgroup identity evidence is malformed")
+    return fields[2]
 
 
 def validate_install_resources(record, requested_parent=None):
@@ -627,6 +670,7 @@ def validate_install_resources(record, requested_parent=None):
     }
     require(isinstance(record, dict)
             and _canonical_cgroup_path(observed)
+            and _cgroup_identity_path(record.get("cgroup_identity")) == observed
             and (requested_parent is None
                  or (_canonical_cgroup_path(requested_parent)
                      and observed.startswith(requested_parent + "/")))

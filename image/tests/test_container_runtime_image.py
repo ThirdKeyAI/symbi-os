@@ -563,8 +563,11 @@ class ContainerRuntimeImage(unittest.TestCase):
         requested_parent = (
             "/system.slice/symbi-container-image-build-test.service/image-build/run")
         installer_cgroup = requested_parent + "/libpod-" + "a" * 64
+        raw_cgroup_identity = "0::" + installer_cgroup + "\n"
         direct = {
             "observed_cgroup": installer_cgroup,
+            "cgroup_identity": install.cgroup_identity_observation(
+                raw_cgroup_identity),
             "limits": copy.deepcopy(inputs.INSTALL_DIRECT_LIMITS),
             "cgroup_final": {
                 **inputs.INSTALL_DIRECT_LIMITS, "memory.peak": "1048576",
@@ -593,8 +596,12 @@ class ContainerRuntimeImage(unittest.TestCase):
             ("observed_cgroup", None, requested_parent),
             ("observed_cgroup", None,
              requested_parent.replace("/run", "/other") + "/leaf"),
+            ("observed_cgroup", None, requested_parent + "away/leaf"),
             ("observed_cgroup", None, requested_parent + "//leaf"),
             ("observed_cgroup", None, requested_parent + "/../escape"),
+            ("cgroup_identity", "bytes", direct["cgroup_identity"]["bytes"] + 1),
+            ("cgroup_identity", "sha256", "0" * 64),
+            ("cgroup_identity", "hex", direct["cgroup_identity"]["hex"].upper()),
             ("limits", "pids.max", "128"),
             ("cgroup_final", "pids.max", "128"),
             ("cgroup_final", "memory.events", clean_events.replace("oom 0", "oom 1")),
@@ -641,12 +648,59 @@ class ContainerRuntimeImage(unittest.TestCase):
                 runtime_image_build.validate_build_parent_record(changed, parent_path)
 
         self.assertEqual(
-            install.unified_cgroup_path("0::" + installer_cgroup + "\n"),
+            install.unified_cgroup_path(raw_cgroup_identity),
             installer_cgroup)
+        self.assertEqual(
+            install.cgroup_identity_observation(b"0::/\n"),
+            {"hex": "303a3a2f0a", "bytes": 5,
+             "sha256": "e57fd7b21104f091de366ace1464596378a498b0a5e63f1b21147a8998c20107"})
+        undecodable = install.cgroup_identity_observation(b"0::/group/\xff\n")
+        self.assertEqual(undecodable["hex"], "303a3a2f67726f75702fff0a")
+        with self.assertRaisesRegex(ValueError, "not UTF-8"):
+            install.unified_cgroup_path(b"0::/group/\xff\n")
+        with tempfile.TemporaryDirectory() as temporary:
+            identity_path = Path(temporary) / "cgroup"
+            identity_path.write_bytes(raw_cgroup_identity.encode())
+            self.assertEqual(install.read_cgroup_identity(identity_path),
+                             raw_cgroup_identity.encode())
+            identity_path.write_bytes(
+                b"x" * (install.MAX_CGROUP_IDENTITY_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "exceeds its bound"):
+                install.read_cgroup_identity(identity_path)
+        unusual_leaf = r"libpod payload-[buildah]\\x2dfoo,bar=1.scope"
+        unusual_path = requested_parent + "/" + unusual_leaf
+        self.assertEqual(
+            install.unified_cgroup_path("0::" + unusual_path + "\n"),
+            unusual_path)
+        unusual_direct = copy.deepcopy(direct)
+        unusual_direct["observed_cgroup"] = unusual_path
+        unusual_direct["cgroup_identity"] = install.cgroup_identity_observation(
+            "0::" + unusual_path + "\n")
+        inputs.validate_install_resources(unusual_direct, requested_parent)
         for raw in ("", "1:name:/group\n", "0::/group\n0::/other\n",
-                    "0::/group/../escape\n", "0:://group\n"):
+                    "0::relative\n", "0::/\n", "0::/group/../escape\n",
+                    "0::/group/.\n", "0:://group\n", "0::/group/\n",
+                    "0::/group/nul\x00name\n",
+                    "0::/group/control\tname\n", "0::/group/del\x7fname\n",
+                    "0::/group/line\u2028name\n",
+                    "0::/group/bidi\u202ename\n"):
             with self.subTest(cgroup_identity=raw), self.assertRaises(ValueError):
                 install.unified_cgroup_path(raw)
+        with self.assertRaisesRegex(ValueError, "exceeds its bound"):
+            install.unified_cgroup_path(
+                "0::/" + "x" * install.MAX_CGROUP_PATH_BYTES + "\n")
+
+        for unsafe_path in (
+                requested_parent + "/control\tleaf",
+                requested_parent + "/../escape",
+                requested_parent + "//leaf"):
+            unsafe_direct = copy.deepcopy(direct)
+            unsafe_direct["observed_cgroup"] = unsafe_path
+            unsafe_direct["cgroup_identity"] = install.cgroup_identity_observation(
+                "0::" + unsafe_path + "\n")
+            with self.subTest(unsafe_validator_path=unsafe_path), \
+                    self.assertRaises(ValueError):
+                inputs.validate_install_resources(unsafe_direct, requested_parent)
 
     def test_failed_build_retains_bounded_installer_result_without_masking_failure(self):
         requested_parent = (
@@ -657,6 +711,8 @@ class ContainerRuntimeImage(unittest.TestCase):
         result = {
             "schema": 1, "passed": False, "installed": False,
             "observed_cgroup": installer_cgroup,
+            "cgroup_identity": install.cgroup_identity_observation(
+                "0::" + installer_cgroup + "\n"),
             "limits": copy.deepcopy(inputs.INSTALL_DIRECT_LIMITS),
             "cgroup_final": {
                 **inputs.INSTALL_DIRECT_LIMITS, "memory.peak": "1048576",
@@ -688,6 +744,8 @@ class ContainerRuntimeImage(unittest.TestCase):
                 self.fail("the primary build failure was not restored")
             self.assertEqual((evidence / "install/result.json").read_bytes(), raw)
             self.assertEqual(build_record["observed_installer_cgroup"], installer_cgroup)
+            self.assertEqual(build_record["installer_cgroup_identity"],
+                             result["cgroup_identity"])
             self.assertEqual(build_record["retained_install_result"]["bytes"], len(raw))
             self.assertTrue(saved)
 
@@ -775,6 +833,7 @@ class ContainerRuntimeImage(unittest.TestCase):
         self.assertIn("MemoryMax=4G", wrapper)
         self.assertIn("MemorySwapMax=0", wrapper)
         self.assertIn('"--network=none"', builder)
+        self.assertIn('"--cgroupns=host"', builder)
         self.assertIn('"--jobs=1"', builder)
         self.assertNotIn('"--pids-limit=128"', builder)
         self.assertIn(
@@ -786,6 +845,9 @@ class ContainerRuntimeImage(unittest.TestCase):
                         installer.index("require(limits == LIMITS"))
         self.assertLess(installer.index("    save()\n    try:"),
                         installer.index("require(limits == LIMITS"))
+        main = installer[installer.index("def main():"):]
+        self.assertLess(main.index('record["cgroup_identity"] ='),
+                        main.index("cgroup = unified_cgroup_path"))
         self.assertIn("package_inventory.py", (ROOT / "image/container/runtime_image_prepare.py").read_text())
         self.assertIn('"qualified": False', installer)
         self.assertNotIn("--nodeps", installer)
