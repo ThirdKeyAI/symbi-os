@@ -2581,6 +2581,38 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(reports["inspect"]["installed_files"]
                          ["installed_package_count"], 2184)
 
+    def test_predecessor_evidence_alias_is_exact_preflight_check(self):
+        root = Path(__file__).resolve().parents[2]
+        lock_path = root / "image/desktop-images.lock.json"
+        lock_raw = lock_path.read_bytes()
+        lock = json.loads(lock_raw)
+        selected = lock["images"]["generic"]
+        readiness = json.loads(
+            (root / "image/atomic/preflight.lock.json").read_text())
+        canonical = (root / "docs/security/reports/P0-03-atomic-preflight"
+                     / str(readiness["preflight_run"])
+                     / "independent-check.json")
+        alias = (root / "docs/security/reports/P0-03-desktop"
+                 / str(selected["run_id"]) / "independent-check.json")
+        canonical_raw = canonical.read_bytes()
+        alias_raw = alias.read_bytes()
+        self.assertEqual(alias_raw, canonical_raw)
+        self.assertEqual(hashlib.sha256(alias_raw).hexdigest(),
+                         readiness["independent_check_sha256"])
+
+        check = json.loads(alias_raw)
+        summary = json.loads((root / selected["evidence"]).read_text())
+        self.assertEqual(check["workflow_run"], readiness["preflight_run"])
+        self.assertEqual(check["manifest_digest"],
+                         readiness["manifest_digest"])
+        self.assertEqual(check["desktop_images_lock_sha256"],
+                         hashlib.sha256(lock_raw).hexdigest())
+        self.assertEqual(summary["run"]["id"], selected["run_id"])
+        self.assertEqual(check["image_source_commit"],
+                         selected["tested_commit"])
+        self.assertEqual(check["development_image_artifact"],
+                         selected["artifact"])
+
     def test_synthetic_retained_preflight_matches_complete_image_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
             fixture = self.retained_preflight_fixture(temporary)

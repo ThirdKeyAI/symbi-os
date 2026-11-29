@@ -30,6 +30,13 @@ manifest with an exact 13-key selector. The preflight did not install or boot an
 image; Landlock, containment, OS, signature and release qualification remain
 false.
 
+The same independent-reconciliation bytes, SHA-256
+`71c8a3b3b5e1bac75a5cdac0d263154b0b5526f0e431b9a47ed475a9e4395473`,
+are retained under the selected [desktop run](../../docs/security/reports/P0-03-desktop/46194690974/independent-check.json)
+as its predecessor-evidence alias. This is not a second review: the check binds
+the complete desktop-image lock containing run `46194690974` and exact artifact
+`15282949200`; its canonical location remains under preflight run `46199320974`.
+
 Historical prerequisite `45910498271` remains an archived regression fixture for
 the earlier `d436c6ee8a7ed159afa59db9bd82377ae8ea2389` generic image; it is not a
 current selection. The workflow repeats exact artifact intake after a valid current
