@@ -222,7 +222,7 @@ def _safe_zip_rows(bundle, maximum_total):
             continue
         require(mode in (0, stat.S_IFREG)
                 and row.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
-                and 0 < row.file_size <= 2 * 1024**3,
+                and 0 <= row.file_size <= 2 * 1024**3,
                 "artifact ZIP has an unsafe member")
         total += row.file_size
         require(total <= maximum_total, "artifact ZIP expands beyond its bound")

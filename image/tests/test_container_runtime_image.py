@@ -448,6 +448,11 @@ class ContainerRuntimeImage(unittest.TestCase):
             with zipfile.ZipFile(evidence, "w") as bundle:
                 bundle.writestr("result.json", "{}")
                 bundle.writestr("input-bindings.json", "{}")
+                empty = zipfile.ZipInfo("empty-command.stderr")
+                empty.create_system = 3
+                empty.external_attr = ((stat.S_IFREG | 0o600) << 16) | 0x20
+                empty.compress_type = zipfile.ZIP_DEFLATED
+                bundle.writestr(empty, b"")
             lock = {"package_count": 2, "package_bytes": 6,
                     "candidate_artifact": {"id": 1, "name": "container-runtime-rpm-candidates"},
                     "evidence_artifact": {"id": 2, "name": "container-runtime-fedora-package-evidence"}}
@@ -460,12 +465,12 @@ class ContainerRuntimeImage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inputs.unpack_discovery_artifacts(candidate, evidence, lock, root / "changed")
 
-    def test_zip_rejects_link_traversal_and_extra_members(self):
+    def test_zip_rejects_link_special_traversal_and_extra_members(self):
         packages = [{"filename": "one.rpm", "bytes": 3, "sha256": hashlib.sha256(b"one").hexdigest(),
                      "nevra": "one-1-1.x86_64", "vendor": "Fedora", "license": "MIT",
                      "signature_verified": True, "key_fingerprint": "A" * 40}]
         guest = {"key": {"fingerprint": "A" * 40}, "packages": packages}
-        for case in ("traversal", "link", "extra"):
+        for case in ("traversal", "link", "special", "extra"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory); candidate = root / "candidate.zip"; evidence = root / "evidence.zip"
                 with zipfile.ZipFile(candidate, "w") as bundle:
@@ -475,7 +480,8 @@ class ContainerRuntimeImage(unittest.TestCase):
                     elif case == "extra": bundle.writestr("rpms/extra.rpm", b"x")
                     else:
                         row = zipfile.ZipInfo("linked")
-                        row.external_attr = (stat.S_IFLNK | 0o777) << 16
+                        row.external_attr = ((stat.S_IFLNK if case == "link" else stat.S_IFIFO)
+                                             | 0o777) << 16
                         bundle.writestr(row, "target")
                 with zipfile.ZipFile(evidence, "w") as bundle:
                     bundle.writestr("result.json", "{}")
