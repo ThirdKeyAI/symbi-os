@@ -695,12 +695,65 @@ class NativeFixtureBuild(unittest.TestCase):
             "exported = native_fixture_build.build_fixture_output(",
             "run('cold-remove-fixture-image'",
             "'cold-prove-fixture-image-absent'",
+            "require_cold_image_absent(absent, initial_target_digest)",
             "run('cold-load-fixture-image'",
             "'cold-inspect-fixture-image'",
             "record['passed'] = True",
         )
         positions = [check.index(gate) for gate in ordered_gates]
         self.assertEqual(positions, sorted(positions))
+
+    def test_cold_absence_requires_exact_digest_bound_docker_response(self):
+        expected_digest = 'sha256:' + '1' * 64
+        command = ['docker', 'image', 'inspect', expected_digest]
+        stderr = (
+            'Error response from daemon: No such image: '
+            + expected_digest + '\n')
+        valid = subprocess.CompletedProcess(
+            command, 1, '[]\n', stderr)
+        self.assertIsNone(
+            hosted.require_cold_image_absent(valid, expected_digest))
+
+        wrong_digest = 'sha256:' + '2' * 64
+        cases = {
+            'daemon unavailable': subprocess.CompletedProcess(
+                command, 1, '[]\n',
+                'Cannot connect to the Docker daemon at unix:///docker.sock\n'),
+            'wrong stderr digest': subprocess.CompletedProcess(
+                command, 1, '[]\n', stderr.replace(
+                    expected_digest, wrong_digest)),
+            'exit 125': subprocess.CompletedProcess(command, 125, '[]\n', stderr),
+            'signal exit': subprocess.CompletedProcess(command, -9, '[]\n', stderr),
+            'empty stdout': subprocess.CompletedProcess(command, 1, '', stderr),
+            'whitespace stdout': subprocess.CompletedProcess(
+                command, 1, ' \n', stderr),
+            'malformed stdout': subprocess.CompletedProcess(command, 1, '[', stderr),
+            'nonempty stdout': subprocess.CompletedProcess(
+                command, 1, '[{"Id":"' + wrong_digest + '"}]\n', stderr),
+            'appended stdout': subprocess.CompletedProcess(
+                command, 1, '[]\n{}\n', stderr),
+            'bytes stdout': subprocess.CompletedProcess(command, 1, b'[]\n', stderr),
+            'bytes stderr': subprocess.CompletedProcess(
+                command, 1, '[]\n', stderr.encode()),
+            'missing stderr': subprocess.CompletedProcess(command, 1, '[]\n', ''),
+            'extra stderr': subprocess.CompletedProcess(
+                command, 1, '[]\n', stderr + 'extra\n'),
+            'missing stderr newline': subprocess.CompletedProcess(
+                command, 1, '[]\n', stderr.rstrip('\n')),
+            'wrong arguments': subprocess.CompletedProcess(
+                ['docker', 'image', 'inspect', wrong_digest], 1, '[]\n', stderr),
+            'extra argument': subprocess.CompletedProcess(
+                command + ['--format=json'], 1, '[]\n', stderr),
+        }
+        for name, result in cases.items():
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                hosted.require_cold_image_absent(result, expected_digest)
+
+        for digest_value in (
+                wrong_digest.upper(), 'sha256:' + '1' * 63,
+                'sha512:' + '1' * 64, None):
+            with self.subTest(digest=digest_value), self.assertRaises(ValueError):
+                hosted.require_cold_image_absent(valid, digest_value)
 
     def test_hosted_daemon_uses_attempt_namespaces_and_containerd_store(self):
         environment = {

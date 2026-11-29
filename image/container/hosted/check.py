@@ -147,6 +147,22 @@ def require_containerd_snapshotter(info_raw, expected_namespaces):
     return info
 
 
+def require_cold_image_absent(result, expected_digest):
+    """Require Docker's exact digest-bound absent-image response."""
+    if (not isinstance(expected_digest, str)
+            or re.fullmatch(r'sha256:[0-9a-f]{64}', expected_digest) is None):
+        raise ValueError('cold image digest is not canonical SHA-256')
+    command = ['docker', 'image', 'inspect', expected_digest]
+    stderr = (
+        'Error response from daemon: No such image: '
+        + expected_digest + '\n')
+    if (result.args != command or type(result.returncode) is not int
+            or result.returncode != 1 or type(result.stdout) is not str
+            or result.stdout != '[]\n' or type(result.stderr) is not str
+            or result.stderr != stderr):
+        raise ValueError('Docker image inspect did not prove cold absence')
+
+
 def snapshot_authority(root, work):
     """Freeze all exporter authority inputs before unprivileged fixtures run."""
     authority = work / 'authority'
@@ -745,7 +761,7 @@ def main():
             'cold-prove-fixture-image-absent',
             ['docker', 'image', 'inspect', initial_target_digest], env=docker_env,
             check=False)
-        assert absent.returncode != 0 and not absent.stdout.strip()
+        require_cold_image_absent(absent, initial_target_digest)
         archive = root / '.cache/container-native-fixture-output' / exported['archive']['name']
         run('cold-load-fixture-image', ['docker', 'image', 'load', '--input', str(archive)],
             900, env=docker_env)
