@@ -129,7 +129,8 @@ FIXTURE_CASE_FIELDS_BY_NAME = {
     },
 }
 FIXTURE_SCOPE = (
-    'Hosted Ubuntu container tool-worker fixtures; no Fedora, managed-CLI '
+    'Hosted Ubuntu container tool-worker fixtures under Docker-socket '
+    'root-equivalent authority on one disposable host; no Fedora, managed-CLI '
     'or escape-suite qualification')
 
 

@@ -327,8 +327,10 @@ def main():
         iid = storage / "candidate-id"
         # This is the exact Buildah cgroup beneath the enforcing build tree.
         # The runtime may execute RUN directly in it or add a container leaf.
-        # The installer records /proc/self/cgroup and the retention gate binds
-        # that identity to this cgroup or one of its canonical descendants.
+        # A host cgroup namespace exposes that canonical path for evidence; it
+        # does not replace the inherited 128-task parent limit. The installer
+        # records /proc/self/cgroup and the retention gate binds that identity
+        # to this cgroup or one of its canonical descendants.
         build_command = ["/usr/bin/python3", "-m", "image.container.enter_build",
                          *podman, "build", "--pull=never", "--network=none",
                          "--isolation=oci", "--cgroupns=host", "--jobs=1",

@@ -71,6 +71,23 @@ Any future source-aware additive RPM transaction requires a separate reviewed
 lock and hosted evidence; this candidate cannot infer one from the clean-root
 closure.
 
+Buildah reports the install `RUN` leaf with `pids.max=max`, but that leaf is a
+strict descendant of the separately created and revalidated 128-task build
+parent. Cgroup v2 hierarchy therefore keeps the effective ceiling at 128. The
+build uses `--cgroupns=host` only so `/proc/self/cgroup` exposes the canonical
+descendant path that the outer controller rebinds; it is a visibility increase,
+not a resource-limit authority. The build remains capability-reduced,
+networkless and under `no-new-privileges`. A future runtime change that cannot
+prove the exact descendant and parent records fails closed.
+
+The Ubuntu fixture process has a nonzero UID and cannot write the checkout or
+root-owned authority inputs. Its membership in the Docker group is nevertheless
+root-equivalent on that disposable qualification host. It is an orchestration
+identity, not a containment boundary. The host is single-purpose, the daemon
+uses attempt-bound storage and namespaces, and every container and daemon must
+be gone before acceptance. The actual containment claims come only from the
+runtime probes, six fixture reports and the later native/escape gates.
+
 The workflow emits a derived development OCI and `fedora-runtime.lock.json`.
 The contract records before/after inventory hashes and is accepted by the same
 fail-closed validator used by native preflight. It deliberately keeps

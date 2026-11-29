@@ -1,4 +1,5 @@
 """Offline tests for the bounded native fixture OCI producer."""
+import ast
 import copy
 import errno
 import gzip
@@ -984,6 +985,16 @@ class NativeFixtureBuild(unittest.TestCase):
         positions = [check.index(gate) for gate in ordered_gates]
         self.assertEqual(positions, sorted(positions))
 
+    def test_hosted_security_gates_survive_optimized_python(self):
+        for relative in (
+                "image/container/hosted/check.py",
+                "image/container/hosted/run_fixtures.py",
+                "image/container/upstream/check_workspace.py"):
+            with self.subTest(path=relative):
+                tree = ast.parse((ROOT / relative).read_text(), filename=relative)
+                self.assertFalse(any(
+                    isinstance(node, ast.Assert) for node in ast.walk(tree)))
+
     def test_cold_absence_requires_exact_digest_bound_docker_response(self):
         expected_digest = 'sha256:' + '1' * 64
         command = ['docker', 'image', 'inspect', expected_digest]
@@ -1223,7 +1234,7 @@ class NativeFixtureBuild(unittest.TestCase):
                 hosted.pwd, "getpwnam",
                 side_effect=[KeyError(), SimpleNamespace(pw_uid=0)]), \
                 mock.patch.object(hosted.subprocess, "run", side_effect=run):
-            with self.assertRaisesRegex(ValueError, "not unprivileged"):
+            with self.assertRaisesRegex(ValueError, "not non-root"):
                 hosted.create_fixture_account(self.environment)
         self.assertEqual(calls[0][0][0], "/usr/sbin/useradd")
         self.assertEqual(calls[1][0][0], "/usr/sbin/userdel")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run complete supported Docker/gVisor fixture cases, serially and unprivileged."""
+"""Run complete Docker/gVisor fixtures as one dedicated non-root identity."""
 import argparse
 import json
 import os
@@ -22,6 +22,12 @@ CASES = {
     'test-git-source.py': ['log', 'staged', 'diff', 'status', 'sha256', 'snapshot', 'denied',
                          'alternates', 'pointer', 'oversize', 'extension', 'capacity', 'prepare_crash', 'crash'],
 }
+
+
+def require(condition, message):
+    """Keep every fixture acceptance gate active under optimized Python."""
+    if not condition:
+        raise ValueError(message)
 
 
 def runtimes(value):
@@ -84,20 +90,27 @@ def main():
     source, binary = work / 'source', work / 'bin/symbi'
     image_id, runsc = setup['image_id'], setup['runsc']
     fixture_source = setup['fixture_source']
-    assert setup['fixture_commit'] == fixture_source['revision']
-    assert set(CASES) == set(fixture_source['drivers'])
+    require(setup['fixture_commit'] == fixture_source['revision'],
+            'fixture source revision changed')
+    require(set(CASES) == set(fixture_source['drivers']),
+            'fixture driver inventory changed')
     binary_hash = digest(binary)
-    assert binary_hash == setup['binary_sha256']
+    require(binary_hash == setup['binary_sha256'],
+            'fixture runtime binary changed')
     result = {'passed': False, 'qualified': False, 'runs': [], 'source_revision': setup['source_revision'],
               'fixture_commit': setup['fixture_commit'], 'patch_sha256': setup['patch_sha256'],
               'fixture_source': fixture_source,
               'fixture_source_lock_sha256': setup['fixture_source_lock_sha256'],
               'runner_files': runner_files,
               'binary_sha256': binary_hash, 'image_id': image_id,
-              'scope': 'Hosted Ubuntu container tool-worker fixtures; no Fedora, managed-CLI or escape-suite qualification'}
+              'scope': ('Hosted Ubuntu container tool-worker fixtures under '
+                        'Docker-socket root-equivalent authority on one disposable '
+                        'host; no Fedora, managed-CLI or escape-suite qualification')}
     evidence = args.output.resolve(strict=True)
-    assert evidence.is_dir() and not evidence.is_symlink()
-    assert evidence.parent == work and evidence.name == 'fixture-output'
+    require(evidence.is_dir() and not evidence.is_symlink(),
+            'fixture output is not one direct directory')
+    require(evidence.parent == work and evidence.name == 'fixture-output',
+            'fixture output escaped the run-bound work directory')
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(work / 'private/home'), 'LANG': 'C.UTF-8',
            'DOCKER_HOST': 'unix:///var/run/docker.sock', 'DOCKER_CONFIG': str(work / 'private/docker-client'),
            'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': setup['fixture_tmp']}
@@ -108,17 +121,26 @@ def main():
     def save():
         (evidence / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
 
-    assert not docker('ps', '-aq')
-    assert docker('image', 'inspect', image_id, '--format', '{{.Id}}') == image_id
-    assert docker('info', '--format', '{{.DefaultRuntime}}') == 'runc'
-    assert json.loads(docker('info', '--format', '{{json .Runtimes}}'))['runsc']['path'] == runsc
+    require(not docker('ps', '-aq'),
+            'fixture runner inherited a live Docker container')
+    require(docker('image', 'inspect', image_id, '--format', '{{.Id}}')
+            == image_id, 'fixture image identity changed')
+    require(docker('info', '--format', '{{.DefaultRuntime}}') == 'runc',
+            'fixture Docker default runtime changed')
+    runtime_inventory = json.loads(
+        docker('info', '--format', '{{json .Runtimes}}'))
+    require(isinstance(runtime_inventory, dict)
+            and isinstance(runtime_inventory.get('runsc'), dict)
+            and runtime_inventory['runsc'].get('path') == runsc,
+            'fixture runsc registration changed')
     try:
         for backend in ('docker', 'gvisor'):
             for driver, expected in CASES.items():
                 stem = backend + '-' + Path(driver).stem
                 report_path, log_path = evidence / (stem + '.json'), evidence / (stem + '.log')
                 driver_hash = digest(source / 'scripts' / driver)
-                assert driver_hash == fixture_source['drivers'][driver]
+                require(driver_hash == fixture_source['drivers'][driver],
+                        'fixture driver changed: ' + driver)
                 command = ['python3', '-B', 'scripts/' + driver, '--binary', str(binary),
                            '--image', image_id, '--report', str(report_path)]
                 if backend == 'gvisor':
@@ -135,22 +157,40 @@ def main():
                 try:
                     report = json.loads(report_path.read_text())
                     row['report_sha256'] = digest(report_path)
-                    assert completed.returncode == 0 and report['passed'] is True
-                    assert report['backend'] == backend and report['binary_sha256'] == binary_hash
-                    assert report['image'] == image_id and report['driver_sha256'] == driver_hash
-                    assert [case['name'] for case in report['cases']] == expected
-                    assert all(case['passed'] is True for case in report['cases'])
-                    assert report['remaining_workers'] == [] and report['remaining_leases'] == []
+                    require(completed.returncode == 0
+                            and report.get('passed') is True,
+                            'fixture driver did not pass')
+                    require(report.get('backend') == backend
+                            and report.get('binary_sha256') == binary_hash,
+                            'fixture backend or binary binding changed')
+                    require(report.get('image') == image_id
+                            and report.get('driver_sha256') == driver_hash,
+                            'fixture image or driver binding changed')
+                    cases = report.get('cases')
+                    require(isinstance(cases, list)
+                            and all(isinstance(case, dict) for case in cases)
+                            and [case.get('name') for case in cases] == expected,
+                            'fixture case inventory changed')
+                    require(all(case.get('passed') is True for case in cases),
+                            'one or more fixture cases failed')
+                    require(report.get('remaining_workers') == []
+                            and report.get('remaining_leases') == [],
+                            'fixture report retained workers or leases')
                     observed = runtimes(report['cases'])
-                    assert observed and set(observed) == {'runsc' if backend == 'gvisor' else 'runc'}
+                    require(observed and set(observed)
+                            == {'runsc' if backend == 'gvisor' else 'runc'},
+                            'fixture report observed the wrong runtime')
                     row['observed_runtimes'] = sorted(set(observed))
                     row['passed'] = True
                 except Exception as error:
                     row['validation_error'] = type(error).__name__ + ': ' + str(error)
                 save()
-                assert not row['remaining_containers'], 'Retain and inspect leftover workers before continuing'
-                assert docker('info', '--format', '{{.DefaultRuntime}}') == 'runc'
-        assert digest(binary) == binary_hash
+                require(not row['remaining_containers'],
+                        'retain and inspect leftover workers before continuing')
+                require(docker('info', '--format', '{{.DefaultRuntime}}')
+                        == 'runc', 'fixture Docker default runtime changed')
+        require(digest(binary) == binary_hash,
+                'fixture runtime binary changed during execution')
         result['passed'] = len(result['runs']) == 6 and all(row['passed'] for row in result['runs'])
     finally:
         save()

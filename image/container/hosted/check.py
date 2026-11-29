@@ -36,6 +36,12 @@ FIXTURE_WORK_CLEANUP_RETRY_SECONDS = 30
 FIXTURE_WORK_CLEANUP_POLL_SECONDS = 0.1
 
 
+def require(condition, message):
+    """Keep every qualification gate active under optimized Python."""
+    if not condition:
+        raise ValueError(message)
+
+
 def docker_namespaces(environment):
     """Return distinct, canonical namespaces bound to one hosted attempt."""
     values = []
@@ -169,7 +175,7 @@ def require_cold_image_absent(result, expected_digest):
 
 
 def snapshot_authority(root, work):
-    """Freeze all exporter authority inputs before unprivileged fixtures run."""
+    """Freeze exporter authority before the non-root fixture process runs."""
     authority = work / 'authority'
     authority.mkdir(mode=0o700)
     relative_paths = (
@@ -197,7 +203,7 @@ def snapshot_authority(root, work):
 
 
 def create_fixture_account(environment):
-    """Create one run-bound identity that cannot write the checkout or cache."""
+    """Create one run-bound non-root identity for the disposable Docker host."""
     material = (
         environment['GITHUB_RUN_ID'] + ':' + environment['GITHUB_RUN_ATTEMPT'])
     name = 'symbi-fx-' + hashlib.sha256(material.encode()).hexdigest()[:16]
@@ -215,7 +221,7 @@ def create_fixture_account(environment):
     try:
         account = pwd.getpwnam(name)
         if account.pw_uid <= 0:
-            raise ValueError('dedicated fixture account is not unprivileged')
+            raise ValueError('dedicated fixture account is not non-root')
         return account
     except BaseException:
         subprocess.run(
@@ -521,16 +527,25 @@ def main():
     native_source = json.loads(native_source_path.read_text())
     fixture_source = validate_fixture_source_lock(lock, native_source)
     process_group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
-    assert process_group.name == 'supervisor'
+    require(process_group.name == 'supervisor',
+            'fixture controller is not in the delegated supervisor cgroup')
     group = process_group.parent
-    assert group.name.startswith('symbi-container-fixtures-') and group.name.endswith('.service')
-    assert not (group / 'cgroup.procs').read_text().strip()
+    require(group.name.startswith('symbi-container-fixtures-')
+            and group.name.endswith('.service'),
+            'fixture controller parent cgroup identity changed')
+    require(not (group / 'cgroup.procs').read_text().strip(),
+            'fixture controller parent cgroup contains direct processes')
     names = ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')
     limits = {name: (group / name).read_text().strip() for name in names}
-    assert limits == {'memory.max': '4294967296', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}
+    require(limits == {
+        'memory.max': '4294967296', 'memory.swap.max': '0',
+        'cpu.max': '200000 100000', 'pids.max': '256',
+    }, 'fixture controller resource limits changed')
     record = {'passed': False, 'qualified': False, 'limits': limits, 'commands': [],
               'source_commit': os.environ['GITHUB_SHA'],
-              'scope': 'Ubuntu Docker/gVisor development fixtures; no Fedora or release qualification'}
+              'scope': ('Ubuntu Docker/gVisor development fixtures under '
+                        'Docker-socket root-equivalent authority on one disposable '
+                        'host; no Fedora or release qualification')}
     expected_public_files = {'result.json'}
 
     def save():
@@ -553,8 +568,13 @@ def main():
         run(name, ['curl', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
                    '--proto-redir', '=https', '--tlsv1.2', '--connect-timeout', '20', '--max-time', '600',
                    '--limit-rate', '5M', '--max-filesize', str(expected_size), '--output', str(destination), url], 610)
-        assert destination.is_file() and not destination.is_symlink()
-        assert destination.stat().st_size == expected_size and digest(destination) == expected_digest
+        metadata = destination.lstat()
+        require(stat.S_ISREG(metadata.st_mode) and not destination.is_symlink()
+                and metadata.st_nlink == 1,
+                name + ' did not produce one direct regular file')
+        require(metadata.st_size == expected_size
+                and digest(destination) == expected_digest,
+                name + ' size or digest changed')
 
     def authenticate(name, directory, signature, payload, fingerprint):
         home = work / (name + '-gpg')
@@ -571,8 +591,12 @@ def main():
     try:
         for name, expected in lock['input_sha256'].items():
             path = configuration / name
-            assert path.resolve(strict=True).is_relative_to(configuration)
-            assert not path.is_symlink() and digest(path) == expected
+            require(path.resolve(strict=True).is_relative_to(configuration),
+                    'fixture input escaped its reviewed directory')
+            metadata = path.lstat()
+            require(stat.S_ISREG(metadata.st_mode) and not path.is_symlink()
+                    and metadata.st_nlink == 1 and digest(path) == expected,
+                    'fixture input identity changed: ' + name)
         unpack_runtime(root / '.cache/checked-runtime.zip', lock, work / 'bin')
         source = work / 'source'
         source.mkdir()
@@ -581,49 +605,74 @@ def main():
         run('source-fetch-baseline', git + ['fetch', '--depth=1', '--no-tags', fixture_source['repository'], lock['source_revision']])
         run('source-fetch', git + ['fetch', '--depth=1', '--no-tags', fixture_source['repository'], lock['fixture_commit']])
         run('source-checkout', git + ['checkout', '--detach', 'FETCH_HEAD'])
-        assert subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip() == lock['fixture_commit']
-        assert subprocess.check_output(
-            git + ['rev-parse', 'HEAD^{tree}'], text=True).strip() == lock['fixture_tree']
-        assert subprocess.check_output(git + ['rev-parse', lock['source_revision'] + '^{commit}'], text=True).strip() == lock['source_revision']
+        require(subprocess.check_output(
+            git + ['rev-parse', 'HEAD'], text=True).strip()
+            == lock['fixture_commit'], 'fixture source commit changed')
+        require(subprocess.check_output(
+            git + ['rev-parse', 'HEAD^{tree}'], text=True).strip()
+            == lock['fixture_tree'], 'fixture source tree changed')
+        require(subprocess.check_output(
+            git + ['rev-parse', lock['source_revision'] + '^{commit}'],
+            text=True).strip() == lock['source_revision'],
+            'fixture baseline commit changed')
         patch = subprocess.check_output(git + ['diff', lock['source_revision'], 'HEAD', '--binary', '--full-index',
                                                '--src-prefix=a/', '--dst-prefix=b/'])
-        assert hashlib.sha256(patch).hexdigest() == lock['patch_sha256']
-        assert digest(source / 'Cargo.lock') == lock['cargo_lock_sha256']
-        assert {
+        require(hashlib.sha256(patch).hexdigest() == lock['patch_sha256'],
+                'fixture source patch changed')
+        require(digest(source / 'Cargo.lock') == lock['cargo_lock_sha256'],
+                'fixture Cargo lock changed')
+        require({
             name: digest(source / 'scripts' / name)
             for name in sorted(lock['fixture_drivers'])
-        } == lock['fixture_drivers']
+        } == lock['fixture_drivers'], 'fixture driver hashes changed')
         gvisor = configuration / 'gvisor'
         provenance = json.loads((gvisor / 'verified-metadata.json').read_text())
         authenticate('gvisor', gvisor, 'Release.gpg', 'Release', provenance['signing_fingerprint'])
         package_index = gvisor / 'Packages'
         release = (gvisor / 'Release').read_text().split('SHA256:\n', 1)[1].split('SHA512:', 1)[0]
         index_rows = [line.split() for line in release.splitlines() if line.strip()]
-        assert [row for row in index_rows if row[2] == 'main/binary-amd64/Packages'] == [[digest(package_index), str(package_index.stat().st_size), 'main/binary-amd64/Packages']]
+        require(
+            [row for row in index_rows
+             if len(row) == 3 and row[2] == 'main/binary-amd64/Packages']
+            == [[digest(package_index), str(package_index.stat().st_size),
+                 'main/binary-amd64/Packages']],
+            'gVisor package index is not bound by the signed release')
         fields = dict(line.split(': ', 1) for line in package_index.read_text().strip().splitlines())
         package = provenance['package']
-        assert all(fields[key] == value for key, value in package.items())
+        require(all(fields.get(key) == value for key, value in package.items()),
+                'gVisor package metadata changed')
         runsc_deb = work / 'runsc.deb'
         download('download-runsc', provenance['package_url'], int(package['Size']), package['SHA256'], runsc_deb)
         runsc_root = work / 'runsc'
         run('extract-runsc', ['dpkg-deb', '--extract', str(runsc_deb), str(runsc_root)])
         inventory = json.loads((gvisor / 'package-inventory.json').read_text())
-        assert {str(path.relative_to(runsc_root)) for path in runsc_root.rglob('*')} == {entry['path'] for entry in inventory['entries']}
+        require({
+            str(path.relative_to(runsc_root)) for path in runsc_root.rglob('*')
+        } == {entry['path'] for entry in inventory['entries']},
+                'gVisor package inventory changed')
         for entry in inventory['entries']:
             path = runsc_root / entry['path']
             mode = path.lstat()
-            assert not path.is_symlink() and mode.st_uid == 0 and stat.S_IMODE(mode.st_mode) == entry['mode']
+            require(not path.is_symlink() and mode.st_uid == 0
+                    and stat.S_IMODE(mode.st_mode) == entry['mode'],
+                    'gVisor package path ownership or mode changed')
             if entry['type'] == '5':
-                assert stat.S_ISDIR(mode.st_mode)
+                require(stat.S_ISDIR(mode.st_mode),
+                        'gVisor package directory type changed')
             else:
-                assert entry['type'] == '0' and stat.S_ISREG(mode.st_mode)
-                assert path.stat().st_size == entry['bytes'] and digest(path) == entry['sha256']
+                require(entry['type'] == '0' and stat.S_ISREG(mode.st_mode),
+                        'gVisor package file type changed')
+                require(mode.st_size == entry['bytes']
+                        and digest(path) == entry['sha256'],
+                        'gVisor package file bytes changed')
         runsc = runsc_root / 'usr/bin/runsc'
         run('runsc-version', [str(runsc), '--version'])
         ubuntu = configuration / 'ubuntu'
         rootfs = json.loads((ubuntu / 'verified-rootfs.json').read_text())
         authenticate('ubuntu', ubuntu, 'SHA256SUMS.gpg', 'SHA256SUMS', rootfs['signing_fingerprint'])
-        assert rootfs['sha256'] + ' *' + rootfs['archive'] in (ubuntu / 'SHA256SUMS').read_text().splitlines()
+        require(rootfs['sha256'] + ' *' + rootfs['archive']
+                in (ubuntu / 'SHA256SUMS').read_text().splitlines(),
+                'Ubuntu rootfs is not bound by the signed checksum list')
         context = work / 'fixture-image'
         shutil.copytree(configuration / 'fixture', context)
         package_selection = ubuntu_fixture_inputs.stage_install_candidate(
@@ -634,7 +683,8 @@ def main():
                       'DOCKER_BUILDKIT': '0'}
         (work / 'docker-client').mkdir(mode=0o700)
         initial = run('initial-containers', ['docker', 'ps', '-aq'], env=docker_env)
-        assert not initial.stdout.strip(), 'Do not interrupt an existing workload'
+        require(not initial.stdout.strip(),
+                'existing Docker workloads block disposable fixture setup')
         run('stop-runner-docker', ['systemctl', 'stop', 'docker.service', 'docker.socket'])
         namespaces = docker_namespaces(os.environ)
         config = docker_daemon_configuration(
@@ -652,13 +702,13 @@ def main():
             stdout=daemon_log, stderr=subprocess.STDOUT)
         ready = False
         for _ in range(60):
-            assert daemon.poll() is None, 'Dedicated Docker daemon exited'
+            require(daemon.poll() is None, 'dedicated Docker daemon exited')
             status = subprocess.run(['docker', 'info', '--format', '{{.DockerRootDir}}'], env=docker_env, capture_output=True, text=True, timeout=5)
             if status.returncode == 0 and status.stdout.strip() == str(work / 'docker-data'):
                 ready = True
                 break
             time.sleep(1)
-        assert ready, 'Dedicated Docker daemon did not become ready'
+        require(ready, 'dedicated Docker daemon did not become ready')
         run('docker-version', ['docker', 'version', '--format', '{{json .}}'], env=docker_env)
         docker_info = run(
             'docker-info', ['docker', 'info', '--format', '{{json .}}'],
@@ -670,7 +720,8 @@ def main():
                                    '--memory=512m', '--memory-swap=512m', '--cpu-period=100000', '--cpu-quota=100000',
                                    '--network=none', '--iidfile', str(image_file), str(context)], 1800, env=docker_env)
         initial_target_digest = image_file.read_text().strip()
-        assert re.fullmatch(r'sha256:[a-f0-9]{64}', initial_target_digest)
+        require(re.fullmatch(r'sha256:[a-f0-9]{64}', initial_target_digest)
+                is not None, 'fixture image digest is not canonical')
         inspected = run(
             'fixture-image-inspect',
             ['docker', 'image', 'inspect', initial_target_digest], env=docker_env)
@@ -679,7 +730,8 @@ def main():
             'create-evidence-container',
             ['docker', 'create', '--network=none', initial_target_digest],
             env=docker_env).stdout.strip()
-        assert re.fullmatch(r'[a-f0-9]{64}', stopped)
+        require(re.fullmatch(r'[a-f0-9]{64}', stopped) is not None,
+                'fixture evidence container identity is not canonical')
         try:
             (public / 'fixture-packages').mkdir()
             run('copy-fixture-packages', ['docker', 'cp', stopped + ':/usr/share/symbi-fixture-evidence/.', str(public / 'fixture-packages')], env=docker_env)
@@ -693,18 +745,23 @@ def main():
                            '--user=1000:1000', '--memory=256m', '--memory-swap=256m', '--cpus=1', '--pids-limit=64',
                            initial_target_digest, 'python3', '-c',
                            'import time; time.sleep(30)'], env=docker_env).stdout.strip()
-            assert re.fullmatch(r'[a-f0-9]{64}', identity)
+            require(re.fullmatch(r'[a-f0-9]{64}', identity) is not None,
+                    'runtime probe container identity is not canonical')
             try:
                 run('probe-start-' + backend, ['docker', 'start', identity], env=docker_env)
                 observed = json.loads(run('probe-inspect-' + backend, ['docker', 'inspect', identity], env=docker_env).stdout)[0]
                 pid = observed['State']['Pid']
-                assert observed['State']['Running'] and isinstance(pid, int) and pid > 1
+                require(observed['State']['Running']
+                        and isinstance(pid, int) and pid > 1,
+                        'runtime probe did not reach one live process')
                 actual_group = Path('/proc') / str(pid) / 'cgroup'
                 value = actual_group.read_text()
                 (public / ('probe-cgroup-' + backend + '.txt')).write_text(value)
                 expected_public_files.add(
                     'probe-cgroup-' + backend + '.txt')
-                assert ('/' + str(group.relative_to('/sys/fs/cgroup')) + '/') in value
+                require('/' + str(group.relative_to('/sys/fs/cgroup')) + '/'
+                        in value,
+                        'runtime probe escaped the bounded fixture cgroup')
             finally:
                 run('probe-remove-' + backend, ['docker', 'rm', '--force', identity], env=docker_env)
         private = work / 'private'
@@ -753,8 +810,12 @@ def main():
             expected_paths=fixture_public_files)
         expected_public_files.update(
             'fixtures/' + name for name in fixture_public_files)
-        assert not subprocess.check_output(['docker', 'ps', '-aq'], env=docker_env, text=True).strip()
-        assert not subprocess.check_output(git + ['status', '--porcelain'], text=True).strip()
+        require(not subprocess.check_output(
+            ['docker', 'ps', '-aq'], env=docker_env, text=True).strip(),
+            'fixture execution left a Docker container')
+        require(not subprocess.check_output(
+            git + ['status', '--porcelain'], text=True).strip(),
+            'fixture execution changed the reviewed source checkout')
         save_native_fixture_image(
             run, root, work, initial_target_digest, docker_env)
         exported = native_fixture_build.build_fixture_output(
@@ -775,13 +836,21 @@ def main():
             'cold-inspect-fixture-image',
             ['docker', 'image', 'inspect', exported['image']['repo_digest']],
             env=docker_env).stdout)
-        assert len(cold) == 1
+        require(isinstance(cold, list) and len(cold) == 1
+                and isinstance(cold[0], dict),
+                'cold-loaded fixture inspect schema changed')
         generated_target_digest = exported['image']['generated_target_digest']
-        assert cold[0]['Id'] == generated_target_digest
-        assert cold[0]['Descriptor']['digest'] == generated_target_digest
-        assert cold[0]['Descriptor']['mediaType'] == exported['image'][
-            'generated_target_media_type']
-        assert cold[0]['RepoDigests'] == [exported['image']['repo_digest']]
+        require(cold[0].get('Id') == generated_target_digest,
+                'cold-loaded fixture image ID changed')
+        descriptor = cold[0].get('Descriptor')
+        require(isinstance(descriptor, dict)
+                and descriptor.get('digest') == generated_target_digest
+                and descriptor.get('mediaType')
+                == exported['image']['generated_target_media_type'],
+                'cold-loaded fixture descriptor changed')
+        require(cold[0].get('RepoDigests')
+                == [exported['image']['repo_digest']],
+                'cold-loaded fixture repository digest changed')
         producer_receipt = native_fixture_build.record_producer_receipt(
             root, work / 'native-fixture-producer-authority',
             initial_target_digest, exported, cold_absence, cold[0],
@@ -818,7 +887,9 @@ def main():
             (public / 'cgroup-final.json').write_text(
                 json.dumps(final, indent=2) + '\n')
             expected_public_files.add('cgroup-final.json')
-            assert all(final[name] == value for name, value in limits.items())
+            require(all(final.get(name) == value
+                        for name, value in limits.items()),
+                    'fixture controller resource limits changed before retention')
             package_public = public / 'fixture-packages'
             if record['passed']:
                 bindings = selected_public_bindings(
