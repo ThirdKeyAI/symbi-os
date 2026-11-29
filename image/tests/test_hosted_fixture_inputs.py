@@ -41,6 +41,13 @@ class RuntimeArchive(unittest.TestCase):
             'fixture_source_lock_sha256': '5' * 64,
             'binary_sha256': '6' * 64,
             'image_id': 'sha256:' + '7' * 64,
+            'fixture_runner': {
+                'directory': '/tmp/.symbi-fixture-runner-812-2-fixture',
+                'files': {
+                    'inputs.py': {'bytes': 10, 'sha256': '8' * 64},
+                    'run_fixtures.py': {'bytes': 20, 'sha256': '9' * 64},
+                },
+            },
         }
         runs = []
         for backend in ('docker', 'gvisor'):
@@ -104,6 +111,7 @@ class RuntimeArchive(unittest.TestCase):
             'fixture_source_lock_sha256':
                 setup['fixture_source_lock_sha256'],
             'binary_sha256': setup['binary_sha256'],
+            'runner_files': copy.deepcopy(setup['fixture_runner']['files']),
             'image_id': setup['image_id'], 'scope': inputs.FIXTURE_SCOPE,
         }
         (output / 'result.json').write_text(json.dumps(result) + '\n')
@@ -118,6 +126,22 @@ class RuntimeArchive(unittest.TestCase):
             first.write_text('rewritten after its test\n')
             with self.assertRaisesRegex(ValueError, 'receipt changed'):
                 inputs.validate_fixture_output(output, setup)
+
+    def test_root_rejects_changed_or_malformed_runner_binding(self):
+        for mutation in ('result', 'setup'):
+            with self.subTest(mutation=mutation), \
+                    tempfile.TemporaryDirectory() as temp:
+                output, setup, result = self.fixture_output(Path(temp))
+                if mutation == 'result':
+                    result['runner_files']['inputs.py']['sha256'] = '0' * 64
+                    (output / 'result.json').write_text(
+                        json.dumps(result) + '\n')
+                    message = 'selected execution'
+                else:
+                    setup['fixture_runner'] = None
+                    message = 'exact runner binding'
+                with self.assertRaisesRegex(ValueError, message):
+                    inputs.validate_fixture_output(output, setup)
 
     def test_root_rejects_coherently_rewritten_fixture_failure(self):
         with tempfile.TemporaryDirectory() as temp:

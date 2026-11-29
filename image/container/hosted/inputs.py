@@ -10,9 +10,6 @@ import stat
 import tempfile
 import zipfile
 
-from image.container import ubuntu_fixture_packages as packages
-
-
 FIXTURE_DRIVERS = {
     'test-filesystem-grants.py',
     'test-source-broker.py',
@@ -68,7 +65,7 @@ FIXTURE_CASES = {
 FIXTURE_RESULT_FIELDS = {
     'passed', 'qualified', 'runs', 'source_revision', 'fixture_commit',
     'patch_sha256', 'fixture_source', 'fixture_source_lock_sha256',
-    'binary_sha256', 'image_id', 'scope',
+    'binary_sha256', 'image_id', 'runner_files', 'scope',
 }
 FIXTURE_RUN_FIELDS = {
     'backend', 'driver', 'command', 'passed', 'exit_code', 'elapsed_seconds',
@@ -211,6 +208,30 @@ def validate_fixture_output(source, setup):
             or set(setup['fixture_source'].get('drivers', {}))
             != set(FIXTURE_CASES)):
         raise ValueError('Fixture output setup is incomplete')
+    fixture_runner = setup.get('fixture_runner')
+    runner_files = (
+        fixture_runner.get('files')
+        if isinstance(fixture_runner, dict) else None)
+    runner_directory = (
+        Path(fixture_runner['directory'])
+        if isinstance(fixture_runner, dict)
+        and isinstance(fixture_runner.get('directory'), str) else None)
+    if (not isinstance(fixture_runner, dict)
+            or set(fixture_runner) != {'directory', 'files'}
+            or runner_directory is None
+            or runner_directory.parent != Path('/tmp')
+            or not runner_directory.name.startswith(
+                '.symbi-fixture-runner-')
+            or not isinstance(runner_files, dict)
+            or set(runner_files) != {'inputs.py', 'run_fixtures.py'}
+            or any(not isinstance(binding, dict)
+                   or set(binding) != {'bytes', 'sha256'}
+                   or type(binding.get('bytes')) is not int
+                   or binding['bytes'] <= 0
+                   or not isinstance(binding.get('sha256'), str)
+                   or re.fullmatch(r'[a-f0-9]{64}', binding['sha256']) is None
+                   for binding in runner_files.values())):
+        raise ValueError('Fixture output setup has no exact runner binding')
 
     stems = [
         backend + '-' + Path(driver).stem
@@ -244,6 +265,8 @@ def validate_fixture_output(source, setup):
             != setup.get('fixture_source_lock_sha256')
             or result.get('binary_sha256') != setup.get('binary_sha256')
             or result.get('image_id') != setup.get('image_id')
+            or not exact_record(
+                result.get('runner_files'), runner_files)
             or not isinstance(result.get('runs'), list)
             or len(result['runs']) != 6):
         raise ValueError('Fixture result does not bind the selected execution')
@@ -409,6 +432,8 @@ def unpack_runtime(archive, lock, destination):
 
 def selected_public_bindings(lock_path):
     """Bind the seven package evidence files to one selected committed lock."""
+    from image.container import ubuntu_fixture_packages as packages
+
     lock_path = Path(lock_path)
     if (lock_path.name != 'ubuntu-fixture-packages.lock.json'
             or lock_path.is_symlink() or not lock_path.is_file()):

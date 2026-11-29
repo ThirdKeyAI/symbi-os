@@ -4,6 +4,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import sys
 import time
@@ -35,6 +37,40 @@ def runtimes(value):
     return result
 
 
+def validate_runner(setup):
+    """Bind this process to the exact root-staged two-module runner."""
+    runner = setup.get('fixture_runner') if isinstance(setup, dict) else None
+    files = runner.get('files') if isinstance(runner, dict) else None
+    root = Path(__file__).resolve(strict=True).parent
+    if (not isinstance(files, dict)
+            or set(files) != {'inputs.py', 'run_fixtures.py'}
+            or runner.get('directory') != str(root)):
+        raise ValueError('fixture runner binding is incomplete')
+    directory = root.lstat()
+    if (root.is_symlink() or not stat.S_ISDIR(directory.st_mode)
+            or directory.st_uid != 0 or directory.st_gid != os.getgid()
+            or stat.S_IMODE(directory.st_mode) != 0o550
+            or {entry.name for entry in root.iterdir()} != set(files)):
+        raise ValueError('fixture runner directory changed')
+    for name, binding in files.items():
+        path = root / name
+        info = path.lstat()
+        if (not isinstance(binding, dict)
+                or set(binding) != {'bytes', 'sha256'}
+                or type(binding.get('bytes')) is not int
+                or binding['bytes'] <= 0
+                or not isinstance(binding.get('sha256'), str)
+                or re.fullmatch(r'[a-f0-9]{64}', binding['sha256']) is None
+                or path.is_symlink() or not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1 or info.st_uid != 0
+                or info.st_gid != os.getgid()
+                or stat.S_IMODE(info.st_mode) != 0o440
+                or info.st_size != binding['bytes']
+                or digest(path) != binding['sha256']):
+            raise ValueError('fixture runner file changed')
+    return files
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work', type=Path, required=True)
@@ -44,6 +80,7 @@ def main():
         raise SystemExit('Run as the disposable hosted test account')
     work = args.work.resolve(strict=True)
     setup = json.loads((work / 'public/setup.json').read_text())
+    runner_files = validate_runner(setup)
     source, binary = work / 'source', work / 'bin/symbi'
     image_id, runsc = setup['image_id'], setup['runsc']
     fixture_source = setup['fixture_source']
@@ -55,6 +92,7 @@ def main():
               'fixture_commit': setup['fixture_commit'], 'patch_sha256': setup['patch_sha256'],
               'fixture_source': fixture_source,
               'fixture_source_lock_sha256': setup['fixture_source_lock_sha256'],
+              'runner_files': runner_files,
               'binary_sha256': binary_hash, 'image_id': image_id,
               'scope': 'Hosted Ubuntu container tool-worker fixtures; no Fedora, managed-CLI or escape-suite qualification'}
     evidence = args.output.resolve(strict=True)

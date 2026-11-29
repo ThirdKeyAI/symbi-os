@@ -4,9 +4,12 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import shlex
+import subprocess
+import sys
 import tarfile
 import tempfile
 from types import SimpleNamespace
@@ -715,6 +718,103 @@ class NativeFixtureBuild(unittest.TestCase):
         self.assertEqual(calls[1][0][0], "/usr/sbin/userdel")
         self.assertEqual(calls[1][0][-1], calls[0][0][-1])
         self.assertEqual(calls[1][1], {"check": False, "timeout": 30})
+
+    def test_fixture_runner_is_exact_read_only_and_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            configuration = root / "configuration"
+            configuration.mkdir()
+            payloads = {
+                "inputs.py": b"def digest(path): return path\n",
+                "run_fixtures.py": b"from inputs import digest\n",
+            }
+            for name, payload in payloads.items():
+                (configuration / name).write_bytes(payload)
+            account = SimpleNamespace(pw_uid=1234, pw_gid=os.getegid())
+            staging, bindings = hosted.stage_fixture_runner(
+                configuration, account, self.environment)
+            try:
+                self.assertEqual(staging.parent, Path("/tmp"))
+                self.assertFalse(staging.is_relative_to(root))
+                self.assertEqual(staging.stat().st_mode & 0o777, 0o550)
+                self.assertEqual(staging.stat().st_uid, os.geteuid())
+                self.assertEqual(staging.stat().st_gid, account.pw_gid)
+                self.assertEqual(
+                    set(bindings), set(hosted.FIXTURE_RUNNER_FILES))
+                self.assertEqual(
+                    {path.name for path in staging.iterdir()}, set(payloads))
+                for name, payload in payloads.items():
+                    target = staging / name
+                    self.assertEqual(target.read_bytes(), payload)
+                    self.assertEqual(target.stat().st_mode & 0o777, 0o440)
+                    self.assertEqual(target.stat().st_uid, os.geteuid())
+                    self.assertEqual(target.stat().st_gid, account.pw_gid)
+                    self.assertEqual(bindings[name], {
+                        "bytes": len(payload),
+                        "sha256": hashlib.sha256(payload).hexdigest(),
+                    })
+            finally:
+                hosted.remove_fixture_runner(staging, bindings, account)
+            self.assertFalse(staging.exists())
+
+    def test_fixture_runner_rejects_indirect_or_changed_cleanup_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            configuration = root / "configuration"
+            configuration.mkdir()
+            direct = configuration / "direct.py"
+            direct.write_text("fixture\n")
+            (configuration / "inputs.py").symlink_to(direct)
+            (configuration / "run_fixtures.py").write_text("fixture\n")
+            account = SimpleNamespace(pw_uid=1234, pw_gid=os.getegid())
+            prefix = (
+                ".symbi-fixture-runner-"
+                + self.environment["GITHUB_RUN_ID"] + "-"
+                + self.environment["GITHUB_RUN_ATTEMPT"] + "-")
+            before = {
+                path for path in Path("/tmp").iterdir()
+                if path.name.startswith(prefix)
+            }
+            with self.assertRaisesRegex(ValueError, "bounded direct file"):
+                hosted.stage_fixture_runner(
+                    configuration, account, self.environment)
+            self.assertEqual({
+                path for path in Path("/tmp").iterdir()
+                if path.name.startswith(prefix)
+            }, before)
+            (configuration / "inputs.py").unlink()
+            (configuration / "inputs.py").write_text("fixture\n")
+            staging, bindings = hosted.stage_fixture_runner(
+                configuration, account, self.environment)
+            (staging / "run_fixtures.py").chmod(0o640)
+            with self.assertRaisesRegex(ValueError, "changed before cleanup"):
+                hosted.remove_fixture_runner(staging, bindings, account)
+            self.assertEqual(
+                {path.name for path in staging.iterdir()},
+                set(hosted.FIXTURE_RUNNER_FILES))
+            (staging / "run_fixtures.py").chmod(0o440)
+            hosted.remove_fixture_runner(staging, bindings, account)
+
+    def test_fixture_runner_has_no_checkout_import_dependency(self):
+        account = SimpleNamespace(pw_uid=1234, pw_gid=os.getegid())
+        configuration = ROOT / "image/container/hosted"
+        staging, bindings = hosted.stage_fixture_runner(
+            configuration, account, self.environment)
+        try:
+            completed = subprocess.run(
+                [sys.executable, str(staging / "run_fixtures.py"), "--help"],
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                },
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertNotIn("ModuleNotFoundError", completed.stderr)
+            self.assertEqual(
+                {path.name for path in staging.iterdir()},
+                set(hosted.FIXTURE_RUNNER_FILES))
+        finally:
+            hosted.remove_fixture_runner(staging, bindings, account)
 
 
 if __name__ == "__main__":

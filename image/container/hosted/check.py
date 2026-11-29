@@ -24,6 +24,8 @@ from image.container.hosted.inputs import (
 
 
 CONTAINERD_SNAPSHOTTER_DRIVER = 'io.containerd.snapshotter.v1'
+FIXTURE_RUNNER_FILES = ('inputs.py', 'run_fixtures.py')
+MAX_FIXTURE_RUNNER_BYTES = 1024 * 1024
 
 
 def docker_namespaces(environment):
@@ -205,6 +207,140 @@ def quiesce_fixture_account(account, require_clean=False):
         raise ValueError('fixture execution left a background process')
 
 
+def _stable_direct_bytes(path):
+    """Read one bounded direct file while binding its pathname and inode."""
+    path = Path(path)
+    before = path.lstat()
+    if (path.is_symlink() or not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1 or before.st_size <= 0
+            or before.st_size > MAX_FIXTURE_RUNNER_BYTES):
+        raise ValueError('fixture runner input is not one bounded direct file')
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        with os.fdopen(descriptor, 'rb') as stream:
+            opened = os.fstat(stream.fileno())
+            raw = stream.read(MAX_FIXTURE_RUNNER_BYTES + 1)
+            after_read = os.fstat(stream.fileno())
+    except BaseException:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        raise
+    after = path.lstat()
+    def identity(value):
+        return (
+            value.st_dev, value.st_ino, value.st_mode, value.st_nlink,
+            value.st_uid, value.st_gid, value.st_size,
+            value.st_mtime_ns, value.st_ctime_ns)
+    if (len(raw) != before.st_size
+            or len(raw) > MAX_FIXTURE_RUNNER_BYTES
+            or identity(before) != identity(opened)
+            or identity(opened) != identity(after_read)
+            or identity(after_read) != identity(after)):
+        raise ValueError('fixture runner input changed while reading')
+    return raw
+
+
+def stage_fixture_runner(configuration, account, environment):
+    """Stage the exact runner modules outside the checkout for one account."""
+    docker_namespaces(environment)
+    configuration = Path(configuration)
+    if (not configuration.is_absolute() or configuration.is_symlink()
+            or not configuration.is_dir()
+            or type(account.pw_uid) is not int or account.pw_uid <= 0
+            or type(account.pw_gid) is not int or account.pw_gid <= 0):
+        raise ValueError('fixture runner staging inputs are invalid')
+    staging = Path(tempfile.mkdtemp(
+        prefix=(
+            '.symbi-fixture-runner-' + environment['GITHUB_RUN_ID'] + '-'
+            + environment['GITHUB_RUN_ATTEMPT'] + '-'),
+        dir='/tmp'))
+    bindings = {}
+    owner = os.geteuid()
+    try:
+        metadata = staging.lstat()
+        if (staging.is_symlink() or not stat.S_ISDIR(metadata.st_mode)
+                or stat.S_IMODE(metadata.st_mode) != 0o700
+                or metadata.st_uid != owner):
+            raise ValueError('fixture runner staging directory is unsafe')
+        for name in FIXTURE_RUNNER_FILES:
+            raw = _stable_direct_bytes(configuration / name)
+            target = staging / name
+            descriptor = os.open(
+                target,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o600)
+            with os.fdopen(descriptor, 'wb') as output:
+                output.write(raw)
+                output.flush()
+                os.fsync(output.fileno())
+            os.chown(target, owner, account.pw_gid, follow_symlinks=False)
+            target.chmod(0o440)
+            copied = target.lstat()
+            sha256 = hashlib.sha256(raw).hexdigest()
+            if (target.is_symlink() or not stat.S_ISREG(copied.st_mode)
+                    or copied.st_nlink != 1 or copied.st_uid != owner
+                    or copied.st_gid != account.pw_gid
+                    or stat.S_IMODE(copied.st_mode) != 0o440
+                    or copied.st_size != len(raw) or digest(target) != sha256):
+                raise ValueError('fixture runner staging copy changed')
+            bindings[name] = {'bytes': len(raw), 'sha256': sha256}
+        if ({entry.name for entry in staging.iterdir()}
+                != set(FIXTURE_RUNNER_FILES)):
+            raise ValueError('fixture runner staging inventory changed')
+        os.chown(staging, owner, account.pw_gid)
+        staging.chmod(0o550)
+        final = staging.lstat()
+        if (final.st_uid != owner or final.st_gid != account.pw_gid
+                or stat.S_IMODE(final.st_mode) != 0o550):
+            raise ValueError('fixture runner staging permissions changed')
+        return staging, bindings
+    except BaseException:
+        staging.chmod(0o700)
+        shutil.rmtree(staging)
+        raise
+
+
+def remove_fixture_runner(staging, bindings, account):
+    """Remove only the unchanged root-staged runner inventory."""
+    staging = Path(staging)
+    owner = os.geteuid()
+    metadata = staging.lstat()
+    if (staging.parent != Path('/tmp') or staging.is_symlink()
+            or not staging.name.startswith('.symbi-fixture-runner-')
+            or not stat.S_ISDIR(metadata.st_mode)
+            or metadata.st_uid != owner or metadata.st_gid != account.pw_gid
+            or stat.S_IMODE(metadata.st_mode) != 0o550
+            or not isinstance(bindings, dict)
+            or set(bindings) != set(FIXTURE_RUNNER_FILES)
+            or {entry.name for entry in staging.iterdir()}
+            != set(FIXTURE_RUNNER_FILES)):
+        raise ValueError('fixture runner cleanup authority changed')
+    for name in FIXTURE_RUNNER_FILES:
+        target = staging / name
+        info = target.lstat()
+        binding = bindings[name]
+        if (not isinstance(binding, dict)
+                or set(binding) != {'bytes', 'sha256'}
+                or target.is_symlink() or not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1 or info.st_uid != owner
+                or info.st_gid != account.pw_gid
+                or stat.S_IMODE(info.st_mode) != 0o440
+                or info.st_size != binding.get('bytes')
+                or digest(target) != binding.get('sha256')):
+            raise ValueError('fixture runner changed before cleanup')
+    staging.chmod(0o700)
+    if stat.S_IMODE(staging.lstat().st_mode) != 0o700:
+        raise ValueError('fixture runner cleanup access was not restored')
+    for name in FIXTURE_RUNNER_FILES:
+        target = staging / name
+        target.unlink()
+    staging.rmdir()
+    if staging.exists() or staging.is_symlink():
+        raise ValueError('fixture runner cleanup was incomplete')
+
+
 def save_native_fixture_image(run, root, work, initial_target_digest,
                               docker_env, available_bytes=None):
     """Gate free space immediately before saving the tested Docker target."""
@@ -288,6 +424,8 @@ def main():
     daemon = None
     daemon_log = None
     account = create_fixture_account(os.environ)
+    fixture_runner = None
+    fixture_runner_bindings = None
     try:
         for name, expected in lock['input_sha256'].items():
             path = configuration / name
@@ -438,7 +576,13 @@ def main():
         # can exceed the kernel's pathname bound. mkdtemp keeps this tree private.
         fixture_tmp = Path(tempfile.mkdtemp(prefix='sf-', dir='/tmp'))
         os.chown(fixture_tmp, account.pw_uid, account.pw_gid)
+        fixture_runner, fixture_runner_bindings = stage_fixture_runner(
+            configuration, account, os.environ)
         setup = {'fixture_tmp': str(fixture_tmp),
+                 'fixture_runner': {
+                     'directory': str(fixture_runner),
+                     'files': fixture_runner_bindings,
+                 },
                  'image_id': initial_target_digest, 'runsc': str(runsc),
                  'binary_sha256': lock['binaries']['symbi']['sha256'],
                  'source_revision': lock['source_revision'], 'fixture_commit': lock['fixture_commit'],
@@ -449,7 +593,7 @@ def main():
         expected_public_files.add('setup.json')
         run('complete-fixtures', ['/usr/sbin/runuser', '-u', account.pw_name, '--', 'env', '-i',
                                   'PATH=/usr/bin:/bin', 'GITHUB_ACTIONS=true', 'RUNNER_ENVIRONMENT=github-hosted',
-                                  'PYTHONDONTWRITEBYTECODE=1', 'python3', str(configuration / 'run_fixtures.py'),
+                                  'PYTHONDONTWRITEBYTECODE=1', 'python3', str(fixture_runner / 'run_fixtures.py'),
                                   '--work', str(work), '--output', str(fixture_output)], 5400)
         quiesce_fixture_account(account, require_clean=True)
         validate_fixture_output(fixture_output, setup)
@@ -539,9 +683,14 @@ def main():
                 public, evidence_root / 'public',
                 bindings, expected_public_files)
         finally:
-            subprocess.run(
-                ['/usr/sbin/userdel', account.pw_name],
-                check=False, timeout=30)
+            try:
+                if fixture_runner is not None:
+                    remove_fixture_runner(
+                        fixture_runner, fixture_runner_bindings, account)
+            finally:
+                subprocess.run(
+                    ['/usr/sbin/userdel', account.pw_name],
+                    check=False, timeout=30)
 
 
 if __name__ == '__main__':
