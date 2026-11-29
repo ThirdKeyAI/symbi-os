@@ -27,7 +27,8 @@ from image.container.hosted.inputs import (
 CONTAINERD_SNAPSHOTTER_DRIVER = 'io.containerd.snapshotter.v1'
 FIXTURE_RUNNER_FILES = ('inputs.py', 'run_fixtures.py')
 MAX_FIXTURE_RUNNER_BYTES = 1024 * 1024
-FIXTURE_WORK_PREFIX = '.symbi-container-fixture-work-'
+FIXTURE_WORK_PREFIX = native_fixture_build.FIXTURE_WORK_PREFIX
+RUNSC_RUNTIME_ARGS = ('--gofer-network-namespace=new',)
 FIXTURE_ACCOUNT_EXIT_GRACE_SECONDS = 5
 FIXTURE_ACCOUNT_KILL_GRACE_SECONDS = 5
 FIXTURE_ACCOUNT_POLL_SECONDS = 0.1
@@ -75,7 +76,11 @@ def docker_daemon_configuration(work, runsc, group, environment):
         'pidfile': str(work / 'docker.pid'),
         'features': {'containerd-snapshotter': True},
         'containerd-namespace': container_namespace,
-        'runtimes': {'runsc': {'path': str(runsc)}},
+        # Keep runsc from pinning a shared null-netns mount below exec-root.
+        'runtimes': {'runsc': {
+            'path': str(runsc),
+            'runtimeArgs': list(RUNSC_RUNTIME_ARGS),
+        }},
         'default-runtime': 'runc',
         'exec-opts': ['native.cgroupdriver=cgroupfs'],
         'cgroup-parent': '/' + str(group.relative_to('/sys/fs/cgroup')),
@@ -732,7 +737,8 @@ def main():
         save_native_fixture_image(
             run, root, work, initial_target_digest, docker_env)
         exported = native_fixture_build.build_fixture_output(
-            root, initial_target_digest, authority_root=authority)
+            root, initial_target_digest, authority_root=authority,
+            source_work=work, source_work_identity=work_identity)
         run('cold-remove-fixture-image',
             ['docker', 'image', 'rm', initial_target_digest], env=docker_env)
         absent = run(

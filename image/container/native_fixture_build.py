@@ -34,6 +34,7 @@ from image.container.native_fixture_inputs import (
 
 
 DOCKER_ARCHIVE_NAME = "fixture-image.docker.tar"
+FIXTURE_WORK_PREFIX = ".symbi-container-fixture-work-"
 MAX_DOCKER_ARCHIVE_BYTES = 1024**3
 MAX_PRODUCED_ARCHIVE_BYTES = 512 * 1024**2
 MAX_PRODUCED_OCI_BYTES = 1024**3
@@ -162,6 +163,54 @@ def _regular(path, maximum, description):
             and 0 < info.st_size <= maximum,
             description + " must be one bounded direct regular file")
     return info
+
+
+def _bind_source_work(root, source_work, source_work_identity, environment):
+    """Bind the exporter to one direct work directory for this hosted attempt."""
+    external = source_work is not None
+    if external:
+        path = Path(source_work)
+        run_id = environment.get("GITHUB_RUN_ID", "")
+        run_attempt = environment.get("GITHUB_RUN_ATTEMPT", "")
+        prefix = FIXTURE_WORK_PREFIX + run_id + "-" + run_attempt + "-"
+        require(
+            re.fullmatch(r"[1-9][0-9]*", run_id) is not None
+            and re.fullmatch(r"[1-9][0-9]*", run_attempt) is not None
+            and path.is_absolute() and path.parent == Path("/tmp")
+            and re.fullmatch(
+                re.escape(prefix) + r"[a-z0-9_]{8}", path.name) is not None
+            and type(source_work_identity) is tuple
+            and len(source_work_identity) == 2
+            and all(type(value) is int for value in source_work_identity),
+            "native fixture source work identity is invalid",
+        )
+    else:
+        require(source_work_identity is None,
+                "native fixture source work identity is invalid")
+        path = Path(root) / ".cache/container-fixture-work"
+
+    info = path.lstat()
+    identity = (info.st_dev, info.st_ino)
+    require(
+        not path.is_symlink() and stat.S_ISDIR(info.st_mode)
+        and path.resolve() == path and info.st_uid == os.geteuid()
+        and (not external or stat.S_IMODE(info.st_mode) == 0o711)
+        and (not external or source_work_identity == identity),
+        "native fixture source work changed or is unsafe",
+    )
+    return path, identity, stat.S_IMODE(info.st_mode)
+
+
+def _require_source_work(path, identity, mode):
+    """Recheck the bound source directory around each path-based source read."""
+    info = Path(path).lstat()
+    require(
+        not Path(path).is_symlink() and stat.S_ISDIR(info.st_mode)
+        and Path(path).resolve() == Path(path) and info.st_uid == os.geteuid()
+        and stat.S_IMODE(info.st_mode) == mode
+        and (info.st_dev, info.st_ino) == identity,
+        "native fixture source work changed or is unsafe",
+    )
 
 
 def _safe_name(name):
@@ -772,15 +821,17 @@ def write_oci_archive(docker_archive, target, inspected):
 
 def _export_fixture_output(
         root, initial_target_digest, environment=None, available_bytes=None,
-        authority_root=None):
+        authority_root=None, source_work=None, source_work_identity=None):
     """Create exact upload members after separately reviewed prerequisites."""
     root = Path(root).resolve()
     authority_root = Path(
         root if authority_root is None else authority_root).resolve()
     environment = dict(os.environ if environment is None else environment)
     cache = root / ".cache"
-    docker_archive = cache / "container-fixture-work" / DOCKER_ARCHIVE_NAME
-    inspect_path = cache / "container-fixture-work/fixture-image-inspect.json"
+    source_work, bound_source_identity, source_mode = _bind_source_work(
+        root, source_work, source_work_identity, environment)
+    docker_archive = source_work / DOCKER_ARCHIVE_NAME
+    inspect_path = source_work / "fixture-image-inspect.json"
     metadata_path = (
         authority_root / ".cache/container-fixture-producer-run.json")
     output = cache / "container-native-fixture-output"
@@ -794,13 +845,18 @@ def _export_fixture_output(
     identity = validate_producer_identity(
         environment, load_producer_metadata(metadata_path))
     fixture_source = load_fixture_pin(authority_root)
+    _require_source_work(source_work, bound_source_identity, source_mode)
+    image_inspect = load_image_inspect(inspect_path)
+    _require_source_work(source_work, bound_source_identity, source_mode)
     inspected = inspect_docker_archive(
-        docker_archive, initial_target_digest, load_image_inspect(inspect_path))
+        docker_archive, initial_target_digest, image_inspect)
+    _require_source_work(source_work, bound_source_identity, source_mode)
     output.mkdir(mode=0o755)
     archive = output / ARCHIVE_NAME
     verify = output / "verified-oci"
     try:
         exported = write_oci_archive(docker_archive, archive, inspected)
+        _require_source_work(source_work, bound_source_identity, source_mode)
         tested_image = {
             key: exported[key] for key in (
                 "initial_target_digest", "initial_target_media_type",
@@ -894,7 +950,7 @@ def _export_fixture_output(
 
 def build_fixture_output(
         root, initial_target_digest, environment=None, available_bytes=None,
-        authority_root=None):
+        authority_root=None, source_work=None, source_work_identity=None):
     """Fail closed until every committed native producer prerequisite is ready."""
     root = Path(root).resolve()
     authority_root = Path(
@@ -902,7 +958,8 @@ def build_fixture_output(
     preflight_fixture_output(authority_root)
     return _export_fixture_output(
         root, initial_target_digest, environment=environment,
-        available_bytes=available_bytes, authority_root=authority_root)
+        available_bytes=available_bytes, authority_root=authority_root,
+        source_work=source_work, source_work_identity=source_work_identity)
 
 
 def main(argv=None):

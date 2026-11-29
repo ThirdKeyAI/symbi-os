@@ -180,6 +180,128 @@ class NativeFixtureBuild(unittest.TestCase):
         image_id = self.docker_archive(archive)
         return root, archive, image_id
 
+    def test_external_attempt_work_keeps_authority_and_output_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, _ = self.root(directory)
+            work, work_identity = hosted.create_fixture_work(self.environment)
+            try:
+                initial_target_digest = self.docker_archive(
+                    work / build.DOCKER_ARCHIVE_NAME)
+                metadata_path = (
+                    root / ".cache/container-fixture-producer-run.json")
+                with mock.patch.object(
+                        build, "load_producer_metadata",
+                        wraps=build.load_producer_metadata) as load_metadata:
+                    record = build._export_fixture_output(
+                        root, initial_target_digest, self.environment,
+                        available_bytes=build.MIN_FREE_AFTER_SAVE,
+                        source_work=work,
+                        source_work_identity=work_identity)
+                load_metadata.assert_called_once_with(metadata_path)
+                self.assertTrue(record["built"])
+                self.assertEqual(
+                    {path.name for path in
+                     (root / ".cache/container-native-fixture-output").iterdir()},
+                    {"manifest.json", inputs.ARCHIVE_NAME})
+                self.assertFalse(
+                    (work / "container-native-fixture-output").exists())
+                self.assertFalse(
+                    (work / ".cache/container-fixture-producer-run.json").exists())
+            finally:
+                hosted.remove_fixture_work(
+                    work, work_identity, self.environment)
+
+    def test_external_source_work_rejects_unsafe_location_and_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, archive, initial_target_digest = self.root(directory)
+            internal_work = archive.parent
+            internal_identity = (
+                internal_work.stat().st_dev, internal_work.stat().st_ino)
+            with self.assertRaisesRegex(ValueError, "identity is invalid"):
+                build._export_fixture_output(
+                    root, initial_target_digest, self.environment,
+                    available_bytes=build.MIN_FREE_AFTER_SAVE,
+                    source_work=internal_work,
+                    source_work_identity=internal_identity)
+
+            work, work_identity = hosted.create_fixture_work(self.environment)
+            try:
+                initial_target_digest = self.docker_archive(
+                    work / build.DOCKER_ARCHIVE_NAME)
+                work.chmod(0o700)
+                with self.assertRaisesRegex(ValueError, "changed or is unsafe"):
+                    build._export_fixture_output(
+                        root, initial_target_digest, self.environment,
+                        available_bytes=build.MIN_FREE_AFTER_SAVE,
+                        source_work=work,
+                        source_work_identity=work_identity)
+                self.assertFalse(
+                    (root / ".cache/container-native-fixture-output").exists())
+            finally:
+                work.chmod(0o711)
+                hosted.remove_fixture_work(
+                    work, work_identity, self.environment)
+
+    def test_external_source_work_rejects_replaced_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, _ = self.root(directory)
+            work, work_identity = hosted.create_fixture_work(self.environment)
+            original = work.with_name(work.name + "-original")
+            try:
+                work.rename(original)
+                work.mkdir(mode=0o711)
+                initial_target_digest = self.docker_archive(
+                    work / build.DOCKER_ARCHIVE_NAME)
+                with self.assertRaisesRegex(ValueError, "changed or is unsafe"):
+                    build._export_fixture_output(
+                        root, initial_target_digest, self.environment,
+                        available_bytes=build.MIN_FREE_AFTER_SAVE,
+                        source_work=work,
+                        source_work_identity=work_identity)
+                self.assertFalse(
+                    (root / ".cache/container-native-fixture-output").exists())
+            finally:
+                if work.exists():
+                    shutil.rmtree(work)
+                original.rename(work)
+                hosted.remove_fixture_work(
+                    work, work_identity, self.environment)
+
+    def test_external_source_work_rechecks_identity_after_source_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, _ = self.root(directory)
+            work, work_identity = hosted.create_fixture_work(self.environment)
+            original = work.with_name(work.name + "-original")
+            initial_target_digest = self.docker_archive(
+                work / build.DOCKER_ARCHIVE_NAME)
+            load_image_inspect = build.load_image_inspect
+
+            def replace_after_read(path):
+                value = load_image_inspect(path)
+                work.rename(original)
+                work.mkdir(mode=0o711)
+                return value
+
+            try:
+                with mock.patch.object(
+                        build, "load_image_inspect",
+                        side_effect=replace_after_read):
+                    with self.assertRaisesRegex(
+                            ValueError, "changed or is unsafe"):
+                        build._export_fixture_output(
+                            root, initial_target_digest, self.environment,
+                            available_bytes=build.MIN_FREE_AFTER_SAVE,
+                            source_work=work,
+                            source_work_identity=work_identity)
+                self.assertFalse(
+                    (root / ".cache/container-native-fixture-output").exists())
+            finally:
+                if work.exists():
+                    shutil.rmtree(work)
+                original.rename(work)
+                hosted.remove_fixture_work(
+                    work, work_identity, self.environment)
+
     def test_builds_exact_two_file_false_claim_oci_from_current_run(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, initial_target_digest = self.root(directory)
@@ -516,6 +638,8 @@ class NativeFixtureBuild(unittest.TestCase):
         wrapper = (ROOT / "scripts/check-container-fixtures.sh").read_text()
         workflow = (ROOT / ".github/workflows/container-fixtures.yml").read_text()
         self.assertIn("native_fixture_build.build_fixture_output", check)
+        self.assertIn(
+            "source_work=work, source_work_identity=work_identity", check)
         self.assertIn("cold-load-fixture-image", check)
         self.assertIn("cold-prove-fixture-image-absent", check)
         self.assertLess(
@@ -554,6 +678,12 @@ class NativeFixtureBuild(unittest.TestCase):
         self.assertEqual(
             configuration["features"], {"containerd-snapshotter": True})
         self.assertEqual(configuration["containerd-namespace"], namespaces[0])
+        self.assertEqual(configuration["runtimes"], {
+            "runsc": {
+                "path": "/bounded/runsc",
+                "runtimeArgs": ["--gofer-network-namespace=new"],
+            },
+        })
         self.assertNotIn("containerd-plugins-namespace", configuration)
         self.assertNotIn("containerd-plugin-namespace", configuration)
         self.assertNotEqual(namespaces[0], namespaces[1])
