@@ -57,7 +57,7 @@ ROOT_SERIAL = "SYMBIROOT"
 SOURCE_DIAGNOSTIC_PREFIX = b"SYMBI_SOURCE_DIAGNOSTIC="
 MAX_SOURCE_DIAGNOSTIC_BYTES = 32 * 1024
 SOURCE_DIAGNOSTIC_RULE_SHA256 = (
-    "0158d5f15b022e0f7404a82283c0b878e04c79e117437ed3bf20f03e5cc79732")
+    "ac586b90886abf9d85348199c99afc395935806babebfa29aaac797463c2139c")
 QMP_TOPOLOGY = {
     "schema": 1,
     "strict_boot": True,
@@ -225,7 +225,7 @@ def validate_source_diagnostic(record):
         raise ValueError("inconsistent absent source diagnostic rule")
     if rule["exact_match"] and (not rule["exists"] or not rule["regular"]
                                 or not rule["root_owned"] or rule["mode"] != "0644"
-                                or rule["bytes"] != 154
+                                or rule["bytes"] != 168
                                 or rule["sha256"] != SOURCE_DIAGNOSTIC_RULE_SHA256):
         raise ValueError("inconsistent source diagnostic rule")
 
@@ -292,7 +292,7 @@ def validate_source_diagnostic(record):
         raise ValueError("ambiguous source diagnostic disk inventory")
 
     read_only = [row for row in disks if row["read_only"]]
-    serial = [row for row in read_only if row["parent_serial"] == SOURCE_SERIAL]
+    serial = [row for row in read_only if row["event_serial"] == SOURCE_SERIAL]
     pair = [row for row in serial if row["transport_subsystem"] == "virtio"
             and row["transport_driver"] == "virtio_blk"]
     database_link = any(SOURCE_DEVICE_LINK in

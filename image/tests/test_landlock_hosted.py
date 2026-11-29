@@ -229,7 +229,7 @@ class HostedLandlock(unittest.TestCase):
         fstab = (ROOT / "image/qualification/fstab.extra").read_text().split()
         self.assertEqual(fstab, ["/dev/disk/by-id/virtio-SYMBIQUAL",
                                  "/run/symbi-qualification/source", "ext4",
-                                 "ro,nosuid,nodev,noexec,x-systemd.device-timeout=30s",
+                                 "ro,nosuid,nodev,noexec,x-systemd.device-timeout=30s,x-systemd.requires=d.service",
                                  "0", "0"])
         prepare = settings("p.service")
         self.assertEqual(prepare["Requires"], ["m.service"])
@@ -538,11 +538,12 @@ class HostedLandlock(unittest.TestCase):
         self.assertIn("qualification_rule_sha256=" + digest, hardener)
         self.assertIn('sha256sum < "$qualification_rule"', hardener)
         mutations = {
-            "broad serial": raw.replace('ATTRS{serial}=="SYMBIQUAL"',
-                                        'ATTRS{serial}=="?*"'),
-            "event serial": raw.replace('ATTRS{serial}=="SYMBIQUAL"',
-                                        'ATTR{serial}=="SYMBIQUAL"'),
+            "broad serial": raw.replace('ATTR{serial}=="SYMBIQUAL"',
+                                        'ATTR{serial}=="?*"'),
+            "parent serial": raw.replace('ATTR{serial}=="SYMBIQUAL"',
+                                         'ATTRS{serial}=="SYMBIQUAL"'),
             "dynamic link": raw.replace("virtio-SYMBIQUAL", "virtio-$attr{serial}", 1),
+            "all kernel names": raw.replace('KERNEL=="vd*", ', ""),
             "all transports": raw.replace(', DRIVERS=="virtio_blk"', ""),
             "partitions": raw.replace('ENV{DEVTYPE}=="disk"', 'ENV{DEVTYPE}=="partition"'),
             "extra rule": raw + raw,
@@ -572,7 +573,7 @@ class HostedLandlock(unittest.TestCase):
         return {
             "name": "vdb", "major_minor": "252:16", "read_only": True,
             "sysfs_path": "/sys/devices/pci0000:00/virtio2/block/vdb",
-            "event_serial": None, "parent_serial": serial,
+            "event_serial": serial, "parent_serial": None,
             "transport_subsystem": "virtio", "transport_driver": driver,
             "uevent": {"bytes": 0, "sha256": empty, "properties": {}},
             "udev": {"returncode": 0, "stdout_bytes": 0,
@@ -620,6 +621,11 @@ class HostedLandlock(unittest.TestCase):
         missing_serial = self.diagnostic_record(
             self.diagnostic_disk(serial=None))
         self.assertFalse(missing_serial["diagnosis"]["source_serial_on_read_only_disk"])
+        parent_only = self.diagnostic_disk(serial=None)
+        parent_only["parent_serial"] = "SYMBIQUAL"
+        parent_only = self.diagnostic_record(parent_only)
+        self.assertFalse(parent_only["diagnosis"]["source_serial_on_read_only_disk"])
+        self.assertFalse(parent_only["diagnosis"]["source_serial_driver_match"])
         wrong_driver = self.diagnostic_record(
             self.diagnostic_disk(driver="virtio_scsi"))
         self.assertTrue(wrong_driver["diagnosis"]["source_serial_on_read_only_disk"])
@@ -760,7 +766,7 @@ class HostedLandlock(unittest.TestCase):
             (entry / "ro").write_text("1\n")
             (entry / "uevent").write_text(
                 "MAJOR=252\nMINOR=16\nDEVNAME=vdb\nDEVTYPE=disk\n")
-            (device / "serial").write_text("SYMBIQUAL\n")
+            (entry / "serial").write_text("SYMBIQUAL\n")
             subsystem = root / "devices/virtio"
             driver = root / "devices/virtio_blk"
             subsystem.mkdir(parents=True)
@@ -772,8 +778,8 @@ class HostedLandlock(unittest.TestCase):
             completed = subprocess.CompletedProcess([], 0, properties, b"")
             rows = source_diagnostic.observe_whole_disks(
                 sys_block, runner=mock.Mock(return_value=completed))
-        self.assertEqual(rows[0]["parent_serial"], "SYMBIQUAL")
-        self.assertIsNone(rows[0]["event_serial"])
+        self.assertEqual(rows[0]["event_serial"], "SYMBIQUAL")
+        self.assertIsNone(rows[0]["parent_serial"])
         self.assertEqual(rows[0]["transport_driver"], "virtio_blk")
         self.assertEqual(rows[0]["uevent"]["properties"]["DEVTYPE"], "disk")
         self.assertEqual(rows[0]["udev"]["properties"]["DEVLINKS"],
@@ -803,7 +809,7 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(validate_block_identity(reversed_inventory, link)["path"],
                          "/dev/vdb")
 
-    def test_source_inventory_reads_the_virtio_parent_serial(self):
+    def test_source_inventory_reads_the_virtio_event_serial(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             sys_block = root / "sys/class/block"
@@ -811,15 +817,15 @@ class HostedLandlock(unittest.TestCase):
             entry = sys_block / "vda"
             (entry / "device").mkdir(parents=True)
             dev_root.mkdir()
-            (entry / "serial").write_text("WRONG-EVENT")
-            (entry / "device/serial").write_text("SYMBIROOT")
+            (entry / "serial").write_text("SYMBIROOT")
+            (entry / "device/serial").write_text("CONFLICTING-PARENT")
             (entry / "dev").write_text("252:0\n")
             (entry / "ro").write_text("0\n")
             (dev_root / "vda").touch()
             rows = observe_block_inventory(sys_block, dev_root)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["serial"], "SYMBIROOT")
-            (entry / "device/serial").unlink()
+            (entry / "serial").unlink()
             self.assertEqual(observe_block_inventory(sys_block, dev_root), [])
 
     def test_source_block_identity_rejects_adversarial_aliases(self):

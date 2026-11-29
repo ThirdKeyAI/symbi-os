@@ -48,7 +48,7 @@ for unit in abrtd.service abrt-journal-core.service abrt-oops.service abrt-xorg.
   ln -sfn /dev/null "/etc/systemd/system/$unit"
 done
 qualification_diagnostic=/usr/libexec/symbi-qualification-source-diagnostic.py
-qualification_diagnostic_sha256=1b4a2c137b286b7f166140d7b4bc7b56b19160e93c41e4f7a8e318780fd74c81
+qualification_diagnostic_sha256=8a740d27fcd7ffae7fda45cd890ebe3489beed35408fd0864064f887769a81f3
 [[ -f "$qualification_diagnostic" && ! -L "$qualification_diagnostic" ]] || {
   printf 'Fixed qualification source diagnostic is absent.\n' >&2
   exit 1
@@ -60,7 +60,7 @@ qualification_diagnostic_sha256=1b4a2c137b286b7f166140d7b4bc7b56b19160e93c41e4f7
 chmod 0755 /usr/libexec/symbi-seed-config /usr/libexec/symbi-desktop-session "$qualification_diagnostic"
 chmod 0644 /etc/profile.d/symbi-privacy.sh
 qualification_rule=/usr/lib/udev/rules.d/61-symbi-qualification-source.rules
-qualification_rule_sha256=0158d5f15b022e0f7404a82283c0b878e04c79e117437ed3bf20f03e5cc79732
+qualification_rule_sha256=ac586b90886abf9d85348199c99afc395935806babebfa29aaac797463c2139c
 [[ -f "$qualification_rule" && ! -L "$qualification_rule" ]] || {
   printf 'Fixed qualification source-device rule is absent.\n' >&2
   exit 1
