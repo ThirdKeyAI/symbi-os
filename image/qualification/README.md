@@ -233,9 +233,11 @@ synchronously starts the diagnostic service, whose own ordering waits for the
 real-root udev trigger, and only after that service completes starts the
 complete Landlock chain. The controller is credential-free, invokes no shell,
 retains an empty capability set and has no writable sysfs path. It does not
-retrigger device events. A dependency failure is returned to the active
-controller, whose 600-second bound and `FailureAction=poweroff-force` terminate
-the disposable guest without relying on a second systemd transaction.
+retrigger device events. The Landlock runner is a bounded oneshot: its result is
+ignored only long enough to start the fixed report relay. The controller's
+5,520-second bound remains inside the 5,700-second QEMU bound, and any service
+activation failure terminates the disposable guest with
+`FailureAction=poweroff-force`.
 
 The source fstab entry is required by and ordered before `m.service`, rather
 than being part of `local-fs.target`. This prevents its fixed 30-second device
@@ -276,6 +278,17 @@ manual dispatch available for a review branch, and stale runs are canceled. The
 workflow uses an ephemeral CI fixture signature for the local install source, so
 even a passing run is native development-image qualification, not release-signature
 or OS-release approval.
+
+The unprivileged runner retains `PrivateDevices=yes` and never sees the virtio
+report device. It atomically writes one canonical, bounded report into a new
+UID-owned spool directory. After that oneshot has stopped, a separate root relay
+descriptor-reads the regular file with no-follow and identity checks. The relay
+has an empty capability set, no writable filesystem path, a closed device policy,
+and a single write-only exception for the named `org.symbi.qualification` port.
+It validates the report's base bindings, opens only the root-owned direct
+character-device target of that fixed udev link, and applies a 15-second
+nonblocking write deadline. Poweroff is attached to the relay, so both passing
+and failing reports can reach the outer validator before the disposable VM exits.
 
 ## Upstream references
 

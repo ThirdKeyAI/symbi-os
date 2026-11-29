@@ -173,21 +173,57 @@ def collect_public_artifacts(output, summary):
     return result
 
 
-def write_channel(record):
+def write_report(record):
     raw = (json.dumps(record, sort_keys=True) + "\n").encode()
     if len(raw) > 20 * 1024 * 1024:
         raise ValueError("guest qualification report exceeded its bound")
-    channel = Path("/dev/virtio-ports/org.symbi.qualification")
-    deadline = time.monotonic() + 15
-    while not channel.exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    with channel.open("wb", buffering=0) as stream:
+    directory = Path("/run/symbi-qualification/report")
+    info = directory.lstat()
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                           | os.O_CLOEXEC)
+    descriptor = None
+    try:
+        opened_directory = os.fstat(directory_fd)
+        directory_identity = lambda item: (item.st_dev, item.st_ino,
+                                           stat.S_IFMT(item.st_mode),
+                                           stat.S_IMODE(item.st_mode),
+                                           item.st_uid, item.st_gid, item.st_nlink)
+        if (not stat.S_ISDIR(opened_directory.st_mode)
+                or opened_directory.st_uid != 10001 or opened_directory.st_gid != 10001
+                or stat.S_IMODE(opened_directory.st_mode) != 0o711
+                or directory_identity(info) != directory_identity(opened_directory)):
+            raise ValueError("unsafe qualification report directory")
+        descriptor = os.open("report.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                             | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644,
+                             dir_fd=directory_fd)
+        os.fchmod(descriptor, 0o644)
         offset = 0
         while offset < len(raw):
-            written = stream.write(raw[offset:])
+            written = os.write(descriptor, raw[offset:])
             if not written:
-                raise RuntimeError("guest report channel stopped accepting data")
+                raise RuntimeError("guest report spool stopped accepting data")
             offset += written
+        os.fsync(descriptor)
+        file_info = os.fstat(descriptor)
+        if (not stat.S_ISREG(file_info.st_mode) or file_info.st_uid != 10001
+                or file_info.st_gid != 10001 or file_info.st_nlink != 1
+                or stat.S_IMODE(file_info.st_mode) != 0o644
+                or file_info.st_size != len(raw)):
+            raise ValueError("unsafe qualification report file")
+        named = os.stat("report.json", dir_fd=directory_fd, follow_symlinks=False)
+        identity = lambda item: (item.st_dev, item.st_ino, stat.S_IFMT(item.st_mode),
+                                 stat.S_IMODE(item.st_mode), item.st_uid, item.st_gid,
+                                 item.st_nlink, item.st_size, item.st_mtime_ns,
+                                 item.st_ctime_ns)
+        if identity(file_info) != identity(named):
+            raise ValueError("qualification report changed while publishing")
+        if directory_identity(opened_directory) != directory_identity(directory.lstat()):
+            raise ValueError("qualification report directory changed while publishing")
+        os.fsync(directory_fd)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(directory_fd)
 
 
 def wait_status_socket(path):
@@ -322,7 +358,7 @@ def main():
         record["qualified"] = True
     except Exception as error:
         record["failure"] = type(error).__name__ + ": " + str(error)
-    write_channel(record)
+    write_report(record)
     return 0 if record["passed"] else 1
 
 

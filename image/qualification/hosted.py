@@ -19,6 +19,7 @@ SOURCE_DISK_BYTES = 2 * 1024**3
 QUALIFICATION_FILES = {
     "boot.py": "image/qualification/boot.py",
     "guest.py": "image/qualification/guest.py",
+    "report_relay.py": "image/qualification/report_relay.py",
     "prepare.py": "image/qualification/prepare.py",
     "landlock.py": "image/qualification/landlock.py",
     "vertical_slice.py": "image/qualification/vertical_slice.py",
@@ -34,6 +35,7 @@ QUALIFICATION_FILES = {
     "u.service": "image/qualification/u.service",
     "q.service": "image/qualification/q.service",
     "l.service": "image/qualification/l.service",
+    "r.service": "image/qualification/r.service",
     "sysusers.conf": "image/qualification/sysusers.conf",
 }
 MAX_SOURCE_BYTES = 1024**3
