@@ -1,0 +1,208 @@
+{
+  "schema": 1,
+  "passed": false,
+  "qualified": false,
+  "run": {
+    "id": 46283227856,
+    "attempt": 1,
+    "event": "workflow_dispatch",
+    "workflow": ".github/workflows/landlock-qualification.yml",
+    "head_branch": "card/P0-04-source-device-fix",
+    "head_sha": "3265f222d4f376bb30d3baba512bbf2d2f3da90c",
+    "head_tree": "9975878a6870f4831235d313d9874b63918c9374",
+    "job_id": 141409914481,
+    "job_name": "qualify",
+    "conclusion": "failure",
+    "started_at": "2026-11-29T16:18:06Z",
+    "completed_at": "2026-11-29T18:14:04Z",
+    "job_started_at": "2026-11-29T16:18:10Z",
+    "job_completed_at": "2026-11-29T18:14:03Z",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46283227856"
+  },
+  "artifact": {
+    "id": 15323585187,
+    "name": "fedora-landlock-qualification",
+    "bytes": 100256,
+    "created_at": "2026-11-29T18:14:01Z",
+    "updated_at": "2026-11-29T18:14:01Z",
+    "expires_at": "2026-12-13T18:14:00Z",
+    "digest": "sha256:69a36e13000cf00b199474dfc538810ab696caac081a7841cd346ef0840aab51",
+    "downloaded_zip_digest_matched": true,
+    "unique_relative_members": 110,
+    "expanded_bytes": 438642,
+    "expected_empty_json_files": [
+      "landlock-qualification-evidence/guest/report.json"
+    ]
+  },
+  "bindings": {
+    "qualification_source_commit": "3265f222d4f376bb30d3baba512bbf2d2f3da90c",
+    "image_run": 46264979084,
+    "image_artifact_id": 15312650031,
+    "image_artifact_sha256": "d2227bb2296617a89251ffc5b64ae65167db06d9c21746a3986abc5ad4082c54",
+    "image_archive_sha256": "48323bdaeb7375cc281a880bd2e0ba6667b030a1300d1d6b0301a184553f0129",
+    "image_source_commit": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+    "image_manifest_digest": "sha256:9ef66e8dc92ba86e2656db503ce1974e9302e3370592f1081993db27a90c4421",
+    "container_image_id": "sha256:661170ca50013828f1ba888f079065d1461b60402d36170d97729d20602b6943",
+    "installed_disk_sha256": "39850dcd15879cfbcba8acd741ca89d3314127f5fbc4ba772ecbabbe7468017f",
+    "runtime_source_revision": "deddb9e997244d2289c217ad76b8fde0e9b0339b",
+    "runtime_source_tree": "d22a931559cbfccdeb78b27eeb9e5008afb4d53b",
+    "runtime_binary_sha256": "1e90af1fe424ec37ad716bbc1e069c0bc7a78f59c49871b7e79506bda69f49c7",
+    "source_disk_sha256": "e86dd55ea7d3a5260f8385cd17cfaf24e72fa7dd471329d8c98821e160ef753c",
+    "source_manifest_sha256": "9602f7123231d0c16c9885d4cc1a5de0b55991ce078838b27754c66c12e988a8",
+    "preflight_run": 46267437261,
+    "preflight_artifact_id": 15312489696,
+    "preflight_artifact_sha256": "80735e1ec582d23ce956fdfc959a220d9bebdc3ecbad41b350bfbb7b61a595eb"
+  },
+  "retained_evidence_sha256": {
+    "atomic-disk-evidence/result.json": "fb92507cfc31f0d354572503e6fa1dfbd4ba48dab8bc4c7984a2b68d7177bd32",
+    "atomic-disk-evidence/guest-result.json": "92c753cd3f3b88e046012e2bb2f968bd7eadcbaf74df0f06f5ca3ca96b7e4ebf",
+    "atomic-disk-evidence/guest-report.json": "d8edd7054c29179ae60d267b5a714b285203bff918392489758c41440c81549a",
+    "atomic-disk-evidence/systemd-result.txt": "151f259a3622a874205e48fc1e7da7bbe34ac0619819392e93c1668deaffdabe",
+    "landlock-qualification-evidence/result.json": "2cb3c50d8c2a1f429a12d9a9d91f15f2a78b9544fb654ba770b5af0baaeeed17",
+    "landlock-qualification-evidence/guest/result.json": "6e8b17eeb606bd0ba2e5460e9ad8d207a802eae5e338c12047f4e4399c664998",
+    "landlock-qualification-evidence/guest/serial.log": "6120b74958ae837c18cc9aa09ae138a0c3190adbaad0649a30f77a2325104ab8",
+    "landlock-qualification-evidence/guest/progress.jsonl": "799b08c90e1d8a2684cb74274ea20c4d90f63669fde75b44e0d2c1a5e0627ab0",
+    "landlock-qualification-evidence/guest/report.json": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "landlock-qualification-evidence/source-manifest.json": "3a410322c097d7c2ce96e90da2dadfa4e37e676da178fffb6ed50b07554be21e",
+    "landlock-qualification-evidence/expected.json": "2fb2a60cf57e692b63747720a2f7bc6fd20357f8dda84bbe9ab37fbc7626a29f"
+  },
+  "observation": {
+    "source_authentication_passed": true,
+    "source_negative_controls": {
+      "unsigned": true,
+      "wrong-key": true,
+      "wrong-reference": true,
+      "altered-signature": true
+    },
+    "installation_completed": true,
+    "ordinary_guest_accepted": true,
+    "landlock_qmp_topology_accepted": true,
+    "failure_classification": "second-guest qualification-orchestration failure before source diagnostics or Landlock execution",
+    "failure_stage": "o.service before d.service",
+    "failure": "TimeoutError: Landlock guest did not report and power off within 95 minutes",
+    "source_diagnostic_record": false,
+    "guest_report_bytes": 0,
+    "qualification_guest_accepted": false,
+    "landlock_acceptance_started": false,
+    "progress_records": 191,
+    "last_progress_elapsed_seconds": 5700,
+    "qmp_running_at_last_progress": true,
+    "resources": {
+      "hosted_parent": {
+        "limits": {
+          "memory.high": "4294967296",
+          "memory.max": "5368709120",
+          "memory.swap.max": "0",
+          "cpu.max": "200000 100000",
+          "pids.max": "256"
+        },
+        "final": {
+          "memory.high": "4294967296",
+          "memory.max": "5368709120",
+          "memory.swap.max": "0",
+          "cpu.max": "200000 100000",
+          "pids.max": "256",
+          "memory.peak": "4297170944",
+          "memory.events": "low 0\nhigh 69554\nmax 120349\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+          "cpu.stat": "usage_usec 1902178919\nuser_usec 1513570755\nsystem_usec 388608164\nnice_usec 1288031000\ncore_sched.force_idle_usec 0\nnr_periods 67573\nnr_throttled 2415\nthrottled_usec 17154146\nnr_bursts 0\nburst_usec 0"
+        }
+      },
+      "qualification_guest_controller": {
+        "limits": {
+          "memory.max": "3221225472",
+          "memory.swap.max": "0",
+          "cpu.max": "200000 100000",
+          "pids.max": "64"
+        },
+        "final": {
+          "memory.max": "3221225472",
+          "memory.swap.max": "0",
+          "cpu.max": "200000 100000",
+          "pids.max": "64",
+          "memory.peak": "3221225472",
+          "memory.events": "low 0\nhigh 0\nmax 1894\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+          "cpu.stat": "usage_usec 899740813\nuser_usec 825107276\nsystem_usec 74633536\nnice_usec 597987000\ncore_sched.force_idle_usec 0\nnr_periods 57014\nnr_throttled 654\nthrottled_usec 2236114\nnr_bursts 0\nburst_usec 0"
+        }
+      }
+    },
+    "cleanup": {
+      "containers": {
+        "symbi-atomic-signer": {
+          "removed": true,
+          "absent": true
+        },
+        "symbi-atomic-installer": {
+          "removed": true,
+          "absent": true
+        },
+        "symbi-atomic-qemu": {
+          "removed": true,
+          "absent": true
+        },
+        "symbi-landlock-qemu": {
+          "removed": true,
+          "absent": true
+        }
+      },
+      "image_removed": true,
+      "loops_absent": true,
+      "private_runroot_removed": true,
+      "private_storage_removed": true,
+      "qemu": {
+        "attempted": true,
+        "qmp_quit": true,
+        "terminated": false,
+        "killed": false,
+        "exit_proven": true,
+        "errors": []
+      },
+      "qmp_socket": {
+        "attempted": false,
+        "removed": true,
+        "errors": []
+      },
+      "overlay": {
+        "attempted": true,
+        "removed": true,
+        "errors": []
+      }
+    }
+  },
+  "diagnosis": [
+    "The installed guest reached real-root systemd and started o.service.",
+    "o.service failed before d.service emitted its mandatory SYMBI_SOURCE_DIAGNOSTIC record; the exact lower-level udevadm errno was not retained.",
+    "The failure path entered shutdown but did not terminate QEMU; the bounded host controller timed out at 5700 seconds with a zero-byte report.",
+    "Both hosted cgroups reached their configured memory ceilings but recorded zero OOM, OOM-kill, and group-kill events, so memory pressure is not the causal failure.",
+    "All child, overlay, socket, image, loop, container, storage, and runroot cleanup checks passed."
+  ],
+  "correction_required": [
+    "Remove the mutating, gating udev retrigger so the bounded diagnostic service always runs before the exact source verifier.",
+    "Use FailureAction=poweroff-force for early qualification units so a failed disposable guest cannot remain alive until the outer 95-minute timeout.",
+    "Rerun the exact hosted qualification and require a nonempty accepted report before claiming Landlock, OS, or release qualification."
+  ],
+  "local_verification": {
+    "focused_modules": [
+      "image.tests.test_atomic_boot",
+      "image.tests.test_container_qualification_hosted",
+      "image.tests.test_landlock_hosted"
+    ],
+    "tests_passed": 85,
+    "memory_limit_bytes": 402653184,
+    "repository_gate": {
+      "passed": true,
+      "memory_limit_bytes": 805306368,
+      "script_tests": 12,
+      "image_tests": 851,
+      "qualification_tests": 40,
+      "rust_policy_tests": 6,
+      "format_lint_docs_dependency_policy_and_vetting_passed": true
+    },
+    "systemd_verify": "All modified directives parsed; the verifier reported only the expected absent image-installed diagnostic executable on the development host.",
+    "native_vm_or_container_run": false
+  },
+  "claims": {
+    "landlock_qualified": false,
+    "os_qualified": false,
+    "release_qualified": false
+  }
+}

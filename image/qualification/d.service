@@ -4,7 +4,7 @@ ConditionPathExists=!/etc/initrd-release
 Wants=systemd-udevd.service systemd-udev-trigger.service
 After=systemd-udevd.service systemd-udev-trigger.service
 Before=m.service
-OnFailure=poweroff.target
+FailureAction=poweroff-force
 
 [Service]
 Type=oneshot

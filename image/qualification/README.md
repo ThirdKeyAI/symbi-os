@@ -229,18 +229,17 @@ exact Podman-container absence.
 
 The installed disk already requests `o.service` from the multi-user boot. For
 the second boot, firmware supplies a qualification-specific `o.service`. It
-waits for real-root udev, replays only the block event whose sysfs serial is
-exactly `SYMBIQUAL`, and waits for that event to settle. Only this direct,
-credential-free unit can write `/sys/devices`; it cannot open internet
-sockets, invokes no shell and retains an empty capability set. It then
-synchronously starts the
-diagnostic service and, only after that service completes, starts the complete
-Landlock chain. A dependency failure is therefore returned to the active
-controller, whose 600-second bound and `OnFailure` action power off the guest.
+synchronously starts the diagnostic service, whose own ordering waits for the
+real-root udev trigger, and only after that service completes starts the
+complete Landlock chain. The controller is credential-free, invokes no shell,
+retains an empty capability set and has no writable sysfs path. It does not
+retrigger device events. A dependency failure is returned to the active
+controller, whose 600-second bound and `FailureAction=poweroff-force` terminate
+the disposable guest without relying on a second systemd transaction.
 
 The source fstab entry is required by and ordered before `m.service`, rather
 than being part of `local-fs.target`. This prevents its fixed 30-second device
-job from starting before the exact event replay. `m.service` independently
+job from starting before udev discovery. `m.service` independently
 requires the completed diagnostic and the mount. The mount still accepts only
 `/dev/disk/by-id/virtio-SYMBIQUAL`; the verifier then requires the exact event
 serial, virtio transport and driver, read-only device, ext4 identity, secure

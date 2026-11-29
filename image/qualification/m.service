@@ -7,7 +7,7 @@ After=systemd-udevd.service
 After=d.service
 RequiresMountsFor=/run/symbi-qualification/source
 Before=p.service q.service l.service
-OnFailure=poweroff.target
+FailureAction=poweroff-force
 
 [Service]
 Type=oneshot

@@ -260,8 +260,13 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(diagnostic["CPUQuota"], ["100%"])
         self.assertEqual(diagnostic["TasksMax"], ["16"])
         self.assertEqual(diagnostic["TimeoutStartSec"], ["120"])
-        self.assertEqual(diagnostic["OnFailure"], ["poweroff.target"])
+        self.assertEqual(diagnostic["FailureAction"], ["poweroff-force"])
+        self.assertNotIn("OnFailure", diagnostic)
         self.assertEqual(diagnostic["StandardOutput"], ["journal+console"])
+        self.assertEqual(diagnostic["Wants"],
+                         ["systemd-udevd.service systemd-udev-trigger.service"])
+        self.assertEqual(diagnostic["After"],
+                         ["systemd-udevd.service systemd-udev-trigger.service"])
         self.assertEqual(diagnostic["Before"], ["m.service"])
         self.assertEqual(mount["Wants"], ["systemd-udevd.service"])
         self.assertIn("d.service", mount["Requires"])
@@ -274,14 +279,16 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(set(mount["ImportCredential"]),
                          {"symbi-source-mount.py", "symbi_mountinfo.py",
                           "symbi-expected.json"})
-        self.assertEqual(orchestrator["Wants"],
-                         ["systemd-udevd.service systemd-udev-trigger.service"])
-        self.assertEqual(orchestrator["After"],
-                         ["systemd-udevd.service systemd-udev-trigger.service"])
-        self.assertEqual(orchestrator["OnFailure"], ["poweroff.target"])
+        self.assertEqual(mount["FailureAction"], ["poweroff-force"])
+        self.assertEqual(prepare["FailureAction"], ["poweroff-force"])
+        self.assertNotIn("OnFailure", mount)
+        self.assertNotIn("OnFailure", prepare)
+        self.assertNotIn("Wants", orchestrator)
+        self.assertNotIn("After", orchestrator)
+        self.assertEqual(orchestrator["FailureAction"], ["poweroff-force"])
+        self.assertNotIn("OnFailure", orchestrator)
         self.assertEqual(orchestrator["Type"], ["oneshot"])
-        self.assertEqual(orchestrator["ExecStartPre"], [
-            "/usr/bin/udevadm trigger --type=devices --action=change --subsystem-match=block --attr-match=serial=SYMBIQUAL --wait-daemon=10 --settle"])
+        self.assertNotIn("ExecStartPre", orchestrator)
         self.assertEqual(orchestrator["ExecStart"], [
             "/usr/bin/systemctl start d.service",
             "/usr/bin/systemctl start l.service",
@@ -290,7 +297,7 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(orchestrator["AmbientCapabilities"], [""])
         self.assertEqual(orchestrator["NoNewPrivileges"], ["yes"])
         self.assertEqual(orchestrator["ProtectKernelTunables"], ["yes"])
-        self.assertEqual(orchestrator["ReadWritePaths"], ["/sys/devices"])
+        self.assertNotIn("ReadWritePaths", orchestrator)
         self.assertEqual(orchestrator["RestrictAddressFamilies"],
                          ["AF_UNIX AF_NETLINK"])
         self.assertNotIn("PrivateNetwork", orchestrator)

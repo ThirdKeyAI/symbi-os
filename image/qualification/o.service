@@ -1,13 +1,10 @@
 [Unit]
 Description=Activate the bounded hosted Landlock qualification
 ConditionPathExists=!/etc/initrd-release
-Wants=systemd-udevd.service systemd-udev-trigger.service
-After=systemd-udevd.service systemd-udev-trigger.service
-OnFailure=poweroff.target
+FailureAction=poweroff-force
 
 [Service]
 Type=oneshot
-ExecStartPre=/usr/bin/udevadm trigger --type=devices --action=change --subsystem-match=block --attr-match=serial=SYMBIQUAL --wait-daemon=10 --settle
 ExecStart=/usr/bin/systemctl start d.service
 ExecStart=/usr/bin/systemctl start l.service
 User=root
@@ -24,7 +21,6 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-ReadWritePaths=/sys/devices
 LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
