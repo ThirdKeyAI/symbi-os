@@ -549,10 +549,22 @@ class NativeFixtureBuild(unittest.TestCase):
         self.assertEqual(
             configuration["features"], {"containerd-snapshotter": True})
         self.assertEqual(configuration["containerd-namespace"], namespaces[0])
-        self.assertEqual(
-            configuration["containerd-plugins-namespace"], namespaces[1])
+        self.assertNotIn("containerd-plugins-namespace", configuration)
+        self.assertNotIn("containerd-plugin-namespace", configuration)
         self.assertNotEqual(namespaces[0], namespaces[1])
         self.assertNotIn("moby", namespaces)
+        config_path = Path("/bounded/daemon.json")
+        self.assertEqual(hosted.docker_daemon_argv(
+            config_path, namespaces[1], validate=True), [
+                "dockerd", "--validate", "--config-file",
+                str(config_path), "--containerd-plugins-namespace",
+                namespaces[1],
+            ])
+        self.assertEqual(hosted.docker_daemon_argv(
+            config_path, namespaces[1]), [
+                "dockerd", "--config-file", str(config_path),
+                "--containerd-plugins-namespace", namespaces[1],
+            ])
         for field, value in (
                 ("GITHUB_RUN_ID", "0"),
                 ("GITHUB_RUN_ID", "0812"),
@@ -600,7 +612,7 @@ class NativeFixtureBuild(unittest.TestCase):
                 "Containers": "moby", "Plugins": "plugins.moby",
             }}}, namespaces),
             ({**valid, "Containerd": {"Namespaces": {
-                "Containers": namespaces[0], "Plugins": "wrong.plugins",
+                "Containers": namespaces[0], "Plugins": "plugins.moby",
             }}}, namespaces),
             ({**valid, "Containerd": {"Namespaces": []}}, namespaces),
             (valid, (namespaces[0], namespaces[0])),

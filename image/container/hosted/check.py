@@ -58,7 +58,7 @@ def evidence_staging(root, environment):
 
 def docker_daemon_configuration(work, runsc, group, environment):
     """Build the dedicated daemon configuration for one hosted attempt."""
-    container_namespace, plugin_namespace = docker_namespaces(environment)
+    container_namespace, _ = docker_namespaces(environment)
     return {
         'hosts': ['unix:///var/run/docker.sock'],
         'data-root': str(work / 'docker-data'),
@@ -66,7 +66,6 @@ def docker_daemon_configuration(work, runsc, group, environment):
         'pidfile': str(work / 'docker.pid'),
         'features': {'containerd-snapshotter': True},
         'containerd-namespace': container_namespace,
-        'containerd-plugins-namespace': plugin_namespace,
         'runtimes': {'runsc': {'path': str(runsc)}},
         'default-runtime': 'runc',
         'exec-opts': ['native.cgroupdriver=cgroupfs'],
@@ -80,6 +79,26 @@ def docker_daemon_configuration(work, runsc, group, environment):
         'log-driver': 'local',
         'log-opts': {'max-size': '10m', 'max-file': '2'},
     }
+
+
+def docker_daemon_argv(config_path, plugin_namespace, validate=False):
+    """Bind the plugin namespace through Docker's effective CLI option."""
+    if (not isinstance(config_path, Path) or not config_path.is_absolute()
+            or not isinstance(validate, bool)
+            or not isinstance(plugin_namespace, str)
+            or re.fullmatch(
+                r'plugins\.symbi-fixtures-run-[1-9][0-9]{0,19}'
+                r'-attempt-[1-9][0-9]{0,19}',
+                plugin_namespace) is None):
+        raise ValueError('invalid dedicated Docker daemon arguments')
+    command = ['dockerd']
+    if validate:
+        command.append('--validate')
+    command.extend([
+        '--config-file', str(config_path),
+        '--containerd-plugins-namespace', plugin_namespace,
+    ])
+    return command
 
 
 def require_containerd_snapshotter(info_raw, expected_namespaces):
@@ -337,16 +356,20 @@ def main():
         initial = run('initial-containers', ['docker', 'ps', '-aq'], env=docker_env)
         assert not initial.stdout.strip(), 'Do not interrupt an existing workload'
         run('stop-runner-docker', ['systemctl', 'stop', 'docker.service', 'docker.socket'])
+        namespaces = docker_namespaces(os.environ)
         config = docker_daemon_configuration(
             work, runsc, group, os.environ)
         config_path = work / 'daemon.json'
         config_path.write_text(json.dumps(config, indent=2) + '\n')
         shutil.copyfile(config_path, public / 'daemon.json')
         expected_public_files.add('daemon.json')
-        run('validate-daemon', ['dockerd', '--validate', '--config-file', str(config_path)])
+        run('validate-daemon', docker_daemon_argv(
+            config_path, namespaces[1], validate=True))
         daemon_log = (public / 'dockerd.log').open('w')
         expected_public_files.add('dockerd.log')
-        daemon = subprocess.Popen(['dockerd', '--config-file', str(config_path)], stdout=daemon_log, stderr=subprocess.STDOUT)
+        daemon = subprocess.Popen(
+            docker_daemon_argv(config_path, namespaces[1]),
+            stdout=daemon_log, stderr=subprocess.STDOUT)
         ready = False
         for _ in range(60):
             assert daemon.poll() is None, 'Dedicated Docker daemon exited'
@@ -361,9 +384,7 @@ def main():
             'docker-info', ['docker', 'info', '--format', '{{json .}}'],
             env=docker_env)
         require_containerd_snapshotter(
-            docker_info.stdout,
-            (config['containerd-namespace'],
-             config['containerd-plugins-namespace']))
+            docker_info.stdout, namespaces)
         image_file = work / 'fixture-image-id'
         run('fixture-image-build', ['docker', 'build', '--pull=false', '--rm', '--force-rm',
                                    '--memory=512m', '--memory-swap=512m', '--cpu-period=100000', '--cpu-quota=100000',
