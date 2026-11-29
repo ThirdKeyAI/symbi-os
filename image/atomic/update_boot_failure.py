@@ -55,6 +55,7 @@ COMMAND_STDOUT_MAX_BYTES = 64 * 1024
 COMMAND_STDERR_MAX_BYTES = 8 * 1024
 AVC_STDERR_MAX_BYTES = 0
 REPORT_MAX_BYTES = 128 * 1024
+REPORT_CHANNEL_TIMEOUT_SECONDS = 15
 SCOPE = "Bounded explicit-transition diagnostics; no update action ran"
 COLLECTOR_SCOPE = "Bounded collector progress; no transition or update claim"
 COLLECTOR_MAX_EVENT_BYTES = 1280
@@ -967,7 +968,7 @@ def write_report(report, channel=CHANNEL):
     raw = (json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n").encode()
     if not 0 < len(raw) <= REPORT_MAX_BYTES:
         raise ValueError("transition-probe diagnostic report exceeded its bound")
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + REPORT_CHANNEL_TIMEOUT_SECONDS
     channel = Path(channel)
     while not channel.exists() and time.monotonic() < deadline:
         time.sleep(0.1)

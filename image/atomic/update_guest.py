@@ -17,6 +17,8 @@ SOURCE = Path("/run/symbi-update/source")
 SOURCE_SERIAL = "SYMBIUPDATE"
 SOURCE_SERIAL_BYTES = b"SYMBIUPDATE"
 SOURCE_DEVICE_TIMEOUT_SECONDS = 30
+SELINUX_ENFORCEMENT_TIMEOUT_SECONDS = 10
+BOOTC_PROBE_TIMEOUT_SECONDS = 30
 SYS_BLOCK = Path("/sys/class/block")
 DEV_ROOT = Path("/dev")
 MOUNTINFO = Path("/proc/self/mountinfo")
@@ -1140,14 +1142,16 @@ def main():
             raise ValueError("update guest gained a network interface")
         enforcing = subprocess.run(
             ["/usr/sbin/getenforce"], stdin=subprocess.DEVNULL,
-            capture_output=True, timeout=10, text=True,
+            capture_output=True, timeout=SELINUX_ENFORCEMENT_TIMEOUT_SECONDS,
+            text=True,
             env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
             check=True)
         if enforcing.stdout.strip() != "Enforcing" or enforcing.stderr:
             raise ValueError("SELinux is not enforcing")
         _bootc_file_observation()
         result = _bootc_subprocess(
-            BOOTC_PROBE_COMMAND, 30, operation="probe", digest="-")
+            BOOTC_PROBE_COMMAND, BOOTC_PROBE_TIMEOUT_SECONDS,
+            operation="probe", digest="-")
         if result.returncode != 0:
             raise ValueError("dedicated-domain bootc probe failed")
         return

@@ -47,6 +47,8 @@ from image.atomic.update_boot_failure import (JOURNAL_MAX_BYTES,
                                               SOURCE_CAPTURE_COMMAND,
                                               SOURCE_JOURNAL_COMMAND,
                                               COLLECTOR_STAGES,
+                                              COLLECTOR_COMMAND_LIMITS,
+                                              REPORT_CHANNEL_TIMEOUT_SECONDS,
                                               COLLECTOR_STAGE_OPERATION_SHA256,
                                               SERVICE_PROPERTIES_COMMAND,
                                               AVC_COMMAND_SHA256,
@@ -79,6 +81,7 @@ from image.atomic.update_boot_failure import (JOURNAL_MAX_BYTES,
 from image.atomic import update_boot_failure as failure_collector
 from image.atomic.update_process import TIMEOUT_SECONDS, validate_update_controller_command
 from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
+                                       BOOTC_PROBE_TIMEOUT_SECONDS,
                                        BOOTC_LABEL_REFERENCE, BOOTC_SOURCE,
                                        BOOTC_TRANSITION_BRIDGE,
                                        BOOTC_TRANSITION_BRIDGE_CONTEXT,
@@ -92,6 +95,7 @@ from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
                                        MOUNTINFO_MAX_BYTES,
                                        SOURCE, STATE, SOURCE_SERIAL,
                                        SOURCE_DEVICE_TIMEOUT_SECONDS,
+                                       SELINUX_ENFORCEMENT_TIMEOUT_SECONDS,
                                        phase_status, deployment_snapshot,
                                        staged_deployment_snapshot,
                                        validate_source_identity,
@@ -969,6 +973,73 @@ class AtomicUpdateTests(unittest.TestCase):
             "command_result": observation,
         })
         self.assertNotIn("malformed", bytes(writer.raw).decode())
+
+    def test_failure_collector_main_completes_every_stage_and_primary_report(self):
+        writer = self.ShortWriter(4096)
+        runner_hash = "a" * 64
+        properties = {
+            "InvocationID": "b" * 32,
+            "Result": "exit-code",
+            "ExecMainStatus": "1",
+            "ExecMainStartTimestampMonotonic": "1000",
+        }
+        source = {
+            "invocation_id": properties["InvocationID"],
+            "receipt_monotonic_usec": 1000,
+        }
+        monitor = {
+            "invocation_id": properties["InvocationID"],
+            "service_result": properties["Result"],
+            "exit_status": properties["ExecMainStatus"],
+        }
+        command_results = [
+            ("service properties", self.stage_command_observation(
+                "service-properties")),
+            ("source journal", self.stage_command_observation(
+                "source-journal")),
+            ("bounded journal", self.stage_command_observation(
+                "bounded-journal")),
+        ]
+        avc = {
+            "command_observation": self.avc_command_observation(
+                stdout=b"record"),
+        }
+        report_observation = {"bytes": 321, "sha256": "c" * 64}
+        with patch.object(Path, "read_text",
+                          return_value="Symbi-Hosted-Update-Probe"), \
+                patch.object(Path, "exists", return_value=False), \
+                patch.object(sys, "argv", ["symbi-update-failure.py"]), \
+                patch("image.atomic.update_boot_failure.os.geteuid",
+                      return_value=0), \
+                patch("image.atomic.update_boot_failure.sha256",
+                      return_value=runner_hash), \
+                patch("image.atomic.update_boot_failure.open_collector_channel",
+                      return_value=writer), \
+                patch("image.atomic.update_boot_failure.persist_collector_state"), \
+                patch("image.atomic.update_boot_failure.collector_stage_command",
+                      side_effect=command_results), \
+                patch("image.atomic.update_boot_failure.service_properties",
+                      return_value=properties), \
+                patch("image.atomic.update_boot_failure.parse_source_capture",
+                      return_value=source), \
+                patch("image.atomic.update_boot_failure.monitor_properties",
+                      return_value=monitor), \
+                patch("image.atomic.update_boot_failure.bounded_avc_evidence",
+                      return_value=avc), \
+                patch("image.atomic.update_boot_failure.bounded_journal_excerpt",
+                      return_value={"lines": []}), \
+                patch("image.atomic.update_boot_failure.write_report",
+                      return_value=report_observation) as report_writer:
+            failure_collector.main()
+
+        completed = validate_collector_diagnostic(bytes(writer.raw), runner_hash)
+        self.assertEqual(completed["completed_stages"], list(COLLECTOR_STAGES))
+        self.assertEqual(completed["terminal"], {
+            "event": "collector-completed",
+            "stage": "primary-report-write",
+            "report": report_observation,
+        })
+        report_writer.assert_called_once()
 
     def test_avc_journal_malformed_types_nesting_and_surrogates_are_normalized(self):
         source = {
@@ -4286,6 +4357,12 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(transition["CapabilityBoundingSet"], "")
         self.assertEqual(transition["MemorySwapMax"], "0")
         self.assertEqual(transition["TasksMax"], "16")
+        transition_start_timeout = int(transition["TimeoutStartSec"])
+        self.assertEqual(transition_start_timeout, 60)
+        self.assertGreater(
+            transition_start_timeout,
+            SELINUX_ENFORCEMENT_TIMEOUT_SECONDS + BOOTC_PROBE_TIMEOUT_SECONDS)
+        self.assertEqual(transition["TimeoutStopSec"], "15")
         self.assertEqual(transition["OnFailure"], "f.service")
         self.assertEqual(transition["PrivateTmp"], "yes")
         self.assertEqual(transition["ProtectSystem"], "strict")
@@ -4343,7 +4420,13 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(failure["PrivateMounts"], "yes")
         self.assertEqual(failure["MemorySwapMax"], "0")
         self.assertEqual(failure["TasksMax"], "16")
-        self.assertEqual(failure["TimeoutStartSec"], "30")
+        failure_start_timeout = int(failure["TimeoutStartSec"])
+        self.assertEqual(failure_start_timeout, 90)
+        self.assertGreater(
+            failure_start_timeout,
+            sum(limit[0] for limit in COLLECTOR_COMMAND_LIMITS.values())
+            + REPORT_CHANNEL_TIMEOUT_SECONDS)
+        self.assertEqual(failure["TimeoutStopSec"], "15")
         self.assertNotIn("SELinuxContext", failure)
         failure_text = (root / "image/atomic/update-f.service").read_text()
         self.assertNotIn("[Install]", failure_text)
