@@ -35,6 +35,19 @@ def fixture_key(seed=1):
     return "ssh-ed25519 " + base64.b64encode(blob).decode("ascii")
 
 
+def host_fixture_key(algorithm):
+    kind = {
+        "ecdsa": b"ecdsa-sha2-nistp256",
+        "ed25519": b"ssh-ed25519",
+        "rsa": b"ssh-rsa",
+    }[algorithm]
+    if algorithm == "ed25519":
+        blob = field(kind) + field(bytes(range(1, 33)))
+    else:
+        blob = field(kind) + field(b"fixture-host-key-material")
+    return kind.decode("ascii") + " " + base64.b64encode(blob).decode("ascii")
+
+
 def data_url(value):
     return "data:;base64," + base64.b64encode(value.encode("utf-8")).decode("ascii")
 
@@ -224,8 +237,12 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
 
     def activation_root(self, root):
         for relative in ("etc/ssh/sshd_config.d", "etc/symbi", "etc",
-                         "home/symbi-admin/.ssh/authorized_keys.d"):
+                         "etc/systemd/system-generators",
+                         "var/home/symbi-admin/.ssh/authorized_keys.d"):
             (root / relative).mkdir(parents=True, exist_ok=True)
+        (root / "home").symlink_to("var/home", target_is_directory=True)
+        (root / "etc/systemd/system-generators/systemd-ssh-generator").symlink_to(
+            "/dev/null")
         uid, gid = 1001, 1001
         (root / "etc/passwd").write_text(
             f"root:x:0:0:root:/root:/bin/bash\n"
@@ -240,26 +257,76 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw)
             target.chmod(0o644 if absolute == self.activation.LISTENER else 0o600)
-        authorized = (root /
-            "home/symbi-admin/.ssh/authorized_keys.d/ignition")
+        ssh_directory = root / "var/home/symbi-admin/.ssh"
+        key_directory = ssh_directory / "authorized_keys.d"
+        ssh_directory.chmod(0o700)
+        key_directory.chmod(0o700)
+        authorized = key_directory / "ignition"
         authorized.write_text(self.key + "\n")
         authorized.chmod(0o600)
+        self.write_host_keys(root)
 
-    def activation_runner(self, root, overrides=None):
+    def write_host_keys(self, root):
+        for algorithm in sorted(self.activation.EXPECTED_HOST_KEYS):
+            key = root / f"etc/ssh/ssh_host_{algorithm}_key"
+            key.write_bytes(b"fixture-private-host-key" * 2)
+            key.chmod(0o600)
+            public = root / f"etc/ssh/ssh_host_{algorithm}_key.pub"
+            public.write_text(
+                host_fixture_key(algorithm) + " qualification-host\n")
+            public.chmod(0o644)
+
+    def unit_properties(self, unit):
+        values = {name: "" for name in self.activation.SYSTEMD_PROPERTIES}
+        values.update({"Id": unit, "LoadState": "loaded"})
+        if unit == "sshd-keygen.target":
+            values["FragmentPath"] = "/usr/lib/systemd/system/sshd-keygen.target"
+            values["Wants"] = " ".join(sorted(self.activation.KEYGEN_SERVICES))
+        elif unit == "symbi-headless-provision.service":
+            values.update({
+                           "FragmentPath": ("/usr/lib/systemd/system/"
+                                            "symbi-headless-provision.service"),
+                           "Wants": "sshd-keygen.target",
+                           "After": "local-fs.target sshd-keygen.target",
+                           "Before": "sshd.service"})
+        elif unit in ("sshd.service", "sshd@.service"):
+            values.update({
+                "FragmentPath": f"/usr/lib/systemd/system/{unit}",
+                "DropInPaths": (f"/usr/lib/systemd/system/{unit}.d/"
+                                "40-symbi-provisioning.conf"),
+                "Requires": "symbi-headless-provision.service",
+                "Wants": "sshd-keygen.target",
+                "After": "sshd-keygen.target symbi-headless-provision.service",
+            })
+        elif unit == "sshd.socket":
+            values["LoadState"] = "masked"
+        elif unit in self.activation.GENERATED_SSH_UNITS:
+            values["LoadState"] = "not-found"
+        else:
+            raise AssertionError(f"unexpected systemd unit query: {unit}")
+        return values
+
+    def activation_runner(self, root, overrides=None, unit_overrides=None,
+                          commands=None):
         values = dict(self.activation.SSHD_VALUES)
         values.update(overrides or {})
+        unit_overrides = unit_overrides or {}
 
         def runner(command, **_kwargs):
-            if command[:2] == ["/usr/bin/ssh-keygen", "-A"]:
-                key = root / "etc/ssh/ssh_host_ed25519_key"
-                key.write_bytes(b"fixture-private-host-key" * 2)
-                key.chmod(0o600)
-                public = root / "etc/ssh/ssh_host_ed25519_key.pub"
-                public.write_text(self.key + " qualification-host\n")
-                public.chmod(0o644)
-                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if commands is not None:
+                commands.append(command)
+            if command[:2] == ["/usr/bin/systemctl", "show"]:
+                unit = command[-1]
+                properties = self.unit_properties(unit)
+                properties.update(unit_overrides.get(unit, {}))
+                stdout = "".join(
+                    f"{name}={properties[name]}\n"
+                    for name in self.activation.SYSTEMD_PROPERTIES).encode()
+                return SimpleNamespace(returncode=0, stdout=stdout, stderr=b"")
             if "-T" in command:
                 lines = [f"{name} {value}" for name, value in values.items()]
+                lines.extend(f"hostkey {path}" for path in sorted(
+                    self.activation.EXPECTED_HOST_KEY_PATHS))
                 lines.append("listenaddress 10.0.2.15:22")
                 return SimpleNamespace(returncode=0,
                                        stdout=("\n".join(lines) + "\n").encode(),
@@ -273,11 +340,23 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
             self.activation_root(root)
 
             marker = root / self.activation.MARKER.removeprefix("/")
+            commands = []
             self.assertFalse(marker.exists())
-            self.activation.activate(root, runner=self.activation_runner(root))
+            self.activation.activate(
+                root, runner=self.activation_runner(root, commands=commands))
             self.assertEqual(marker.read_text(), "validated-qualification-only\n")
             self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
             self.assertFalse((root / "etc/symbi/.headless-provisioned.candidate").exists())
+            contexts = [command[-1].split(",")[0].removeprefix("user=")
+                        for command in commands if "-T" in command]
+            self.assertEqual(contexts, list(self.activation.SSHD_CONTEXTS))
+            self.assertFalse(any("ssh-keygen" in part
+                                 for command in commands for part in command))
+            test_index = next(index for index, command in enumerate(commands)
+                              if command[:2] == ["/usr/sbin/sshd", "-t"])
+            effective_index = next(index for index, command in enumerate(commands)
+                                   if command[:2] == ["/usr/sbin/sshd", "-T"])
+            self.assertLess(test_index, effective_index)
 
     def test_activation_failure_leaves_final_marker_absent(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -301,7 +380,7 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
                     shadow.write_text(shadow.read_text().replace(
                         "symbi-admin:!:", "symbi-admin:$6$usable:"))
                 else:
-                    key = root / "home/symbi-admin/.ssh/authorized_keys.d/ignition"
+                    key = root / "var/home/symbi-admin/.ssh/authorized_keys.d/ignition"
                     key.write_text("no-port-forwarding " + self.key + "\n")
                 with self.assertRaises(ValueError):
                     self.activation.activate(root, runner=self.activation_runner(root))
@@ -312,7 +391,7 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.activation_root(root)
-            key_parent = root / "home/symbi-admin/.ssh/authorized_keys.d"
+            key_parent = root / "var/home/symbi-admin/.ssh/authorized_keys.d"
             key_parent.joinpath("ignition").unlink()
             key_parent.rmdir()
             outside = root / "outside-keys"
@@ -324,28 +403,104 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
             self.assertFalse((root / self.activation.MARKER.removeprefix("/")).exists())
 
     def test_activation_rejects_effective_sshd_policy_drift(self):
+        mutations = {
+            "extra-key-source": {
+                "authorizedkeysfile":
+                    ".ssh/authorized_keys.d/ignition .ssh/authorized_keys"},
+            "key-command": {"authorizedkeyscommand": "/usr/libexec/ssh-key-dir"},
+            "command-user": {"authorizedkeyscommanduser": "root"},
+            "extra-account": {"allowusers": "symbi-admin core"},
+            "tcp-forwarding": {"allowtcpforwarding": "yes"},
+            "stream-forwarding": {"allowstreamlocalforwarding": "yes"},
+        }
+        for name, changed in mutations.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.activation_root(root)
+                with self.assertRaises(ValueError):
+                    self.activation.activate(
+                        root, runner=self.activation_runner(root, changed))
+                self.assertFalse(
+                    (root / self.activation.MARKER.removeprefix("/")).exists())
+
+    def test_activation_requires_distro_generated_host_keys_before_sshd_test(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.activation_root(root)
-            with self.assertRaises(ValueError):
+            private = root / "etc/ssh/ssh_host_rsa_key"
+            public = root / "etc/ssh/ssh_host_rsa_key.pub"
+            private.unlink()
+            public.unlink()
+            commands = []
+            with self.assertRaisesRegex(ValueError, "pair set changed"):
                 self.activation.activate(
-                    root, runner=self.activation_runner(
-                        root, {"allowtcpforwarding": "yes"}))
+                    root, runner=self.activation_runner(root, commands=commands))
+            self.assertFalse(any(command[:2] == ["/usr/sbin/sshd", "-t"]
+                                 for command in commands))
+            self.assertFalse(any("ssh-keygen" in part
+                                 for command in commands for part in command))
             self.assertFalse((root / self.activation.MARKER.removeprefix("/")).exists())
 
-    def test_activation_requires_host_keys_to_start_absent(self):
+    def test_activation_rejects_noncanonical_home_links_and_extra_key_sources(self):
+        for target in ("/var/home", "../var/home", "var/other"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.activation_root(root)
+                (root / "home").unlink()
+                (root / "home").symlink_to(target, target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    self.activation.activate(root, runner=self.activation_runner(root))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.activation_root(root)
-            private = root / "etc/ssh/ssh_host_ed25519_key"
-            private.write_bytes(b"baked-host-private-key" * 2)
-            private.chmod(0o600)
-            public = root / "etc/ssh/ssh_host_ed25519_key.pub"
-            public.write_text(self.key + " baked-host\n")
-            public.chmod(0o644)
-            with self.assertRaisesRegex(ValueError, "must start absent"):
+            (root / "home").unlink()
+            (root / "home").mkdir()
+            with self.assertRaises(ValueError):
                 self.activation.activate(root, runner=self.activation_runner(root))
-            self.assertFalse((root / self.activation.MARKER.removeprefix("/")).exists())
+        for relative in ("var/home/symbi-admin/.ssh/authorized_keys",
+                         "var/home/symbi-admin/.ssh/authorized_keys.d/afterburn"):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.activation_root(root)
+                extra = root / relative
+                extra.write_text(fixture_key(2) + "\n")
+                extra.chmod(0o600)
+                with self.assertRaisesRegex(ValueError, "source set changed"):
+                    self.activation.activate(root, runner=self.activation_runner(root))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+            extra = root / "etc/ssh/ssh_host_ed25519_key.backup"
+            extra.write_bytes(b"old-host-key")
+            with self.assertRaisesRegex(ValueError, "filename"):
+                self.activation.activate(root, runner=self.activation_runner(root))
+
+    def test_activation_rejects_merged_unit_graph_or_generated_socket_drift(self):
+        mutations = [
+            {"symbi-headless-provision.service": {"After": "local-fs.target"}},
+            {"sshd-keygen.target": {"Wants": "sshd-keygen@ed25519.service"}},
+            {"sshd@.service": {"Requires": ""}},
+            {"sshd.service": {
+                "DropInPaths": "/etc/systemd/system/sshd.service.d/99-local.conf"}},
+            {"sshd.socket": {"LoadState": "loaded"}},
+            {"sshd-vsock.socket": {"LoadState": "generated"}},
+        ]
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.activation_root(root)
+                with self.assertRaises(ValueError):
+                    self.activation.activate(
+                        root, runner=self.activation_runner(
+                            root, unit_overrides=mutation))
+
+    def test_activation_rejects_missing_systemd_ssh_generator_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+            (root / "etc/systemd/system-generators/systemd-ssh-generator").unlink()
+            with self.assertRaises(OSError):
+                self.activation.activate(root, runner=self.activation_runner(root))
 
     def test_partial_marker_write_leaves_no_final_or_candidate(self):
         with tempfile.TemporaryDirectory() as directory:

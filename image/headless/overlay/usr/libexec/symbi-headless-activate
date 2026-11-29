@@ -19,6 +19,9 @@ REQUEST = "/etc/symbi/headless-provision-request"
 MARKER = "/etc/symbi/headless-provisioned"
 QUALIFICATION = "/etc/symbi/qualification-fixture"
 LISTENER = "/etc/ssh/sshd_config.d/50-symbi-qualification-listen.conf"
+HOME_LINK_TARGET = "var/home"
+AUTHORIZED_KEY = "/var/home/symbi-admin/.ssh/authorized_keys.d/ignition"
+SSH_GENERATOR_OVERRIDE = "/etc/systemd/system-generators/systemd-ssh-generator"
 EXPECTED = {
     REQUEST: b"qualification-only\n",
     QUALIFICATION: b"P0-07 qualification fixture; never production\n",
@@ -30,21 +33,57 @@ KEY_TYPES = {
     "ecdsa": "ecdsa-sha2-nistp256",
     "rsa": "ssh-rsa",
 }
+EXPECTED_HOST_KEYS = {"ecdsa", "ed25519", "rsa"}
+EXPECTED_HOST_KEY_PATHS = {
+    f"/etc/ssh/ssh_host_{algorithm}_key" for algorithm in EXPECTED_HOST_KEYS
+}
 SSHD_VALUES = {
     "authenticationmethods": "publickey",
     "pubkeyauthentication": "yes",
+    "authorizedkeysfile": ".ssh/authorized_keys.d/ignition",
+    "authorizedkeyscommand": "none",
+    "authorizedkeyscommanduser": "nobody",
+    "authorizedprincipalsfile": "none",
+    "authorizedprincipalscommand": "none",
+    "authorizedprincipalscommanduser": "nobody",
+    "trustedusercakeys": "none",
+    "allowusers": ADMIN,
+    "strictmodes": "yes",
+    "hostbasedauthentication": "no",
+    "gssapiauthentication": "no",
     "passwordauthentication": "no",
     "kbdinteractiveauthentication": "no",
     "permitemptypasswords": "no",
     "permitrootlogin": "no",
     "allowagentforwarding": "no",
     "allowtcpforwarding": "no",
+    "allowstreamlocalforwarding": "no",
     "disableforwarding": "yes",
     "gatewayports": "no",
     "permittunnel": "no",
     "x11forwarding": "no",
     "permituserenvironment": "no",
 }
+SSHD_CONTEXTS = (ADMIN, "core", "root", "qualification-other")
+SYSTEMD_PROPERTIES = (
+    "Id", "LoadState", "FragmentPath", "DropInPaths",
+    "Requires", "Wants", "After", "Before",
+)
+KEYGEN_SERVICES = {
+    "sshd-keygen@ecdsa.service",
+    "sshd-keygen@ed25519.service",
+    "sshd-keygen@rsa.service",
+}
+GENERATED_SSH_UNITS = (
+    "sshd-vsock.socket",
+    "sshd-vsock@.service",
+    "sshd-unix-local.socket",
+    "sshd-unix-local@.service",
+    "sshd-unix-export.socket",
+    "sshd-unix-export@.service",
+    "sshd-extra.socket",
+    "sshd-extra@.service",
+)
 MAX_TEXT = 256 * 1024
 
 
@@ -57,6 +96,37 @@ def rooted(root, path):
     require(isinstance(path, str) and path.startswith("/") and ".." not in Path(path).parts,
             "activation path escaped the root")
     return Path(root) / path.removeprefix("/")
+
+
+def open_directory(root, path):
+    target = rooted(root, path)
+    relative = target.relative_to(Path(root))
+    root_info = Path(root).lstat()
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY
+                         | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        opened_root = os.fstat(descriptor)
+        require((opened_root.st_dev, opened_root.st_ino)
+                == (root_info.st_dev, root_info.st_ino),
+                "activation root changed while opening")
+        for part in relative.parts:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY
+                            | os.O_CLOEXEC | os.O_NOFOLLOW,
+                            dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def directory_entries(root, path):
+    descriptor = open_directory(root, path)
+    try:
+        return sorted(os.listdir(descriptor)), os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def read_regular(root, path, maximum, *, exact_mode=None, root_owned=False):
@@ -154,6 +224,22 @@ def validate_account(root):
     return uid, gid
 
 
+def validate_home_layout(root):
+    descriptor = open_directory(root, "/")
+    try:
+        info = os.stat("home", dir_fd=descriptor, follow_symlinks=False)
+        require(stat.S_ISLNK(info.st_mode),
+                "Fedora CoreOS /home must be its state-directory symlink")
+        require(os.readlink("home", dir_fd=descriptor) == HOME_LINK_TARGET,
+                "Fedora CoreOS /home symlink target changed")
+    finally:
+        os.close(descriptor)
+    # Never traverse /home.  The fixed /var/home path and every component below
+    # it are opened with O_NOFOLLOW by the directory-bound readers.
+    descriptor = open_directory(root, "/var/home")
+    os.close(descriptor)
+
+
 def ssh_field(blob, offset):
     require(offset + 4 <= len(blob), "authorized key is truncated")
     length = struct.unpack(">I", blob[offset:offset + 4])[0]
@@ -164,8 +250,22 @@ def ssh_field(blob, offset):
 
 
 def validate_authorized_key(root, uid, gid):
-    path = "/home/symbi-admin/.ssh/authorized_keys.d/ignition"
-    raw, info = read_regular(root, path, 4096)
+    validate_home_layout(root)
+    ssh_entries, ssh_info = directory_entries(
+        root, "/var/home/symbi-admin/.ssh")
+    key_entries, key_directory_info = directory_entries(
+        root, "/var/home/symbi-admin/.ssh/authorized_keys.d")
+    require(ssh_entries == ["authorized_keys.d"] and key_entries == ["ignition"],
+            "authorized-key source set changed")
+    require(stat.S_IMODE(ssh_info.st_mode) == 0o700
+            and stat.S_IMODE(key_directory_info.st_mode) == 0o700,
+            "authorized-key directory mode changed")
+    if Path(root) == Path("/"):
+        require((ssh_info.st_uid, ssh_info.st_gid) == (uid, gid)
+                and (key_directory_info.st_uid, key_directory_info.st_gid)
+                == (uid, gid),
+                "authorized-key directory ownership changed")
+    raw, info = read_regular(root, AUTHORIZED_KEY, 4096)
     require((Path(root) != Path("/") or (info.st_uid == uid and info.st_gid == gid))
             and stat.S_IMODE(info.st_mode) & 0o077 == 0,
             "authorized key ownership or mode changed")
@@ -202,6 +302,103 @@ def run_bounded(command, runner=subprocess.run):
     return result.stdout
 
 
+def validate_generator_override(root):
+    parent = open_directory(root, "/etc/systemd/system-generators")
+    try:
+        name = Path(SSH_GENERATOR_OVERRIDE).name
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        require(stat.S_ISLNK(info.st_mode)
+                and os.readlink(name, dir_fd=parent) == "/dev/null",
+                "systemd SSH socket generator is not disabled")
+    finally:
+        os.close(parent)
+
+
+def unit_properties(raw, expected_id):
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as error:
+        raise ValueError("merged systemd unit graph is not ASCII") from error
+    values = {}
+    for line in text.splitlines():
+        name, separator, value = line.partition("=")
+        require(separator == "=" and name in SYSTEMD_PROPERTIES
+                and name not in values,
+                "merged systemd unit graph is malformed")
+        values[name] = value
+    require(set(values) == set(SYSTEMD_PROPERTIES)
+            and values["Id"] == expected_id,
+            "merged systemd unit identity changed")
+    return values
+
+
+def read_unit_properties(unit, runner):
+    raw = run_bounded([
+        "/usr/bin/systemctl", "show", "--no-pager",
+        "--property=" + ",".join(SYSTEMD_PROPERTIES), unit,
+    ], runner=runner)
+    return unit_properties(raw, unit)
+
+
+def dependencies(values, name):
+    return set(values[name].split()) if values[name] else set()
+
+
+def validate_unit_graph(runner):
+    keygen = read_unit_properties("sshd-keygen.target", runner)
+    require(keygen["LoadState"] == "loaded"
+            and keygen["FragmentPath"]
+            == "/usr/lib/systemd/system/sshd-keygen.target"
+            and keygen["DropInPaths"] == ""
+            and dependencies(keygen, "Wants") == KEYGEN_SERVICES,
+            "Fedora SSH host-key generation target changed")
+
+    provision = read_unit_properties("symbi-headless-provision.service", runner)
+    require(provision["LoadState"] == "loaded"
+            and provision["FragmentPath"]
+            == "/usr/lib/systemd/system/symbi-headless-provision.service"
+            and provision["DropInPaths"] == ""
+            and "sshd-keygen.target" in dependencies(provision, "Wants")
+            and "sshd-keygen.target" in dependencies(provision, "After")
+            and "sshd.service" in dependencies(provision, "Before"),
+            "headless provisioning unit ordering changed")
+
+    sshd = read_unit_properties("sshd.service", runner)
+    require(sshd["LoadState"] == "loaded"
+            and sshd["FragmentPath"] == "/usr/lib/systemd/system/sshd.service"
+            and sshd["DropInPaths"]
+            == ("/usr/lib/systemd/system/sshd.service.d/"
+                "40-symbi-provisioning.conf")
+            and "sshd-keygen.target" in dependencies(sshd, "Wants")
+            and {"sshd-keygen.target", "symbi-headless-provision.service"}
+            <= dependencies(sshd, "After")
+            and "symbi-headless-provision.service"
+            in dependencies(sshd, "Requires"),
+            "conditioned SSH service graph changed")
+
+    template = read_unit_properties("sshd@.service", runner)
+    require(template["LoadState"] == "loaded"
+            and template["FragmentPath"]
+            == "/usr/lib/systemd/system/sshd@.service"
+            and template["DropInPaths"]
+            == ("/usr/lib/systemd/system/sshd@.service.d/"
+                "40-symbi-provisioning.conf")
+            and "sshd-keygen.target" in dependencies(template, "Wants")
+            and {"sshd-keygen.target", "symbi-headless-provision.service"}
+            <= dependencies(template, "After")
+            and "symbi-headless-provision.service"
+            in dependencies(template, "Requires"),
+            "conditioned SSH template graph changed")
+
+    socket = read_unit_properties("sshd.socket", runner)
+    require(socket["LoadState"] == "masked",
+            "qualification SSH socket is not masked")
+    for unit in GENERATED_SSH_UNITS:
+        values = read_unit_properties(unit, runner)
+        require(values["LoadState"] == "not-found",
+                "generated SSH socket activation survived its image override")
+
+
 def host_key_entries(root):
     directory = rooted(root, "/etc/ssh")
     info = directory.lstat()
@@ -214,8 +411,7 @@ def host_key_entries(root):
         require((opened.st_dev, opened.st_ino) == (info.st_dev, info.st_ino),
                 "SSH host-key directory changed while opening")
         observed = sorted(name for name in os.listdir(descriptor)
-                          if name.startswith("ssh_host_")
-                          and ("_key" in name or name.endswith(".pub")))
+                          if name.startswith("ssh_host_"))
         require(all(KEY_ENTRY.fullmatch(name) for name in observed),
                 "unexpected SSH host-key filename is present")
         return observed
@@ -257,7 +453,9 @@ def validate_host_keys(root):
     entries = host_key_entries(root)
     private = {name for name in entries if not name.endswith(".pub")}
     public = {name.removesuffix(".pub") for name in entries if name.endswith(".pub")}
-    require(private == public and "ssh_host_ed25519_key" in private,
+    expected = {f"ssh_host_{algorithm}_key"
+                for algorithm in EXPECTED_HOST_KEYS}
+    require(private == public == expected,
             "per-machine SSH host-key pair set changed")
     observed = []
     for name in sorted(private):
@@ -287,17 +485,25 @@ def validate_effective_sshd(raw):
         raise ValueError("effective sshd configuration is not ASCII") from error
     values = {}
     listeners = []
+    host_keys = []
     for line in text.splitlines():
         name, separator, value = line.partition(" ")
         if not separator:
             continue
         if name == "listenaddress":
             listeners.append(value)
+        elif name == "hostkey":
+            host_keys.append(value)
+        elif name in ("denyusers", "denygroups", "allowgroups"):
+            require(False, "effective sshd account allowlist changed")
         elif name in SSHD_VALUES:
             require(name not in values, "effective sshd directive is ambiguous")
             values[name] = value
     require(values == SSHD_VALUES,
             "effective sshd authentication or forwarding policy changed")
+    require(len(host_keys) == len(EXPECTED_HOST_KEY_PATHS)
+            and set(host_keys) == EXPECTED_HOST_KEY_PATHS,
+            "effective sshd host-key source set changed")
     require(listeners in ([LISTEN_ADDRESS + ":22"], [LISTEN_ADDRESS]),
             "effective sshd listener escaped the qualification address")
 
@@ -383,17 +589,17 @@ def activate(root=Path("/"), runner=subprocess.run):
             "headless provisioning marker must start absent")
     require(root == Path("/") or runner is not subprocess.run,
             "test roots require an injected command runner")
-    require(host_key_entries(root) == [],
-            "SSH host keys must start absent before per-machine generation")
-    run_bounded(["/usr/bin/ssh-keygen", "-A"], runner=runner)
+    validate_generator_override(root)
+    validate_unit_graph(runner)
     validate_host_keys(root)
     run_bounded(["/usr/sbin/sshd", "-t", "-f", "/etc/ssh/sshd_config"],
                 runner=runner)
-    effective = run_bounded([
-        "/usr/sbin/sshd", "-T", "-f", "/etc/ssh/sshd_config", "-C",
-        "user=symbi-admin,addr=10.0.2.2,host=qualification",
-    ], runner=runner)
-    validate_effective_sshd(effective)
+    for username in SSHD_CONTEXTS:
+        effective = run_bounded([
+            "/usr/sbin/sshd", "-T", "-f", "/etc/ssh/sshd_config", "-C",
+            f"user={username},addr=10.0.2.2,host=qualification",
+        ], runner=runner)
+        validate_effective_sshd(effective)
     write_marker(root)
 
 

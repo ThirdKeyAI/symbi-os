@@ -2,7 +2,8 @@
 Description=Validate headless provisioning before enabling remote administration
 ConditionPathExists=/etc/symbi/headless-provision-request
 ConditionPathExists=!/etc/symbi/headless-provisioned
-After=local-fs.target
+Wants=sshd-keygen.target
+After=local-fs.target sshd-keygen.target
 Before=sshd.service
 
 [Service]

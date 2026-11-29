@@ -179,20 +179,29 @@ document supplies operator-selected public SSH keys and explicit network policy.
 It supplies no runtime grant, approval receipt or policy widening.
 
 The booted effective SSH configuration must allow public-key authentication
-only, deny direct root and password or keyboard-interactive login, and disable
-agent/X11/TCP forwarding, tunnels and gateway ports. Agent service identities
-have locked passwords, no interactive shell, no SSH key and no administrative
-group membership. The firewall opens SSH only for an explicitly provisioned
-management path. No runtime, worker or approval API listens on an external
-socket by default.
+only for `symbi-admin`, using only
+`.ssh/authorized_keys.d/ignition`. It disables authorized-key and principal
+commands, principal files and trusted user CAs, and denies `core`, `root` and
+every other account. It also denies password, keyboard-interactive and
+host-based authentication and disables agent, X11, TCP and stream-local
+forwarding, tunnels and gateway ports. The `00-symbi-headless.conf` name is
+intentional: OpenSSH keeps the first value it obtains for these directives, and
+activation still compares the complete effective result for the allowed account
+and refused-account contexts. Agent service identities have locked passwords,
+no interactive shell, no SSH key and no administrative group membership. The
+firewall opens SSH only for an explicitly provisioned management path. No
+runtime, worker or approval API listens on an external socket by default.
 
-The prepared SSH drop-in does not provision or enable remote access. The sshd
-service and socket require `/etc/symbi/headless-provisioned`, and the image does
-not contain that marker, an administrator or an authorized key. A validated
-per-machine Ignition document must create the administrator, authorized key and
-bounded provisioning request and open only the selected management path. The
-image-owned activation service creates the final marker after its runtime
-checks; until then SSH stays unavailable.
+The prepared SSH drop-in does not provision or enable remote access. The
+packaged `sshd.service`, `sshd.socket` and `sshd@.service` paths are conditioned
+on `/etc/symbi/headless-provisioned`. The image disables
+`systemd-ssh-generator`, which otherwise can add AF_VSOCK, AF_UNIX and
+credential-selected socket units, with the documented `/etc` generator
+override. The image contains no marker, administrator or authorized key. A
+validated per-machine Ignition document must create the administrator,
+authorized key and bounded provisioning request, mask `sshd.socket`, and open
+only the selected management path. The image-owned activation service creates
+the final marker after its runtime checks; until then SSH stays unavailable.
 
 `fixtures/qualification.bu` is a JSON-formatted Butane document for the future
 disposable QEMU qualification machine. JSON is a strict subset of YAML, so the
@@ -207,14 +216,21 @@ enables the activation and SSH services, and masks socket activation. The
 request, qualification marker and key remain outside the immutable image
 overlay.
 
-The image-owned activation service is required before `sshd.service`. It checks
-the exact request and listener, locked account, one option-free Ed25519 key,
-generated per-machine Ed25519 host key and effective authentication, forwarding
-and listener controls. Only after every check passes does it create
+The image-owned activation service wants and follows Fedora's
+`sshd-keygen.target`; that distro target, rather than activation, owns
+per-machine RSA, ECDSA and Ed25519 host-key generation. Activation verifies the
+merged target, service, template and socket graph, proves the generator override
+left no generated SSH socket units, and validates all three generated key pairs
+before it invokes `sshd -t` or `sshd -T`. It also checks the exact request and
+listener, locked account and one option-free Ed25519 qualification key. Fedora
+CoreOS exposes `/home` as the exact relative symlink `var/home`; activation
+validates that link without following it and opens the fixed
+`/var/home/symbi-admin` key path component by component with `O_NOFOLLOW`. It
+rejects any second file in `.ssh` or `authorized_keys.d`. Only after the exact
+authentication, account, forwarding and listener controls pass does it create
 `/etc/symbi/headless-provisioned` with an exclusive, directory-bound write. A
 failed or partial activation leaves that final marker absent, so the SSH service
-condition remains false. The image build checks the SSH configuration in
-extended test mode and never creates a host private key.
+condition remains false. The image build never creates a host private key.
 
 A later hosted boot workflow must authenticate and pin a real Butane converter,
 run it with `--strict`, and pass the rendered document to
@@ -226,9 +242,16 @@ Ignition and a temporary activation filesystem. They do not prove that a
 converter ran, a VM booted, SSH worked, host keys were unique across machines,
 firewall policy held or failed provisioning rolled back on Fedora CoreOS.
 Butane and Ignition document the generated authorized-key fragment as
-`.ssh/authorized_keys.d/ignition`; the activation service checks the resulting
-`/home/symbi-admin` path. Only the hosted strict conversion and native boot can
-prove that path and ownership on the selected securecore subject.
+`.ssh/authorized_keys.d/ignition`, while Fedora CoreOS documents `/home` as a
+link into `/var/home`; activation checks the resulting fixed
+`/var/home/symbi-admin/.ssh/authorized_keys.d/ignition` source. Fedora 45's
+published `openssh-server` inventory includes `sshd.service`, `sshd.socket`,
+`sshd@.service`, `sshd-keygen.target` and `sshd-keygen@.service`, and systemd's
+published generator describes the vsock, local/export UNIX and extra listener
+units that the image override disables. The retained securecore evidence does
+not include those native unit bytes. Only the hosted strict conversion and
+native boot can prove the selected subject's exact merged graph, path ownership
+and effective OpenSSH output.
 
 There is no trusted approval surface in this profile. SSH and remote consoles do
 not count as physical trusted input. Runtime grant creation, widening and

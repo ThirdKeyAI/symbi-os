@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -850,20 +851,43 @@ class HeadlessPolicy(unittest.TestCase):
             signing.render(candidate, desktop, ROOT)
 
     def test_ssh_is_key_only_but_inactive_until_machine_provisioning(self):
-        ssh = (HEADLESS / "overlay/etc/ssh/sshd_config.d/40-symbi-headless.conf").read_text()
+        ssh = (HEADLESS / "overlay/etc/ssh/sshd_config.d/00-symbi-headless.conf").read_text()
         for directive in ("AuthenticationMethods publickey", "PasswordAuthentication no",
                           "KbdInteractiveAuthentication no", "PermitRootLogin no",
                           "AllowAgentForwarding no", "AllowTcpForwarding no",
-                          "DisableForwarding yes", "PermitTunnel no"):
+                          "AllowStreamLocalForwarding no", "DisableForwarding yes",
+                          "PermitTunnel no",
+                          "AuthorizedKeysFile .ssh/authorized_keys.d/ignition",
+                          "AuthorizedKeysCommand none",
+                          "AuthorizedKeysCommandUser nobody",
+                          "TrustedUserCAKeys none", "AllowUsers symbi-admin",
+                          "StrictModes yes"):
             self.assertIn(directive, ssh)
+        provision = (HEADLESS / "overlay/usr/lib/systemd/system/"
+                     "symbi-headless-provision.service").read_text()
+        self.assertIn("Wants=sshd-keygen.target", provision)
+        self.assertIn("After=local-fs.target sshd-keygen.target", provision)
+        self.assertNotIn("ssh-keygen -A", provision)
         condition = (HEADLESS / "overlay/usr/lib/systemd/system/sshd.service.d/40-symbi-provisioning.conf").read_text()
         self.assertIn("ConditionPathExists=/etc/symbi/headless-provisioned", condition)
         self.assertIn("Requires=symbi-headless-provision.service", condition)
-        self.assertIn("After=symbi-headless-provision.service", condition)
+        self.assertIn("Wants=sshd-keygen.target", condition)
+        self.assertIn("After=sshd-keygen.target symbi-headless-provision.service",
+                      condition)
         socket_condition = (HEADLESS / "overlay/usr/lib/systemd/system/sshd.socket.d/40-symbi-provisioning.conf").read_text()
         self.assertIn("ConditionPathExists=/etc/symbi/headless-provisioned",
                       socket_condition)
-        self.assertNotIn("Requires=", socket_condition)
+        self.assertIn("Requires=symbi-headless-provision.service", socket_condition)
+        template_condition = (HEADLESS / "overlay/usr/lib/systemd/system/"
+                              "sshd@.service.d/40-symbi-provisioning.conf").read_text()
+        self.assertIn("ConditionPathExists=/etc/symbi/headless-provisioned",
+                      template_condition)
+        self.assertIn("Requires=symbi-headless-provision.service",
+                      template_condition)
+        generator = (HEADLESS / "overlay/etc/systemd/system-generators/"
+                     "systemd-ssh-generator")
+        self.assertTrue(generator.is_symlink())
+        self.assertEqual(generator.readlink(), Path("/dev/null"))
 
     def test_overlay_contains_no_baked_identity_or_desktop_payload(self):
         forbidden_names = {"authorized_keys", "shadow", "passwd"}
@@ -885,8 +909,33 @@ class HeadlessPolicy(unittest.TestCase):
                            "sshd", "gcc", "make"):
             self.assertIn(executable, script)
         self.assertIn("/usr/share/selinux/devel/Makefile", script)
-        self.assertIn("sshd -T -f /etc/ssh/sshd_config", script)
+        self.assertNotIn("sshd -T -f /etc/ssh/sshd_config", script)
         self.assertNotIn("sshd -t -f /etc/ssh/sshd_config", script)
+
+    def test_hardener_behaviorally_rejects_a_forbidden_desktop_executable(self):
+        script = HEADLESS / "harden-image.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            absent = subprocess.run(
+                ["/bin/bash", "-c",
+                 'source "$1"; PATH="$2"; reject_forbidden_desktop_executables',
+                 "fixture", str(script), str(path)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, timeout=5, check=False)
+            self.assertEqual(absent.returncode, 0, absent.stderr.decode())
+
+            forbidden = path / "Hyprland"
+            forbidden.write_text("#!/bin/sh\nexit 0\n")
+            forbidden.chmod(0o755)
+            present = subprocess.run(
+                ["/bin/bash", "-c",
+                 'source "$1"; PATH="$2"; reject_forbidden_desktop_executables',
+                 "fixture", str(script), str(path)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, timeout=5, check=False)
+            self.assertNotEqual(present.returncode, 0)
+            self.assertIn(b"Forbidden desktop executable is present: Hyprland",
+                          present.stderr)
 
 
 if __name__ == "__main__":

@@ -41,12 +41,14 @@ conformance and human review before it can change this rule.
 ## Provisioning and remote administration
 
 The unprovisioned image has locked root, no default account, no password, no
-authorized key, no baked host key and no network listener. SSH service and
-socket activation remain disabled until an offline Ignition/Butane provision
-creates one named non-root administrator, installs bounded public keys,
-generates per-machine host keys and marks the transaction complete. Missing or
-malformed input must leave SSH disabled. Provisioning must not add passwordless
-privilege delegation or expose a grant endpoint.
+authorized key, no baked host key and no network listener. SSH service, packaged
+socket and instance-template activation remain disabled until an offline
+Ignition/Butane provision creates the one named non-root administrator and
+installs the one bounded public key. Fedora's `sshd-keygen.target` owns
+per-machine RSA, ECDSA and Ed25519 host-key generation. The image disables
+`systemd-ssh-generator`, including its AF_VSOCK, AF_UNIX and extra socket paths.
+Missing or malformed input must leave SSH disabled. Provisioning must not add
+passwordless privilege delegation or expose a grant endpoint.
 
 Before remote administration is accepted, fresh-VM tests must inspect effective
 `sshd -T` output, IPv4 and IPv6 listeners, firewall rules, host-key uniqueness,
@@ -61,12 +63,17 @@ document mode 0600, and verifies the exact rendered Ignition structure before
 installation. The fixture uses the QEMU management address `10.0.2.15`, enables
 an image-owned activation service and the conditioned SSH service, and masks
 socket activation. Activation creates the final provisioned marker only after
-the locked account, authorized key, per-machine host key and effective SSH
-controls pass. These offline contract checks are preparation for the fresh-VM
-tests above; they are not an observed Butane conversion, provisioning result or
-SSH qualification. The documented Ignition authorized-key fragment path is
-checked by activation, but the selected securecore subject must prove its actual
-path and ownership during the hosted strict-conversion and native boot gate.
+the locked account, sole `authorized_keys.d/ignition` key source, complete
+per-machine host-key set, merged systemd graph and effective SSH controls pass.
+Activation requires `AllowUsers symbi-admin`, no key/principal command or CA,
+and no TCP or stream-local forwarding for both allowed and refused-account
+contexts. It validates Fedora CoreOS's exact `/home -> var/home` link without
+following it and traverses the fixed `/var/home` tree with directory-bound
+`O_NOFOLLOW` opens. These offline contract checks are preparation for the
+fresh-VM tests above; they are not an observed Butane conversion, provisioning
+result or SSH qualification. The selected securecore subject must still prove
+the native unit graph, path ownership and effective OpenSSH output during the
+hosted strict-conversion and boot gate.
 
 ## Release and qualification gates
 
