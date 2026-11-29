@@ -177,10 +177,10 @@ class DesktopImageInput(unittest.TestCase):
                          "46267437261-reconciled.json")
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
-                      True)
+                      False)
         self.assertIs(next_gate["current_preflight_lock_matches_this_image"],
-                      True)
-        self.assertIs(next_gate["landlock_ready"], True)
+                      False)
+        self.assertIs(next_gate["landlock_ready"], False)
 
 
 

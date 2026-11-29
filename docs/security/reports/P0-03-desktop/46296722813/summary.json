@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "image_build_passed": true,
+  "run": {
+    "id": 46296722813,
+    "head_branch": "p0-03-atomic-4fdb4ca-v3",
+    "head_sha": "4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d",
+    "head_tree": "bb6b7ef7616af4edb882a87e435f96d025cf1b90",
+    "job_id": 141452276770,
+    "job_name": "image",
+    "conclusion": "success",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46296722813"
+  },
+  "evidence_artifact": {
+    "id": 15324174712,
+    "name": "desktop-image-evidence-generic",
+    "bytes": 168461,
+    "sha256": "bf21d0c8c2a72e3db53cacc8c307b7ab4a9707738145559d0c5fd8607d914ee4",
+    "expires_at": "2026-12-13T18:50:34Z",
+    "downloaded_and_independently_audited": true
+  },
+  "image_artifact": {
+    "id": 15324711615,
+    "name": "desktop-development-image-generic",
+    "bytes": 4187313097,
+    "server_digest": "sha256:f7682b6324d2f1b81b9b72bb43e71ad5a001cba267a8b6fcdd370d6e249ed239",
+    "expires_at": "2026-12-02T18:50:36Z",
+    "downloaded_for_this_review": false,
+    "full_stream_verification_required_by_next_gate": true
+  },
+  "manifest": {
+    "schema": 1,
+    "built": true,
+    "os_qualified": false,
+    "source_commit": "4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d",
+    "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "variant": "generic",
+    "archive": {
+      "name": "symbiont-os-generic.oci.tar.gz",
+      "bytes": 4187312079,
+      "sha256": "fe0aaf3012a806781f693fce064d784305cdd597a36c698b7acec02282e368c9",
+      "image_id": "sha256:7a535580c0930c071b66ea8beea7663286ffe27f00b301ad10e6d896549e0a4b"
+    },
+    "preparation_sha256": "1f868c477ab28b0e910445f978b4dd4a07ee20f0dd8847122bff51c04f2d02dc",
+    "controller_inputs_sha256": "ece0e49b177ee7225fa3a8b8b821dc4449f542ec51fac54069c531e93b469f7d"
+  },
+  "manifest_provenance": {
+    "source": "fully audited desktop-image-evidence-generic archive",
+    "bytes": 726,
+    "sha256": "21516e7d7beff79b945bcbd9ae51506967567872b6ff3f87a7ef9fe50d0e8738"
+  },
+  "controller_inputs": {
+    "path": "docs/security/reports/P0-03-desktop/46296722813/controller-inputs.json",
+    "bytes": 55029,
+    "sha256": "ece0e49b177ee7225fa3a8b8b821dc4449f542ec51fac54069c531e93b469f7d",
+    "producer_bound": true,
+    "raw_inputs_committed": false,
+    "source_bytes_rederived": true,
+    "derived_from": {
+      "preparation": {
+        "bytes": 148812,
+        "sha256": "1f868c477ab28b0e910445f978b4dd4a07ee20f0dd8847122bff51c04f2d02dc"
+      },
+      "installed_package_inventory": {
+        "bytes": 88016,
+        "sha256": "4142fa70cff7227a164225f6ebff5bbbaf7816c5d5d864a4a47c454969445387",
+        "entries": 2184,
+        "unique_entries": 2184,
+        "sorted_sha256": "7af38020fc34399648c491a007e089982395582ad2f79448fb853a57c93effc4"
+      }
+    }
+  },
+  "checks": {
+    "independent_review_passed": true,
+    "installation_passed": true,
+    "installed_files_checked": 217,
+    "installed_package_count": 2184,
+    "all_base_package_identities_preserved": true,
+    "base_crypto_configuration_preserved": true,
+    "atomic_update_controller_and_selinux_labels_matched": true,
+    "all_18_installed_image_checks_passed": true,
+    "all_20_temporary_containers_removed_and_absent": true,
+    "all_recorded_oom_kill_and_group_kill_events_zero": true,
+    "swap_max_bytes": 0
+  },
+  "claims": {
+    "boot_qualified": false,
+    "update_qualified": false,
+    "rollback_qualified": false,
+    "os_qualified": false,
+    "signature_qualified": false,
+    "release_qualified": false
+  },
+  "next_gate": {
+    "atomic_preflight_required": true,
+    "atomic_preflight_requirement_satisfied": false,
+    "current_preflight_lock_run": 46267437261,
+    "current_preflight_lock_source_commit": "eec20a2fb400908af085eb3129b8897329477600",
+    "current_preflight_lock_matches_this_image": false,
+    "preflight_evidence": "docs/security/reports/P0-03-atomic-preflight/46267437261-reconciled.json",
+    "landlock_ready": false
+  },
+  "scope": "Explicitly retained generic development image candidate; no boot, update, rollback, containment, signature, OS or release qualification."
+}
