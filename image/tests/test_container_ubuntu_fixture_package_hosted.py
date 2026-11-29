@@ -15,9 +15,81 @@ import yaml
 
 from image.container import ubuntu_fixture_package_hosted as hosted
 from image.container import ubuntu_fixture_packages as packages
+from image.container import ubuntu_fixture_inputs as inputs
 
 
 ROOT = Path(__file__).resolve().parents[2]
+READY_CONTRACT_SHA256 = (
+    "2c22f3e33c7081c4011a78a247b5f8f845a3386ac4ce44db0d07a03b84a6d841"
+)
+
+
+def synthetic_pending_contract(contract):
+    """Remove every reviewed authority field for discovery-only test cases."""
+    pending = copy.deepcopy(contract)
+    pending["state"] = "pending-discovery"
+    pending["scope"] = hosted.PENDING_SCOPE
+    for pin in pending["metadata_pins"]:
+        pin["inrelease"] = {"bytes": None, "sha256": None}
+        pin["packages_xz"] = {"bytes": None, "sha256": None}
+    pending["metadata_source"] = {
+        "state": "pending",
+        "producer": {
+            "run_id": None,
+            "run_attempt": None,
+            "head_sha": None,
+            "head_tree": None,
+            "branch": None,
+        },
+        "artifact": {
+            "id": None,
+            "name": hosted.metadata_artifact.ARTIFACT_NAME,
+            "bytes": None,
+            "api_sha256": None,
+            "zip_sha256": None,
+        },
+        "manifest_sha256": None,
+        "discovery_contract_sha256": None,
+        "lock_sha256": None,
+    }
+    return pending
+
+
+def synthetic_pending_selection(selection):
+    """Build the empty selection boundary used by producer-only tests."""
+    pending = copy.deepcopy(selection)
+    pending.update(state="pending", selected=False, scope=inputs.PENDING_SCOPE)
+    pending["workflow"]["id"] = None
+    pending["run"] = {
+        "id": None, "attempt": None, "head_sha": None,
+        "head_branch": None, "status": "pending", "conclusion": None,
+        "repository": copy.deepcopy(selection["repository"]),
+        "head_repository": copy.deepcopy(selection["repository"]),
+    }
+    for kind, name in (
+            ("candidate", packages.ARTIFACT_NAME),
+            ("evidence", inputs.EVIDENCE_ARTIFACT_NAME)):
+        pending["artifacts"][kind] = {
+            "api": {
+                "id": None, "name": name, "size_in_bytes": None,
+                "digest": None, "expired": None, "workflow_run": None,
+            },
+            "zip": {"bytes": None, "sha256": None},
+        }
+    pending["candidate"] = {
+        "manifest": {"path": "manifest.json", "bytes": None, "sha256": None},
+        "producer_contract_sha256": None,
+        "release_metadata": [], "package_indexes": [],
+        "package_count": 0, "package_bytes": 0, "packages": [],
+    }
+    pending["evidence"] = {
+        "producer_result": {
+            "path": "producer-result.json", "bytes": None, "sha256": None,
+        },
+        "members": [],
+    }
+    inputs.validate_pending_lock(ROOT, pending)
+    return pending
 
 
 class FakeResponse:
@@ -48,14 +120,19 @@ class FakeResponse:
 
 class UbuntuHostedProducerTests(unittest.TestCase):
     def setUp(self):
-        self.committed_contract, self.lock = hosted.load_contract(ROOT)
-        self.contract = copy.deepcopy(self.committed_contract)
-        self.contract["state"] = "pending-discovery"
-        self.contract["scope"] = hosted.PENDING_SCOPE
-        for pin in self.contract["metadata_pins"]:
-            pin["inrelease"] = {"bytes": None, "sha256": None}
-            pin["packages_xz"] = {"bytes": None, "sha256": None}
+        self.committed_contract = packages.unique_json(
+            ROOT, "image/container/ubuntu-fixture-package-producer.json")
+        self.selection = packages.unique_json(
+            ROOT, "image/container/ubuntu-fixture-packages.lock.json",
+            inputs.MAX_SELECTION_BYTES)
+        inputs.validate_selected_lock(ROOT, self.selection)
+        self.lock = synthetic_pending_selection(self.selection)
+        self.contract = synthetic_pending_contract(self.committed_contract)
         hosted.validate_contract(ROOT, self.contract, self.lock)
+
+    def test_selected_public_lock_freezes_the_producer_entrypoint(self):
+        with self.assertRaises(ValueError):
+            hosted.load_contract(ROOT)
 
     def hosted_environment(self):
         return {
@@ -69,9 +146,10 @@ class UbuntuHostedProducerTests(unittest.TestCase):
             "GITHUB_SHA": "a" * 40,
             "GITHUB_RUN_ID": "123",
             "GITHUB_RUN_ATTEMPT": "2",
+            "GITHUB_REF_NAME": "card/P0-05-retained-metadata",
             "GITHUB_WORKFLOW_REF": (
                 packages.REPOSITORY["full_name"] + "/" + hosted.WORKFLOW
-                + "@refs/heads/card/P0-05-package-producer"
+                + "@refs/heads/card/P0-05-retained-metadata"
             ),
         }
 
@@ -115,6 +193,26 @@ class UbuntuHostedProducerTests(unittest.TestCase):
                 "bytes": sequence + 10,
                 "sha256": format(sequence + 10, "064x"),
             }
+        contract["metadata_source"] = {
+            "state": "ready",
+            "producer": {
+                "run_id": 321,
+                "run_attempt": 1,
+                "head_sha": "a" * 40,
+                "head_tree": "b" * 40,
+                "branch": "card/P0-05-retained-metadata",
+            },
+            "artifact": {
+                "id": 654,
+                "name": "container-ubuntu-fixture-metadata",
+                "bytes": 987,
+                "api_sha256": "c" * 64,
+                "zip_sha256": "c" * 64,
+            },
+            "manifest_sha256": "d" * 64,
+            "discovery_contract_sha256": "e" * 64,
+            "lock_sha256": "f" * 64,
+        }
         return contract
 
     def test_offline_tree_has_an_empty_private_sourceparts_directory(self):
@@ -205,8 +303,150 @@ class UbuntuHostedProducerTests(unittest.TestCase):
             runner.run.assert_not_called()
             self.assertFalse((apt_root / "etc/apt/sources.list").exists())
 
-    def test_committed_contract_is_exact_reviewed_ready_pin_set(self):
-        self.assertEqual(self.committed_contract["schema"], 2)
+    def test_command_runner_grants_system_helper_path_to_bound_offline_dpkg(self):
+        observed = []
+
+        class Completed:
+            def wait(self, timeout):
+                self.timeout = timeout
+                return 0
+
+        def popen(argv, **options):
+            observed.append((list(argv), dict(options["env"])))
+            return Completed()
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            evidence = base / "evidence"
+            home = base / "home"
+            evidence.mkdir(mode=0o700)
+            home.mkdir(mode=0o700)
+            runner = hosted.CommandRunner(evidence, home)
+            apt_root = base / "apt-root"
+            package_paths = [
+                base / "packages" / "0000-python3-minimal_1_amd64.deb"]
+            package_rows = [
+                {
+                    "package": "python3-minimal",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3-minimal_1_amd64.deb",
+                },
+                {
+                    "package": "python3",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3_1_amd64.deb",
+                },
+            ]
+            package_paths.append(
+                base / "packages" / "0001-python3_1_amd64.deb")
+            expected_plan = runner.expect_offline_dpkg(
+                apt_root, package_rows, package_paths)
+            dpkg_argv = hosted.build.offline_dpkg_command(
+                apt_root, package_rows, package_paths)
+            with mock.patch.object(hosted.subprocess, "Popen", side_effect=popen):
+                runner.run(
+                    "version-dpkg", ["/usr/bin/dpkg", "--version"], 5)
+                runner.run(
+                    "dpkg-no-act", dpkg_argv, 5,
+                    networkless=True, system_helper_plan=expected_plan)
+
+        self.assertEqual(
+            [environment["PATH"] for _, environment in observed],
+            ["/usr/bin:/bin", "/usr/sbin:/usr/bin:/sbin:/bin"],
+        )
+
+    def test_system_helper_plan_rejects_mutations_before_command_effects(self):
+        absent = object()
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            apt_root = base / "apt-root"
+            packages = [
+                base / "packages" / "0000-python3-minimal_1_amd64.deb",
+                base / "packages" / "0001-python3_1_amd64.deb",
+            ]
+            package_rows = [
+                {
+                    "package": "python3-minimal",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3-minimal_1_amd64.deb",
+                },
+                {
+                    "package": "python3",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3_1_amd64.deb",
+                },
+            ]
+            expected = hosted.build.offline_dpkg_command(
+                apt_root, package_rows, packages)
+
+            other_root = base / "other-root"
+            changed_root = list(expected)
+            changed_root[1] = "--root=" + str(other_root)
+            changed_root[2] = "--admindir=" + str(
+                other_root / "var/lib/dpkg")
+            changed_waiver = list(expected)
+            changed_waiver[3] = "--ignore-depends=python3-minimal"
+            changed_flag = list(expected)
+            changed_flag[4] = "--force-depends"
+            changed_unpack = list(expected)
+            changed_unpack[5] = "--configure"
+            changed_package = list(expected)
+            changed_package[6] = str(base / "packages" / "other.deb")
+            reversed_packages = [*expected[:6], *reversed(expected[6:])]
+            omitted_package = expected[:-1]
+            extra_package = [
+                *expected, str(base / "packages" / "extra.deb")]
+            changed_executable = list(expected)
+            changed_executable[0] = "/usr/bin/apt-get"
+
+            cases = (
+                ("networkless-default", "dpkg-no-act", expected, absent),
+                ("networkless-false", "dpkg-no-act", expected, False),
+                ("name", "version-dpkg", expected, True),
+                ("root", "dpkg-no-act", changed_root, True),
+                ("waiver", "dpkg-no-act", changed_waiver, True),
+                ("flag", "dpkg-no-act", changed_flag, True),
+                ("unpack-mode", "dpkg-no-act", changed_unpack, True),
+                ("package", "dpkg-no-act", changed_package, True),
+                ("package-order", "dpkg-no-act", reversed_packages, True),
+                ("package-omitted", "dpkg-no-act", omitted_package, True),
+                ("package-extra", "dpkg-no-act", extra_package, True),
+                ("executable", "dpkg-no-act", changed_executable, True),
+            )
+            for sequence, (label, name, argv, networkless) in enumerate(cases):
+                with self.subTest(label=label):
+                    evidence = base / ("evidence-" + str(sequence))
+                    home = base / ("home-" + str(sequence))
+                    evidence.mkdir(mode=0o700)
+                    home.mkdir(mode=0o700)
+                    runner = hosted.CommandRunner(evidence, home)
+                    expected_plan = runner.expect_offline_dpkg(
+                        apt_root, package_rows, packages)
+                    options = {"system_helper_plan": expected_plan}
+                    if networkless is not absent:
+                        options["networkless"] = networkless
+                    with (
+                            mock.patch.object(hosted.os, "open") as open_file,
+                            mock.patch.object(hosted, "_tool_record") as tool,
+                            mock.patch.object(hosted.subprocess, "Popen") as popen):
+                        with self.assertRaisesRegex(
+                                ValueError, "system helper plan"):
+                            runner.run(name, list(argv), 5, **options)
+                        with self.assertRaisesRegex(
+                                ValueError, "system helper plan"):
+                            runner.run(
+                                "dpkg-no-act", list(expected), 5,
+                                networkless=True,
+                                system_helper_plan=expected_plan)
+                    open_file.assert_not_called()
+                    tool.assert_not_called()
+                    popen.assert_not_called()
+                    self.assertEqual(runner.results, [])
+                    self.assertEqual(list(runner.raw.iterdir()), [])
+
+    def test_committed_contract_selects_only_reviewed_retained_metadata(self):
+        self.assertEqual(self.committed_contract["schema"], 3)
         self.assertEqual(self.committed_contract["state"], "ready")
         self.assertEqual(
             [row["mode"]
@@ -214,63 +454,49 @@ class UbuntuHostedProducerTests(unittest.TestCase):
             ["immutable-release", "rolling-date", "rolling-date"],
         )
         self.assertEqual(
-            self.committed_contract["metadata_pins"],
+            [(pin["suite"], pin["inrelease"]["bytes"],
+              pin["inrelease"]["sha256"], pin["packages_xz"]["bytes"],
+              pin["packages_xz"]["sha256"])
+             for pin in self.committed_contract["metadata_pins"]],
             [
-                {
-                    "suite": "noble",
-                    "inrelease": {
-                        "bytes": 255850,
-                        "sha256": (
-                            "cdb2f31d809f589719a53c6ad15f255b27569c405"
-                            "9542ada282aaa21b8e164b0"
-                        ),
-                    },
-                    "packages_xz": {
-                        "bytes": 1401160,
-                        "sha256": (
-                            "2a6a199e1031a5c279cb346646d594993f35b1c03"
-                            "dd4a82aaa0323980dd92451"
-                        ),
-                    },
-                },
-                {
-                    "suite": "noble-updates",
-                    "inrelease": {
-                        "bytes": 126125,
-                        "sha256": (
-                            "a1b7164e6a59673e64e018920ccdadfe73d7f4b88"
-                            "d4837fb3534898f5f0b3064"
-                        ),
-                    },
-                    "packages_xz": {
-                        "bytes": 1492208,
-                        "sha256": (
-                            "9e6336a8322f908dbeddcd2de57f19d22756fb11f"
-                            "161458f04204914ba85e6ff"
-                        ),
-                    },
-                },
-                {
-                    "suite": "noble-security",
-                    "inrelease": {
-                        "bytes": 126127,
-                        "sha256": (
-                            "a83c54bdbd784a0914b6cc94236c0a0a991cbbf2"
-                            "f3463d204a6d0dd57934cedf"
-                        ),
-                    },
-                    "packages_xz": {
-                        "bytes": 1230772,
-                        "sha256": (
-                            "5c947649225178b587da69bd15724dff4d22d17d9"
-                            "11f60abf7213534ea494a90"
-                        ),
-                    },
-                },
-            ],
-        )
+                ("noble", 255850,
+                 "cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0",
+                 1401160,
+                 "2a6a199e1031a5c279cb346646d594993f35b1c03dd4a82aaa0323980dd92451"),
+                ("noble-updates", 126125,
+                 "9cbda1d9f46930f08664421bf29ef4b9fa79fed0e6db6fe46c4ab4b067e6b322",
+                 1492208,
+                 "9e6336a8322f908dbeddcd2de57f19d22756fb11f161458f04204914ba85e6ff"),
+                ("noble-security", 126127,
+                 "a83c54bdbd784a0914b6cc94236c0a0a991cbbf2f3463d204a6d0dd57934cedf",
+                 1230772,
+                 "5c947649225178b587da69bd15724dff4d22d17d911f60abf7213534ea494a90"),
+            ])
+        self.assertEqual(self.committed_contract["metadata_source"], {
+            "state": "ready",
+            "producer": {
+                "run_id": 46129698065,
+                "run_attempt": 1,
+                "head_sha": "ff1e1465ad1fd64027b7a983e97056f5dff1cd36",
+                "head_tree": "2c4adabd3d0f7143ba86a3cb8a67a9439d27af3c",
+                "branch": "card/P0-05-package-producer",
+            },
+            "artifact": {
+                "id": 15257187872,
+                "name": "container-ubuntu-fixture-metadata",
+                "bytes": 4637216,
+                "api_sha256": "08bbdfec4ac3e32cd3470641d747eaefac3497fc038d705ee0970235c3047782",
+                "zip_sha256": "08bbdfec4ac3e32cd3470641d747eaefac3497fc038d705ee0970235c3047782",
+            },
+            "manifest_sha256": "c468e573459e1ec4f694a1a2cea3f73153367eea1de9c47421047ca1687c8a6e",
+            "discovery_contract_sha256": "0ba6c45e948b0012bc23490018217355ec5525bc946e10afaf66083c35f08a01",
+            "lock_sha256": "94d6f84024639b880060ac93825b4d3f1408f9f3a73b6e8087faac1748268b6c",
+        })
         self.assertEqual(
             self.committed_contract["scope"], hosted.READY_SCOPE)
+        self.assertEqual(
+            hosted.canonical_json_sha256(self.committed_contract),
+            READY_CONTRACT_SHA256)
         self.assertTrue(all(
             value is False
             for key, value in self.committed_contract["candidate"].items()
@@ -369,6 +595,9 @@ class UbuntuHostedProducerTests(unittest.TestCase):
                 ("GITHUB_EVENT_NAME", "pull_request"),
                 ("GITHUB_REPOSITORY_ID", str(packages.REPOSITORY["id"] + 1)),
                 ("GITHUB_RUN_ATTEMPT", "true"),
+                ("GITHUB_WORKFLOW_REF",
+                 packages.REPOSITORY["full_name"] + "/" + hosted.WORKFLOW
+                 + "@refs/heads/main"),
                 ("RUNNER_ENVIRONMENT", "self-hosted")):
             environment = self.hosted_environment()
             environment[name] = value
@@ -1113,6 +1342,112 @@ class UbuntuHostedProducerTests(unittest.TestCase):
         self.assertEqual(
             inventory_ledger.calls[-1][-1], "target-index-byte-bound")
 
+    def test_retained_production_rechecks_signature_freshness_and_signed_index(self):
+        source = copy.deepcopy(packages.EXPECTED_SOURCES[1])
+        index_raw = b"retained signed package index"
+        inrelease_raw = b"retained signed InRelease envelope"
+        index_sha256 = hashlib.sha256(index_raw).hexdigest()
+        inrelease_sha256 = hashlib.sha256(inrelease_raw).hexdigest()
+        contract = self.ready_contract()
+        contract["metadata_pins"] = [{
+            "suite": source["suite"],
+            "inrelease": {
+                "bytes": len(inrelease_raw),
+                "sha256": inrelease_sha256,
+            },
+            "packages_xz": {
+                "bytes": len(index_raw),
+                "sha256": index_sha256,
+            },
+        }]
+        contract["freshness_policy"] = [
+            hosted.build.expected_freshness_policy(source)]
+        lock = copy.deepcopy(self.lock)
+        lock["sources"] = [source]
+        valid_status = self.gpg_status(
+            source["metadata"]["signer_fingerprint"])
+
+        def release(date, index_hash=index_sha256):
+            return (
+                "Origin: Ubuntu\nLabel: Ubuntu\n"
+                "Suite: noble-updates\nCodename: noble\n"
+                f"Date: {date}\n"
+                "Valid-Until: Sat, 05 Dec 2026 06:00:00 GMT\n"
+                "Architectures: amd64\nComponents: main\nSHA256:\n"
+                f" {index_hash} {len(index_raw)} "
+                "main/binary-amd64/Packages.xz\n"
+            ).encode()
+
+        cases = (
+            ("valid", valid_status,
+             release("Sat, 28 Nov 2026 05:00:00 GMT"), None),
+            ("signature", b"[GNUPG:] NEWSIG\n",
+             release("Sat, 28 Nov 2026 05:00:00 GMT"), "signature"),
+            ("freshness", valid_status,
+             release("Sun, 01 Nov 2026 05:00:00 GMT"), "age bound"),
+            ("signed-index", valid_status,
+             release("Sat, 28 Nov 2026 05:00:00 GMT", "0" * 64),
+             "reviewed pins"),
+        )
+        for name, status, release_raw, rejection in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                work = base / "work"
+                evidence = base / "evidence"
+                retained = base / "retained"
+                for path in (work, evidence, retained):
+                    path.mkdir(mode=0o700)
+                inrelease_path = retained / "noble-updates.InRelease"
+                index_path = retained / "noble-updates.Packages.xz"
+                inrelease_path.write_bytes(inrelease_raw)
+                index_path.write_bytes(index_raw)
+                inrelease_path.chmod(0o600)
+                index_path.chmod(0o600)
+                retained_metadata = ({}, {
+                    ("noble-updates", "inrelease"): inrelease_path,
+                    ("noble-updates", "packages_xz"): index_path,
+                })
+
+                class Runner:
+                    def run(self, *_args, **_kwargs):
+                        return {
+                            "timed_out": False, "exit_status": 0,
+                        }, status, b""
+
+                with mock.patch.object(
+                        hosted, "fetch_exact",
+                        side_effect=AssertionError(
+                            "production refetched live repository metadata")) as fetch, \
+                        mock.patch.object(
+                            hosted.packages, "read_bounded_control_file",
+                            return_value=release_raw):
+                    if rejection is None:
+                        releases, indexes, results, _, _ = hosted._run_metadata(
+                            lock, contract, work, evidence, Runner(),
+                            hosted.datetime(
+                                2026, 11, 28, 6, 0,
+                                tzinfo=hosted.timezone.utc),
+                            ROOT / contract["retained_inputs"]["archive_keyring"],
+                            {"name": "archive_keyring", "bytes": 1,
+                             "sha256": "1" * 64},
+                            retained_metadata=retained_metadata)
+                        self.assertEqual(len(releases), 1)
+                        self.assertEqual(len(indexes), 1)
+                        self.assertEqual(results[0]["suite"], "noble-updates")
+                    else:
+                        with self.assertRaisesRegex(ValueError, rejection):
+                            hosted._run_metadata(
+                                lock, contract, work, evidence, Runner(),
+                                hosted.datetime(
+                                    2026, 11, 28, 6, 0,
+                                    tzinfo=hosted.timezone.utc),
+                                ROOT / contract["retained_inputs"][
+                                    "archive_keyring"],
+                                {"name": "archive_keyring", "bytes": 1,
+                                 "sha256": "1" * 64},
+                                retained_metadata=retained_metadata)
+                fetch.assert_not_called()
+
     def test_phase_ledger_rejects_mutation_order_duplicates_and_cross_binding(self):
         with tempfile.TemporaryDirectory() as directory:
             ledger, evidence, run, _, _ = self.ledger_fixture(
@@ -1539,10 +1874,13 @@ class UbuntuHostedProducerTests(unittest.TestCase):
             "dpkg-no-act": phase(b"dpkg", b""),
         }
         order = ["1" * 64, "2" * 64]
+        contract = self.ready_contract()
         manifest = {
             "package_count": 2,
             "package_bytes": 123,
             "download_order": order,
+            "metadata_provenance": hosted.metadata_artifact.provenance(
+                contract),
             "command_hashes": {
                 "apt_update": hosted._phase_hash(commands["apt-update"]),
                 "apt_uri_plan": hosted._phase_hash(commands["apt-uris"]),
@@ -1556,7 +1894,8 @@ class UbuntuHostedProducerTests(unittest.TestCase):
             "order_sha256": hashlib.sha256(
                 ("\n".join(order) + "\n").encode()).hexdigest(),
         }
-        hosted._validate_production_bindings(manifest, commands, download)
+        hosted._validate_production_bindings(
+            manifest, commands, download, contract)
         cases = []
         changed = copy.deepcopy(manifest)
         changed["command_hashes"]["apt_update"] = "0" * 64
@@ -1570,11 +1909,21 @@ class UbuntuHostedProducerTests(unittest.TestCase):
         changed_commands = copy.deepcopy(commands)
         changed_commands["dpkg-no-act"]["stderr"]["sha256"] = "3" * 64
         cases.append((manifest, changed_commands, download))
+        for field, value in (
+                ("producer_run_id", 322),
+                ("artifact_id", 655),
+                ("manifest_sha256", "6" * 64),
+                ("discovery_contract_sha256", "7" * 64),
+                ("selection_contract_sha256", "4" * 64),
+                ("metadata_lock_sha256", "5" * 64)):
+            changed = copy.deepcopy(manifest)
+            changed["metadata_provenance"][field] = value
+            cases.append((changed, commands, download))
         for candidate, rows, observed in cases:
             with self.subTest(candidate=candidate, observed=observed), \
                     self.assertRaises(ValueError):
                 hosted._validate_production_bindings(
-                    candidate, rows, observed)
+                    candidate, rows, observed, contract)
 
     def test_systemd_fallback_always_records_swap_and_oom_state(self):
         oom = self.systemd_result(
@@ -1816,11 +2165,13 @@ class UbuntuHostedProducerTests(unittest.TestCase):
             self.assertEqual(list(paths["evidence"].iterdir()), [])
             self.assertTrue(paths["evidence"].is_dir())
 
-    def test_workflow_is_manual_and_candidate_upload_is_production_only(self):
+    def test_workflow_is_manual_and_artifacts_are_mode_scoped(self):
         path = ROOT / ".github/workflows/ubuntu-fixture-packages.yml"
         document = yaml.safe_load(path.read_text())
         self.assertEqual(set(document[True]), {"workflow_dispatch"})
-        self.assertEqual(document["permissions"], {"contents": "read"})
+        self.assertEqual(
+            document["permissions"],
+            {"actions": "read", "contents": "read"})
         self.assertEqual(document["jobs"]["packages"]["runs-on"], "ubuntu-24.04")
         steps = document["jobs"]["packages"]["steps"]
         candidate = next(
@@ -1834,6 +2185,34 @@ class UbuntuHostedProducerTests(unittest.TestCase):
             step for step in steps
             if step.get("name", "").startswith("Retain raw authenticated"))
         self.assertEqual(evidence["if"], "always()")
+        discovery = next(
+            step for step in steps
+            if step.get("name")
+            == "Authenticate and retain current Ubuntu metadata")
+        self.assertEqual(
+            discovery["if"], "${{ inputs.mode == 'discover' }}")
+        self.assertNotIn("env", discovery)
+        production = next(
+            step for step in steps
+            if step.get("name")
+            == "Consume reviewed metadata and prepare an unselected candidate")
+        self.assertEqual(
+            production["if"], "${{ inputs.mode == 'produce' }}")
+        self.assertEqual(set(production["env"]), {"GITHUB_TOKEN"})
+        metadata = next(
+            step for step in steps
+            if step.get("name")
+            == "Retain authenticated metadata for independent review")
+        self.assertEqual(
+            metadata["if"],
+            "${{ success() && inputs.mode == 'discover' }}")
+        self.assertEqual(
+            metadata["with"]["name"],
+            "container-ubuntu-fixture-metadata")
+        self.assertEqual(
+            metadata["with"]["path"],
+            ".cache/ubuntu-fixture-package-producer/output/metadata/")
+        self.assertEqual(metadata["with"]["compression-level"], 0)
 
     def test_wrapper_has_exact_limits_zero_swap_and_no_network_phases(self):
         path = ROOT / "scripts/check-container-ubuntu-package-producer.sh"
@@ -1867,6 +2246,18 @@ class UbuntuHostedProducerTests(unittest.TestCase):
         self.assertNotIn("chown -R", text)
         self.assertNotIn('if [[ ! -e "$evidence/cgroup-final.json"', text)
         self.assertIn('if [[ "$mode" == discover ]]', text)
+        self.assertIn(
+            "python3 -m image.container.ubuntu_fixture_metadata", text)
+        self.assertIn('"GITHUB_TOKEN=$GITHUB_TOKEN"', text)
+        self.assertIn("unset GITHUB_TOKEN", text)
+        self.assertIn('"--metadata-input"', text)
+        self.assertIn('"GITHUB_REF_NAME=$GITHUB_REF_NAME"', text)
+        self.assertLess(
+            text.index("unset GITHUB_TOKEN"),
+            text.index('sudo systemd-run "${systemd_args[@]}"'))
+        clean_environment = text[
+            text.index("clean_env=("):text.index("producer_argv=(")]
+        self.assertNotIn("GITHUB_TOKEN", clean_environment)
         self.assertIn("systemd-fallback.json", text)
         self.assertIn(
             'sudo systemd-run "${systemd_args[@]}" /usr/bin/env -i '

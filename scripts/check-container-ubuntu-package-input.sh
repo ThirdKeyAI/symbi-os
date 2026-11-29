@@ -14,6 +14,8 @@ umask 077
   echo 'Offline fixture package intake requires exact consumer identity.' >&2
   exit 1
 }
+github_token=${SYMBI_GITHUB_TOKEN:?Offline fixture package intake requires the Actions token.}
+unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
 
 root=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 cache="$root/.cache"
@@ -26,12 +28,17 @@ else
   install -d -m 0700 "$cache"
 fi
 
-readarray -t selected < <(
+selection=$(
   PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.ubuntu_fixture_inputs \
     --root "$root" pre-transfer
-)
-(( ${#selected[@]} == 4 )) || {
-  echo 'Offline fixture selection did not return four exact identities.' >&2
+) || {
+  echo 'Offline fixture selection failed before transfer.' >&2
+  exit 1
+}
+readarray -t selected <<<"$selection"
+unset selection
+(( ${#selected[@]} == 8 )) || {
+  echo 'Offline fixture selection did not return eight exact identities.' >&2
   exit 1
 }
 
@@ -53,28 +60,42 @@ download() {
   local seconds=$1
   local endpoint=$2
   local target=$3
-  timeout "$seconds" gh api "$endpoint" > "$target"
+  local maximum=$4
+  local expected_bytes=${5:-}
+  local expected_sha256=${6:-}
+  local identity=()
+  if [[ -n "$expected_bytes" && -n "$expected_sha256" ]]; then
+    identity=(--expected-bytes "$expected_bytes" \
+      --expected-sha256 "$expected_sha256")
+  fi
+  timeout --signal=TERM --kill-after=5s "$seconds" \
+    env GH_TOKEN="$github_token" gh api "$endpoint" | \
+    PYTHONDONTWRITEBYTECODE=1 python3 \
+      -m image.container.ubuntu_fixture_inputs --root "$root" receive \
+      --output "$target" --maximum "$maximum" "${identity[@]}"
 }
 
 download 30 \
   "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[0]}/attempts/${selected[1]}" \
-  "$run_metadata"
+  "$run_metadata" 16777216
 download 30 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[2]}" \
-  "$candidate_metadata"
+  "$candidate_metadata" 16777216
 download 30 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[3]}" \
-  "$evidence_metadata"
+  "$evidence_metadata" 16777216
 
 PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.ubuntu_fixture_inputs \
   --root "$root" metadata --run-metadata "$run_metadata" \
   --candidate-metadata "$candidate_metadata" \
   --evidence-metadata "$evidence_metadata"
 
-download 1200 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[2]}/zip" \
-  "$candidate_zip"
+download 600 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[2]}/zip" \
+  "$candidate_zip" 2147483648 "${selected[4]}" "${selected[5]}"
 download 300 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[3]}/zip" \
-  "$evidence_zip"
+  "$evidence_zip" 553648128 "${selected[6]}" "${selected[7]}"
 
-PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.ubuntu_fixture_inputs \
+timeout --signal=TERM --kill-after=5s 300s \
+  env PYTHONDONTWRITEBYTECODE=1 python3 \
+  -m image.container.ubuntu_fixture_inputs \
   --root "$root" consume --run-metadata "$run_metadata" \
   --candidate-metadata "$candidate_metadata" \
   --evidence-metadata "$evidence_metadata" --candidate-zip "$candidate_zip" \

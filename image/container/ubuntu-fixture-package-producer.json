@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "state": "ready",
   "repository": {
     "id": 1472078858,
@@ -68,7 +68,7 @@
     {
       "inrelease": {
         "bytes": 126125,
-        "sha256": "a1b7164e6a59673e64e018920ccdadfe73d7f4b88d4837fb3534898f5f0b3064"
+        "sha256": "9cbda1d9f46930f08664421bf29ef4b9fa79fed0e6db6fe46c4ab4b067e6b322"
       },
       "packages_xz": {
         "bytes": 1492208,
@@ -88,6 +88,26 @@
       "suite": "noble-security"
     }
   ],
+  "metadata_source": {
+    "state": "ready",
+    "producer": {
+      "run_id": 46129698065,
+      "run_attempt": 1,
+      "head_sha": "ff1e1465ad1fd64027b7a983e97056f5dff1cd36",
+      "head_tree": "2c4adabd3d0f7143ba86a3cb8a67a9439d27af3c",
+      "branch": "card/P0-05-package-producer"
+    },
+    "artifact": {
+      "id": 15257187872,
+      "name": "container-ubuntu-fixture-metadata",
+      "bytes": 4637216,
+      "api_sha256": "08bbdfec4ac3e32cd3470641d747eaefac3497fc038d705ee0970235c3047782",
+      "zip_sha256": "08bbdfec4ac3e32cd3470641d747eaefac3497fc038d705ee0970235c3047782"
+    },
+    "manifest_sha256": "c468e573459e1ec4f694a1a2cea3f73153367eea1de9c47421047ca1687c8a6e",
+    "discovery_contract_sha256": "0ba6c45e948b0012bc23490018217355ec5525bc946e10afaf66083c35f08a01",
+    "lock_sha256": "94d6f84024639b880060ac93825b4d3f1408f9f3a73b6e8087faac1748268b6c"
+  },
   "artifacts": {
     "evidence": "container-ubuntu-fixture-package-evidence",
     "candidate": "container-ubuntu-fixture-packages",
@@ -103,5 +123,5 @@
     "os_qualified": false,
     "release_qualified": false
   },
-  "scope": "Manual hosted producer for a pinned unselected Ubuntu package candidate; no image consumer, selection or qualification"
+  "scope": "Manual hosted producer consuming selected retained metadata for an unselected Ubuntu package candidate; no image consumer or qualification"
 }
