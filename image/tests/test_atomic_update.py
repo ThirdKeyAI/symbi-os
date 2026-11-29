@@ -27,6 +27,7 @@ from image.atomic.update_contract import (NEGATIVE_UPDATE_SOURCE, POSITIVE_OVERL
 from image.atomic.update_boot import (DISPOSABLE_PHASE_TIMEOUT_SECONDS,
                                       TRANSITION_COLLECTOR_STAGES,
                                       TRANSITION_COLLECTOR_STAGE_OPERATION_SHA256,
+                                      TRANSITION_AVC_JOURNAL_COMMAND,
                                       _SENSITIVE_ASSIGNMENT as VALIDATOR_SENSITIVE,
                                       _validate_controller_identity as
                                       validate_boot_controller_identity,
@@ -3599,14 +3600,134 @@ class AtomicUpdateTests(unittest.TestCase):
             self.avc_command_observation(exit_code=0, stdout=raw.encode()))
         self.assertNotIn(cursor, json.dumps(bounded, sort_keys=True))
 
-        entrypoint = raw.replace(
+        self.assertEqual(AVC_JOURNAL_COMMAND, TRANSITION_AVC_JOURNAL_COMMAND)
+        self.assertEqual(
+            AVC_JOURNAL_COMMAND[7],
+            '--grep=avc:[[:space:]]+denied.*[[:space:]]path="'
+            '(?:/usr/libexec/symbi-atomic-update(?:-controller\\.py)?|'
+            '/usr/bin/python3(?:\\.[0-9]+)?)"',
+        )
+        executable_targets = (
+            ("/usr/libexec/symbi-atomic-update", source_context),
+            ("/usr/libexec/symbi-atomic-update-controller.py",
+             CONTROLLER_CONTEXT),
+            ("/usr/bin/python3", CONTROLLER_CONTEXT),
+            ("/usr/bin/python3.15", CONTROLLER_CONTEXT),
+        )
+        for target, target_source in executable_targets:
+            changed = raw.replace(
+                'path=\\"/usr/libexec/symbi-atomic-update\\"',
+                f'path=\\"{target}\\"').replace(
+                    "scontext=" + source_context,
+                    "scontext=" + target_source)
+            with self.subTest(target=target, source=target_source):
+                parsed = parse_avc_evidence(changed, source, service)
+                self.assertEqual(parsed["records"][0]["path_field"], "path")
+                self.assertEqual(parsed["records"][0]["path"], target)
+                self.assertEqual(
+                    parsed["records"][0]["source_context"], target_source)
+                report = self.transition_failure_report()
+                report["avc"]["records"][0]["path"] = target
+                report["avc"]["records"][0]["source_context"] = target_source
+                self.assertEqual(
+                    validate_transition_failure_report(report, "a" * 64),
+                    report)
+
+        for field, target in (
+                ("name", "symbi-atomic-update"),
+                ("name", "symbi-atomic-update-controller.py"),
+                ("name", "python3"),
+                ("name", "python3.15"),
+                ("name", "/usr/libexec/symbi-atomic-update"),
+                ("name", "/usr/bin/python3"),
+                ("path", "/usr/bin/python"),
+                ("path", "/usr/bin/python3.latest"),
+                ("path", "/usr/bin/python3.15.1"),
+                ("path", "/usr/libexec/unrelated"),
+                ("path", "/tmp/symbi-atomic-update"),
+                ("path", "/tmp/python3"),
+                ("name", "python"),
+                ("name", "python3.latest"),
+                ("name", "python3.15.1"),
+                ("name", "unrelated")):
+            changed = raw.replace(
+                'path=\\"/usr/libexec/symbi-atomic-update\\"',
+                f'{field}=\\"{target}\\"')
+            with self.subTest(field=field, target=target), \
+                    self.assertRaisesRegex(ValueError, "enforcing probe"):
+                parse_avc_evidence(changed, source, service)
+            report = self.transition_failure_report()
+            report["avc"]["records"][0]["path_field"] = field
+            report["avc"]["records"][0]["path"] = target
+            with self.subTest(validator_field=field, validator_target=target), \
+                    self.assertRaisesRegex(ValueError, "AVC record"):
+                validate_transition_failure_report(report, "a" * 64)
+
+        for target, wrong_source in (
+                ("/usr/libexec/symbi-atomic-update", CONTROLLER_CONTEXT),
+                ("/usr/libexec/symbi-atomic-update-controller.py",
+                 source_context),
+                ("/usr/bin/python3", source_context)):
+            changed = raw.replace(
+                'path=\\"/usr/libexec/symbi-atomic-update\\"',
+                f'path=\\"{target}\\"').replace(
+                    "scontext=" + source_context,
+                    "scontext=" + wrong_source)
+            with self.subTest(target=target, wrong_source=wrong_source), \
+                    self.assertRaisesRegex(ValueError, "source does not bind"):
+                parse_avc_evidence(changed, source, service)
+            report = self.transition_failure_report()
+            report["avc"]["records"][0]["path"] = target
+            report["avc"]["records"][0]["source_context"] = wrong_source
+            with self.subTest(validator_target=target,
+                              validator_source=wrong_source), \
+                    self.assertRaisesRegex(ValueError, "source does not bind"):
+                validate_transition_failure_report(report, "a" * 64)
+
+        collision = raw.replace(
+            'comm=\\"(sd-exec)\\"', 'comm=\\"unrelated\\"').replace(
+                'path=\\"/usr/libexec/symbi-atomic-update\\" dev=\\"vda3\\"',
+                'name=\\"python3\\" dev=\\"tmpfs\\"').replace(
+                    "scontext=" + source_context,
+                    "scontext=" + CONTROLLER_CONTEXT).replace(
+                        "tcontext=" + CONTROLLER_CONTEXT + " tclass=process",
+                        "tcontext=system_u:object_r:tmp_t:s0 tclass=file"
+                    ).replace("{ transition }", "{ read }")
+        self.assertIn('pid=654 comm=\\"unrelated\\"', collision)
+        self.assertIn('"__MONOTONIC_TIMESTAMP": "1002"', collision)
+        with self.assertRaisesRegex(ValueError, "enforcing probe"):
+            parse_avc_evidence(collision, source, service)
+        collision_report = self.transition_failure_report()
+        collision_record = collision_report["avc"]["records"][0]
+        collision_record.update({
+            "comm": "unrelated",
+            "path_field": "name",
+            "path": "python3",
+            "source_context": CONTROLLER_CONTEXT,
+            "target_context": "system_u:object_r:tmp_t:s0",
+            "class": "file",
+            "permissions": ["read"],
+        })
+        self.assertEqual(collision_record["pid"],
+                         int(collision_report["service"]["ExecMainPID"]))
+        self.assertEqual(collision_record["receipt_monotonic_usec"], 1002)
+        with self.assertRaisesRegex(ValueError, "AVC record"):
+            validate_transition_failure_report(collision_report, "a" * 64)
+
+        controller_file = raw.replace(
+            'path=\\"/usr/libexec/symbi-atomic-update\\"',
+            'path=\\"/usr/libexec/symbi-atomic-update-controller.py\\"'
+        ).replace(
             "scontext=" + source_context,
             "scontext=" + CONTROLLER_CONTEXT).replace(
                 "tcontext=" + CONTROLLER_CONTEXT + " tclass=process",
                 "tcontext=system_u:object_r:symbi_atomic_update_exec_t:s0 "
-                "tclass=file")
+                "tclass=file").replace(
+                    'comm=\\"(sd-exec)\\"', 'comm=\\"unrelated\\"'
+                ).replace("{ transition }", "{ read }")
         self.assertEqual(
-            parse_avc_evidence(entrypoint, source, service)["records"][0]["class"],
+            parse_avc_evidence(controller_file, source, service)["records"][0]
+            ["class"],
             "file",
         )
         reordered = raw.replace('"1002"', '"999"')

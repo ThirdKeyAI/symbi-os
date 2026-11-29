@@ -794,10 +794,12 @@ It then sets `FD_CLOEXEC`; the controller accepts the receipt only after the
 pipe reaches EOF at exec. Switches bind the selected new manifest digest and
 rollback binds the exact predecessor digest.
 
-If the fixed probe fails, the existing failure-only service now binds its
-source-context observation and AVC query to this compiled launcher entrypoint,
-then retains only the existing bounded, redacted diagnostic. It does not run an
-alternate transition or authorize a bootc operation.
+If the fixed probe fails, the launcher reports only a fixed `execve` failure
+class. The failure-only service binds its AVC query to the exact absolute
+launcher, controller or Python path, the expected source domain, and the main
+process PID and time window. It retains only the existing bounded, redacted
+diagnostic. It does not run an alternate transition or authorize a bootc
+operation.
 
 The installed-image inspection, retained preflight, guest expectation and host
 validator all require the same launcher, bridge, controller, manifest, source

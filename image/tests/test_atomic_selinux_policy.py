@@ -507,6 +507,21 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         self.assertIn(
             '(char *)controller, "--advance",\n        (char *)expected, '
             '(char *)policy, NULL', source)
+        self.assertIn("execution_error = errno;", source)
+        self.assertEqual(source.count("execution_error = errno;"), 2)
+        for message in (
+                "Atomic update controller execution denied",
+                "Atomic update controller executable missing",
+                "Atomic update controller execution failed"):
+            self.assertIn(message, source)
+        self.assertIn("error == EACCES || error == EPERM", source)
+        self.assertIn("error == ENOENT", source)
+        self.assertIn(
+            'execve("/usr/bin/python3", probe_argv, environment);\n'
+            '        execution_error = errno;', source)
+        self.assertIn(
+            'execve("/usr/bin/python3", update_argv, environment);\n'
+            '        execution_error = errno;', source)
 
     def test_compiled_bridge_dispatches_only_fixed_operations_and_closes_receipt(self):
         source = (ROOT / "image/atomic/selinux/symbi-bootc-transition.c").read_text()

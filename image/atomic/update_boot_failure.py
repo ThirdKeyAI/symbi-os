@@ -20,6 +20,7 @@ CONTROLLER_PROBE_COMMAND = [
     "/usr/libexec/symbi-atomic-update", "--probe",
 ]
 PROBE_ENTRYPOINT = "/usr/libexec/symbi-atomic-update"
+CONTROLLER_SCRIPT = "/usr/libexec/symbi-atomic-update-controller.py"
 STATUS_PROPERTIES = (
     "Result,ExecMainCode,ExecMainStatus,ActiveState,SubState,InvocationID,"
     "ExecMainPID,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic"
@@ -37,13 +38,18 @@ SOURCE_JOURNAL_COMMAND = [
     "--output-fields=MESSAGE,__CURSOR,__MONOTONIC_TIMESTAMP,_COMM,_PID,"
     "_TRANSPORT,_SYSTEMD_UNIT,_SYSTEMD_INVOCATION_ID", "--lines=25",
 ]
+AVC_EXECUTABLE_TARGET_PATTERN = (
+    r"(?:/usr/libexec/symbi-atomic-update(?:-controller\.py)?|"
+    r"/usr/bin/python3(?:\.[0-9]+)?)"
+)
 AVC_JOURNAL_COMMAND = [
     "/usr/bin/journalctl", "--boot=0", "--no-pager", "--quiet",
     "--output=json",
     "--output-fields=MESSAGE,__CURSOR,__MONOTONIC_TIMESTAMP,_TRANSPORT,"
     "_AUDIT_ID",
     "--lines=33",
-    "--grep=avc:[[:space:]]+denied.*(?:path|name)=\"/usr/libexec/symbi-atomic-update\"",
+    "--grep=avc:[[:space:]]+denied.*[[:space:]]path=\""
+    + AVC_EXECUTABLE_TARGET_PATTERN + "\"",
     "_TRANSPORT=audit", "+", "_TRANSPORT=kernel",
 ]
 STRUCTURED_JOURNAL_MAX_BYTES = 64 * 1024
@@ -425,12 +431,28 @@ def _avc_field(message, name, *, quoted=False):
     return matches[0]
 
 
+def _valid_avc_executable_target(field, value):
+    """Accept only an exact absolute launcher, controller, or Python path."""
+    return (field == "path" and isinstance(value, str)
+            and (value in {PROBE_ENTRYPOINT, CONTROLLER_SCRIPT}
+                 or re.fullmatch(r"/usr/bin/python3(?:\.[0-9]+)?", value)
+                    is not None))
+
+
+def _valid_avc_target_source(value, source_context,
+                             pre_probe_source_context):
+    """Bind each exact executable path to the domain that can access it."""
+    if value == PROBE_ENTRYPOINT:
+        return source_context == pre_probe_source_context
+    return source_context == CONTROLLER_CONTEXT
+
+
 def parse_avc_evidence(raw, source, service=None):
     """Retain only allowlisted fields from enforcing AVCs for this exact probe."""
-    source_context = (source.get("source_context")
-                      if isinstance(source, dict) else None)
-    if (not isinstance(source_context, str)
-            or _SELINUX_CONTEXT.fullmatch(source_context) is None
+    pre_probe_source_context = (source.get("source_context")
+                                if isinstance(source, dict) else None)
+    if (not isinstance(pre_probe_source_context, str)
+            or _SELINUX_CONTEXT.fullmatch(pre_probe_source_context) is None
             or source.get("requested_context") != CONTROLLER_CONTEXT):
         raise ValueError("invalid transition source observation")
     items = _structured_journal_lines(raw, AVC_MAX_RECORDS)
@@ -497,7 +519,8 @@ def parse_avc_evidence(raw, source, service=None):
         pid = int(pid_text) if re.fullmatch(r"[0-9]{1,10}", pid_text) else 0
         audit_serial = int(serial_text)
         command = _avc_field(message, "comm", quoted=True)
-        if (len(path_matches) != 1 or path_matches[0][1] != PROBE_ENTRYPOINT
+        if (len(path_matches) != 1
+                or not _valid_avc_executable_target(*path_matches[0])
                 or re.fullmatch(r"[A-Za-z0-9_.()\-]{1,64}", command) is None
                 or _SELINUX_CONTEXT.fullmatch(source_context) is None
                 or _SELINUX_CONTEXT.fullmatch(target_context) is None
@@ -514,6 +537,11 @@ def parse_avc_evidence(raw, source, service=None):
                      <= int(service["ExecMainExitTimestampMonotonic"])
                         + JOURNAL_CORRELATION_MARGIN_USEC)):
             raise ValueError("transition AVC falls outside the main process")
+        if not _valid_avc_target_source(
+                path_matches[0][1], source_context,
+                pre_probe_source_context):
+            raise ValueError(
+                "transition AVC source does not bind the requested transition")
         records.append({
             "audit_serial": audit_serial,
             "audit_serial_source": serial_source,
@@ -522,7 +550,7 @@ def parse_avc_evidence(raw, source, service=None):
             "pid": pid,
             "comm": command,
             "path_field": path_matches[0][0],
-            "path": PROBE_ENTRYPOINT,
+            "path": path_matches[0][1],
             "source_context": source_context,
             "target_context": target_context,
             "class": target_class,
@@ -530,9 +558,6 @@ def parse_avc_evidence(raw, source, service=None):
             "permissive": False,
             "cursor_sha256": hashlib.sha256(cursor.encode()).hexdigest(),
         })
-    allowed_sources = {source["source_context"], source["requested_context"]}
-    if any(item["source_context"] not in allowed_sources for item in records):
-        raise ValueError("transition AVC source does not bind the requested transition")
     if (len({item["audit_serial"] for item in records}) != len(records)
             or len({item["cursor_sha256"] for item in records}) != len(records)):
         raise ValueError("transition AVC records are duplicated")
@@ -837,7 +862,7 @@ def _raise_avc(reason, observation, failure_kind="invalid-evidence",
 
 
 def bounded_avc_evidence(source, service, run=None):
-    """Query only controller-entrypoint AVC denials from the current boot."""
+    """Query only fixed launcher, controller, or Python execution denials."""
     run = bounded_command_result if run is None else run
     try:
         result = run(
