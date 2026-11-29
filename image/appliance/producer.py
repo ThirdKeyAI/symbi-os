@@ -3,18 +3,23 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import time
 
 try:
     from .contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                            FIRST_BOOT_TIMEOUT_SECONDS, SCOPE,
+                           PRODUCER_INITIALIZATION_FAILURE_TYPES,
+                           PRODUCER_INITIALIZATION_PHASES,
                            VIRTUAL_DISK_BYTES, failure_record,
                            provision_qemu_arguments, sha256, unique_json,
                            validate_guest_report, validate_source_binding)
 except ImportError:  # Copied as a standalone hosted-container program.
     from contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                           FIRST_BOOT_TIMEOUT_SECONDS, SCOPE,
+                          PRODUCER_INITIALIZATION_FAILURE_TYPES,
+                          PRODUCER_INITIALIZATION_PHASES,
                           VIRTUAL_DISK_BYTES, failure_record,
                           provision_qemu_arguments, sha256, unique_json,
                           validate_guest_report, validate_source_binding)
@@ -67,6 +72,123 @@ def producer_failure_status(phase, error, child):
     }
 
 
+def _write_initialization_failure(output, phase, error):
+    """Write one fixed early-failure marker without retaining exception content."""
+    failure_type = type(error).__name__
+    if failure_type not in PRODUCER_INITIALIZATION_FAILURE_TYPES:
+        failure_type = "Exception"
+    if phase not in PRODUCER_INITIALIZATION_PHASES:
+        return False
+    raw = (json.dumps({
+        "schema": 1, "phase": phase, "failure_type": failure_type,
+    }, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+    directory = descriptor = None
+    created = False
+    name = "initialization-failure.json"
+    try:
+        parent = output.lstat()
+        if output.is_symlink() or not stat.S_ISDIR(parent.st_mode):
+            return False
+        directory = os.open(
+            output, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+        )
+        opened = os.fstat(directory)
+        if ((opened.st_dev, opened.st_ino) != (parent.st_dev, parent.st_ino)
+                or not stat.S_ISDIR(opened.st_mode)
+                or stat.S_IMODE(opened.st_mode) != 0o700
+                or opened.st_uid != os.geteuid() or opened.st_gid != os.getegid()
+                or os.listdir(directory)):
+            return False
+        descriptor = os.open(
+            name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        created = True
+        written = 0
+        while written < len(raw):
+            count = os.write(descriptor, raw[written:])
+            if count <= 0:
+                raise OSError("Early appliance diagnostic write did not progress")
+            written += count
+        os.fsync(descriptor)
+        info = os.fstat(descriptor)
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_uid != os.geteuid() or info.st_gid != os.getegid()
+                or info.st_nlink != 1 or info.st_size != len(raw)):
+            raise ValueError("Invalid early appliance diagnostic")
+        os.fsync(directory)
+        return True
+    except (OSError, ValueError):
+        if created and directory is not None:
+            try:
+                os.unlink(name, dir_fd=directory)
+            except OSError:
+                pass
+        return False
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        if directory is not None:
+            try:
+                os.close(directory)
+            except OSError:
+                pass
+
+
+def _initialize_producer():
+    """Apply every early guard and leave only a fixed diagnostic on failure."""
+    inputs, output = Path("/inputs"), Path("/output")
+    phase = "identity"
+    try:
+        if os.geteuid() != 10001 or not Path("/run/.containerenv").exists():
+            raise ValueError("Use only the unprivileged hosted appliance container")
+        phase = "cgroup-path"
+        group = Path("/sys/fs/cgroup") / Path(
+            Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
+        ).relative_to("/")
+        phase = "resource-limits"
+        limits = {name: (group / name).read_text().strip()
+                  for name in ("memory.max", "memory.swap.max", "cpu.max", "pids.max")}
+        if limits != APPLIANCE_CONTAINER_LIMITS:
+            raise ValueError("Appliance producer resource limits changed")
+        phase = "process-isolation"
+        process = {
+            key: value.strip()
+            for key, value in (
+                line.split(":", 1)
+                for line in Path("/proc/self/status").read_text().splitlines()
+                if ":" in line
+            )
+        }
+        if (process.get("CapEff") != "0000000000000000"
+                or process.get("NoNewPrivs") != "1"):
+            raise ValueError("Appliance producer process isolation changed")
+        phase = "mount-isolation"
+        if (not os.statvfs("/").f_flag & os.ST_RDONLY
+                or not os.statvfs("/inputs/atomic.raw").f_flag & os.ST_RDONLY):
+            raise ValueError("Appliance producer mount isolation changed")
+        phase = "network-isolation"
+        if sorted(path.name for path in Path("/sys/class/net").iterdir()) != ["lo"]:
+            raise ValueError("Appliance producer network isolation changed")
+        phase = "source-input"
+        expected = unique_json((inputs / "expected.json").read_bytes())
+        source = validate_source_binding(expected.get("source_binding"))
+        return group, limits, inputs, output, expected, source
+    except Exception as error:
+        try:
+            _write_initialization_failure(output, phase, error)
+        except Exception:
+            # Diagnostic creation is best-effort and must never replace the
+            # original identity, isolation, or source-validation failure.
+            pass
+        raise
+
+
 def await_first_boot_report(child, start, evidence):
     """Accept a report only after one timely, clean, success-triggered QEMU exit."""
     while child.poll() is None:
@@ -86,23 +208,7 @@ def await_first_boot_report(child, start, evidence):
 
 
 def main():
-    if os.geteuid() != 10001 or not Path("/run/.containerenv").exists():
-        raise SystemExit("Use only the unprivileged hosted appliance container")
-    group = Path("/sys/fs/cgroup") / Path(
-        Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
-    limits = {name: (group / name).read_text().strip()
-              for name in ("memory.max", "memory.swap.max", "cpu.max", "pids.max")}
-    process = {key: value.strip() for key, value in
-               (line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)}
-    if (limits != APPLIANCE_CONTAINER_LIMITS
-            or process["CapEff"] != "0000000000000000" or process["NoNewPrivs"] != "1"
-            or not os.statvfs("/").f_flag & os.ST_RDONLY
-            or not os.statvfs("/inputs/atomic.raw").f_flag & os.ST_RDONLY
-            or sorted(path.name for path in Path("/sys/class/net").iterdir()) != ["lo"]):
-        raise ValueError("Appliance producer isolation changed")
-    inputs, output = Path("/inputs"), Path("/output")
-    expected = unique_json((inputs / "expected.json").read_bytes())
-    source = validate_source_binding(expected.get("source_binding"))
+    group, limits, inputs, output, expected, source = _initialize_producer()
     result = failure_record(source, "producer-incomplete")
     result.update({"limits": limits, "command": provision_qemu_arguments()})
     child = None

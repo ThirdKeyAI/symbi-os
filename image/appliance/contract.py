@@ -48,6 +48,14 @@ PRODUCER_FAILURE_KINDS = frozenset({
     "exception", "qemu-exit", "subprocess-exit", "subprocess-timeout",
     "controller-timeout",
 })
+PRODUCER_INITIALIZATION_PHASES = frozenset({
+    "identity", "cgroup-path", "resource-limits", "process-isolation",
+    "mount-isolation", "network-isolation", "source-input",
+})
+PRODUCER_INITIALIZATION_FAILURE_TYPES = frozenset({
+    "Exception", "IndexError", "JSONDecodeError", "KeyError", "OSError",
+    "TypeError", "ValueError",
+})
 PRODUCER_SUBPROCESS_TIMEOUTS = {
     "input-validation": frozenset({15}),
     "raw-conversion": frozenset({1200}),
@@ -322,6 +330,24 @@ def _validate_producer_container(value):
     return True
 
 
+def _validate_producer_initialization(value, source):
+    """Validate one untrusted early-child observation bound by the controller."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {
+            "authority", "phase", "failure_type", "bytes", "source_binding",
+        }
+        and value.get("authority") == "untrusted-child-initialization-observation"
+        and isinstance(value.get("phase"), str)
+        and value["phase"] in PRODUCER_INITIALIZATION_PHASES
+        and isinstance(value.get("failure_type"), str)
+        and value["failure_type"] in PRODUCER_INITIALIZATION_FAILURE_TYPES
+        and type(value.get("bytes")) is int
+        and 0 < value["bytes"] <= 4096
+        and value.get("source_binding") == source
+    )
+
+
 def _validate_failure_diagnostics(value):
     if (not isinstance(value, dict)
             or any(phase not in FAILURE_LOG_BOUNDS for phase in value)):
@@ -462,7 +488,7 @@ def producer_failure_type_matches(status, failure_type):
 
 def controller_failure_record(source_binding, stage, error_type, cleanup, resources,
                               diagnostics=None, child_results=None,
-                              producer_container=None):
+                              producer_container=None, producer_initialization=None):
     """Return a bounded, path-free failure receipt for the hosted controller."""
     source = validate_source_binding(source_binding)
     if stage not in CONTROLLER_STAGES:
@@ -491,19 +517,28 @@ def controller_failure_record(source_binding, stage, error_type, cleanup, resour
         raise ValueError("Invalid appliance child-result state")
     if not _validate_producer_container(producer_container):
         raise ValueError("Invalid appliance producer container state")
+    if (producer_initialization is not None
+            and not _validate_producer_initialization(producer_initialization, source)):
+        raise ValueError("Invalid appliance producer initialization diagnostic")
     external_invalidation = (
         stage == "cleanup" and error_type == "AtomicControllerFailure")
     if external_invalidation:
-        if (resources or diagnostics or child_results
-                or producer_container is not None):
+        if (resources or diagnostics or child_results or producer_container is not None
+                or producer_initialization is not None):
             raise ValueError("External appliance invalidation retained child state")
     elif stage in PRODUCER_ATTEMPT_STAGES:
         if set(child_results) != set(FAILURE_LOG_BOUNDS):
             raise ValueError("Incomplete appliance child-result state")
         if producer_container is None:
             raise ValueError("Missing appliance producer container state")
+        if producer_initialization is not None:
+            if (stage != "producer" or error_type != "CalledProcessError"
+                    or child_results != {"producer": "missing", "reboot": "missing"}
+                    or resources or diagnostics
+                    or producer_container["State"]["ExitCode"] == 0):
+                raise ValueError("Unexpected appliance producer initialization diagnostic")
     elif (child_results not in ({}, {"producer": "missing", "reboot": "missing"})
-          or producer_container is not None):
+          or producer_container is not None or producer_initialization is not None):
         raise ValueError("Unexpected pre-producer appliance child state")
     result = failure_record(source, error_type)
     result.update({
@@ -515,6 +550,8 @@ def controller_failure_record(source_binding, stage, error_type, cleanup, resour
         "child_results": child_results,
         "producer_container": producer_container,
     })
+    if producer_initialization is not None:
+        result["producer_initialization"] = producer_initialization
     return result
 
 

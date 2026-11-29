@@ -18,6 +18,8 @@ from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                                       FAILURE_ERROR_CLASSES, FAILURE_LOG_BOUNDS,
                                       FAILURE_REJECTION_REASONS, FAILURE_STATUS_SENTINELS,
                                       PRODUCER_CONTAINER_NAME,
+                                      PRODUCER_INITIALIZATION_FAILURE_TYPES,
+                                      PRODUCER_INITIALIZATION_PHASES,
                                       RETENTION_DAYS, SDDM_CONFIGURATION, SCOPE,
                                       build_manifest,
                                       classify_failure_resource_receipt,
@@ -561,6 +563,30 @@ def _failure_diagnostic(output, phase, source):
     return diagnostic, receipt, state
 
 
+def _producer_initialization_diagnostic(output, source):
+    """Bind one fixed untrusted early-child marker to the controller source."""
+    raw, refused = _failure_input(
+        output / "initialization-failure.json", 4096,
+    )
+    if refused is not None:
+        return None
+    value = unique_json(raw)
+    if (set(value) != {"schema", "phase", "failure_type"}
+            or type(value.get("schema")) is not int or value["schema"] != 1
+            or not isinstance(value.get("phase"), str)
+            or value["phase"] not in PRODUCER_INITIALIZATION_PHASES
+            or not isinstance(value.get("failure_type"), str)
+            or value["failure_type"] not in PRODUCER_INITIALIZATION_FAILURE_TYPES):
+        raise ValueError("Invalid appliance producer initialization marker")
+    return {
+        "authority": "untrusted-child-initialization-observation",
+        "phase": value["phase"],
+        "failure_type": value["failure_type"],
+        "bytes": len(raw),
+        "source_binding": source,
+    }
+
+
 def _remove_local_output(path):
     """Remove one known cache output without following a link."""
     try:
@@ -1071,6 +1097,7 @@ def validate_retained_evidence(root, expected_expiry=None):
             result.get("source_binding"), result.get("stage"), result.get("failure"),
             result.get("cleanup"), result.get("resources"), result.get("diagnostics"),
             result.get("child_results"), result.get("producer_container"),
+            result.get("producer_initialization"),
         )
         if uncaptured_inner_failure:
             exact = _uncaptured_inner_failure_record(
@@ -1522,6 +1549,7 @@ def produce_appliance(root, group, podman, image_id, disk, source_binding, conta
     except Exception as error:
         resources, diagnostics, child_results = {}, {}, {}
         producer_container = None
+        producer_initialization = None
         producer_state_required = PRODUCER_CONTAINER_NAME in containers
         producer_state_failed = False
         if producer_state_required:
@@ -1547,6 +1575,15 @@ def produce_appliance(root, group, podman, image_id, disk, source_binding, conta
                 resources[name] = receipt
             if diagnostic is not None:
                 diagnostics[name] = diagnostic
+        if (producer_state_required
+                and child_results.get("producer") == "missing"):
+            try:
+                producer_initialization = _producer_initialization_diagnostic(
+                    stage / "output", source,
+                )
+            except (OSError, ValueError, TypeError, UnicodeError,
+                    json.JSONDecodeError):
+                producer_initialization = None
         cleanup = {
             "stage_directory_removed": _remove_local_output(stage),
             "user_artifact_absent": _remove_local_output(artifact_output),
@@ -1567,6 +1604,7 @@ def produce_appliance(root, group, podman, image_id, disk, source_binding, conta
         failure = controller_failure_record(
             source, progress["stage"], type(error).__name__, cleanup, resources,
             diagnostics, child_results, producer_container,
+            producer_initialization,
         )
         _write_controller_record(evidence, failure)
         raise
@@ -1636,6 +1674,7 @@ def finalize_failed_appliance_evidence(root, capture_failure=None):
             source, result.get("stage"), result.get("failure"),
             result.get("cleanup"), result.get("resources"), result.get("diagnostics"),
             result.get("child_results"), result.get("producer_container"),
+            result.get("producer_initialization"),
         )
     except (TypeError, UnicodeError, ValueError):
         exact = None

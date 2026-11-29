@@ -174,6 +174,25 @@ diagnostic change preserves the sanitized inner result for that one capture reas
 only when the exact cleanup receipt is consumed and final unit/cgroup absence is
 proven.
 
+Exact-head run `46307941383` at
+`ca0bcc33d3c1ef2a8dc62c4a4a4d1e8cda0eacd3` failed before the named producer
+created its child result. Its retained all-false receipt records container exit 1,
+`OOMKilled=false`, both child results missing, and complete local cleanup. Because
+the outer unit's control group had already disappeared, outer OOM status remains
+unknown. It published no qcow2. A missing child result must therefore remain
+diagnosable without retaining the child's traceback. The producer now writes one
+exclusive, 4 KiB-bounded marker for failures in the identity, cgroup-path, resource,
+process, mount, network, or source-input checks. The marker contains only a fixed
+phase and exception class. The controller binds that untrusted observation to its
+exact source record and may retain it only after inspecting the named container and
+proving the first remove-and-absence cleanup. Unsafe, malformed, or unbounded markers,
+failed container inspection, and failed cleanup retain no such diagnostic.
+An identity mismatch may intentionally leave no marker: the marker writer requires
+the output directory to be owned by the producer's observed effective identity, so
+an unexpected identity cannot write through the expected producer-owned output.
+The controller then retains only the fixed missing-child state and its independently
+observed container and cleanup receipts.
+
 The diagnostic retry keeps the 5 GiB outer limit, 4 GiB child limits, and zero-swap
 policy unchanged. Failure evidence assigns each child result one fixed state:
 missing, unreadable, invalid schema, rejected resource receipt, accepted receipt,

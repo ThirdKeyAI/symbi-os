@@ -36,6 +36,7 @@ from image.appliance.hosted import (EVIDENCE_FILE_LIMITS,
                                     PUBLIC_ARTIFACT_FILES,
                                     SUCCESS_EVIDENCE_FILES,
                                     _failure_diagnostic, _installed_desktop_bindings,
+                                    _producer_initialization_diagnostic,
                                     _producer_container_state,
                                     _remove_producer_container,
                                     consume_appliance_cleanup_receipt,
@@ -2359,6 +2360,157 @@ class InteractiveApplianceContract(unittest.TestCase):
                 self.assertFalse(
                     _remove_producer_container(["podman"], failed_run))
 
+    def test_early_producer_marker_is_fixed_bounded_and_source_bound(self):
+        from image.appliance.producer import _write_initialization_failure
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            output.mkdir(mode=0o700)
+            secret = "/home/runner/private token=topsecret"
+            self.assertTrue(_write_initialization_failure(
+                output, "mount-isolation", ValueError(secret),
+            ))
+            marker = output / "initialization-failure.json"
+            raw = marker.read_bytes()
+            self.assertLessEqual(len(raw), 4096)
+            self.assertEqual(stat.S_IMODE(marker.stat().st_mode), 0o600)
+            self.assertEqual(json.loads(raw), {
+                "schema": 1,
+                "phase": "mount-isolation",
+                "failure_type": "ValueError",
+            })
+            self.assertNotIn(secret.encode(), raw)
+            diagnostic = _producer_initialization_diagnostic(
+                output, source_binding(),
+            )
+            self.assertEqual(diagnostic, {
+                "authority": "untrusted-child-initialization-observation",
+                "phase": "mount-isolation",
+                "failure_type": "ValueError",
+                "bytes": len(raw),
+                "source_binding": source_binding(),
+            })
+
+            marker.unlink()
+            marker.symlink_to("/etc/passwd")
+            self.assertIsNone(_producer_initialization_diagnostic(
+                output, source_binding(),
+            ))
+
+    def test_initialization_marker_failure_never_masks_the_guard_failure(self):
+        from image.appliance import producer
+
+        with mock.patch.object(producer.os, "geteuid", return_value=0), \
+                mock.patch.object(
+                    producer, "_write_initialization_failure",
+                    side_effect=RuntimeError("diagnostic failed"),
+                ):
+            with self.assertRaisesRegex(
+                    ValueError, "unprivileged hosted appliance container"):
+                producer._initialize_producer()
+
+    def test_initializer_classifies_each_early_guard_before_writing_marker(self):
+        from image.appliance import producer
+
+        configuration = {}
+
+        class FakePath:
+            def __init__(self, value):
+                self.value = value.value if isinstance(value, FakePath) else str(value)
+
+            def __str__(self):
+                return self.value
+
+            def __truediv__(self, other):
+                left, right = self.value.rstrip("/"), str(other).lstrip("/")
+                return FakePath((left + "/" + right) if left else "/" + right)
+
+            def relative_to(self, root):
+                if str(root) != "/" or not self.value.startswith("/"):
+                    raise ValueError("outside fake root")
+                return FakePath(self.value[1:])
+
+            @property
+            def name(self):
+                return self.value.rsplit("/", 1)[-1]
+
+            def exists(self):
+                return self.value == "/run/.containerenv"
+
+            def read_text(self):
+                if self.value == "/proc/self/cgroup":
+                    return configuration["cgroup"]
+                if self.value == "/proc/self/status":
+                    return configuration["status"]
+                prefix = "/sys/fs/cgroup/scope/"
+                if self.value.startswith(prefix):
+                    return configuration["limits"][self.name] + "\n"
+                raise FileNotFoundError(self.value)
+
+            def read_bytes(self):
+                if self.value == "/inputs/expected.json":
+                    return configuration["expected"]
+                raise FileNotFoundError(self.value)
+
+            def iterdir(self):
+                if self.value != "/sys/class/net":
+                    raise FileNotFoundError(self.value)
+                return [FakePath(self.value + "/" + name)
+                        for name in configuration["networks"]]
+
+        cases = (
+            ("cgroup-path", {"cgroup": "malformed\n"}, IndexError),
+            ("resource-limits", {"limits": {"memory.max": "1"}}, ValueError),
+            ("process-isolation", {
+                "status": "CapEff:\t0000000000000001\nNoNewPrivs:\t1\n",
+            }, ValueError),
+            ("mount-isolation", {"read_only": False}, ValueError),
+            ("network-isolation", {"networks": ["lo", "eth0"]}, ValueError),
+            ("source-input", {"expected": b"{not-json\n"}, json.JSONDecodeError),
+        )
+        for expected_phase, changes, expected_error in cases:
+            with self.subTest(phase=expected_phase):
+                configuration.clear()
+                configuration.update({
+                    "cgroup": "0::/scope\n",
+                    "limits": dict(APPLIANCE_CONTAINER_LIMITS),
+                    "status": (
+                        "CapEff:\t0000000000000000\n"
+                        "NoNewPrivs:\t1\n"
+                    ),
+                    "read_only": True,
+                    "networks": ["lo"],
+                    "expected": json.dumps(source_binding()).encode(),
+                })
+                for name, value in changes.items():
+                    if name == "limits":
+                        configuration[name].update(value)
+                    else:
+                        configuration[name] = value
+                observed = []
+
+                def capture(_output, phase, error):
+                    observed.append((phase, type(error).__name__))
+                    return True
+
+                def statvfs(_path):
+                    return mock.Mock(
+                        f_flag=os.ST_RDONLY if configuration["read_only"] else 0,
+                    )
+
+                with mock.patch.object(producer, "Path", FakePath), \
+                        mock.patch.object(producer.os, "geteuid", return_value=10001), \
+                        mock.patch.object(producer.os, "statvfs", side_effect=statvfs), \
+                        mock.patch.object(
+                            producer, "_write_initialization_failure",
+                            side_effect=capture,
+                        ):
+                    with self.assertRaises(expected_error):
+                        producer._initialize_producer()
+                self.assertEqual(observed, [
+                    (expected_phase, expected_error.__name__),
+                ])
+
     def test_child_failure_retains_only_allowlisted_structured_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "output"
@@ -2876,6 +3028,59 @@ class InteractiveApplianceContract(unittest.TestCase):
                 child_results={"producer": "missing", "reboot": "missing"},
             )
 
+    def test_initialization_diagnostic_requires_exact_missing_child_failure_shape(self):
+        cleanup = {
+            "stage_directory_removed": True, "user_artifact_absent": True,
+            "screenshot_artifact_absent": True,
+            "non_controller_evidence_removed": True,
+        }
+        initialization = {
+            "authority": "untrusted-child-initialization-observation",
+            "phase": "resource-limits",
+            "failure_type": "ValueError",
+            "bytes": 72,
+            "source_binding": source_binding(),
+        }
+        valid = controller_failure_record(
+            source_binding(), "producer", "CalledProcessError", cleanup, {},
+            child_results={"producer": "missing", "reboot": "missing"},
+            producer_container=producer_container_evidence(exit_code=1),
+            producer_initialization=initialization,
+        )
+        self.assertEqual(valid["producer_initialization"], initialization)
+
+        invalid_calls = (
+            {"stage": "reboot"},
+            {"error_type": "ValueError"},
+            {"child_results": {"producer": "unreadable", "reboot": "missing"}},
+            {"producer_container": producer_container_evidence(exit_code=0)},
+        )
+        for changes in invalid_calls:
+            arguments = {
+                "source_binding": source_binding(),
+                "stage": "producer",
+                "error_type": "CalledProcessError",
+                "cleanup": cleanup,
+                "resources": {},
+                "child_results": {"producer": "missing", "reboot": "missing"},
+                "producer_container": producer_container_evidence(exit_code=1),
+                "producer_initialization": initialization,
+            }
+            arguments.update(changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                controller_failure_record(**arguments)
+
+        wrong_source = copy.deepcopy(initialization)
+        wrong_source["source_binding"]["source_commit"] = "0" * 40
+        with self.assertRaisesRegex(
+                ValueError, "producer initialization diagnostic"):
+            controller_failure_record(
+                source_binding(), "producer", "CalledProcessError", cleanup, {},
+                child_results={"producer": "missing", "reboot": "missing"},
+                producer_container=producer_container_evidence(exit_code=1),
+                producer_initialization=wrong_source,
+            )
+
     def test_controller_captures_child_cause_before_removing_private_stage(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -2958,6 +3163,72 @@ class InteractiveApplianceContract(unittest.TestCase):
                              ["result.json", "systemd-result.txt"])
             self.assertGreater(validate_failure_fixture(root), 0)
 
+    def test_missing_child_retains_only_source_bound_initialization_diagnostic(self):
+        from image.appliance.producer import _write_initialization_failure
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            secret = "/home/runner/private token=topsecret"
+
+            def failed_producer(*arguments):
+                evidence, stage, artifact_output, progress = arguments[8:12]
+                arguments[6].append(PRODUCER_CONTAINER_NAME)
+                output = stage / "output"
+                output.mkdir(mode=0o700, parents=True)
+                self.assertTrue(_write_initialization_failure(
+                    output, "network-isolation", ValueError(secret),
+                ))
+                artifact_output.mkdir()
+                (artifact_output / ARTIFACT_NAME).write_bytes(b"partial")
+                (evidence / "display.ppm").write_bytes(b"partial")
+                progress["stage"] = "producer"
+                raise subprocess.CalledProcessError(1, ["podman", "run"])
+
+            container_state = producer_container_evidence(exit_code=1)
+            with mock.patch("image.appliance.hosted._produce_appliance",
+                            side_effect=failed_producer), \
+                    mock.patch("image.appliance.hosted._producer_container_state",
+                               return_value=container_state):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    produce_appliance(
+                        root, Path("/sys/fs/cgroup/test"), ["podman"], "image",
+                        Path("disk"), source_binding(), [],
+                        successful_producer_cleanup,
+                    )
+            retained = json.loads(
+                (root / ".cache/interactive-appliance-evidence/result.json").read_text()
+            )
+            self.assertEqual(retained["child_results"], {
+                "producer": "missing", "reboot": "missing",
+            })
+            self.assertEqual(retained["producer_container"], container_state)
+            initialization = retained["producer_initialization"]
+            self.assertEqual({
+                name: initialization[name]
+                for name in ("authority", "phase", "failure_type", "source_binding")
+            }, {
+                "authority": "untrusted-child-initialization-observation",
+                "phase": "network-isolation",
+                "failure_type": "ValueError",
+                "source_binding": source_binding(),
+            })
+            self.assertGreater(initialization["bytes"], 0)
+            self.assertLessEqual(initialization["bytes"], 4096)
+            self.assertNotIn(secret, json.dumps(retained))
+            self.assertTrue(all(retained["cleanup"].values()))
+            self.assertFalse((root / ".cache/interactive-appliance-stage").exists())
+            self.assertFalse((root / ".cache/interactive-appliance-artifact").exists())
+            evidence = root / ".cache/interactive-appliance-evidence"
+            self.assertEqual({path.name for path in evidence.iterdir()}, {"result.json"})
+            self.assertTrue(finalize_failed_appliance_evidence(root))
+            self.assertEqual(json.loads((evidence / "result.json").read_text()), retained)
+            write_outer_systemd_result(
+                evidence / "systemd-result.txt",
+                Result="exit-code", ActiveState="failed", SubState="failed",
+                ExecMainStatus="1",
+            )
+            self.assertGreater(validate_failure_fixture(root), 0)
+
     def test_missing_producer_state_fails_closed_after_local_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -3002,7 +3273,12 @@ class InteractiveApplianceContract(unittest.TestCase):
                 def failed_producer(*arguments):
                     evidence, stage, artifact_output, progress = arguments[8:12]
                     arguments[6].append(PRODUCER_CONTAINER_NAME)
-                    stage.mkdir(parents=True)
+                    output = stage / "output"
+                    output.mkdir(mode=0o700, parents=True)
+                    from image.appliance.producer import _write_initialization_failure
+                    self.assertTrue(_write_initialization_failure(
+                        output, "source-input", ValueError("private source path"),
+                    ))
                     artifact_output.mkdir()
                     (artifact_output / ARTIFACT_NAME).write_bytes(b"partial")
                     (evidence / "display.ppm").write_bytes(b"partial")
