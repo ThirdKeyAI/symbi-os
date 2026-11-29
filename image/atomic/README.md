@@ -794,12 +794,12 @@ It then sets `FD_CLOEXEC`; the controller accepts the receipt only after the
 pipe reaches EOF at exec. Switches bind the selected new manifest digest and
 rollback binds the exact predecessor digest.
 
-If the fixed probe fails, the launcher reports only a fixed `execve` failure
-class. The failure-only service binds its AVC query to the exact absolute
-launcher, controller or Python path, the expected source domain, and the main
-process PID and time window. It retains only the existing bounded, redacted
-diagnostic. It does not run an alternate transition or authorize a bootc
-operation.
+If the launcher's fixed controller `execve` fails, the launcher reports only a
+fixed execution-failure class. The failure-only service binds its AVC query to
+the exact absolute launcher, controller or Python path, the expected source
+domain, and the main process PID and time window. It retains only the existing
+bounded, redacted diagnostic. It does not run an alternate transition or
+authorize a bootc operation.
 
 The installed-image inspection, retained preflight, guest expectation and host
 validator all require the same launcher, bridge, controller, manifest, source
@@ -818,7 +818,7 @@ to `install_t` fails closed. It grants the controller neither policy-load nor
 enforcement-changing authority. Both desktop workflow event filters include the
 controller and policy sources. It does not enable a fallback, load policy at
 runtime, execute a local privileged test, or claim update, rollback, release or
-OS qualification. The 108 focused policy and update fixtures and the bounded C
+OS qualification. The 118 focused policy and update fixtures and the bounded C
 and Python static checks pass with zero process swap. Static checks and fixture
 tests cannot prove the native domain transition. After the boundary receives
 human approval, disposable hosted image build and preflight must establish the

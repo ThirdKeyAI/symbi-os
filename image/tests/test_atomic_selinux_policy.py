@@ -491,7 +491,8 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             })
 
     def test_compiled_launcher_has_only_fixed_paths_and_arguments(self):
-        source = (ROOT / "image/atomic/selinux/symbi-atomic-update.c").read_text()
+        source_path = ROOT / "image/atomic/selinux/symbi-atomic-update.c"
+        source = source_path.read_text()
         for value in (str(ENTRYPOINT_PATH), str(CONTROLLER_PATH), "/usr/bin/python3",
                       "--probe", "--advance",
                       "/run/credentials/o.service/symbi-update-expected.json",
@@ -522,6 +523,48 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         self.assertIn(
             'execve("/usr/bin/python3", update_argv, environment);\n'
             '        execution_error = errno;', source)
+
+        harness = f'''\
+#define main symbi_atomic_update_launcher_main
+#include "{source_path.as_posix()}"
+#undef main
+
+int main(void) {{
+    if (strcmp(execution_failure(EACCES),
+               "Atomic update controller execution denied\\n") != 0)
+        return 10;
+    if (strcmp(execution_failure(EPERM),
+               "Atomic update controller execution denied\\n") != 0)
+        return 11;
+    if (strcmp(execution_failure(ENOENT),
+               "Atomic update controller executable missing\\n") != 0)
+        return 12;
+    if (strcmp(execution_failure(EIO),
+               "Atomic update controller execution failed\\n") != 0)
+        return 13;
+    return 0;
+}}
+'''
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            harness_path = root / "launcher_errno_harness.c"
+            binary_path = root / "launcher_errno_harness"
+            harness_path.write_text(harness)
+            compiled = subprocess.run(
+                ["/usr/bin/gcc", "-std=c17", "-Wall", "-Wextra", "-Werror",
+                 "-o", str(binary_path), str(harness_path)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, timeout=10, check=False)
+            self.assertEqual(
+                compiled.returncode, 0,
+                compiled.stderr.decode("utf-8", errors="replace"))
+            executed = subprocess.run(
+                [str(binary_path)], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=5, check=False)
+            self.assertEqual(
+                executed.returncode, 0,
+                executed.stderr.decode("utf-8", errors="replace"))
 
     def test_compiled_bridge_dispatches_only_fixed_operations_and_closes_receipt(self):
         source = (ROOT / "image/atomic/selinux/symbi-bootc-transition.c").read_text()
