@@ -17,9 +17,13 @@ import time
 import zlib
 
 if __package__:
+    from .report_relay import (build_bindings,
+                               validate_report as validate_relay_report)
     from .symbi_mountinfo import (canonical_major_minor,
                                   validate_mount_observation)
 else:
+    from report_relay import (build_bindings,
+                              validate_report as validate_relay_report)
     from symbi_mountinfo import (canonical_major_minor,
                                  validate_mount_observation)
 
@@ -33,6 +37,7 @@ PROGRESS_INTERVAL_SECONDS = 30
 MAX_QMP_MESSAGE_BYTES = 16384
 MAX_QMP_MESSAGES_PER_CALL = 8
 QMP_TIMEOUT_SECONDS = 2
+QEMU_TIMEOUT_SECONDS = 6600
 QMP_SOCKET_MODE = 0o700
 QMP_CREDENTIALS = struct.Struct("=iII")
 MAX_PROCESS_CMDLINE_BYTES = 64 * 1024
@@ -1121,7 +1126,7 @@ def progress_snapshot(child, control, output, group, started, sample):
     snapshot = {"schema": 1, "sample": sample,
                 "elapsed_seconds": int(max(0, time.monotonic() - started)),
                 "outputs": {}}
-    for name in ("qemu.log", "serial.log", "report.json", "guest.qcow2"):
+    for name in ("qemu.log", "serial.log", "report.raw", "guest.qcow2"):
         path = Path(output) / name
         try:
             info = path.lstat()
@@ -1251,7 +1256,7 @@ def qemu_command(inputs=Path("/inputs"), output=Path("/output")):
         "-device", "virtio-blk-pci,drive=symbi-qualification-source,"
                    "id=symbi-qualification-source-device,serial=SYMBIQUAL",
         "-device", "virtio-rng-pci", "-device", "virtio-serial-pci",
-        "-chardev", "file,id=report,path=/output/report.json",
+        "-chardev", "file,id=report,path=/output/report.raw",
         "-device", "virtserialport,chardev=report,name=org.symbi.qualification",
         "-qmp", "unix:/output/qmp.sock,server=on,wait=off",
         "-serial", "file:/output/serial.log", "-monitor", "none", "-display", "none",
@@ -1342,6 +1347,17 @@ def _bounded_decompress(encoded, compressed_bytes, expected_bytes):
 
 def validate_guest_report(report, expected, expected_hash, runner_hash, driver_hash,
                           validator_hash):
+    bindings = build_bindings(expected, expected_hash, runner_hash, driver_hash,
+                              validator_hash)
+    try:
+        report = validate_relay_report(
+            (json.dumps(report, sort_keys=True) + "\n").encode(), bindings)
+    except ValueError as error:
+        if "source device" in str(error):
+            raise ValueError("qualification source-device evidence differs") from error
+        raise ValueError("unbound, incomplete or falsely qualified guest report") from error
+    if report["passed"] is not True:
+        raise ValueError("guest qualification reported a bounded failure")
     required = {
         "schema": 1, "passed": True, "qualified": True, "guest_booted": True,
         "os_qualified": False, "release_qualified": False,
@@ -1382,6 +1398,40 @@ def validate_guest_report(report, expected, expected_hash, runner_hash, driver_h
             raise ValueError("public report bytes differ from the qualified summary")
         expanded[str(path)] = raw
     return expanded
+
+
+def consume_guest_report(path):
+    """Read and remove the untrusted channel bytes before any output retention."""
+    path = Path(path)
+    descriptor = None
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or not 0 < before.st_size <= MAX_REPORT_BYTES):
+            raise ValueError("missing bounded guest qualification report")
+        raw = b""
+        while len(raw) <= MAX_REPORT_BYTES:
+            chunk = os.read(descriptor,
+                            min(64 * 1024, MAX_REPORT_BYTES + 1 - len(raw)))
+            if not chunk:
+                break
+            raw += chunk
+        after = os.fstat(descriptor)
+        named = path.lstat()
+        report_identity = lambda info: (path_identity(info), info.st_size,
+                                        info.st_mtime_ns, info.st_ctime_ns)
+        if (len(raw) != before.st_size or report_identity(before) != report_identity(after)
+                or report_identity(after) != report_identity(named)):
+            raise ValueError("guest qualification report changed while reading")
+        return raw
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def main():
@@ -1460,7 +1510,7 @@ def main():
             while child.poll() is None:
                 for name, maximum in (("serial.log", 2 * 1024 * 1024),
                                       ("qemu.log", 1024 * 1024),
-                                      ("report.json", MAX_REPORT_BYTES)):
+                                      ("report.raw", MAX_REPORT_BYTES)):
                     path = output / name
                     if path.exists() and path.stat().st_size > maximum:
                         raise ValueError("guest output exceeded its bound: " + name)
@@ -1473,8 +1523,8 @@ def main():
                     )
                     progress_samples += 1
                     next_progress += PROGRESS_INTERVAL_SECONDS
-                if time.monotonic() - started >= 5700:
-                    raise TimeoutError("Landlock guest did not report and power off within 95 minutes")
+                if time.monotonic() - started >= QEMU_TIMEOUT_SECONDS:
+                    raise TimeoutError("Landlock guest exceeded its fixed total timeout")
                 time.sleep(0.5)
             write_progress_sample(
                 progress,
@@ -1485,10 +1535,15 @@ def main():
         record["elapsed_seconds"] = time.monotonic() - started
         if child.returncode != 0:
             raise RuntimeError("qualification QEMU failed; inspect original logs")
+        raw_path = output / "report.raw"
+        raw = consume_guest_report(raw_path)
+        bindings = build_bindings(expected, hashes["expected.json"], hashes["guest.py"],
+                                  hashes["landlock.py"], hashes["vertical_slice.py"])
+        report = validate_relay_report(raw, bindings)
         path = output / "report.json"
-        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_REPORT_BYTES:
-            raise ValueError("missing bounded guest qualification report")
-        report = unique_json(path.read_bytes())
+        path.write_bytes((json.dumps(report, sort_keys=True) + "\n").encode())
+        if report["passed"] is not True:
+            raise RuntimeError("guest qualification reported a bounded failure")
         files = validate_guest_report(report, expected, hashes["expected.json"],
                                       hashes["guest.py"], hashes["landlock.py"],
                                       hashes["vertical_slice.py"])

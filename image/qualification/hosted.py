@@ -195,7 +195,7 @@ def _copy_bounded_output(source, destination):
     for path in sorted(source.rglob("*")):
         relative = path.relative_to(source)
         info = path.lstat()
-        if relative.parts[0] in {"guest.qcow2", "qmp.sock"}:
+        if relative.parts[0] in {"guest.qcow2", "qmp.sock", "report.raw"}:
             if len(relative.parts) == 1:
                 kind = ("regular" if stat.S_ISREG(info.st_mode) else
                         "socket" if stat.S_ISSOCK(info.st_mode) else

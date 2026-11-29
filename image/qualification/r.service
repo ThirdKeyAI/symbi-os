@@ -1,7 +1,6 @@
 [Unit]
 Description=Relay the bounded hosted qualification report
 ConditionPathExists=!/etc/initrd-release
-Requires=p.service
 After=p.service l.service
 SuccessAction=poweroff
 FailureAction=poweroff
@@ -9,7 +8,11 @@ FailureAction=poweroff
 [Service]
 Type=oneshot
 ImportCredential=symbi-report-relay.py
-ExecStart=/usr/bin/python3 -I -B %d/symbi-report-relay.py
+ImportCredential=symbi-expected.json
+ImportCredential=symbi-runner.py
+ImportCredential=symbi-landlock.py
+ImportCredential=vertical_slice.py
+ExecStart=/usr/bin/python3 -I -B %d/symbi-report-relay.py %d/symbi-expected.json %d/symbi-runner.py %d/symbi-landlock.py %d/vertical_slice.py
 User=root
 Group=root
 NoNewPrivileges=yes
@@ -32,12 +35,12 @@ LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX
-ReadOnlyPaths=/run/symbi-qualification/report
+ReadOnlyPaths=-/run/symbi-qualification/report
 MemoryMax=256M
 MemorySwapMax=0
 CPUQuota=50%
 TasksMax=16
-TimeoutStartSec=30
+TimeoutStartSec=45
 TimeoutStopSec=15
 StandardOutput=journal+console
 StandardError=journal+console

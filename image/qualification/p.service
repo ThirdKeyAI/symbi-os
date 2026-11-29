@@ -4,7 +4,6 @@ ConditionPathExists=!/etc/initrd-release
 Requires=m.service
 After=m.service
 Before=u.service q.service l.service r.service
-FailureAction=poweroff-force
 
 [Service]
 Type=oneshot

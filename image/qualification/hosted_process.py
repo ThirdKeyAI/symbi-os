@@ -7,7 +7,7 @@ import subprocess
 import time
 
 
-TIMEOUT_SECONDS = 6000
+TIMEOUT_SECONDS = 6780
 MAX_BYTES = 1024**2
 
 

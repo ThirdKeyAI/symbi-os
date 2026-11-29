@@ -5,7 +5,7 @@ FailureAction=poweroff-force
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemctl start d.service
+ExecStart=-/usr/bin/systemctl start d.service
 ExecStart=-/usr/bin/systemctl start l.service
 ExecStart=/usr/bin/systemctl start r.service
 User=root
@@ -31,7 +31,7 @@ MemoryMax=128M
 MemorySwapMax=0
 CPUQuota=50%
 TasksMax=32
-TimeoutStartSec=5520
+TimeoutStartSec=6420
 TimeoutStopSec=15
 StandardOutput=journal+console
 StandardError=journal+console

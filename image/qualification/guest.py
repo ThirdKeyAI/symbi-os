@@ -30,6 +30,9 @@ SOURCE_RECORD = Path("/run/symbi-qualification/source-device.json")
 SOURCE_DEVICE_LINK = "/dev/disk/by-id/virtio-SYMBIQUAL"
 SOURCE_SERIAL = "SYMBIQUAL"
 ROOT_SERIAL = "SYMBIROOT"
+DRIVER_TIMEOUT_SECONDS = 5400
+DRIVER_KILL_TIMEOUT_SECONDS = 15
+FAILURE_RUNNER = "qualification-runner-failed"
 
 
 def _validate_recorded_block_identity(observed):
@@ -66,6 +69,21 @@ def _validate_recorded_block_identity(observed):
 def sha256(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def execute_driver(command, env, popen=subprocess.Popen):
+    child = popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE, env=env, text=False, start_new_session=True)
+    try:
+        stdout, stderr = child.communicate(timeout=DRIVER_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        os.killpg(child.pid, signal.SIGKILL)
+        try:
+            child.communicate(timeout=DRIVER_KILL_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        raise ValueError("Landlock qualification driver exceeded its fixed timeout") from error
+    return child, stdout, stderr
 
 
 def unique_json(raw):
@@ -255,16 +273,17 @@ def main():
         raise ValueError("oversized guest expectation")
     expected = unique_json(expected_raw)
     product = Path("/sys/class/dmi/id/product_name").read_text().strip()
-    record = {"schema": 1, "passed": False, "qualified": False,
-              "guest_booted": True, "os_qualified": False,
-              "release_qualified": False, "product": product,
-              "nonce": expected.get("nonce"), "expected_sha256": sha256(expected_path),
-              "runner_sha256": sha256(Path(__file__)), "driver_sha256": sha256(driver),
-              "validator_sha256": sha256(validator),
-              "source_revision": expected.get("source_revision"),
-              "source_manifest_sha256": expected.get("source_manifest_sha256"),
-              "binary_sha256": expected.get("binary_sha256"),
-              "image_ref": expected.get("image_ref")}
+    base = {"schema": 1, "passed": False, "qualified": False,
+            "guest_booted": True, "os_qualified": False,
+            "release_qualified": False, "product": product,
+            "nonce": expected.get("nonce"), "expected_sha256": sha256(expected_path),
+            "runner_sha256": sha256(Path(__file__)), "driver_sha256": sha256(driver),
+            "validator_sha256": sha256(validator),
+            "source_revision": expected.get("source_revision"),
+            "source_manifest_sha256": expected.get("source_manifest_sha256"),
+            "binary_sha256": expected.get("binary_sha256"),
+            "image_ref": expected.get("image_ref")}
+    record = dict(base)
     output = Path("/var/lib/symbi-qualification/evidence/driver")
     try:
         process = {key: value.strip() for key, value in
@@ -329,14 +348,7 @@ def main():
                "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
                "PYTHONDONTWRITEBYTECODE": "1", "CARGO_BUILD_JOBS": "1",
                "RUST_TEST_THREADS": "1", "RAYON_NUM_THREADS": "1"}
-        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, env=env, text=False, start_new_session=True)
-        try:
-            stdout, stderr = child.communicate(timeout=5400)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
-            stdout, stderr = child.communicate(timeout=15)
-            raise ValueError("Landlock qualification driver exceeded 90 minutes")
+        child, stdout, stderr = execute_driver(command, env)
         if len(stdout) > 128 * 1024 or len(stderr) > 128 * 1024:
             raise ValueError("qualification driver console output exceeded its bound")
         record["driver_exit_code"] = child.returncode
@@ -352,12 +364,14 @@ def main():
                 or summary.get("binary_sha256") != expected["binary_sha256"]
                 or summary.get("image_ref") != expected["image_ref"]):
             raise ValueError("Landlock driver did not qualify the selected bindings")
-        record["summary"] = summary
         record["artifacts"] = collect_public_artifacts(output, summary)
+        record["summary"] = {"passed": True, "qualified": True,
+                             "public_reports": summary["public_reports"]}
         record["passed"] = True
         record["qualified"] = True
     except Exception as error:
-        record["failure"] = type(error).__name__ + ": " + str(error)
+        print("qualification runner failed: " + type(error).__name__, file=sys.stderr)
+        record = {**base, "failure": FAILURE_RUNNER}
     write_report(record)
     return 0 if record["passed"] else 1
 
