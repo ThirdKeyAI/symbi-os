@@ -29,11 +29,15 @@ def md5sum(payload):
     return hashlib.md5(payload, usedforsecurity=False).hexdigest()
 
 
-def package_stanza(name, version, architecture, filename, payload):
+def package_stanza(name, version, architecture, filename, payload,
+                   *, pre_depends=None):
+    dependency = ("" if pre_depends is None
+                  else f"Pre-Depends: {pre_depends}\n")
     return (
         f"Package: {name}\n"
         f"Version: {version}\n"
         f"Architecture: {architecture}\n"
+        f"{dependency}"
         f"Filename: {filename}\n"
         f"Size: {len(payload)}\n"
         f"MD5sum: {md5sum(payload)}\n"
@@ -124,6 +128,9 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
                 name, versions[name],
                 "all" if name == "ca-certificates" else "amd64",
                 self.paths[name], self.payloads[name],
+                pre_depends=(
+                    "python3-minimal (= 3.12.3-0ubuntu2)"
+                    if name == "python3" else None),
             )
             for name in ("ca-certificates", "git", "python3")
         )
@@ -135,9 +142,15 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
             self.release, self.source, NOW,
             build.expected_freshness_policy(self.source))
 
-    def candidate_fixture(self):
-        lock = packages.unique_json(
+    @staticmethod
+    def producer_lock():
+        selection = packages.unique_json(
             ROOT, "image/container/ubuntu-fixture-packages.lock.json")
+        inputs.validate_selected_lock(ROOT, selection)
+        return inputs.producer_contract(selection)
+
+    def candidate_fixture(self):
+        lock = self.producer_lock()
         versions = {
             "python3": "3.12.3-0ubuntu2",
             "git": "1:2.43.0-1ubuntu7.1",
@@ -216,6 +229,22 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
                 ("apt_simulation", "3"), ("dpkg_plan", "4"),
             )},
             download_order=[row["sha256"] for row in package_rows],
+            metadata_provenance={
+                "producer_run_id": 123,
+                "producer_run_attempt": 1,
+                "producer_head_sha": "e" * 40,
+                "producer_head_tree": "d" * 40,
+                "producer_branch": "card/P0-05-retained-metadata",
+                "artifact_id": 456,
+                "artifact_name": "container-ubuntu-fixture-metadata",
+                "artifact_bytes": 789,
+                "artifact_api_sha256": "f" * 64,
+                "artifact_zip_sha256": "f" * 64,
+                "manifest_sha256": "0" * 64,
+                "discovery_contract_sha256": "1" * 64,
+                "selection_contract_sha256": "3" * 64,
+                "metadata_lock_sha256": "2" * 64,
+            },
         )
         return lock, manifest, metadata_contents, package_rows
 
@@ -249,8 +278,7 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
         return plan, package_rows
 
     def synthetic_rootfs_lock(self, archive):
-        lock = packages.unique_json(
-            ROOT, "image/container/ubuntu-fixture-packages.lock.json")
+        lock = self.producer_lock()
         rootfs = copy.deepcopy(packages.EXPECTED_ROOTFS)
         rootfs["bytes"] = archive.stat().st_size
         rootfs["sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -899,7 +927,7 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
             plan = build.parse_apt_uri_plan(
                 ("\n".join(lines) + "\n").encode(), repository,
                 packages.EXPECTED_SOURCES)
-            plan, rows = build.bind_uri_plan_to_indexes(
+            plan, rows, pre_depends = build.bind_uri_plan_to_indexes(
                 plan,
                 {"noble": {"path": index_path, "binding": self.binding["index"]}},
                 packages.EXPECTED_SOURCES,
@@ -908,6 +936,10 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
             self.assertEqual(
                 plan[0]["sha256"],
                 hashlib.sha256(self.payloads[order[0]]).hexdigest(),
+            )
+            self.assertEqual(
+                pre_depends,
+                [None, "python3-minimal (= 3.12.3-0ubuntu2)", None],
             )
             downloads = base / "downloads"
             mkdir_private(downloads)
@@ -1153,7 +1185,7 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
         ]
         output = (
             "Inst git (1:2.43.0-1ubuntu7.1 Ubuntu:24.04/noble-updates [amd64])\n"
-            "Inst ca-certificates (20240203 Ubuntu:24.04/noble [all])\n"
+            "Inst ca-certificates (20240203 Ubuntu:24.04/noble [all]) []\n"
             "Conf git (1:2.43.0-1ubuntu7.1 Ubuntu:24.04/noble-updates [amd64])\n"
             "Conf ca-certificates (20240203 Ubuntu:24.04/noble [all])\n"
         ).encode()
@@ -1161,13 +1193,67 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
         self.assertEqual(result["install_count"], 2)
         for changed in (
             output.replace(b"1:2.43.0-1ubuntu7.1", b"1:2.43.0-1ubuntu7.2", 1),
+            output.replace(b"Inst git (", b"Inst git:all (", 1),
+            output.replace(
+                b"Inst ca-certificates",
+                b"Inst git (1:2.43.0-1ubuntu7.1 Ubuntu:24.04/"
+                b"noble-updates [amd64])\nInst ca-certificates",
+                1,
+            ),
+            output.replace(
+                b"Inst git (1:2.43.0-1ubuntu7.1 Ubuntu:24.04/"
+                b"noble-updates [amd64])\n",
+                b"",
+                1,
+            ),
+            output.replace(
+                b"Conf git (1:2.43.0-1ubuntu7.1 Ubuntu:24.04/"
+                b"noble-updates [amd64])\n",
+                b"",
+                1,
+            ),
             output + b"Remv old-package [1.0]\n",
             output.replace(b"Inst ca-certificates", b"Keep ca-certificates", 1),
+            output.replace(b") []\n", b") [libc6:amd64]\n", 1),
+            output.replace(b") []\n", b") [ ]\n", 1),
+            output.replace(b") []\n", b")  []\n", 1),
+            output.replace(b") []\n", b")[]\n", 1),
+            output.replace(b") []\n", b") [] []\n", 1),
+            output.replace(b") []\n", b") [] trailing\n", 1),
+            b"NOTE: This is only a simulation!\n" + output,
         ):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 build.validate_apt_simulation(changed, rows)
 
+    def test_apt_simulation_accepts_observed_empty_dependency_marker(self):
+        rows = [{
+            "package": "libc6",
+            "version": "2.39-0ubuntu8.12",
+            "architecture": "amd64",
+        }]
+        output = (
+            "Inst libc6 (2.39-0ubuntu8.12 Ubuntu:24.04/noble-updates, "
+            "Ubuntu:24.04/noble-security [amd64]) []\n"
+            "Conf libc6 (2.39-0ubuntu8.12 Ubuntu:24.04/noble-updates, "
+            "Ubuntu:24.04/noble-security [amd64])\n"
+        ).encode()
+        result = build.validate_apt_simulation(output, rows)
+        self.assertEqual(result["install_count"], 1)
+        self.assertEqual(result["configure_count"], 1)
+
     def test_commands_are_file_only_no_recommends_no_download_and_no_act(self):
+        package_rows = [
+            {
+                "package": "python3-minimal",
+                "filename": "pool/main/p/python3-defaults/"
+                "python3-minimal_1_amd64.deb",
+            },
+            {
+                "package": "python3",
+                "filename": "pool/main/p/python3-defaults/"
+                "python3_1_amd64.deb",
+            },
+        ]
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             verify = build.inrelease_verification_command(
@@ -1175,7 +1261,11 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
             commands = build.offline_plan_commands(
                 base / "apt", base / "repo", base / "archive.gpg",
                 packages.EXPECTED_REQUEST["roots"],
-                [base / "packages/a.deb", base / "packages/b.deb"],
+                package_rows,
+                [
+                    base / "packages/0000-python3-minimal_1_amd64.deb",
+                    base / "packages/0001-python3_1_amd64.deb",
+                ],
             )
             apt_commands = build.offline_apt_commands(
                 base / "apt", base / "repo", base / "archive.gpg",
@@ -1183,7 +1273,11 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
             )
             dpkg_command = build.offline_dpkg_command(
                 base / "apt",
-                [base / "packages/a.deb", base / "packages/b.deb"],
+                package_rows,
+                [
+                    base / "packages/0000-python3-minimal_1_amd64.deb",
+                    base / "packages/0001-python3_1_amd64.deb",
+                ],
             )
         self.assertEqual(verify, [
             "/usr/bin/gpgv", "--status-fd=1", "--keyring",
@@ -1203,9 +1297,268 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
         self.assertIn("--no-install-recommends", commands["uris"])
         self.assertIn("--simulate", commands["simulate"])
         self.assertIn("--no-download", commands["simulate"])
+        simulation_note = "APT::Get::Show-User-Simulation-Note=false"
+        self.assertEqual(commands["simulate"].count(simulation_note), 1)
+        self.assertNotIn(simulation_note, commands["update"])
+        self.assertNotIn(simulation_note, commands["uris"])
         self.assertIn("--no-act", commands["dpkg"])
         self.assertIn("--unpack", commands["dpkg"])
+        self.assertIn(
+            "--ignore-depends=python3-minimal,python3", commands["dpkg"])
         self.assertNotIn("--force-depends", commands["dpkg"])
+
+    def test_dpkg_no_act_waiver_is_exact_and_cannot_be_caller_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            paths = [
+                base / "0000-python3-minimal_1_amd64.deb",
+                base / "0001-python3_1_amd64.deb",
+            ]
+            accepted = [
+                {
+                    "package": "python3-minimal",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3-minimal_1_amd64.deb",
+                },
+                {
+                    "package": "python3",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3_1_amd64.deb",
+                },
+            ]
+            argv = build.offline_dpkg_command(base / "apt", accepted, paths)
+
+            rejected = (
+                [accepted[0], {**accepted[1], "package": "git"}],
+                [{**accepted[0], "package": "python3"}, accepted[1]],
+            )
+            for rows in rejected:
+                with self.subTest(rows=rows):
+                    with self.assertRaisesRegex(
+                            ValueError, "reviewed pre-dependency waiver"):
+                        build.offline_dpkg_command(base / "apt", rows, paths)
+
+        self.assertEqual(
+            argv[3:7],
+            [
+                "--ignore-depends=python3-minimal,python3",
+                "--no-act",
+                "--unpack",
+                str(paths[0].resolve()),
+            ],
+        )
+
+    def test_dpkg_no_act_stderr_accepts_only_the_two_reviewed_waivers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            names = [f"fixture-{sequence}" for sequence in range(35)]
+            names[18] = "python3.12-minimal"
+            names[19] = "python3-minimal"
+            names[34] = "python3"
+            rows = [{
+                "package": name,
+                "version": "1",
+                "filename": f"pool/main/f/{name}/{name}_1_amd64.deb",
+            } for name in names]
+            pre_depends = [None] * len(rows)
+            pre_depends[19] = "python3.12-minimal (>= 3.12.3-0~)"
+            pre_depends[34] = "python3-minimal (= 1)"
+            paths = [
+                base / f"{sequence:04d}-{name}_1_amd64.deb"
+                for sequence, name in enumerate(names)
+            ]
+            stderr = (
+                "dpkg: could not open log '/var/log/dpkg.log': Permission denied\n"
+                "mkdir: cannot create directory ‘/run/needrestart’: "
+                "Permission denied\n"
+                "dpkg: regarding .../0019-python3-minimal_1_amd64.deb "
+                "containing python3-minimal, pre-dependency problem:\n"
+                " python3-minimal pre-depends on python3.12-minimal "
+                "(>= 3.12.3-0~)\n"
+                "  python3.12-minimal is not installed.\n\n"
+                "dpkg: warning: ignoring pre-dependency problem!\n"
+                "dpkg: regarding .../0034-python3_1_amd64.deb containing "
+                "python3, pre-dependency problem:\n"
+                " python3 pre-depends on python3-minimal (= 1)\n"
+                "  python3-minimal is not installed.\n\n"
+                "dpkg: warning: ignoring pre-dependency problem!\n"
+                "dpkg: warning: files list file for package 'base-files' "
+                "missing; assuming package has no files currently installed\n"
+            ).encode()
+
+            result = build.validate_dpkg_noact_stderr(
+                stderr, rows, paths, pre_depends)
+
+            self.assertEqual(result["waived_pre_dependencies"], [
+                {
+                    "package": "python3-minimal",
+                    "archive": paths[19].name,
+                    "pre_depends": "python3.12-minimal (>= 3.12.3-0~)",
+                },
+                {
+                    "package": "python3",
+                    "archive": paths[34].name,
+                    "pre_depends": "python3-minimal (= 1)",
+                },
+            ])
+            self.assertEqual(result["stderr_sha256"], build.sha256_bytes(stderr))
+
+    def test_dpkg_no_act_stderr_rejects_broader_or_changed_waivers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            paths = [
+                base / "0000-python3.12-minimal_1_amd64.deb",
+                base / "0001-python3-minimal_1_amd64.deb",
+                base / "0002-python3_1_amd64.deb",
+            ]
+            rows = [
+                {
+                    "package": "python3.12-minimal",
+                    "version": "1",
+                    "filename": "pool/main/p/python3.12/"
+                    "python3.12-minimal_1_amd64.deb",
+                },
+                {
+                    "package": "python3-minimal",
+                    "version": "1",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3-minimal_1_amd64.deb",
+                },
+                {
+                    "package": "python3",
+                    "version": "1",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3_1_amd64.deb",
+                },
+            ]
+            pre_depends = [
+                None,
+                "python3.12-minimal (>= 1)",
+                "python3-minimal (= 1)",
+            ]
+            first = (
+                "dpkg: regarding .../0001-python3-minimal_1_amd64.deb "
+                "containing python3-minimal, pre-dependency problem:\n"
+                " python3-minimal pre-depends on python3.12-minimal (>= 1)\n"
+                "dpkg: warning: ignoring pre-dependency problem!\n"
+            )
+            second = (
+                "dpkg: regarding .../0002-python3_1_amd64.deb containing "
+                "python3, pre-dependency problem:\n"
+                " python3 pre-depends on python3-minimal (= 1)\n"
+                "dpkg: warning: ignoring pre-dependency problem!\n"
+            )
+            valid = (first + second).encode()
+            build.validate_dpkg_noact_stderr(
+                valid, rows, paths, pre_depends)
+            extra = (
+                "dpkg: regarding .../0040-tool_1_amd64.deb containing tool, "
+                "pre-dependency problem:\n"
+                " tool pre-depends on python3\n"
+                "dpkg: warning: ignoring pre-dependency problem!\n"
+            )
+
+            mutations = (
+                valid.replace(b"containing python3,", b"containing tool,", 1),
+                valid.replace(
+                    b"0002-python3_1_amd64.deb",
+                    b"0003-python3_1_amd64.deb", 1),
+                valid.replace(
+                    b"dpkg: warning: ignoring pre-dependency problem!\n",
+                    b"", 1),
+                valid.replace(
+                    b"python3 pre-depends on python3-minimal (= 1)",
+                    b"python3 pre-depends on python3.12-minimal (= 1)", 1),
+                valid.replace(
+                    b"python3-minimal (= 1)",
+                    b"python3-minimal (= 2)", 1),
+                (first + extra + second).encode(),
+                valid + b"dpkg: warning: ignoring dependency problem!\n",
+                valid + b"dpkg: warning: ignoring breakage, may proceed anyway!\n",
+                valid + (
+                    b"dpkg: regarding archive containing INVALID!, "
+                    b"pre-dependency problem:\n"),
+                valid.replace(b"\n", b"\r\n", 1),
+                valid + b"\x00",
+                b"\xff",
+            )
+            for changed in mutations:
+                with self.subTest(changed=changed), self.assertRaises(ValueError):
+                    build.validate_dpkg_noact_stderr(
+                        changed, rows, paths, pre_depends)
+
+            dependency_mutations = (
+                [None, "python3.12-minimal (>= 1)",
+                 "python3.12-minimal (= 1)"],
+                [None, "python3 (>= 1)", "python3-minimal (= 1)"],
+                [None, "python3.12-minimal (>= 1) | python3",
+                 "python3-minimal (= 1)"],
+                [None, "python3.12-minimal (>= 1)",
+                 "python3-minimal (= 2)"],
+                [None, None, "python3-minimal (= 1)"],
+            )
+            for changed in dependency_mutations:
+                with self.subTest(pre_depends=changed), self.assertRaises(
+                        ValueError):
+                    build.validate_dpkg_noact_stderr(
+                        valid, rows, paths, changed)
+
+    def test_dpkg_no_act_command_binds_rows_to_exact_staged_archives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            paths = [
+                base / "0000-python3-minimal_1_amd64.deb",
+                base / "0001-python3_1_amd64.deb",
+            ]
+            rows = [
+                {
+                    "package": "python3-minimal",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3-minimal_1_amd64.deb",
+                },
+                {
+                    "package": "python3",
+                    "filename": "pool/main/p/python3-defaults/"
+                    "python3_1_amd64.deb",
+                },
+            ]
+            build.offline_dpkg_command(base / "apt", rows, paths)
+
+            mutations = (
+                [*reversed(paths)],
+                [paths[0].with_name("0019-other.deb"), paths[1]],
+                [paths[0], paths[1].with_name("0002-" + paths[1].name[5:])],
+            )
+            for changed in mutations:
+                with self.subTest(paths=changed), self.assertRaisesRegex(
+                        ValueError, "staged archive"):
+                    build.offline_dpkg_command(base / "apt", rows, changed)
+
+    def test_package_producer_docs_preserve_the_two_phase_native_claim(self):
+        for relative in (
+                "docs/cards/P0-05.md",
+                "docs/security/reports/P0-05.md",
+                "image/container/README.md"):
+            with self.subTest(relative=relative):
+                document = " ".join(
+                    (ROOT / relative).read_text(encoding="utf-8").split())
+                self.assertIn("ordered networkless APT simulation", document)
+                self.assertIn("exactly two reviewed", document)
+                self.assertIn("does not prove an installed system", document)
+
+    def test_apt_simulation_rejects_install_order_drift(self):
+        rows = [
+            {"package": "python3-minimal", "version": "1", "architecture": "amd64"},
+            {"package": "python3", "version": "1", "architecture": "amd64"},
+        ]
+        output = (
+            "Inst python3 (1 Ubuntu:24.04/noble [amd64])\n"
+            "Inst python3-minimal (1 Ubuntu:24.04/noble [amd64])\n"
+            "Conf python3-minimal (1 Ubuntu:24.04/noble [amd64])\n"
+            "Conf python3 (1 Ubuntu:24.04/noble [amd64])\n"
+        ).encode()
+        with self.assertRaisesRegex(ValueError, "ordered signed package plan"):
+            build.validate_apt_simulation(output, rows)
 
     def test_offline_apt_paths_resolve_only_inside_the_private_root(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1311,6 +1664,18 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
                 "-o",
                 "Acquire::IndexTargets::deb::Contents::DefaultEnabled=false",
             ]
+            cases.append(changed)
+
+            simulation_note = "APT::Get::Show-User-Simulation-Note=false"
+            changed = copy.deepcopy(commands)
+            position = changed["simulate"].index(simulation_note)
+            del changed["simulate"][position - 1:position + 1]
+            cases.append(changed)
+
+            changed = copy.deepcopy(commands)
+            position = changed["simulate"].index(simulation_note)
+            changed["simulate"][position] = (
+                "APT::Get::Show-User-Simulation-Note=true")
             cases.append(changed)
 
             changed = copy.deepcopy(commands)
@@ -1562,8 +1927,7 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
         })
 
     def test_rootfs_status_rejects_caller_binding_and_bad_lock_before_open(self):
-        lock = packages.unique_json(
-            ROOT, "image/container/ubuntu-fixture-packages.lock.json")
+        lock = self.producer_lock()
         path = Path("/tmp") / packages.ROOTFS_ARCHIVE
         invalid = []
         extra = copy.deepcopy(lock)
@@ -2014,6 +2378,25 @@ class UbuntuFixturePackageProducer(unittest.TestCase):
         malformed["verified_at"] = True
         with self.assertRaises(ValueError):
             build.validate_candidate_manifest(lock, malformed)
+        for field, value in (
+                ("producer_run_id", True),
+                ("producer_run_attempt", 0),
+                ("producer_head_sha", "e" * 39),
+                ("producer_head_tree", "D" * 40),
+                ("producer_branch", "../main"),
+                ("artifact_id", True),
+                ("artifact_name", "different"),
+                ("artifact_bytes", 0),
+                ("artifact_api_sha256", "0" * 64),
+                ("artifact_zip_sha256", "2" * 64),
+                ("manifest_sha256", "x" * 64),
+                ("discovery_contract_sha256", None),
+                ("selection_contract_sha256", True),
+                ("metadata_lock_sha256", True)):
+            malformed = copy.deepcopy(manifest)
+            malformed["metadata_provenance"][field] = value
+            with self.subTest(provenance=field), self.assertRaises(ValueError):
+                build.validate_candidate_manifest(lock, malformed)
         extra = copy.deepcopy(manifest)
         extra["producer"] = {"run_id": 1, "head_sha": "0" * 40}
         with self.assertRaises(ValueError):

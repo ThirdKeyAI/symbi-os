@@ -164,7 +164,7 @@ class ContainerRuntimeInputs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mod.inspect_checksums(path, pins)
 
-    def test_fedora_runtime_profile_is_separate_and_prep_branch_is_passive(self):
+    def test_fedora_runtime_profile_requires_manual_selection(self):
         requirements = json.loads(
             (ROOT / "image/container/runtime-requirements.json").read_text())
         self.assertEqual(requirements["profile"], "container-runtime")
@@ -196,15 +196,18 @@ class ContainerRuntimeInputs(unittest.TestCase):
             ["hyprland", "container-runtime", "headless-selinux"])
         self.assertEqual(
             triggers["push"]["branches"],
-            ["main", "card/P0-05-native-prep"],
+            ["main"],
         )
         job = document["jobs"]["packages"]
         selected = job["env"]["SYMBI_FEDORA_PACKAGE_PROFILE"]
         self.assertEqual(
             selected,
-            "${{ github.event_name == 'workflow_dispatch' && inputs.profile || (github.event_name == 'push' && github.ref_name == 'card/P0-05-native-prep' && 'container-runtime' || 'hyprland') }}",
+            "${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'hyprland' }}",
         )
-        self.assertIn("github.ref_name == 'card/P0-05-native-prep'", document["concurrency"]["group"])
+        self.assertEqual(
+            document["concurrency"]["group"],
+            "fedora-packages-${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'hyprland' }}-${{ github.ref }}",
+        )
         command = next(step["run"] for step in job["steps"]
                        if step["name"] == "Authenticate and resolve Fedora build inputs without installation")
         self.assertIn('case "$SYMBI_FEDORA_PACKAGE_PROFILE" in', command)
@@ -299,7 +302,7 @@ class ContainerRuntimeInputs(unittest.TestCase):
         intake_document = yaml.safe_load(intake_workflow)
         self.assertEqual(
             intake_document[True]["push"]["branches"],
-            ["main", "card/P0-05-native-prep"],
+            ["main"],
         )
         self.assertIn("workflow_dispatch:", intake_workflow)
         self.assertNotIn('branches: ["**"]', intake_workflow)

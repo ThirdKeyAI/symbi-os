@@ -27,32 +27,42 @@ origins. These are development-test inputs, not chosen Fedora release packages.
 On a fresh hosted VM with no existing containers, a dedicated Docker daemon
 replaces the idle runner daemon temporarily, using private state and a bounded
 parent cgroup. Both runc and runsc host-process membership are checked before
-fixture execution. The complete job has 4 GiB, two CPUs, no swap and a 110-minute
-deadline. Each fixture-image build has an additional 512 MiB/one-CPU ceiling;
-actual workers keep the upstream profile's limits and network restrictions.
+fixture execution. The hosted job has a 120-minute deadline. Five authenticated
+package transfers total at most 990 seconds, offline consumption has 300
+seconds, current-run and runtime-artifact intake have 30 and 600 seconds, and
+the 4 GiB/two-CPU/zero-swap fixture unit has 75 minutes. These explicit bounds
+total 107 minutes and reserve 13 minutes for the remaining workflow steps. Each
+fixture-image build has an additional 512 MiB/one-CPU ceiling; actual workers
+keep the upstream profile's limits and network restrictions.
 
-The prepared fixture-image route does not resolve packages during the build.
-Its authenticated intake must first materialize one reviewed package artifact
-whose manifest binds signed Ubuntu repository metadata and every exact `.deb`
-identity. The Dockerfile copies those local metadata and package bytes, runs
-`dpkg --unpack` and `dpkg --configure -a` under `--network=none`, and preserves
-the manifest with the image evidence. The public package-selection lock remains
-pending, so the workflow stops before package transfer or image construction.
-No fixture image, release or qualification claim follows, and no release
-environment, provider credentials or registry-write permission is available.
+Host networking is limited to authenticated input and artifact transfers.
+Installation uses the exact selected Ubuntu package archives during
+`docker build --network=none`; package versions and signed repository metadata
+are retained. The resulting tested target is immutable before fixture execution.
+The image is not reproducible release output, and no release environment,
+provider credentials or registry-write permission is available to the workflow.
 
-The unprivileged trusted test account runs all three drivers sequentially for
-both backends. The full container filesystem driver has nine cases: upstream
+One run-bound disposable account, distinct from the checkout owner, runs all
+three drivers sequentially for both backends. Direct filesystem ownership and
+write permission are granted only for its private work and evidence-output
+directories; Docker-group membership grants authority through the dedicated
+daemon. Root kills and proves the absence of all
+processes for that UID immediately after execution. It then rechecks the exact
+six-run result/report/log inventory and every recorded digest before copying
+public evidence. The full container filesystem driver has nine cases: upstream
 reserves its two additional root-ceiling cases for Landlock/Firecracker. Source
 broker has nine cases and Git source fourteen. No `--case` shortcut is used.
 Reports must match the complete supported case list, binary/image/driver hashes,
 actual backend and runtime observations, and empty worker/lease state.
 
 Temporary fixture directories contain synthetic private signing keys and remain
-outside the artifact. The collector accepts only regular public reports/logs,
-refuses links and PEM private-key material, and caps the collection size. The
-daemon is stopped on completion or failure. No workstation Docker configuration
-or VM is changed.
+outside the artifact. The final root collector binds the exact selected package
+manifest, three InRelease files, three Packages.xz files and package inventory;
+it accepts only regular public reports/logs, refuses links, unexpected package
+paths and PEM private-key material, and caps the collection size. The artifact
+root must be newly created at mode `0700` and have only `public` when produced
+plus `systemd-result.txt`. The daemon is stopped on completion or failure. No
+workstation Docker configuration or VM is changed.
 
 The source checkout fetches the baseline and fixture revisions explicitly and
 verifies their cumulative full-index patch, merge tree and three driver hashes
@@ -120,28 +130,53 @@ This clears the live Ubuntu tool-worker fixture gap for PR 24. P0-05 remains
 open: the selected signed Fedora deployment, managed-CLI broker and escape-suite
 acceptance, plus required reviews, are not established by these six drivers.
 
-## Native fixture OCI export remains disabled
+## Native fixture OCI export is run-ready
 
-The prepared exporter is not an extension of the passing evidence above. The
-current Dockerfile accepts only the authenticated local package closure and has
-no repository or package download step. The hosted source contract selects
-merge `cd4b34282ade880c8ac3d5136d31ff80cde92794`, and run 45995824985 exercised
-that source selection, but it produced evidence only: no OCI was exported or
-cold-loaded. The `native-fixture-build.lock.json` prerequisite slot remains
-pending; the producer and upload stay disabled.
-Activation requires a reviewed full package closure authenticated by signed
-Ubuntu Release/InRelease and Packages metadata, exact package identities,
-sizes and hashes, sequential verified downloads, and an offline
-`docker build --network=none`. The same producer run must exercise all six
-profiles from the required merge, then cold-load the generated OCI and resolve
-`localhost/symbi-ci/native-fixture@<manifest digest>`.
+The prepared exporter is not an extension of the passing evidence above.
+Package production run 46142528811 emitted an exact unselected package
+candidate. A separate reviewed public lock now selects its exact package and
+evidence bytes for consumption. The schema-2
+`native-fixture-build.lock.json` prerequisite binds that lock at SHA-256
+`dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4`
+and binds the exact fixture source. Native preflight validates both bindings
+before artifact transfer; an invalid or non-selected package lock retains the
+`offline-ubuntu-package-selection` blocker.
 
-The dormant exporter itself uses only Python's standard library. It streams one
-Docker-save image into OCI after checking the config digest and every layer
-against ordered `diff_id` values, fixes gzip and tar metadata, caps compressed
-output at 512 MiB and expanded verification at 1 GiB, and deletes partial
-output on failure. The consumer-format verification runs before any output
-could be retained. No artifact upload step is enabled.
+The consumer can stage only the selected packages in retained order. The
+Docker build has no network and runs real `dpkg --unpack` operations. It
+configures the earlier package set
+before each of the two reviewed `python3-minimal` and `python3` Pre-Depends
+boundaries, then runs a final `dpkg --configure -a`. That is the first gate that
+can execute pre-install, post-install and trigger behavior. It has not run.
+After all evidence writes, the image normalizes only
+`/usr/share/symbi-fixture-evidence`: directories are mode `0755` and files are
+mode `0644`, so the unprivileged collector can traverse the complete nested
+evidence. The collector admits the existing report and signed InRelease types
+plus exactly `noble_main_binary-amd64_Packages.xz`,
+`noble-updates_main_binary-amd64_Packages.xz` and
+`noble-security_main_binary-amd64_Packages.xz`; every other `.xz` is rejected.
+
+The authorized evidence run must next exercise all six profiles from merge
+`cd4b34282ade880c8ac3d5136d31ff80cde92794`, export the tested image, remove it,
+cold-load the generated OCI and resolve
+`localhost/symbi-ci/native-fixture@<manifest digest>`. Cold load must succeed in
+that same run before its pass is recorded; the prerequisite does not claim it
+has already happened.
+
+The wired exporter is reachable only through that exact preflight. It uses only
+Python's standard library, fixes gzip and tar metadata, caps compressed output
+at 512 MiB and expanded verification at 1 GiB, deletes partial output on failure
+and completes consumer-format verification before retaining output.
+It binds three pairwise-distinct digests. `D0`, recorded as
+`initial_target_digest`, comes from `--iidfile` and must equal the initial
+Docker inspect `Id` and `Descriptor.digest`. `C`, recorded as `config_digest`,
+is the selected source manifest's config digest. `G`, recorded as
+`generated_target_digest`, is the deterministic generated manifest digest and
+carries a source-target annotation for `D0`. A cold load must resolve both
+Docker inspect `Id` and `Descriptor.digest` to `G`, with the exact repository
+digest `localhost/symbi-ci/native-fixture@G`. Artifact upload is disabled for
+this run and is not an execution blocker. Every build, verification and
+qualification claim remains false.
 
 ## Unselected Ubuntu package candidate preparation
 
@@ -197,17 +232,19 @@ under the resolved checkout, and retains the private scratch for disposal with
 the ephemeral runner. It performs no recursive pathname cleanup or ownership
 change.
 
-This preparation is wired to `container-fixtures.yml` and
-`native_fixture_build.py` only through fail-closed intake and preflight gates.
-The Dockerfile consumes the locally materialized `.deb` closure with `dpkg` and
-network disabled. The committed Ubuntu selection lock remains pending and
-empty, so intake stops before artifact API access and native preflight stops
-before image work. No image build, OCI export, cold load, selection or
-qualification is enabled while either lock is pending.
+The fail-closed consumer is wired to the manual `container-fixtures.yml`
+workflow. Its reviewed public lock now selects the exact package and evidence
+archives from run 46142528811. Native preflight runs before any artifact API or
+archive request, validates that complete selection, requires its exact lock
+SHA-256 and binds the reviewed fixture source. The schema-2 prerequisite
+authorizes an evidence-only offline install, six-profile run, deterministic
+export, removal and same-run cold load. Native OCI upload stays disabled, and
+no verification or qualification claim is enabled by this source slice.
 
 The manual ubuntu-fixture-packages.yml workflow remains workflow_dispatch only.
-Its checked-in contract is now ready with the six exact InRelease and
-Packages.xz byte/hash identities independently reviewed from run 46107541478.
+Before the schema-3 retained-metadata handoff, its contract was promoted to
+ready with the six exact InRelease and Packages.xz byte/hash identities
+independently reviewed from run 46107541478.
 The ready state rejects discovery and permits only production. Production run
 46109461949 authenticated those pins, completed the private offline APT update
 and emitted a 68-row URI plan, then rejected APT's canonical lowercase `%7e`
@@ -220,6 +257,18 @@ plan with that signed row's SHA-256. Encoded separators, traversal,
 unnecessary escapes and literal aliases still fail closed. No candidate,
 selection, producer pass, image consumer or qualification claim followed. A
 fresh exact-head run is required; every claim remains false.
+
+Production runs 46112459016 and 46112713726 subsequently stopped before any
+candidate when rolling noble-updates metadata no longer matched the reviewed
+pin. Discovery run 46112845334 was correctly blocked because the contract was
+still ready. The contract was returned to `pending-discovery` with all six
+payload identities cleared. Exact-head discovery run 46113900468 then
+authenticated the current three InRelease and three signed Packages.xz rows.
+Independent refetches matched all six identities, all signatures reverified,
+and the committed freshness and Release-row validators passed. That earlier
+contract was again `ready` with those reviewed pins. Discovery downloaded no
+packages and created no candidate; production, selection and qualification
+remained pending.
 
 The wrapper creates a bounded
 transient unit for either mode; inside it, pending `produce` refuses before
@@ -241,9 +290,10 @@ Discovery runs as the hosted account with empty ambient and bounding capability
 sets and namespace creation denied. The dormant production branch alone permits
 a network namespace and grants `CAP_SYS_ADMIN` for its exact `unshare --net`
 calls. Both modes have a private mount and temporary namespace, strict read-only
-system/home trees, and one exact writable cache subtree. The production
-capability/namespace combination has not run on Ubuntu 24.04; a failure there
-must stop production rather than broaden the sandbox.
+system/home trees, and one exact writable cache subtree. Run `46142528811`
+successfully exercised the production capability/namespace combination on
+Ubuntu 24.04; any failure there must stop production rather than broaden the
+sandbox.
 
 After a separate review commits all six discovered identities and changes the
 contract to `ready`, the production path stages only `file:` repositories and
@@ -263,7 +313,62 @@ offline APT source rows independently impose exact per-source
 and noble-security, with `Check-Valid-Until` enabled. Production revalidates
 the complete exact row set before writing the private source list or running
 APT. Each exact discovery artifact must be inspected before pins are copied
-into the contract. A later `produce` dispatch remains
-unselected; selecting its real run, artifact and byte identities is a separate
-committed review, and only that can unblock an offline
-`docker build --network=none` change.
+into the contract. A `produce` result remains unselected by its own manifest.
+The separate committed lock now selects run 46142528811 and its exact artifact
+and evidence bytes, which authorizes the offline consumer without changing the
+producer's claims.
+
+## Retained metadata handoff
+
+The schema-3 producer contract makes authenticated repository bytes, rather
+than only their identities, the reviewed production input. Discovery run
+`46129698065` published exactly seven flat private files: one bounded manifest,
+three InRelease files and the three Packages.xz files named by their signed
+Release rows. The manifest binds the manual run, attempt, head commit and tree,
+branch, discovery contract and pending lock while keeping authority, selection
+and every qualification claim false.
+
+A reviewer must bind the exact producer identity, artifact ID/name/size, the
+artifact API digest, an independently observed ZIP digest, the manifest hash,
+the discovery-contract hash, the lock hash and all six payload identities in
+the ready contract. The shared workflow job grants read-only `actions` and
+`contents` permissions in both modes, so pinned actions including checkout can
+use its job token. Discovery passes no `GITHUB_TOKEN` to repository code.
+Production passes `GITHUB_TOKEN` only to the pre-service transfer process. It
+validates the run and artifact API records, follows one token-free signed
+download URL on an allowlisted host, streams the exact ZIP under fixed member
+and expansion bounds, and accepts only the seven reviewed flat members. The
+transfer removes the token before the transient service starts, and the token
+is absent from its clean environment.
+
+Production never fetches an InRelease or Packages.xz from the live repository.
+It copies the retained private files through stable single-link descriptors,
+reruns `gpgv`, applies freshness at the production time, and rechecks the exact
+signed Packages.xz row before offline APT planning. The unselected package
+candidate records the complete retained-metadata provenance. Rootfs and bound
+package payload transfers remain separate authenticated operations. The exact
+private ZIP and scratch are left for disposal with the ephemeral runner; no
+post-transfer pathname deletion is attempted.
+
+Independent review selected metadata artifact `15257187872` and its exact
+4,637,216 ZIP bytes, seven payload members and manifest. The checked-in state is
+now `ready`, with canonical contract SHA-256
+`2c22f3e33c7081c4011a78a247b5f8f845a3386ac4ce44db0d07a03b84a6d841`.
+It permitted one manual unselected production attempt. Run `46142528811`
+completed that path at exact head
+`6cf7c43f90216c4622dff44cc8f3db6771718cc5` and tree
+`ec1c3e625a30e9142ad7364cf1cc857bfd26379c`, producing 68 exact package
+archives totaling 36,832,124 bytes. Their order SHA-256 is
+`cb07815cc13c85b68e7b24934885e0d83d73cd9c37bc1052b0d7df65075bce77`.
+Native `dpkg --no-act` parsed and prepared that exact order while accepting
+only the fixed `python3-minimal` to `python3.12-minimal` `>=` and `python3` to
+`python3-minimal` `=` Pre-Depends diagnostics.
+
+The candidate remains `candidate-unselected`; its manifest keeps
+`producer_passed`, selection and every qualification field false. It proves
+signed metadata, exact package download and order, and native dry-run
+parse/prepare only. It does not prove installed or configured state, maintainer
+scripts, container isolation, verification, OS qualification or release
+qualification. A separate reviewed public lock now selects its exact retained
+candidate and evidence bytes for the offline image consumer. That selection
+does not change the producer manifest or make a qualification claim.

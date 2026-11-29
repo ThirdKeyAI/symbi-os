@@ -2,7 +2,7 @@ name: Fedora package input discovery
 
 on:
   push:
-    branches: [main, card/P0-05-native-prep]
+    branches: [main]
     paths:
       - "image/hyprland/build-requirements.json"
       - "image/hyprland/candidate-inputs.json"
@@ -64,7 +64,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fedora-packages-${{ github.event_name == 'workflow_dispatch' && inputs.profile || github.event_name == 'push' && github.ref_name == 'card/P0-05-native-prep' && 'container-runtime' || 'hyprland' }}-${{ github.ref }}
+  group: fedora-packages-${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'hyprland' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
-      SYMBI_FEDORA_PACKAGE_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || (github.event_name == 'push' && github.ref_name == 'card/P0-05-native-prep' && 'container-runtime' || 'hyprland') }}
+      SYMBI_FEDORA_PACKAGE_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'hyprland' }}
     steps:
       - name: Check out proposed OS revision
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

@@ -227,25 +227,37 @@ and repository digest against the OCI layout. The consumer run has its own exact
 identity and need not equal the earlier producer commit. The existing producer
 workflow has not emitted this OCI, so the gate remains closed.
 
-A standard-library streaming exporter is prepared behind
-`native-fixture-build.lock.json`. It converts one Docker-save image only after
-checking the exact config digest, ordered uncompressed layer `diff_id` values,
-Linux/amd64 configuration, current manual-run identity and output cleanup. It
-writes byte-stable gzip/tar output for identical Docker-save input bytes,
-independently passes the result through
-the same bounded OCI unpacker as the consumer, and permits at most a 64 KiB
-manifest, 512 MiB compressed OCI and 1 GiB expanded OCI. It remains disabled.
-The current hosted image performs live `apt-get` resolution and the retained
-six-run evidence used upstream fixture commit
-`c1fac8aab6c5d399abb39036ba35b9636212e17f`. The hosted source lock now selects
-the native contract's merge
-`cd4b34282ade880c8ac3d5136d31ff80cde92794`, exact tree and driver hashes, but
-that selection has not run. Before activation, a separately
-reviewed signed Ubuntu package closure must be downloaded sequentially and the
-image built offline, the six profiles must run from the required merge, and a
-cold Docker load must resolve the image by its exact manifest digest. Artifact
-upload is also withheld. The committed prerequisite slot records all four
-blockers and keeps every qualification claim false.
+A standard-library streaming exporter is wired behind the reviewed public
+package selection and the schema-2 `native-fixture-build.lock.json` run-ready
+gate. It
+converts one Docker-save image only after checking the ordered uncompressed
+layer `diff_id` values, Linux/amd64 configuration, current manual-run identity
+and output cleanup. It writes byte-stable gzip/tar output for identical
+Docker-save input bytes, independently passes the result through the same
+bounded OCI unpacker as the consumer, and permits at most a 64 KiB manifest,
+512 MiB compressed OCI and 1 GiB expanded OCI.
+
+The exporter binds three pairwise-distinct digests. `D0`, recorded as
+`initial_target_digest`, comes from `--iidfile` and must equal the initial
+Docker inspect `Id` and `Descriptor.digest`. `C`, recorded as `config_digest`,
+is the selected source manifest's config digest. `G`, recorded as
+`generated_target_digest`, is the deterministic generated manifest digest and
+carries a source-target annotation for `D0`. A cold load must resolve both
+Docker inspect `Id` and `Descriptor.digest` to `G`, with the exact repository
+digest `localhost/symbi-ci/native-fixture@G`.
+
+The fixture Dockerfile consumes only the exact selected package archives and
+builds with `--network=none`. The run-ready prerequisite binds the selected
+package lock at SHA-256
+`dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4`
+and the native contract's merge
+`cd4b34282ade880c8ac3d5136d31ff80cde92794`, exact tree and driver hashes.
+Preflight first validates the complete selected package lock and then requires
+those exact lock bytes. It authorizes one evidence-only run to install offline,
+pass all six profiles, export deterministically, remove the tested image and
+cold-load the generated OCI by `G`. Cold-load success is required later in that
+same run; it is not pre-existing evidence. Native OCI upload is disabled for
+this run, and every build, verification and qualification claim remains false.
 
 The manual `containers` choice in the shared Fedora runtime workflow is a
 preflight skeleton. It verifies the retained signed gVisor Debian repository
@@ -282,9 +294,10 @@ contract still refuses it. All staged paths are private and descriptor-relative:
 every component is opened without following links and each file is hashed,
 parsed or copied through the same stable single-link descriptor.
 
-The separate ubuntu-fixture-packages.yml workflow is manual only. Its committed
-producer contract is now ready with all six exact InRelease and Packages.xz
-byte/hash pins independently reviewed from hosted discovery run 46070755519.
+The separate ubuntu-fixture-packages.yml workflow is manual only. Before the
+retained-metadata handoff, its producer contract reached ready with all six
+exact InRelease and Packages.xz byte/hash pins independently reviewed from
+hosted discovery run 46070755519.
 The former pending state remains fail closed: it permits discovery and refuses
 production before retained-input validation, cgroup inspection, authenticated
 commands or a network opener. The committed ready state instead refuses
@@ -354,3 +367,98 @@ References: [pinned Docker boundary and real-backend tests](https://github.com/T
 [pinned gVisor wrapper](https://github.com/ThirdKeyAI/Symbiont/blob/deddb9e997244d2289c217ad76b8fde0e9b0339b/crates/runtime/src/sandbox/gvisor.rs),
 [Docker daemon configuration](https://docs.docker.com/reference/cli/dockerd/),
 [gVisor Docker integration](https://gvisor.dev/docs/user_guide/quick_start/docker/).
+
+## Durable Ubuntu metadata review boundary
+
+The Ubuntu closure contract is schema 3. Discovery run `46129698065` published
+the separate seven-member artifact containing the manifest plus the exact
+three InRelease and three signed Packages.xz files. Independent review bound
+the producer run/attempt/head/tree/branch, artifact identity and size, matching
+API and downloaded ZIP digests, manifest, discovery contract, pending lock and
+all six payload hashes. The checked-in contract is now `ready` with canonical
+SHA-256 `2c22f3e33c7081c4011a78a247b5f8f845a3386ac4ce44db0d07a03b84a6d841`.
+
+The shared workflow job grants read-only `actions` and `contents` permissions
+in both modes, so pinned workflow actions including checkout can use its job
+token. Discovery passes no `GITHUB_TOKEN` to repository code and its wrapper
+refuses one if injected. Production passes `GITHUB_TOKEN` only to the bounded
+pre-transfer repository process, which removes it before the transient service;
+it never enters the service's clean environment. The service consumes the
+reviewed private files without refetching live repository metadata, then
+rechecks signatures, production-time freshness and each signed index row.
+Candidate provenance retains the complete source selection and every authority,
+selection and qualification field remains false. The ready state permits one
+manual unselected production attempt. Production run
+`46138934586` reached the exact networkless 68-archive `dpkg --no-act` argv
+and then failed closed because dry-run package state does not accumulate across
+archives. That run emitted no package or image candidate.
+
+The ordered networkless APT simulation proves the exact signed closure and
+install order. Native `dpkg` parses and prepares every exact staged archive
+while exactly two reviewed Python pre-dependency warnings are accepted and
+bound to the `python3-minimal` and `python3` archives in C-locale stderr. Each
+reason must equal its authenticated Packages.xz `Pre-Depends` field; the two
+reviewed dependent/target/operator relationships are fixed in code and their
+targets must appear earlier in the signed order. Any other waived dependency
+event is rejected. This does not prove an installed system, configuration,
+triggers, maintainer scripts, container behavior, selection or qualification.
+The precise failed-run record, native-proof split and upstream dpkg references
+are retained in
+[the P0-05 card](../../docs/cards/P0-05.md).
+
+The corrected manual production run
+[46142528811](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46142528811)
+passed at exact head `6cf7c43f90216c4622dff44cc8f3db6771718cc5` and tree
+`ec1c3e625a30e9142ad7364cf1cc857bfd26379c`. It emitted an unselected
+68-package candidate totaling 36,832,124 package bytes; the candidate manifest
+SHA-256 is `2e769f967bd255041b3db571646bd20008cfa253d6e16cf869beb7992c6a98c8`
+and the order SHA-256 is
+`cb07815cc13c85b68e7b24934885e0d83d73cd9c37bc1052b0d7df65075bce77`.
+The only accepted native dry-run dependency diagnostics were
+`python3-minimal` Pre-Depends `python3.12-minimal` with `>=` and `python3`
+Pre-Depends `python3-minimal` with `=`.
+
+This proves signed metadata, exact package download and order, and native
+`dpkg --no-act` parse/prepare only. It does not prove installed or configured
+state, maintainer scripts, container isolation, selection, OS qualification or
+release qualification. The manifest remains `candidate-unselected` with
+`producer_passed` and every selection or qualification field false. The
+separate public lock now selects the exact candidate and evidence bytes for
+consumption; the unselected candidate cannot authorize itself. Exact run,
+artifact, resource and proof-limit details are retained in
+[the compact record](../../docs/security/reports/P0-05-ubuntu-packages/46142528811/record.json).
+
+## Reviewed offline package consumer gate
+
+The manual hosted fixture workflow fails before artifact transfer unless the
+reviewed schema-2 selection binds the exact successful producer run, both
+artifact API records and archive digests, the candidate manifest, producer
+result, signed metadata, every package row and every retained member. The
+committed selector now binds run 46142528811 and the exact retained inventory.
+The producer manifest remains unselected, while verification and every
+qualification claim remain false.
+
+With that separate review committed, the consumer can materialize only those
+exact bytes. It stages the packages with sequence prefixes derived from the
+retained download order and refuses missing, repeated, renamed, linked or
+changed archives. The image build uses `--network=none`, unpacks each package
+in that order, configures the already unpacked set before the two exact Python
+Pre-Depends boundaries, and finishes with `dpkg --configure -a`. A successful
+run would provide native install, configuration, maintainer-script and trigger
+evidence for this development fixture only.
+
+After all evidence writes, the image normalizes only
+`/usr/share/symbi-fixture-evidence`: directories are mode `0755` and files are
+mode `0644`, so the unprivileged collector can traverse the complete nested
+evidence. The collector admits the existing report and signed InRelease types
+plus exactly `noble_main_binary-amd64_Packages.xz`,
+`noble-updates_main_binary-amd64_Packages.xz` and
+`noble-security_main_binary-amd64_Packages.xz`; every other `.xz` is rejected.
+
+The run-ready prerequisite now binds the required source merge and selected
+package-lock bytes before any transfer. The authorized run must pass all six
+runc/runsc fixture profiles, export the tested image, remove it and cold-load
+the OCI by its manifest digest before success is recorded. Artifact upload is
+disabled for this evidence run, so no upload approval blocks execution. The
+workflow has no native OCI upload step, and none of these source changes
+verifies or qualifies the retained candidate.
