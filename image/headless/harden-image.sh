@@ -20,8 +20,13 @@ test -f /usr/share/selinux/devel/Makefile
 for absent in Hyprland hyprctl waybar walker elephant foot; do
   ! command -v "$absent" >/dev/null
 done
-test ! -e /usr/share/wayland-sessions
-test ! -e /usr/share/xsessions
+for session_dir in /usr/share/wayland-sessions /usr/share/xsessions; do
+  if [[ -e "$session_dir" || -L "$session_dir" ]]; then
+    [[ -d "$session_dir" && ! -L "$session_dir" ]]
+    session_entry=$(find "$session_dir" -mindepth 1 -maxdepth 1 -print -quit)
+    [[ -z "$session_entry" ]]
+  fi
+done
 /usr/bin/python3 /tmp/symbi-atomic-update-policy/install.py
 rm -rf /tmp/symbi-atomic-update-policy
 ln -sfn /usr/lib/systemd/system/multi-user.target /etc/systemd/system/default.target

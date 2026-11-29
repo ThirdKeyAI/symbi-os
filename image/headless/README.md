@@ -23,7 +23,7 @@ gate remain pending.
 The next hosted run uses `base-contract.json` to inspect only that authenticated
 digest. It selects one `linux/amd64` child manifest, pulls the child by digest,
 and runs a read-only, networkless inventory as UID 10001. The retained evidence
-includes the complete canonical RPM list, bootc installer and lint observations,
+includes the complete canonical RPM list, bootc installer and lint-interface observations,
 SELinux policy identity, server-tool availability, absent desktop and SSH host-key
 checks, bounded host/runtime identities, resource results and cleanup. Podman's
 graph, run, static, temporary, image-copy and volume directories, private home,
@@ -40,8 +40,11 @@ disabled. The controller requires `nodev,nosuid`, tracks the exact backing,
 mount, loop and configuration identities, and treats any recovery detach or
 unconfirmed container absence as failure. A successful run is still a review input:
 the committed `compatibility_verified` value remains false until its exact
-evidence is independently reviewed. Compiler and SELinux development inputs are
-assembly blockers here; they are forbidden from the final installed payload.
+evidence is independently reviewed. The unprivileged read-only base probe does
+not execute the build-time filesystem lint. The assembled image must run the
+real `bootc container lint` after its filesystem changes. Compiler and SELinux
+development inputs are assembly blockers here; they are forbidden from the
+final installed payload.
 
 The first output is one generic `linux/amd64` stream in the planned
 `ghcr.io/thirdkeyai/symbiont-os-headless` repository. A future GPU or additional

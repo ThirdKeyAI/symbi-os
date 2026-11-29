@@ -21,6 +21,7 @@ LIMITS = {"memory.max": "536870912", "memory.swap.max": "0",
           "cpu.max": "50000 100000", "pids.max": "64"}
 MAX_COMMAND = 256 * 1024
 MAX_PACKAGES = 10000
+MAX_SESSION_ENTRIES = 128
 CAPABILITY_FIELDS = ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
 COMMAND_ENV = {"PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8",
                "LC_ALL": "C.UTF-8", "NO_COLOR": "1"}
@@ -65,6 +66,32 @@ def file_identity(name, executable=False, maximum=1024**3, direct=False):
     return {"present": True, "usable": True, "path": str(path),
             "resolved": str(resolved), "bytes": info.st_size,
             "sha256": sha256(resolved), "mode": stat.S_IMODE(info.st_mode)}
+
+
+def forbidden_session_entries(names):
+    """List direct session entries and unsafe contracted directory roots."""
+    findings = []
+    for name in names:
+        path = Path(name)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            findings.append(name)
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            findings.append(name)
+            continue
+        try:
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    findings.append(str(path / entry.name))
+                    if len(findings) > MAX_SESSION_ENTRIES:
+                        raise ValueError("desktop session inventory exceeds bound")
+        except OSError:
+            findings.append(name)
+    return sorted(set(findings))
 
 
 def settings(path):
@@ -273,9 +300,9 @@ def main():
                     ["/usr/bin/bootc", "install", "print-configuration"],
                     ["/usr/bin/bootc", "install", "print-configuration", "--all"],
                     ["/usr/bin/bootc", "install", "to-disk", "--help"],
-                    ["/usr/bin/bootc", "container", "lint"])
+                    ["/usr/bin/bootc", "container", "lint", "--help"])
         for index, command in enumerate(commands):
-            observed = run(list(command), 120 if index == 4 else 30)
+            observed = run(list(command), 30)
             if index in (1, 2) and observed["exit_code"] == 0:
                 unique_json(observed["stdout"])
                 observed["stdout_json_unique"] = True
@@ -321,7 +348,7 @@ def main():
     executables = sorted(str(Path(directory) / name) for directory in forbidden["search_directories"]
                          for name in forbidden["executable_names"]
                          if (Path(directory) / name).exists())
-    sessions = sorted(name for name in forbidden["session_directories"] if Path(name).exists())
+    sessions = forbidden_session_entries(forbidden["session_directories"])
     if executables:
         blockers.append("desktop-executables")
     if sessions:

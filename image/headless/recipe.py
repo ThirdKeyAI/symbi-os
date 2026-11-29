@@ -56,6 +56,7 @@ def render(config, variant, root=ROOT):
             "COPY LICENSE /usr/share/licenses/symbiont-os/Apache-2.0",
             "COPY image/headless/harden-image.sh /tmp/symbi-headless-harden-image.sh",
             "RUN bash /tmp/symbi-headless-harden-image.sh && rm /tmp/symbi-headless-harden-image.sh",
+            "RUN /usr/bin/bootc container lint",
         ]}],
     }
 

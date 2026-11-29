@@ -57,6 +57,11 @@ class HeadlessRecipe(unittest.TestCase):
         snippets = "\n".join(rendered["modules"][0]["snippets"])
         self.assertIn("image/headless/overlay", snippets)
         self.assertIn("image/headless/harden-image.sh", snippets)
+        self.assertEqual(rendered["modules"][0]["snippets"][-2],
+                         "RUN bash /tmp/symbi-headless-harden-image.sh && rm "
+                         "/tmp/symbi-headless-harden-image.sh")
+        self.assertEqual(rendered["modules"][0]["snippets"][-1],
+                         "RUN /usr/bin/bootc container lint")
         self.assertNotIn("image/overlay/", snippets)
         self.assertNotIn("image/harden-image.sh", snippets)
         for desktop in ("Hyprland", "walker", "elephant", "portal", "font", "media"):
@@ -206,7 +211,7 @@ class HeadlessBaseCandidate(unittest.TestCase):
             ["/usr/bin/bootc", "install", "print-configuration"],
             ["/usr/bin/bootc", "install", "print-configuration", "--all"],
             ["/usr/bin/bootc", "install", "to-disk", "--help"],
-            ["/usr/bin/bootc", "container", "lint"]]
+            ["/usr/bin/bootc", "container", "lint", "--help"]]
         row = "bootc\t0\t1.0\t1.fc45\tx86_64"
         report = {"schema": 1, "profile": "headless", "platform": contract["platform"],
             "os_release": {"ID": "secureblue", "ID_LIKE": "fedora",
@@ -255,6 +260,18 @@ class HeadlessBaseCandidate(unittest.TestCase):
         primary_group = copy.deepcopy(report)
         primary_group["isolation"]["groups"] = [10001]
         self.assertEqual(self.verifier.validate_inventory(primary_group, contract), [])
+        session_entry = copy.deepcopy(report)
+        session_entry["forbidden_desktop"]["session_directories"] = [
+            "/usr/share/wayland-sessions/unexpected.desktop"]
+        session_entry["compatibility_blockers"] = ["desktop-sessions"]
+        session_entry["contract_satisfied"] = False
+        self.assertEqual(self.verifier.validate_inventory(session_entry, contract),
+                         ["desktop-sessions"])
+        escaped_session = copy.deepcopy(session_entry)
+        escaped_session["forbidden_desktop"]["session_directories"] = [
+            "/tmp/unexpected.desktop"]
+        with self.assertRaisesRegex(ValueError, "escaped the contract"):
+            self.verifier.validate_inventory(escaped_session, contract)
         extra_group = copy.deepcopy(report)
         extra_group["isolation"]["groups"] = [0]
         with self.assertRaisesRegex(ValueError, "isolation changed"):
@@ -331,6 +348,26 @@ class HeadlessBaseCandidate(unittest.TestCase):
             self.assertEqual(guest.file_identity(
                 str(linked), maximum=128 * 1024**2, direct=True),
                 {"present": True, "usable": False})
+
+    def test_guest_records_entries_and_unsafe_session_directories(self):
+        guest = load("headless_guest_session_inventory", HEADLESS / "guest_inventory.py")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = root / "missing"
+            empty = root / "empty"
+            empty.mkdir()
+            self.assertEqual(
+                guest.forbidden_session_entries([str(missing), str(empty)]), [])
+            entry = empty / "unexpected.desktop"
+            entry.write_text("[Desktop Entry]\n")
+            self.assertEqual(
+                guest.forbidden_session_entries([str(empty)]), [str(entry)])
+            linked = root / "linked"
+            linked.symlink_to(empty, target_is_directory=True)
+            regular = root / "regular"
+            regular.write_text("not a directory\n")
+            self.assertEqual(guest.forbidden_session_entries(
+                [str(linked), str(regular)]), sorted([str(linked), str(regular)]))
 
     def test_cleanup_refuses_to_delete_images_until_containers_are_absent(self):
         with tempfile.TemporaryDirectory() as directory:

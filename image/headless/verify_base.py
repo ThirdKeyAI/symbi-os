@@ -300,7 +300,7 @@ def validate_inventory(report, contract):
             ["/usr/bin/bootc", "install", "print-configuration"],
             ["/usr/bin/bootc", "install", "print-configuration", "--all"],
             ["/usr/bin/bootc", "install", "to-disk", "--help"],
-            ["/usr/bin/bootc", "container", "lint"]]
+            ["/usr/bin/bootc", "container", "lint", "--help"]]
         if not isinstance(commands, list) or len(commands) != len(expected_commands):
             blockers.append("bootc-command")
         else:
@@ -357,6 +357,15 @@ def validate_inventory(report, contract):
                     "forbidden desktop inventory")
         _bounded_strings(forbidden["executables"], "forbidden desktop executables")
         _bounded_strings(forbidden["session_directories"], "desktop session directories")
+        if forbidden["session_directories"] != sorted(set(forbidden["session_directories"])):
+            raise ValueError("non-canonical desktop session inventory")
+        session_roots = [Path(name) for name in contract["forbidden_desktop"][
+            "session_directories"]]
+        if any(not Path(name).is_absolute()
+               or not any(Path(name) == root or Path(name).parent == root
+                          for root in session_roots)
+               for name in forbidden["session_directories"]):
+            raise ValueError("desktop session inventory escaped the contract")
         if forbidden["executables"]:
             blockers.append("desktop-executables")
         if forbidden["session_directories"]:
