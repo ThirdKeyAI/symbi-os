@@ -557,7 +557,7 @@ class ContainerRuntimeImage(unittest.TestCase):
             container_hosted.validate_fedora_contract(
                 changed, runsc, ROOT, selected["tested_commit"])
 
-    def test_nested_build_resources_bind_observed_leaf_and_requested_parent(self):
+    def test_nested_build_resources_bind_observed_path_and_requested_parent(self):
         clean_events = ("low 0\nhigh 0\nmax 3\noom 0\noom_kill 0\n"
                         "oom_group_kill 0\nsock_throttled 0")
         requested_parent = (
@@ -576,6 +576,11 @@ class ContainerRuntimeImage(unittest.TestCase):
             },
         }
         inputs.validate_install_resources(direct, requested_parent)
+        direct_parent = copy.deepcopy(direct)
+        direct_parent["observed_cgroup"] = requested_parent
+        direct_parent["cgroup_identity"] = install.cgroup_identity_observation(
+            "0::" + requested_parent + "\n")
+        inputs.validate_install_resources(direct_parent, requested_parent)
         parent_path = Path(
             "/sys/fs/cgroup/system.slice/symbi-container-image-build-test.service/image-build")
         parent = {
@@ -593,7 +598,6 @@ class ContainerRuntimeImage(unittest.TestCase):
         runtime_image_build.validate_build_parent_record(parent, parent_path)
 
         direct_mutations = (
-            ("observed_cgroup", None, requested_parent),
             ("observed_cgroup", None,
              requested_parent.replace("/run", "/other") + "/leaf"),
             ("observed_cgroup", None, requested_parent + "away/leaf"),

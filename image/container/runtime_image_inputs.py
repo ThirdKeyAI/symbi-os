@@ -673,7 +673,8 @@ def validate_install_resources(record, requested_parent=None):
             and _cgroup_identity_path(record.get("cgroup_identity")) == observed
             and (requested_parent is None
                  or (_canonical_cgroup_path(requested_parent)
-                     and observed.startswith(requested_parent + "/")))
+                     and (observed == requested_parent
+                          or observed.startswith(requested_parent + "/"))))
             and record.get("limits") == INSTALL_DIRECT_LIMITS
             and isinstance(final, dict) and set(final) == expected_final
             and all(final.get(name) == value
