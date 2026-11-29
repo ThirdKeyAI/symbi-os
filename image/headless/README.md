@@ -124,22 +124,27 @@ authenticated and reproducibly verified prebuilt-policy path is reviewed.
 two-pass build commands, unprivileged networkless resource boundary, inherited
 development-package removals and forbidden final paths. The accompanying code
 validates candidate payload identity and binds the expected expanded-policy
-contract. It does not execute or attest the build boundary. This is a reviewed
-discovery contract, not an RPM or artifact lock: the signed GCC closure, two
-hosted build observations and prebuilt artifact hashes must be retained before
-assembly can consume them. The future executor must derive and verify the policy
+contract. It does not execute or attest the build boundary. The separate lock
+below now retains the signed GCC closure; two hosted build observations and
+prebuilt artifact hashes must still be retained before assembly can consume the
+outputs. The future executor must derive and verify the policy
 semantics from each produced module. Final assembly still starts from the
 pristine authenticated base and must prove the exact package equation and
 absence of every build input.
 
-The shared Fedora package-discovery workflow now exposes a manual
-`headless-selinux` profile. It verifies the signed index, selects and inspects
-the retained AMD64 child, recomputes the canonical 692-package inventory, checks
-the image-owned Fedora key against the reviewed bytes and authenticates the GCC
-delta without installing it. It runs only when explicitly dispatched; ordinary
-P0-07 pushes do not start another hosted build. Its output remains an unselected
-candidate until the retained run and complete RPM manifest are reviewed and
-bound by a separate lock.
+The shared Fedora package-discovery workflow exposes a manual
+`headless-selinux` profile. Reviewed run 46247006776 verified the signed index,
+selected and inspected the retained AMD64 child, recomputed the canonical
+692-package inventory, matched the image-owned Fedora key to the reviewed bytes
+and authenticated the nine-RPM GCC delta without installing it. The exact run,
+artifacts, input hashes, manifest and RPMs are selected in
+`selinux-build-rpms.lock.json`; `selinux_package_inputs.py` rejects changes and
+derives the still-unqualified artifact build selection. Ordinary P0-07 pushes
+do not start another hosted build. The artifacts expire on 13 December 2026 and
+must be copied to durable protected storage before an offline build consumes
+them. The enclosing 4 GiB unit recorded severe pressure (11,779 limit events
+and a 4,314,144,768-byte accounted peak), while swap and all OOM counters stayed
+zero; the exact result is retained in the package-selection report.
 Persistent OCI storage writes are confined to a verified 8 GiB private
 filesystem; retained RPMs are capped at 512 files and 2 GiB with a further 4 GiB
 host reserve. Success is published only after normal restoration of the bound
