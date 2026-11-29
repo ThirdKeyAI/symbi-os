@@ -24,11 +24,13 @@ A separate [headless host profile](docs/headless-profile.md), with its
 machines that host Symbiont and governed workers without a desktop environment.
 It will use secureblue's `securecore-main-hardened` server family, its own exact
 base and release trust, key-only per-machine Ignition provisioning, and no live
-grant or approval surface. The first fail-closed preparation tranche records an
-exact discovered base candidate, separate pending release trust and a closed
-recipe, but the base has not been authenticated and the recipe cannot yet emit
-an image. Nothing has been built, booted, signed or released. Its implementation
-and acceptance gates are tracked in [P0-07](docs/cards/P0-07.md).
+grant or approval surface. The exact base passed hosted publisher-signature
+verification in [run 46203360035](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46203360035),
+but compatibility remains unverified and the closed recipe still cannot emit an
+image. Nothing has been built, booted, signed or released. Its implementation
+and acceptance gates are tracked in [P0-07](docs/cards/P0-07.md); an optional
+future Firecracker worker tier is planned separately in
+[P5-08](docs/cards/P5-08.md).
 
 The current generic image includes the initial Tokyo Night defaults and 98
 JetBrains Mono/Symbols Nerd Font faces. The rest of the requested

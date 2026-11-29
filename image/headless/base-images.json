@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "profile": "headless",
-  "status": "discovered-awaiting-hosted-signature-verification",
+  "status": "signature-verified-awaiting-hosted-compatibility",
   "variants": {
     "generic": {
       "discovery_reference": "ghcr.io/secureblue/securecore-main-hardened:latest",
@@ -19,7 +19,7 @@
       ]
     }
   },
-  "signature_verified": false,
+  "signature_verified": true,
   "compatibility_verified": false,
   "os_qualified": false
 }

@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# Build-container only. The recipe remains unavailable until the base signature passes.
+# Build-container only. The recipe remains unavailable until base compatibility passes.
 set -euo pipefail
 [[ -e /run/.containerenv || -e /.dockerenv ]] || {
   printf 'Refusing to harden the host; run only inside the image build.\n' >&2
   exit 1
 }
 source /etc/os-release
-[[ $ID == fedora && ${VARIANT_ID:-} == coreos ]] || {
+[[ ${ID:-} == secureblue && " ${ID_LIKE:-} " == *" fedora "*
+  && ${VERSION_ID:-} == 45
+  && ${VARIANT_ID:-} == securecore-main-hardened
+  && ${IMAGE_ID:-} == securecore-main-hardened ]] || {
   printf 'The selected Fedora CoreOS securecore family is required.\n' >&2
   exit 1
 }
-for executable in bootc python3 rpm semodule sesearch matchpathcon sshd; do
+for executable in bootc python3 rpm semodule sesearch matchpathcon sshd gcc make; do
   command -v "$executable" >/dev/null
 done
+test -f /usr/share/selinux/devel/Makefile
 for absent in Hyprland hyprctl waybar walker elephant foot; do
   ! command -v "$absent" >/dev/null
 done

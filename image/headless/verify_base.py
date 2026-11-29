@@ -11,6 +11,22 @@ import sys
 
 EXPECTED_TAG = "ghcr.io/secureblue/securecore-main-hardened:latest"
 IMAGE = re.compile(r"ghcr\.io/secureblue/securecore-main-hardened@(sha256:[a-f0-9]{64})")
+DISCOVERED = "discovered-awaiting-hosted-signature-verification"
+AUTHENTICATED = "signature-verified-awaiting-hosted-compatibility"
+
+
+def require_candidate_state(config):
+    discovery = (config.get("status") == DISCOVERED
+                 and config.get("signature_verified") is False
+                 and config.get("compatibility_verified") is False
+                 and config.get("os_qualified") is False)
+    authenticated = (config.get("status") == AUTHENTICATED
+                     and config.get("signature_verified") is True
+                     and config.get("compatibility_verified") is False
+                     and config.get("os_qualified") is False)
+    if not (discovery or authenticated):
+        raise ValueError("headless base candidate state is incoherent")
+    return config["status"]
 
 
 def load_candidate(root):
@@ -22,12 +38,9 @@ def load_candidate(root):
     config = unique_json(path.read_bytes())
     variants = config.get("variants")
     if (config.get("schema") != 1 or config.get("profile") != "headless"
-            or config.get("status") != "discovered-awaiting-hosted-signature-verification"
-            or config.get("signature_verified") is not False
-            or config.get("compatibility_verified") is not False
-            or config.get("os_qualified") is not False
             or not isinstance(variants, dict) or set(variants) != {"generic"}):
-        raise ValueError("headless base candidate is not in the discovery state")
+        raise ValueError("unexpected headless base candidate schema or variants")
+    require_candidate_state(config)
     pin = variants["generic"]
     match = IMAGE.fullmatch(pin.get("image", ""))
     if (not match or match[1] == "sha256:" + "0" * 64
@@ -82,7 +95,8 @@ def main():
               "limits": limits, "signature_verified": False, "os_qualified": False,
               "scope": "Base signature and tag-to-digest binding only; no pull, build, boot or release qualification"}
     try:
-        _, pin, key = load_candidate(root)
+        config, pin, key = load_candidate(root)
+        result["input_status"] = config["status"]
         sys.path.insert(0, str(root / "image/toolchain"))
         from bootstrap_cosign import bootstrap
         cosign = bootstrap(root, evidence)

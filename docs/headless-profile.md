@@ -21,10 +21,11 @@ Glum, Tootles and every other desktop application.
 
 The selected development candidate is secureblue's maintained
 `securecore-main-hardened` server image. Its mutable discovery tag is recorded
-only to resolve an immutable digest. The recipe refuses that digest until a
-hosted job verifies its publisher signature and a later compatibility job
-checks the exact base. The desktop runtime RPM closure is not reusable because
-it is bound to a different base digest.
+only to resolve an immutable digest. Hosted run 46203360035 verified the
+publisher signature on the tag and exact digest. The recipe still refuses that
+digest until a separate hosted compatibility job checks the exact base. The
+desktop runtime RPM closure is not reusable because it is bound to a different
+base digest.
 
 ## Authority boundary
 

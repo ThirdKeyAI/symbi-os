@@ -43,7 +43,7 @@ class HeadlessRecipe(unittest.TestCase):
             "os_qualified": False,
         }
 
-    def test_committed_candidate_cannot_render_before_hosted_verification(self):
+    def test_committed_authenticated_candidate_cannot_render_before_compatibility(self):
         candidate = json.loads((HEADLESS / "base-images.json").read_text())
         with self.assertRaisesRegex(ValueError, "not a verified"):
             self.recipe.render(candidate, "generic", ROOT)
@@ -90,14 +90,37 @@ class HeadlessBaseCandidate(unittest.TestCase):
     def setUp(self):
         self.verifier = load("headless_base_verifier", HEADLESS / "verify_base.py")
 
-    def test_candidate_is_exact_but_unverified(self):
+    def test_candidate_is_exact_and_authenticated_but_not_compatible(self):
         config, pin, key = self.verifier.load_candidate(ROOT)
-        self.assertEqual(config["signature_verified"], False)
-        self.assertEqual(config["compatibility_verified"], False)
-        self.assertEqual(config["os_qualified"], False)
+        self.assertEqual(config["status"], self.verifier.AUTHENTICATED)
+        self.assertIs(config["signature_verified"], True)
+        self.assertIs(config["compatibility_verified"], False)
+        self.assertIs(config["os_qualified"], False)
         self.assertRegex(pin["image"], r"@sha256:[0-9a-f]{64}$")
         self.assertEqual(pin["discovery_reference"], self.verifier.EXPECTED_TAG)
         self.assertTrue(key.is_file())
+
+    def test_only_coherent_discovery_and_authenticated_states_are_accepted(self):
+        promoted = json.loads((HEADLESS / "base-images.json").read_text())
+        self.assertEqual(self.verifier.require_candidate_state(promoted),
+                         self.verifier.AUTHENTICATED)
+        discovery = copy.deepcopy(promoted)
+        discovery["status"] = self.verifier.DISCOVERED
+        discovery["signature_verified"] = False
+        self.assertEqual(self.verifier.require_candidate_state(discovery),
+                         self.verifier.DISCOVERED)
+        for field, value in (("signature_verified", False),
+                             ("signature_verified", 1),
+                             ("compatibility_verified", True),
+                             ("compatibility_verified", 0),
+                             ("os_qualified", True),
+                             ("os_qualified", 0),
+                             ("status", self.verifier.DISCOVERED)):
+            with self.subTest(field=field, value=value):
+                invalid = copy.deepcopy(promoted)
+                invalid[field] = value
+                with self.assertRaisesRegex(ValueError, "incoherent"):
+                    self.verifier.require_candidate_state(invalid)
 
     def test_signature_subject_must_bind_repository_and_digest(self):
         image = "ghcr.io/secureblue/securecore-main-hardened@sha256:" + "a" * 64
@@ -160,6 +183,18 @@ class HeadlessPolicy(unittest.TestCase):
                 text = path.read_text()
                 for token in ("PRIVATE KEY", "ssh-rsa ", "ssh-ed25519 ", "Hyprland", "walker", "elephant"):
                     self.assertNotIn(token, text, str(path))
+
+    def test_hardener_requires_exact_securecore_identity_and_selinux_build_inputs(self):
+        script = (HEADLESS / "harden-image.sh").read_text()
+        for field in ("ID:-} == secureblue", 'ID_LIKE:-} " == *" fedora "*',
+                      "VERSION_ID:-} == 45",
+                      "VARIANT_ID:-} == securecore-main-hardened",
+                      "IMAGE_ID:-} == securecore-main-hardened"):
+            self.assertIn(field, script)
+        for executable in ("bootc", "semodule", "sesearch", "matchpathcon",
+                           "sshd", "gcc", "make"):
+            self.assertIn(executable, script)
+        self.assertIn("/usr/share/selinux/devel/Makefile", script)
 
 
 if __name__ == "__main__":

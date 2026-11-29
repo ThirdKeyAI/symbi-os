@@ -82,6 +82,7 @@ class WorkflowScopeTests(unittest.TestCase):
         }
         for event in ("push", "pull_request"):
             self.assertTrue(required <= set(triggers[event]["paths"]))
+        self.assertNotIn("if", document["jobs"]["verify"])
 
 
 if __name__ == "__main__":
