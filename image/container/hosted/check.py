@@ -161,6 +161,11 @@ def require_cold_image_absent(result, expected_digest):
             or result.stdout != '[]\n' or type(result.stderr) is not str
             or result.stderr != stderr):
         raise ValueError('Docker image inspect did not prove cold absence')
+    return {
+        'tested_target_digest': expected_digest,
+        'tested_target_removed': True,
+        'tested_target_absent': True,
+    }
 
 
 def snapshot_authority(root, work):
@@ -761,7 +766,8 @@ def main():
             'cold-prove-fixture-image-absent',
             ['docker', 'image', 'inspect', initial_target_digest], env=docker_env,
             check=False)
-        require_cold_image_absent(absent, initial_target_digest)
+        cold_absence = require_cold_image_absent(
+            absent, initial_target_digest)
         archive = root / '.cache/container-native-fixture-output' / exported['archive']['name']
         run('cold-load-fixture-image', ['docker', 'image', 'load', '--input', str(archive)],
             900, env=docker_env)
@@ -776,11 +782,22 @@ def main():
         assert cold[0]['Descriptor']['mediaType'] == exported['image'][
             'generated_target_media_type']
         assert cold[0]['RepoDigests'] == [exported['image']['repo_digest']]
+        producer_receipt = native_fixture_build.record_producer_receipt(
+            root, work / 'native-fixture-producer-authority',
+            initial_target_digest, exported, cold_absence, cold[0],
+            authority_root=authority)
+        artifact_upload = native_fixture_build.artifact_upload_state(
+            root, producer_receipt=producer_receipt['path'])
         record['native_fixture'] = {
             'built': True, 'selected': False, 'verified': False,
             'qualified': False, 'container_qualified': False,
             'signature_qualified': False, 'os_qualified': False,
             'release_qualified': False, 'image': exported['image'],
+            'producer_receipt': {
+                'sha256': producer_receipt['sha256'],
+                'record': producer_receipt['record'],
+            },
+            'artifact_upload': artifact_upload,
             'package_manifest_sha256': package_selection['manifest_sha256'],
             'package_count': package_selection['manifest']['package_count'],
         }

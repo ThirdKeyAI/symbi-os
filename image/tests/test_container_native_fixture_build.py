@@ -219,6 +219,31 @@ class NativeFixtureBuild(unittest.TestCase):
         prerequisite_path.write_text(
             json.dumps(prerequisite, indent=2) + "\n")
 
+    def producer_receipt(self, root, initial_target_digest, exported):
+        image = exported["image"]
+        cold = {
+            "Id": image["generated_target_digest"],
+            "Descriptor": {
+                "digest": image["generated_target_digest"],
+                "mediaType": image["generated_target_media_type"],
+            },
+            "RepoDigests": [image["repo_digest"]],
+        }
+        cold_absence = {
+            "tested_target_digest": initial_target_digest,
+            "tested_target_removed": True,
+            "tested_target_absent": True,
+        }
+        return build.record_producer_receipt(
+            root, root / "producer-authority", initial_target_digest,
+            exported, cold_absence, cold, self.environment)
+
+    @staticmethod
+    def publication_root(root):
+        publication = root / "run"
+        publication.mkdir(mode=0o755)
+        return publication
+
     def test_external_attempt_work_keeps_authority_and_output_separate(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, _ = self.root(directory)
@@ -724,25 +749,38 @@ class NativeFixtureBuild(unittest.TestCase):
                 root, initial_target_digest, self.environment,
                 available_bytes=build.MIN_FREE_AFTER_SAVE)
             self.assertTrue(record["built"])
-            state = build.artifact_upload_state(root, self.environment)
+            receipt = self.producer_receipt(
+                root, initial_target_digest, record)
+            publication_root = self.publication_root(root)
+            state = build.artifact_upload_state(
+                root, self.environment, receipt["path"], publication_root)
             self.assertTrue(state["ready"])
             self.assertIsNone(state["blocker"])
             self.assertEqual(state["archive_sha256"], record["archive"]["sha256"])
             self.assertEqual(state["archive_bytes"], record["archive"]["bytes"])
             output = root / ".cache/container-native-fixture-output"
             self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o755)
+            self.assertEqual(
+                Path(state["path"]).parent, publication_root)
+            self.assertEqual(
+                state["publication"]["members"][inputs.ARCHIVE_NAME]
+                ["ctime_ns"],
+                Path(state["path"], inputs.ARCHIVE_NAME).stat().st_ctime_ns)
 
             (output / "manifest.json").write_bytes(b"{}\n")
             with self.assertRaises(ValueError):
-                build.artifact_upload_state(root, self.environment)
+                build.artifact_upload_state(
+                    root, self.environment, receipt["path"], publication_root)
 
     def test_artifact_ready_rejects_self_consistent_non_oci_archive(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, initial_target_digest = self.root(directory)
             self.enable_artifact_ready(root)
-            build._export_fixture_output(
+            record = build._export_fixture_output(
                 root, initial_target_digest, self.environment,
                 available_bytes=build.MIN_FREE_AFTER_SAVE)
+            receipt = self.producer_receipt(
+                root, initial_target_digest, record)
             output = root / ".cache/container-native-fixture-output"
             archive_path = output / inputs.ARCHIVE_NAME
             invalid = b"not an OCI archive"
@@ -754,16 +792,21 @@ class NativeFixtureBuild(unittest.TestCase):
                 bytes=len(invalid), sha256=digest(invalid))
             manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
-            with self.assertRaisesRegex(ValueError, "Malformed OCI layout"):
-                build.artifact_upload_state(root, self.environment)
+            with self.assertRaisesRegex(
+                    ValueError, "archive differs from producer receipt"):
+                build.artifact_upload_state(
+                    root, self.environment, receipt["path"],
+                    self.publication_root(root))
 
     def test_artifact_ready_rejects_same_size_private_copy_replacement(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, initial_target_digest = self.root(directory)
             self.enable_artifact_ready(root)
-            build._export_fixture_output(
+            record = build._export_fixture_output(
                 root, initial_target_digest, self.environment,
                 available_bytes=build.MIN_FREE_AFTER_SAVE)
+            receipt = self.producer_receipt(
+                root, initial_target_digest, record)
             real_unpack = build.unpack_oci
 
             def replace_private_copy_then_unpack(archive, *args, **kwargs):
@@ -780,7 +823,110 @@ class NativeFixtureBuild(unittest.TestCase):
                     side_effect=replace_private_copy_then_unpack):
                 with self.assertRaisesRegex(
                         ValueError, "bound native fixture archive changed"):
-                    build.artifact_upload_state(root, self.environment)
+                    build.artifact_upload_state(
+                        root, self.environment, receipt["path"],
+                        self.publication_root(root))
+
+    def test_artifact_ready_rejects_coherent_alternate_oci_and_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, initial_target_digest = self.root(directory)
+            self.enable_artifact_ready(root)
+            original = build._export_fixture_output(
+                root, initial_target_digest, self.environment,
+                available_bytes=build.MIN_FREE_AFTER_SAVE)
+            receipt = self.producer_receipt(
+                root, initial_target_digest, original)
+
+            alternate_root, alternate_archive, _ = self.root(
+                root / "alternate")
+            alternate_target = self.docker_archive(
+                alternate_archive, compressed=True)
+            alternate = build._export_fixture_output(
+                alternate_root, alternate_target, self.environment,
+                available_bytes=build.MIN_FREE_AFTER_SAVE)
+            self.assertNotEqual(
+                alternate["image"]["generated_target_digest"],
+                original["image"]["generated_target_digest"])
+            output = root / ".cache/container-native-fixture-output"
+            alternate_output = (
+                alternate_root / ".cache/container-native-fixture-output")
+            for name in ("manifest.json", inputs.ARCHIVE_NAME):
+                shutil.copyfile(alternate_output / name, output / name)
+
+            with self.assertRaisesRegex(
+                    ValueError, "selected producer output|producer receipt"):
+                build.artifact_upload_state(
+                    root, self.environment, receipt["path"],
+                    self.publication_root(root))
+
+    def test_artifact_ready_rejects_in_place_source_change_with_restored_mtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, initial_target_digest = self.root(directory)
+            self.enable_artifact_ready(root)
+            record = build._export_fixture_output(
+                root, initial_target_digest, self.environment,
+                available_bytes=build.MIN_FREE_AFTER_SAVE)
+            receipt = self.producer_receipt(
+                root, initial_target_digest, record)
+            output_archive = (
+                root / ".cache/container-native-fixture-output"
+                / inputs.ARCHIVE_NAME)
+            original = output_archive.stat()
+            real_unpack = build.unpack_oci
+
+            def mutate_source_then_unpack(archive, *args, **kwargs):
+                with output_archive.open("r+b", buffering=0) as stream:
+                    first = stream.read(1)
+                    stream.seek(0)
+                    stream.write(bytes([first[0] ^ 1]))
+                    os.fsync(stream.fileno())
+                os.utime(
+                    output_archive,
+                    ns=(original.st_atime_ns, original.st_mtime_ns))
+                self.assertEqual(
+                    output_archive.stat().st_mtime_ns,
+                    original.st_mtime_ns)
+                self.assertEqual(output_archive.stat().st_size, original.st_size)
+                return real_unpack(archive, *args, **kwargs)
+
+            publication_root = self.publication_root(root)
+            with mock.patch.object(
+                    build, "unpack_oci", side_effect=mutate_source_then_unpack):
+                with self.assertRaisesRegex(
+                        ValueError, "bound native fixture archive changed"):
+                    build.artifact_upload_state(
+                        root, self.environment, receipt["path"],
+                        publication_root)
+            self.assertEqual(list(publication_root.iterdir()), [])
+
+    def test_artifact_ready_returns_stable_publication_after_output_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, initial_target_digest = self.root(directory)
+            self.enable_artifact_ready(root)
+            record = build._export_fixture_output(
+                root, initial_target_digest, self.environment,
+                available_bytes=build.MIN_FREE_AFTER_SAVE)
+            receipt = self.producer_receipt(
+                root, initial_target_digest, record)
+            state = build.artifact_upload_state(
+                root, self.environment, receipt["path"],
+                self.publication_root(root))
+            published = Path(state["path"])
+            published_archive = published / inputs.ARCHIVE_NAME
+            before = published_archive.stat()
+
+            output = root / ".cache/container-native-fixture-output"
+            (output / "manifest.json").write_text("{}\n")
+            (output / inputs.ARCHIVE_NAME).write_bytes(
+                b"x" * record["archive"]["bytes"])
+
+            self.assertNotEqual(published, output)
+            with published_archive.open("rb") as stream:
+                self.assertEqual(
+                    hashlib.file_digest(stream, "sha256").hexdigest(),
+                    state["archive_sha256"])
+            self.assertEqual(build._file_identity(published_archive.stat()),
+                             build._file_identity(before))
 
     def test_current_prerequisite_keeps_artifact_upload_disabled(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -789,6 +935,18 @@ class NativeFixtureBuild(unittest.TestCase):
                 build.artifact_upload_state(root, self.environment),
                 {"ready": False, "blocker": "pending-evidence-review"},
             )
+
+            result = root / "result.json"
+            result.write_text(json.dumps({
+                "native_fixture": {
+                    "artifact_upload": {
+                        "ready": False,
+                        "blocker": "pending-evidence-review",
+                    },
+                },
+            }) + "\n")
+            self.assertIsNone(build.publication_handoff_path(
+                root, result, self.environment))
 
     def test_hosted_producer_preflight_and_cold_load_are_wired_without_upload(self):
         check = (ROOT / "image/container/hosted/check.py").read_text()
@@ -799,6 +957,8 @@ class NativeFixtureBuild(unittest.TestCase):
             "source_work=work, source_work_identity=work_identity", check)
         self.assertIn("cold-load-fixture-image", check)
         self.assertIn("cold-prove-fixture-image-absent", check)
+        self.assertIn("native_fixture_build.record_producer_receipt", check)
+        self.assertIn("native_fixture_build.artifact_upload_state", check)
         self.assertLess(
             check.index("cold-prove-fixture-image-absent"),
             check.index("cold-load-fixture-image"),
@@ -806,14 +966,19 @@ class NativeFixtureBuild(unittest.TestCase):
         self.assertNotIn("PRODUCE_NATIVE_FIXTURE=", wrapper)
         self.assertIn("native_fixture_build --root . preflight", workflow)
         self.assertNotIn(inputs.ARTIFACT_NAME, workflow)
+        self.assertIn("publication-handoff", wrapper)
+        self.assertIn("native_fixture_upload_path", wrapper)
+        self.assertNotIn("upload-artifact", wrapper)
         self.assertIn("for backend in ('runc', 'runsc'):", check)
         ordered_gates = (
             "exported = native_fixture_build.build_fixture_output(",
             "run('cold-remove-fixture-image'",
             "'cold-prove-fixture-image-absent'",
-            "require_cold_image_absent(absent, initial_target_digest)",
+            "cold_absence = require_cold_image_absent(",
             "run('cold-load-fixture-image'",
             "'cold-inspect-fixture-image'",
+            "producer_receipt = native_fixture_build.record_producer_receipt(",
+            "artifact_upload = native_fixture_build.artifact_upload_state(",
             "record['passed'] = True",
         )
         positions = [check.index(gate) for gate in ordered_gates]
@@ -827,8 +992,12 @@ class NativeFixtureBuild(unittest.TestCase):
             + expected_digest + '\n')
         valid = subprocess.CompletedProcess(
             command, 1, '[]\n', stderr)
-        self.assertIsNone(
-            hosted.require_cold_image_absent(valid, expected_digest))
+        self.assertEqual(
+            hosted.require_cold_image_absent(valid, expected_digest), {
+                "tested_target_digest": expected_digest,
+                "tested_target_removed": True,
+                "tested_target_absent": True,
+            })
 
         wrong_digest = 'sha256:' + '2' * 64
         cases = {

@@ -46,6 +46,7 @@ MAX_LAYERS = 128
 MAX_CONFIG_BYTES = 1024**2
 MAX_DOCKER_MANIFEST_BYTES = 1024**2
 MAX_INSPECT_BYTES = 4 * 1024**2
+MAX_PRODUCER_RECEIPT_BYTES = 64 * 1024
 OCI_MANIFEST_MEDIA_TYPE = "application/vnd.oci.image.manifest.v1+json"
 OCI_CONFIG_MEDIA_TYPE = "application/vnd.oci.image.config.v1+json"
 DOCKER_SCHEMA2_GZIP_LAYER_MEDIA_TYPE = (
@@ -57,6 +58,17 @@ OCI_LAYER_MEDIA_TYPES = {
 }
 SOURCE_TARGET_ANNOTATION = "org.symbi-os.fixture.source-target.digest"
 QUALIFICATION_REFERENCE = IMAGE_REPOSITORY + ":qualification"
+PRODUCER_RECEIPT_NAME = "producer-receipt.json"
+PRODUCER_RECEIPT_FIELDS = {
+    "schema", "source_commit", "producer", "fixture_source", "archive",
+    "tested_image", "image", "cold_load", "scope",
+}
+PRODUCER_RECEIPT_SCOPE = (
+    "Current hosted producer and same-run cold-load receipt; artifact selection "
+    "and every qualification claim remain open"
+)
+PUBLICATION_PREFIX = "symbi-native-fixture-upload-"
+DEFAULT_PUBLICATION_ROOT = Path("/var/lib/symbi-native-fixture-artifacts")
 MIN_FREE_BEFORE_SAVE = (
     MAX_DOCKER_ARCHIVE_BYTES + MAX_PRODUCED_ARCHIVE_BYTES
     + MAX_PRODUCED_OCI_BYTES + 2 * 1024**3
@@ -169,12 +181,13 @@ def sha256(path):
 def _file_identity(info):
     return (
         info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
-        info.st_size, info.st_mtime_ns,
+        info.st_size, info.st_mtime_ns, info.st_ctime_ns,
     )
 
 
 @contextmanager
-def _bound_archive_copy(source, directory, expected_bytes, expected_sha256):
+def _bound_archive_copy(
+        source, directory, expected_bytes, expected_sha256, source_dir_fd=None):
     """Copy, authenticate and expose one OCI through a stable private descriptor."""
     source = Path(source)
     directory = Path(directory)
@@ -190,7 +203,9 @@ def _bound_archive_copy(source, directory, expected_bytes, expected_sha256):
     target_fd = -1
     try:
         source_fd = os.open(
-            source, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+            source if source_dir_fd is None else source.name,
+            os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=source_dir_fd)
         source_before = os.fstat(source_fd)
         require(stat.S_ISREG(source_before.st_mode)
                 and source_before.st_nlink == 1
@@ -230,15 +245,18 @@ def _bound_archive_copy(source, directory, expected_bytes, expected_sha256):
                 "native fixture upload archive changed while it was bound")
         os.lseek(target_fd, 0, os.SEEK_SET)
         with os.fdopen(os.dup(target_fd), "rb") as stream:
-            try:
-                yield stream
-            finally:
+            def verify_bound():
                 source_after = os.fstat(source_fd)
                 target_after = os.fstat(target_fd)
                 require(_file_identity(source_before) == _file_identity(source_after)
                         and _file_identity(target_before)
                         == _file_identity(target_after),
                         "bound native fixture archive changed during OCI validation")
+
+            try:
+                yield stream, verify_bound
+            finally:
+                verify_bound()
     finally:
         if target_fd >= 0:
             os.close(target_fd)
@@ -264,6 +282,207 @@ def unique_json_bytes(raw):
         parse_constant=lambda item: (_ for _ in ()).throw(
             ValueError("noncanonical producer JSON number")),
     )
+
+
+def _write_all(descriptor, raw):
+    view = memoryview(raw)
+    while view:
+        written = os.write(descriptor, view)
+        require(written > 0, "native fixture file write was truncated")
+        view = view[written:]
+
+
+def _hash_descriptor(descriptor, maximum):
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    checksum = hashlib.sha256()
+    total = 0
+    while chunk := os.read(descriptor, 64 * 1024):
+        total += len(chunk)
+        require(total <= maximum, "native fixture file exceeded its bound")
+        checksum.update(chunk)
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    return total, checksum.hexdigest()
+
+
+def _identity_record(info, checksum=None):
+    record = {
+        "device": info.st_dev,
+        "inode": info.st_ino,
+        "mode": stat.S_IMODE(info.st_mode),
+        "links": info.st_nlink,
+        "owner": info.st_uid,
+        "group": info.st_gid,
+        "bytes": info.st_size,
+        "mtime_ns": info.st_mtime_ns,
+        "ctime_ns": info.st_ctime_ns,
+    }
+    if checksum is not None:
+        record["sha256"] = checksum
+    return record
+
+
+def _default_publication_directory():
+    """Create the disk-backed root authority used by hosted publication."""
+    require(os.geteuid() == 0,
+            "native fixture publication requires root authority")
+    parent = DEFAULT_PUBLICATION_ROOT.parent
+    parent_info = parent.lstat()
+    require(not parent.is_symlink() and parent.resolve() == parent
+            and stat.S_ISDIR(parent_info.st_mode)
+            and parent_info.st_uid == 0
+            and stat.S_IMODE(parent_info.st_mode) & 0o022 == 0,
+            "native fixture publication parent is unsafe")
+    parent_fd = os.open(
+        parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    directory_fd = -1
+    try:
+        require(_file_identity(os.fstat(parent_fd))
+                == _file_identity(parent_info),
+                "native fixture publication parent changed")
+        try:
+            os.mkdir(DEFAULT_PUBLICATION_ROOT.name, 0o755, dir_fd=parent_fd)
+        except FileExistsError:
+            pass
+        directory_fd = os.open(
+            DEFAULT_PUBLICATION_ROOT.name,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=parent_fd)
+        info = os.fstat(directory_fd)
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0
+                and stat.S_IMODE(info.st_mode) == 0o755,
+                "native fixture publication authority is unsafe")
+    finally:
+        if directory_fd >= 0:
+            os.close(directory_fd)
+        os.close(parent_fd)
+    return DEFAULT_PUBLICATION_ROOT
+
+
+def _read_private_receipt(path):
+    """Descriptor-read one exact receipt below its private authority directory."""
+    path = Path(os.path.abspath(os.fspath(path)))
+    parent = path.parent
+    parent_info = parent.lstat()
+    require(path.name == PRODUCER_RECEIPT_NAME
+            and parent.is_absolute() and parent.resolve() == parent
+            and not parent.is_symlink()
+            and stat.S_ISDIR(parent_info.st_mode)
+            and parent_info.st_uid == os.geteuid()
+            and stat.S_IMODE(parent_info.st_mode) == 0o700,
+            "native fixture producer receipt authority is unsafe")
+    parent_fd = os.open(
+        parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    descriptor = -1
+    try:
+        descriptor = os.open(
+            path.name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=parent_fd)
+        before = os.fstat(descriptor)
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                and before.st_uid == os.geteuid()
+                and stat.S_IMODE(before.st_mode) == 0o600
+                and 0 < before.st_size <= MAX_PRODUCER_RECEIPT_BYTES,
+                "native fixture producer receipt is unsafe or oversized")
+        raw = bytearray()
+        while chunk := os.read(descriptor, 16 * 1024):
+            raw.extend(chunk)
+            require(len(raw) <= MAX_PRODUCER_RECEIPT_BYTES,
+                    "native fixture producer receipt is oversized")
+        after = os.fstat(descriptor)
+        require(_file_identity(before) == _file_identity(after)
+                and len(raw) == before.st_size,
+                "native fixture producer receipt changed while reading")
+        final_parent = os.fstat(parent_fd)
+        require(_file_identity(parent_info) == _file_identity(final_parent),
+                "native fixture producer receipt authority changed")
+        return unique_json_bytes(bytes(raw)), bytes(raw), {
+            "path": path,
+            "parent": _file_identity(parent_info),
+            "file": _file_identity(before),
+        }
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+        os.close(parent_fd)
+
+
+def _recheck_private_receipt(binding):
+    path = binding["path"]
+    parent = path.parent
+    parent_fd = os.open(
+        parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    descriptor = -1
+    try:
+        descriptor = os.open(
+            path.name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=parent_fd)
+        require(_file_identity(os.fstat(parent_fd)) == binding["parent"]
+                and _file_identity(os.fstat(descriptor)) == binding["file"],
+                "native fixture producer receipt changed during validation")
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+        os.close(parent_fd)
+
+
+def _validate_producer_receipt(receipt, identity, fixture_source):
+    producer = receipt.get("producer") if isinstance(receipt, dict) else None
+    archive = receipt.get("archive") if isinstance(receipt, dict) else None
+    tested = receipt.get("tested_image") if isinstance(receipt, dict) else None
+    image = receipt.get("image") if isinstance(receipt, dict) else None
+    require(isinstance(receipt, dict)
+            and set(receipt) == PRODUCER_RECEIPT_FIELDS
+            and type(receipt.get("schema")) is int and receipt["schema"] == 1
+            and receipt.get("source_commit") == identity["source_commit"]
+            and producer == {
+                "run_id": identity["run_id"],
+                "run_attempt": identity["run_attempt"],
+                "workflow_id": identity["workflow_id"],
+            }
+            and receipt.get("fixture_source") == fixture_source
+            and isinstance(archive, dict)
+            and set(archive) == {"name", "bytes", "sha256"}
+            and archive.get("name") == ARCHIVE_NAME
+            and type(archive.get("bytes")) is int
+            and 0 < archive["bytes"] <= MAX_PRODUCED_ARCHIVE_BYTES
+            and exact_hash(archive.get("sha256"))
+            and isinstance(tested, dict)
+            and set(tested) == {
+                "initial_target_digest", "initial_target_media_type",
+                "config_digest", "config_media_type",
+            }
+            and isinstance(tested.get("initial_target_digest"), str)
+            and re.fullmatch(r"sha256:[a-f0-9]{64}",
+                             tested["initial_target_digest"])
+            and tested.get("initial_target_media_type")
+            == OCI_MANIFEST_MEDIA_TYPE
+            and isinstance(tested.get("config_digest"), str)
+            and re.fullmatch(r"sha256:[a-f0-9]{64}", tested["config_digest"])
+            and tested.get("config_media_type") == OCI_CONFIG_MEDIA_TYPE
+            and isinstance(image, dict)
+            and set(image) == {
+                "repository", "generated_target_digest",
+                "generated_target_media_type", "repo_digest",
+            }
+            and image.get("repository") == IMAGE_REPOSITORY
+            and isinstance(image.get("generated_target_digest"), str)
+            and re.fullmatch(r"sha256:[a-f0-9]{64}",
+                             image["generated_target_digest"])
+            and image.get("generated_target_media_type")
+            == OCI_MANIFEST_MEDIA_TYPE
+            and image.get("repo_digest")
+            == IMAGE_REPOSITORY + "@" + image["generated_target_digest"]
+            and len({tested["initial_target_digest"], tested["config_digest"],
+                     image["generated_target_digest"]}) == 3
+            and receipt.get("cold_load") == {
+                "tested_target_removed": True,
+                "tested_target_absent": True,
+                "network": "none",
+                "reference": "manifest-digest",
+            }
+            and receipt.get("scope") == PRODUCER_RECEIPT_SCOPE,
+            "native fixture producer receipt differs from current cold-load evidence")
+    return archive, tested, image
 
 
 def _regular(path, maximum, description):
@@ -387,6 +606,188 @@ def load_producer_metadata(path):
     value = unique_json_bytes(raw)
     require(isinstance(value, dict), "producer run metadata must be an object")
     return value
+
+
+def record_producer_receipt(
+        root, receipt_directory, initial_target_digest, exported, cold_absence,
+        cold_image, environment=None, authority_root=None):
+    """Retain root-owned authority from the real export and same-run cold load."""
+    root = Path(root).resolve()
+    authority_root = Path(
+        root if authority_root is None else authority_root).resolve()
+    environment = dict(os.environ if environment is None else environment)
+    identity = validate_producer_identity(
+        environment,
+        load_producer_metadata(
+            authority_root / ".cache/container-fixture-producer-run.json"))
+    fixture_source = load_fixture_pin(authority_root)
+    require(isinstance(exported, dict)
+            and exported.get("built") is True
+            and exported.get("qualified") is False
+            and exported.get("container_qualified") is False
+            and exported.get("os_qualified") is False
+            and exported.get("release_qualified") is False
+            and exported.get("signature_qualified") is False
+            and exported.get("source_commit") == identity["source_commit"]
+            and exported.get("producer") == {
+                "run_id": identity["run_id"],
+                "run_attempt": identity["run_attempt"],
+                "workflow_id": identity["workflow_id"],
+            }, "native fixture export differs from the current producer")
+    archive_record = exported.get("archive")
+    tested_image = exported.get("tested_image")
+    image = exported.get("image")
+    descriptor = (
+        cold_image.get("Descriptor") if isinstance(cold_image, dict) else None)
+    require(isinstance(archive_record, dict)
+            and set(archive_record) == {"name", "bytes", "sha256"}
+            and archive_record.get("name") == ARCHIVE_NAME
+            and isinstance(tested_image, dict)
+            and tested_image.get("initial_target_digest")
+            == initial_target_digest
+            and cold_absence == {
+                "tested_target_digest": initial_target_digest,
+                "tested_target_removed": True,
+                "tested_target_absent": True,
+            }
+            and isinstance(image, dict)
+            and isinstance(descriptor, dict)
+            and cold_image.get("Id") == image.get("generated_target_digest")
+            and descriptor.get("digest") == image.get("generated_target_digest")
+            and descriptor.get("mediaType")
+            == image.get("generated_target_media_type")
+            and cold_image.get("RepoDigests") == [image.get("repo_digest")],
+            "native fixture cold load differs from the current export")
+    archive_path = (
+        root / ".cache/container-native-fixture-output" / ARCHIVE_NAME)
+    archive_fd = os.open(
+        archive_path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        archive_before = os.fstat(archive_fd)
+        require(stat.S_ISREG(archive_before.st_mode)
+                and archive_before.st_nlink == 1
+                and stat.S_IMODE(archive_before.st_mode) == 0o644,
+                "native fixture receipt archive is unsafe")
+        archive_bytes, archive_sha256 = _hash_descriptor(
+            archive_fd, MAX_PRODUCED_ARCHIVE_BYTES)
+        archive_after = os.fstat(archive_fd)
+        require(_file_identity(archive_before) == _file_identity(archive_after)
+                and archive_bytes == archive_record.get("bytes")
+                and archive_sha256 == archive_record.get("sha256"),
+                "native fixture receipt archive differs from the current export")
+    finally:
+        os.close(archive_fd)
+    receipt = {
+        "schema": 1,
+        "source_commit": identity["source_commit"],
+        "producer": {
+            "run_id": identity["run_id"],
+            "run_attempt": identity["run_attempt"],
+            "workflow_id": identity["workflow_id"],
+        },
+        "fixture_source": fixture_source,
+        "archive": {
+            "name": ARCHIVE_NAME,
+            "bytes": archive_bytes,
+            "sha256": archive_sha256,
+        },
+        "tested_image": tested_image,
+        "image": image,
+        "cold_load": {
+            "tested_target_removed": True,
+            "tested_target_absent": True,
+            "network": "none",
+            "reference": "manifest-digest",
+        },
+        "scope": PRODUCER_RECEIPT_SCOPE,
+    }
+    _validate_producer_receipt(receipt, identity, fixture_source)
+    raw = canonical(receipt)
+    require(len(raw) <= MAX_PRODUCER_RECEIPT_BYTES,
+            "native fixture producer receipt is oversized")
+
+    receipt_directory = Path(
+        os.path.abspath(os.fspath(receipt_directory)))
+    parent = receipt_directory.parent
+    parent_info = parent.lstat()
+    require(receipt_directory.name
+            and receipt_directory.resolve(strict=False) == receipt_directory
+            and not receipt_directory.exists()
+            and not receipt_directory.is_symlink()
+            and parent.is_absolute() and parent.resolve() == parent
+            and not parent.is_symlink()
+            and stat.S_ISDIR(parent_info.st_mode)
+            and parent_info.st_uid == os.geteuid()
+            and stat.S_IMODE(parent_info.st_mode) & 0o022 == 0,
+            "native fixture producer receipt destination is unsafe")
+    parent_fd = os.open(
+        parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    directory_fd = -1
+    receipt_fd = -1
+    created = False
+    try:
+        require(_file_identity(os.fstat(parent_fd))
+                == _file_identity(parent_info),
+                "native fixture producer receipt destination changed")
+        os.mkdir(receipt_directory.name, 0o700, dir_fd=parent_fd)
+        created = True
+        directory_fd = os.open(
+            receipt_directory.name,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=parent_fd)
+        directory_info = os.fstat(directory_fd)
+        require(stat.S_ISDIR(directory_info.st_mode)
+                and directory_info.st_uid == os.geteuid()
+                and stat.S_IMODE(directory_info.st_mode) == 0o700,
+                "native fixture producer receipt directory is unsafe")
+        receipt_fd = os.open(
+            PRODUCER_RECEIPT_NAME,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+            | os.O_NOFOLLOW,
+            0o600, dir_fd=directory_fd)
+        _write_all(receipt_fd, raw)
+        os.fchmod(receipt_fd, 0o600)
+        os.fsync(receipt_fd)
+        receipt_info = os.fstat(receipt_fd)
+        require(stat.S_ISREG(receipt_info.st_mode)
+                and receipt_info.st_uid == os.geteuid()
+                and receipt_info.st_nlink == 1
+                and stat.S_IMODE(receipt_info.st_mode) == 0o600
+                and receipt_info.st_size == len(raw),
+                "native fixture producer receipt was not retained exactly")
+        os.fsync(directory_fd)
+    except BaseException:
+        if receipt_fd >= 0:
+            os.close(receipt_fd)
+            receipt_fd = -1
+        if directory_fd >= 0:
+            try:
+                os.unlink(PRODUCER_RECEIPT_NAME, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
+            os.close(directory_fd)
+            directory_fd = -1
+        if created:
+            try:
+                os.rmdir(receipt_directory.name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+        raise
+    finally:
+        if receipt_fd >= 0:
+            os.close(receipt_fd)
+        if directory_fd >= 0:
+            os.close(directory_fd)
+        os.close(parent_fd)
+    receipt_path = receipt_directory / PRODUCER_RECEIPT_NAME
+    observed, observed_raw, _ = _read_private_receipt(receipt_path)
+    require(observed == receipt and observed_raw == raw,
+            "native fixture producer receipt changed after retention")
+    return {
+        "path": str(receipt_path),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "record": receipt,
+    }
 
 
 def load_image_inspect(path):
@@ -1103,8 +1504,155 @@ def _export_fixture_output(
         raise
 
 
-def artifact_upload_state(root, environment=None):
-    """Validate the exact generated upload path after a successful hosted run."""
+@contextmanager
+def _publication_guard(publication_root, identity):
+    """Publish exact authenticated bytes no-replace and remove on later failure."""
+    publication_root = Path(
+        os.path.abspath(os.fspath(publication_root)))
+    root_info = publication_root.lstat()
+    require(publication_root.is_absolute()
+            and publication_root.resolve() == publication_root
+            and not publication_root.is_symlink()
+            and stat.S_ISDIR(root_info.st_mode)
+            and root_info.st_uid == os.geteuid()
+            and stat.S_IMODE(root_info.st_mode) & 0o022 == 0,
+            "native fixture publication root is unsafe")
+    name = (PUBLICATION_PREFIX + str(identity["run_id"]) + "-"
+            + str(identity["run_attempt"]))
+    publication_path = publication_root / name
+    require(not publication_path.exists() and not publication_path.is_symlink(),
+            "native fixture publication path must be new")
+    root_fd = os.open(
+        publication_root,
+        os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    directory_fd = -1
+    created = False
+    published = False
+    require(_file_identity(os.fstat(root_fd)) == _file_identity(root_info),
+            "native fixture publication root changed")
+
+    def cleanup():
+        nonlocal directory_fd
+        if directory_fd >= 0:
+            try:
+                os.fchmod(directory_fd, 0o700)
+            except OSError:
+                pass
+            for member in ("manifest.json", ARCHIVE_NAME):
+                try:
+                    os.unlink(member, dir_fd=directory_fd)
+                except FileNotFoundError:
+                    pass
+            os.close(directory_fd)
+            directory_fd = -1
+        if created:
+            try:
+                os.rmdir(name, dir_fd=root_fd)
+            except FileNotFoundError:
+                pass
+
+    def publish(manifest_raw, bound_archive, archive_record):
+        nonlocal directory_fd, created, published
+        require(not published, "native fixture publication was attempted twice")
+        os.mkdir(name, 0o700, dir_fd=root_fd)
+        created = True
+        directory_fd = os.open(
+            name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=root_fd)
+        directory_info = os.fstat(directory_fd)
+        require(stat.S_ISDIR(directory_info.st_mode)
+                and directory_info.st_uid == os.geteuid()
+                and stat.S_IMODE(directory_info.st_mode) == 0o700,
+                "native fixture publication directory is unsafe")
+        members = {}
+        manifest_fd = -1
+        archive_fd = -1
+        source_fd = -1
+        try:
+            manifest_fd = os.open(
+                "manifest.json",
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                | os.O_NOFOLLOW,
+                0o400, dir_fd=directory_fd)
+            _write_all(manifest_fd, manifest_raw)
+            os.fchmod(manifest_fd, 0o444)
+            os.fsync(manifest_fd)
+            manifest_info = os.fstat(manifest_fd)
+            manifest_sha256 = hashlib.sha256(manifest_raw).hexdigest()
+            require(stat.S_ISREG(manifest_info.st_mode)
+                    and manifest_info.st_uid == os.geteuid()
+                    and manifest_info.st_nlink == 1
+                    and stat.S_IMODE(manifest_info.st_mode) == 0o444
+                    and manifest_info.st_size == len(manifest_raw),
+                    "native fixture publication manifest is unsafe")
+            members["manifest.json"] = _identity_record(
+                manifest_info, manifest_sha256)
+
+            bound_archive.seek(0)
+            source_fd = os.dup(bound_archive.fileno())
+            os.lseek(source_fd, 0, os.SEEK_SET)
+            archive_fd = os.open(
+                ARCHIVE_NAME,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                | os.O_NOFOLLOW,
+                0o400, dir_fd=directory_fd)
+            checksum = hashlib.sha256()
+            total = 0
+            while chunk := os.read(source_fd, 64 * 1024):
+                total += len(chunk)
+                require(total <= archive_record["bytes"],
+                        "native fixture publication archive exceeded its receipt")
+                checksum.update(chunk)
+                _write_all(archive_fd, chunk)
+            os.fchmod(archive_fd, 0o444)
+            os.fsync(archive_fd)
+            archive_info = os.fstat(archive_fd)
+            require(total == archive_record["bytes"]
+                    and checksum.hexdigest() == archive_record["sha256"]
+                    and stat.S_ISREG(archive_info.st_mode)
+                    and archive_info.st_uid == os.geteuid()
+                    and archive_info.st_nlink == 1
+                    and stat.S_IMODE(archive_info.st_mode) == 0o444
+                    and archive_info.st_size == total,
+                    "native fixture publication archive changed")
+            members[ARCHIVE_NAME] = _identity_record(
+                archive_info, checksum.hexdigest())
+        finally:
+            if source_fd >= 0:
+                os.close(source_fd)
+            if archive_fd >= 0:
+                os.close(archive_fd)
+            if manifest_fd >= 0:
+                os.close(manifest_fd)
+        os.fsync(directory_fd)
+        os.fchmod(directory_fd, 0o555)
+        os.fsync(directory_fd)
+        os.fsync(root_fd)
+        final_directory = os.fstat(directory_fd)
+        require(stat.S_IMODE(final_directory.st_mode) == 0o555
+                and final_directory.st_uid == os.geteuid(),
+                "native fixture publication directory was not frozen")
+        published = True
+        return {
+            "directory": _identity_record(final_directory),
+            "members": members,
+        }
+
+    try:
+        yield publication_path, publish
+        require(published, "native fixture publication was not materialized")
+    except BaseException:
+        cleanup()
+        raise
+    finally:
+        if directory_fd >= 0:
+            os.close(directory_fd)
+        os.close(root_fd)
+
+
+def artifact_upload_state(
+        root, environment=None, producer_receipt=None, publication_root=None):
+    """Validate current-run authority and publish immutable upload bytes."""
     root = Path(root).resolve()
     environment = dict(os.environ if environment is None else environment)
     prerequisite = preflight_fixture_output(root)
@@ -1113,7 +1661,19 @@ def artifact_upload_state(root, environment=None):
     require(prerequisite["artifact_upload"] == READY_ARTIFACT_UPLOAD_POLICY
             and prerequisite["evidence_review"].get("state") == "reviewed",
             "native fixture upload lacks a reviewed hosted success")
+    require(producer_receipt is not None,
+            "native fixture upload lacks current cold-load authority")
     cache = root / ".cache"
+    identity = validate_producer_identity(
+        environment,
+        load_producer_metadata(
+            cache / "container-fixture-producer-run.json"))
+    fixture_source = load_fixture_pin(root)
+    receipt, receipt_raw, receipt_binding = _read_private_receipt(
+        producer_receipt)
+    archive, tested_image, receipt_image = _validate_producer_receipt(
+        receipt, identity, fixture_source)
+
     output = cache / "container-native-fixture-output"
     cache_info = cache.lstat()
     output_info = output.lstat()
@@ -1121,100 +1681,232 @@ def artifact_upload_state(root, environment=None):
             and cache.resolve() == cache
             and stat.S_ISDIR(output_info.st_mode) and not output.is_symlink()
             and output.resolve() == output
+            and output_info.st_uid == os.geteuid()
             and stat.S_IMODE(output_info.st_mode) == 0o755,
             "native fixture upload path is not one direct readable directory")
-    paths = {path.name: path for path in output.iterdir()}
-    require(set(paths) == {"manifest.json", ARCHIVE_NAME},
-            "native fixture upload path contains unexpected members")
-    identities = {}
-    for name, maximum in (
-            ("manifest.json", MAX_MANIFEST_BYTES),
-            (ARCHIVE_NAME, MAX_PRODUCED_ARCHIVE_BYTES)):
-        path = paths[name]
-        info = path.lstat()
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-                and not path.is_symlink() and path.resolve() == path
-                and stat.S_IMODE(info.st_mode) == 0o644
-                and 0 < info.st_size <= maximum,
-                "native fixture upload member is unsafe or oversized")
-        identities[name] = (
-            info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
-            info.st_size, info.st_mtime_ns,
-        )
-    manifest_raw = paths["manifest.json"].read_bytes()
-    require(len(manifest_raw) == identities["manifest.json"][4],
-            "native fixture upload manifest changed while reading")
-    manifest = unique_json_bytes(manifest_raw)
-    archive = manifest.get("archive") if isinstance(manifest, dict) else None
-    require(isinstance(archive, dict) and set(archive) == {
-                "name", "bytes", "sha256"}
-            and archive.get("name") == ARCHIVE_NAME
-            and type(archive.get("bytes")) is int
-            and archive.get("bytes") == identities[ARCHIVE_NAME][4]
-            and exact_hash(archive.get("sha256")),
-            "native fixture upload archive differs from its manifest")
+    output_fd = os.open(
+        output, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        require(set(os.listdir(output_fd)) == {"manifest.json", ARCHIVE_NAME},
+                "native fixture upload path contains unexpected members")
+        identities = {}
+        for name, maximum in (
+                ("manifest.json", MAX_MANIFEST_BYTES),
+                (ARCHIVE_NAME, MAX_PRODUCED_ARCHIVE_BYTES)):
+            info = os.stat(name, dir_fd=output_fd, follow_symlinks=False)
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                    and info.st_uid == os.geteuid()
+                    and stat.S_IMODE(info.st_mode) == 0o644
+                    and 0 < info.st_size <= maximum,
+                    "native fixture upload member is unsafe or oversized")
+            identities[name] = _file_identity(info)
+        require(identities[ARCHIVE_NAME][4] == archive["bytes"],
+                "native fixture upload archive differs from producer receipt")
+        manifest_fd = os.open(
+            "manifest.json", os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=output_fd)
+        try:
+            manifest_before = os.fstat(manifest_fd)
+            manifest_raw = bytearray()
+            while chunk := os.read(manifest_fd, 16 * 1024):
+                manifest_raw.extend(chunk)
+                require(len(manifest_raw) <= MAX_MANIFEST_BYTES,
+                        "native fixture upload manifest is oversized")
+            manifest_after = os.fstat(manifest_fd)
+            require(_file_identity(manifest_before)
+                    == _file_identity(manifest_after)
+                    == identities["manifest.json"]
+                    and len(manifest_raw) == manifest_before.st_size,
+                    "native fixture upload manifest changed while reading")
+        finally:
+            os.close(manifest_fd)
+        manifest_raw = bytes(manifest_raw)
+        manifest = unique_json_bytes(manifest_raw)
+        selection = {
+            "producer": {
+                "run_id": identity["run_id"],
+                "run_attempt": identity["run_attempt"],
+                "head_sha": identity["source_commit"],
+            },
+            "workflow": {"id": identity["workflow_id"]},
+            "fixture_source": fixture_source,
+            "manifest": {
+                "sha256": hashlib.sha256(manifest_raw).hexdigest(),
+                "archive": archive,
+            },
+        }
+        image = validate_generated_manifest(manifest, manifest_raw, selection)
+        require(manifest.get("tested_image") == tested_image
+                and image == receipt_image,
+                "native fixture manifest differs from producer receipt")
+        publication_root = (_default_publication_directory()
+                            if publication_root is None else publication_root)
+        publication = None
+        with _publication_guard(
+                publication_root, identity) as (publication_path, publish):
+            with tempfile.TemporaryDirectory() as directory:
+                private = Path(directory)
+                private.chmod(0o700)
+                with _bound_archive_copy(
+                        Path(ARCHIVE_NAME), private, archive["bytes"],
+                        archive["sha256"], source_dir_fd=output_fd
+                        ) as (bound_archive, verify_bound):
+                    verify = private / "verified-oci"
+                    try:
+                        oci = unpack_oci(
+                            bound_archive, verify,
+                            receipt_image["generated_target_digest"],
+                            tested_image["config_digest"],
+                            max_bytes=MAX_PRODUCED_OCI_BYTES)
+                        require(oci.get("root_filesystem_extracted") is False
+                                and oci.get("manifest_digest")
+                                == receipt_image["generated_target_digest"]
+                                and oci.get("config_digest")
+                                == tested_image["config_digest"],
+                                "native fixture upload OCI identity changed")
+                        validate_generated_source_binding(
+                            verify, receipt_image, tested_image)
+                    finally:
+                        if verify.exists():
+                            shutil.rmtree(verify)
+                    verify_bound()
+                    _recheck_private_receipt(receipt_binding)
+                    for name in identities:
+                        require(_file_identity(os.stat(
+                            name, dir_fd=output_fd, follow_symlinks=False))
+                            == identities[name],
+                            "native fixture upload member changed during validation")
+                    require(_file_identity(os.fstat(output_fd))
+                            == _file_identity(output_info),
+                            "native fixture upload directory changed during validation")
+                    publication = publish(
+                        manifest_raw, bound_archive, archive)
+                    verify_bound()
+                    _recheck_private_receipt(receipt_binding)
+                    for name in identities:
+                        require(_file_identity(os.stat(
+                            name, dir_fd=output_fd, follow_symlinks=False))
+                            == identities[name],
+                            "native fixture upload member changed during publication")
+                    require(_file_identity(os.fstat(output_fd))
+                            == _file_identity(output_info),
+                            "native fixture upload directory changed during publication")
+        return {
+            "ready": True,
+            "blocker": None,
+            "path": str(publication_path),
+            "manifest_sha256": selection["manifest"]["sha256"],
+            "archive_sha256": archive["sha256"],
+            "archive_bytes": archive["bytes"],
+            "producer_receipt_sha256": hashlib.sha256(receipt_raw).hexdigest(),
+            "publication": publication,
+        }
+    finally:
+        os.close(output_fd)
+
+
+def publication_handoff_path(root, result_path, environment=None):
+    """Revalidate the root-owned publication before exposing its exact path."""
+    root = Path(root).resolve()
+    environment = dict(os.environ if environment is None else environment)
     identity = validate_producer_identity(
         environment,
         load_producer_metadata(
-            cache / "container-fixture-producer-run.json"))
-    fixture_source = load_fixture_pin(root)
-    selection = {
-        "producer": {
-            "run_id": identity["run_id"],
-            "run_attempt": identity["run_attempt"],
-            "head_sha": identity["source_commit"],
-        },
-        "workflow": {"id": identity["workflow_id"]},
-        "fixture_source": fixture_source,
-        "manifest": {
-            "sha256": hashlib.sha256(manifest_raw).hexdigest(),
-            "archive": archive,
-        },
-    }
-    image = validate_generated_manifest(manifest, manifest_raw, selection)
-    with tempfile.TemporaryDirectory() as directory:
-        private = Path(directory)
-        private.chmod(0o700)
-        with _bound_archive_copy(
-                paths[ARCHIVE_NAME], private, archive["bytes"],
-                archive["sha256"]) as bound_archive:
-            verify = private / "verified-oci"
+            root / ".cache/container-fixture-producer-run.json"))
+    result_path = Path(os.path.abspath(os.fspath(result_path)))
+    descriptor = os.open(
+        result_path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        before = os.fstat(descriptor)
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                and 0 < before.st_size <= 16 * 1024**2,
+                "native fixture result evidence is unsafe or oversized")
+        raw = bytearray()
+        while chunk := os.read(descriptor, 64 * 1024):
+            raw.extend(chunk)
+            require(len(raw) <= 16 * 1024**2,
+                    "native fixture result evidence is oversized")
+        after = os.fstat(descriptor)
+        require(_file_identity(before) == _file_identity(after)
+                and len(raw) == before.st_size,
+                "native fixture result evidence changed while reading")
+    finally:
+        os.close(descriptor)
+    result = unique_json_bytes(bytes(raw))
+    native = result.get("native_fixture") if isinstance(result, dict) else None
+    state = native.get("artifact_upload") if isinstance(native, dict) else None
+    if state == {"ready": False, "blocker": "pending-evidence-review"}:
+        return None
+    require(isinstance(state, dict) and set(state) == {
+                "ready", "blocker", "path", "manifest_sha256",
+                "archive_sha256", "archive_bytes",
+                "producer_receipt_sha256", "publication",
+            }
+            and state.get("ready") is True and state.get("blocker") is None
+            and exact_hash(state.get("manifest_sha256"))
+            and exact_hash(state.get("archive_sha256"))
+            and type(state.get("archive_bytes")) is int
+            and state["archive_bytes"] > 0
+            and exact_hash(state.get("producer_receipt_sha256")),
+            "native fixture result lacks one exact publication handoff")
+    expected = DEFAULT_PUBLICATION_ROOT / (
+        PUBLICATION_PREFIX + str(identity["run_id"]) + "-"
+        + str(identity["run_attempt"]))
+    require(state.get("path") == str(expected),
+            "native fixture publication path differs from this attempt")
+    publication = state.get("publication")
+    require(isinstance(publication, dict)
+            and set(publication) == {"directory", "members"}
+            and isinstance(publication.get("directory"), dict)
+            and isinstance(publication.get("members"), dict)
+            and set(publication["members"])
+            == {"manifest.json", ARCHIVE_NAME},
+            "native fixture publication identity is incomplete")
+    directory_fd = os.open(
+        expected, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        directory_info = os.fstat(directory_fd)
+        require(directory_info.st_uid == 0
+                and stat.S_IMODE(directory_info.st_mode) == 0o555
+                and _identity_record(directory_info)
+                == publication["directory"]
+                and set(os.listdir(directory_fd))
+                == {"manifest.json", ARCHIVE_NAME},
+                "native fixture publication directory changed")
+        observed = {}
+        for name, maximum in (
+                ("manifest.json", MAX_MANIFEST_BYTES),
+                (ARCHIVE_NAME, MAX_PRODUCED_ARCHIVE_BYTES)):
+            member_fd = os.open(
+                name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW,
+                dir_fd=directory_fd)
             try:
-                oci = unpack_oci(
-                    bound_archive, verify, image["generated_target_digest"],
-                    manifest["tested_image"]["config_digest"],
-                    max_bytes=MAX_PRODUCED_OCI_BYTES)
-                require(oci.get("root_filesystem_extracted") is False
-                        and oci.get("manifest_digest")
-                        == image["generated_target_digest"]
-                        and oci.get("config_digest")
-                        == manifest["tested_image"]["config_digest"],
-                        "native fixture upload OCI identity changed")
-                validate_generated_source_binding(
-                    verify, image, manifest["tested_image"])
+                member_before = os.fstat(member_fd)
+                size, checksum = _hash_descriptor(member_fd, maximum)
+                member_after = os.fstat(member_fd)
+                require(_file_identity(member_before)
+                        == _file_identity(member_after)
+                        and member_before.st_uid == 0
+                        and member_before.st_nlink == 1
+                        and stat.S_IMODE(member_before.st_mode) == 0o444
+                        and size == member_before.st_size,
+                        "native fixture publication member changed")
+                observed[name] = _identity_record(member_before, checksum)
             finally:
-                if verify.exists():
-                    shutil.rmtree(verify)
-    for name, path in paths.items():
-        info = path.lstat()
-        require(identities[name] == (
-            info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
-            info.st_size, info.st_mtime_ns,
-        ), "native fixture upload member changed during validation")
-    final_output = output.lstat()
-    require((output_info.st_dev, output_info.st_ino, output_info.st_mode,
-             output_info.st_nlink, output_info.st_mtime_ns)
-            == (final_output.st_dev, final_output.st_ino, final_output.st_mode,
-                final_output.st_nlink, final_output.st_mtime_ns),
-            "native fixture upload directory changed during validation")
-    return {
-        "ready": True,
-        "blocker": None,
-        "path": str(output),
-        "manifest_sha256": selection["manifest"]["sha256"],
-        "archive_sha256": archive["sha256"],
-        "archive_bytes": archive["bytes"],
-    }
+                os.close(member_fd)
+        require(observed == publication["members"]
+                and observed["manifest.json"]["sha256"]
+                == state["manifest_sha256"]
+                and observed[ARCHIVE_NAME]["sha256"]
+                == state["archive_sha256"]
+                and observed[ARCHIVE_NAME]["bytes"]
+                == state["archive_bytes"]
+                and _identity_record(os.fstat(directory_fd))
+                == publication["directory"],
+                "native fixture publication bytes changed after validation")
+    finally:
+        os.close(directory_fd)
+    return str(expected)
 
 
 def build_fixture_output(
@@ -1237,12 +1929,18 @@ def main(argv=None):
     subparsers = parser.add_subparsers(dest="mode", required=True)
     subparsers.add_parser("preflight")
     subparsers.add_parser("upload-state")
+    handoff = subparsers.add_parser("publication-handoff")
+    handoff.add_argument("--result", required=True, type=Path)
     export = subparsers.add_parser("export")
     export.add_argument("--initial-target-digest", required=True)
     args = parser.parse_args(argv)
     if args.mode == "upload-state":
         state = artifact_upload_state(args.root)
         print("ready" if state["ready"] else "disabled")
+        return
+    if args.mode == "publication-handoff":
+        path = publication_handoff_path(args.root, args.result)
+        print("disabled" if path is None else path)
         return
     record = (preflight_fixture_output(args.root) if args.mode == "preflight"
               else build_fixture_output(args.root, args.initial_target_digest))

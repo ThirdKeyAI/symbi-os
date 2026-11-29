@@ -274,9 +274,24 @@ advance to `artifact-ready` only with a reviewed successful workflow identity,
 evidence-artifact identity and result hash; that transition still does not make
 the generated image selected or qualified. It authorizes only a later successful
 run to retain its separately revalidated output. The dormant retention validator
-accepts no manifest/hash-only substitute: it descriptor-copies the archive,
-performs the bounded OCI-layout validation, and checks the generated target,
-tested config and tested-source binding before it can report ready.
+accepts no manifest/hash-only substitute. After the real remove, absence proof,
+cold load and cold inspect, the root producer writes a private exact-schema
+receipt that independently binds the current run, source, fixture pin, `D0`,
+`C`, `G`, repository digest and archive digest. The validator descriptor-reads
+that receipt, descriptor-copies the archive, performs the bounded OCI-layout
+validation, and requires the manifest and parsed target, config and source
+binding to match the receipt.
+
+If the separately reviewed `artifact-ready` state is activated, the validator
+copies those authenticated private bytes no-replace into a disk-backed,
+root-owned
+`/var/lib/symbi-native-fixture-artifacts/symbi-native-fixture-upload-RUN-ATTEMPT`
+directory. The directory and its
+two files are frozen read-only, and the result records their device, inode,
+owner, mode, size, modification time, change time and full digest. The hosted
+wrapper revalidates that record and exposes only this exact stable path. The
+current lock keeps this path dormant, and the workflow still has no OCI upload
+step.
 
 The manual `containers` choice in the shared Fedora runtime workflow is a
 preflight skeleton. It verifies the retained signed gVisor Debian repository
