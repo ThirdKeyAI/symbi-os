@@ -64,10 +64,18 @@ installation. The fixture uses the QEMU management address `10.0.2.15`, enables
 an image-owned activation service and the conditioned SSH service, and masks
 socket activation. Activation creates the final provisioned marker only after
 the locked account, sole `authorized_keys.d/ignition` key source, complete
-per-machine host-key set, merged systemd graph and effective SSH controls pass.
-Activation requires `AllowUsers symbi-admin`, no key/principal command or CA,
-and no TCP or stream-local forwarding for both allowed and refused-account
-contexts. It validates Fedora CoreOS's exact `/home -> var/home` link without
+per-machine host-key set, every pulled key-generation instance, exact profile
+pull-ins, bounded OS-only systemd ordering/conflict edges and effective SSH
+controls pass. Each public host key is parsed canonically and must match the key
+derived from its private key. Activation requires `AllowUsers symbi-admin`, no
+key/principal command, CA, host certificate or host-key agent, and no TCP or
+stream-local forwarding for every local account and explicit denied-user probe
+over the QEMU gateway and guest-local paths. Every `sshd -T -C` context includes
+the source address and numeric host plus the exact local address and port. The
+root-controlled configuration closure permits only the standard drop-in glob
+and rejects active `Match` or nested `Include` directives; its
+snapshot is rechecked after those effective-policy probes. It validates Fedora
+CoreOS's exact `/home -> var/home` link without
 following it and traverses the fixed `/var/home` tree with directory-bound
 `O_NOFOLLOW` opens. These offline contract checks are preparation for the
 fresh-VM tests above; they are not an observed Butane conversion, provisioning

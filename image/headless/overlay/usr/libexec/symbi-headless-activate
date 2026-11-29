@@ -47,8 +47,10 @@ SSHD_VALUES = {
     "authorizedprincipalscommand": "none",
     "authorizedprincipalscommanduser": "nobody",
     "trustedusercakeys": "none",
+    "hostkeyagent": "none",
     "allowusers": ADMIN,
     "strictmodes": "yes",
+    "usedns": "no",
     "hostbasedauthentication": "no",
     "gssapiauthentication": "no",
     "passwordauthentication": "no",
@@ -64,16 +66,41 @@ SSHD_VALUES = {
     "x11forwarding": "no",
     "permituserenvironment": "no",
 }
-SSHD_CONTEXTS = (ADMIN, "core", "root", "qualification-other")
+SSHD_REQUIRED_USER_PROBES = (ADMIN, "core", "root", "qualification-other")
+# The qualification controller reaches QEMU through its 10.0.2.2 gateway.  A
+# process in the guest can also reach the bound address from 10.0.2.15.  UseDNS
+# is disabled above, so the real Host match value for each path is its address.
+SSHD_PEERS = (("10.0.2.2", "10.0.2.2"),
+              (LISTEN_ADDRESS, LISTEN_ADDRESS))
 SYSTEMD_PROPERTIES = (
     "Id", "LoadState", "FragmentPath", "DropInPaths",
-    "Requires", "Wants", "After", "Before",
+    "Requires", "Requisite", "Wants", "BindsTo", "Upholds",
+    "PartOf", "Conflicts", "OnSuccess", "OnFailure", "After", "Before",
+    "PropagatesReloadTo", "ReloadPropagatedFrom",
+    "PropagatesStopTo", "StopPropagatedFrom", "JoinsNamespaceOf",
+)
+SYSTEMD_TRANSACTION_DEPENDENCIES = (
+    "Requisite", "BindsTo", "Upholds", "PartOf", "OnSuccess", "OnFailure",
+    "PropagatesReloadTo", "ReloadPropagatedFrom",
+    "PropagatesStopTo", "StopPropagatedFrom", "JoinsNamespaceOf",
 )
 KEYGEN_SERVICES = {
     "sshd-keygen@ecdsa.service",
     "sshd-keygen@ed25519.service",
     "sshd-keygen@rsa.service",
 }
+# DefaultDependencies= and service slice membership may add these boot
+# prerequisites.  Wants= is otherwise exact: accepting a broad set there would
+# execute more units in the qualification provisioning transaction.
+SYSTEMD_REQUIRES_ALLOWLIST = {"system.slice", "sysinit.target"}
+# These are ordering-only/default-shutdown edges.  They do not pull units into
+# the transaction, but accepting profile-specific names would hide graph drift.
+SYSTEMD_AFTER_ALLOWLIST = {
+    "auditd.service", "basic.target", "local-fs.target", "network.target",
+    "system.slice", "sysinit.target", "systemd-journald.socket",
+}
+SYSTEMD_BEFORE_ALLOWLIST = {"shutdown.target"}
+SYSTEMD_CONFLICT_ALLOWLIST = {"shutdown.target"}
 GENERATED_SSH_UNITS = (
     "sshd-vsock.socket",
     "sshd-vsock@.service",
@@ -85,11 +112,23 @@ GENERATED_SSH_UNITS = (
     "sshd-extra@.service",
 )
 MAX_TEXT = 256 * 1024
+SSHD_CONFIG = "/etc/ssh/sshd_config"
+SSHD_DROPIN_DIRECTORY = "/etc/ssh/sshd_config.d"
+SSHD_DROPIN_GLOB = "/etc/ssh/sshd_config.d/*.conf"
+CONTROL_DIRECTORIES = (
+    "/etc/symbi", "/etc/systemd", "/etc/systemd/system-generators",
+)
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def metadata_identity(value):
+    return (value.st_dev, value.st_ino, value.st_size, value.st_mode,
+            value.st_uid, value.st_gid, value.st_nlink, value.st_mtime_ns,
+            value.st_ctime_ns)
 
 
 def rooted(root, path):
@@ -162,17 +201,15 @@ def read_regular(root, path, maximum, *, exact_mode=None, root_owned=False):
         descriptor = os.open(relative.parts[-1],
             os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=parent)
         opened = os.fstat(descriptor)
-        identity = lambda value: (value.st_dev, value.st_ino, value.st_size,
-                                  value.st_mode, value.st_uid, value.st_gid,
-                                  value.st_nlink)
-        require(identity(opened) == identity(info),
+        require(metadata_identity(opened) == metadata_identity(info),
                 "activation input changed while opening")
         raw = b""
         while len(raw) < opened.st_size:
             chunk = os.read(descriptor, opened.st_size - len(raw))
             require(chunk, "activation input read made no progress")
             raw += chunk
-        require(identity(os.fstat(descriptor)) == identity(opened)
+        require(metadata_identity(os.fstat(descriptor))
+                == metadata_identity(opened)
                 and opened.st_size == len(raw),
                 "activation input changed while reading")
         return raw, info
@@ -180,6 +217,81 @@ def read_regular(root, path, maximum, *, exact_mode=None, root_owned=False):
         if descriptor is not None:
             os.close(descriptor)
         os.close(parent)
+
+
+def controlled_directory_snapshot(root, path, *, entries=False):
+    descriptor = open_directory(root, path)
+    try:
+        info = os.fstat(descriptor)
+        require(not stat.S_IMODE(info.st_mode) & 0o022
+                and (Path(root) != Path("/")
+                     or (info.st_uid == 0 and info.st_gid == 0)),
+                "activation control directory is writable by non-root")
+        identity = (info.st_dev, info.st_ino, info.st_mode,
+                    info.st_uid, info.st_gid)
+        names = tuple(sorted(os.listdir(descriptor))) if entries else None
+        return names, identity
+    finally:
+        os.close(descriptor)
+
+
+def sshd_source_file(root, path):
+    raw, info = read_regular(root, path, MAX_TEXT,
+                             root_owned=(Path(root) == Path("/")))
+    require(not stat.S_IMODE(info.st_mode) & 0o022,
+            "sshd configuration source is writable by non-root")
+    return raw, (metadata_identity(info), hashlib.sha256(raw).digest())
+
+
+def sshd_directives(raw, source, *, main=False):
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("sshd configuration source is not UTF-8") from error
+    includes = []
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        fields = stripped.split(None, 1)
+        name = fields[0]
+        value = fields[1] if len(fields) == 2 else ""
+        lowered = name.lower()
+        require(lowered != "match",
+                f"active sshd Match directive in {source}:{number}")
+        if lowered == "include":
+            require(main, f"nested sshd Include directive in {source}:{number}")
+            includes.append(value.strip())
+    if main:
+        require(includes == [SSHD_DROPIN_GLOB],
+                "sshd configuration include closure changed")
+
+
+def validate_sshd_sources(root):
+    directories = {}
+    for path in ("/etc", "/etc/ssh"):
+        directories[path] = controlled_directory_snapshot(root, path)
+    directories[SSHD_DROPIN_DIRECTORY] = controlled_directory_snapshot(
+        root, SSHD_DROPIN_DIRECTORY, entries=True)
+    main_raw, main_snapshot = sshd_source_file(root, SSHD_CONFIG)
+    sshd_directives(main_raw, SSHD_CONFIG, main=True)
+    entries = directories[SSHD_DROPIN_DIRECTORY][0]
+    dropins = [name for name in entries if name.endswith(".conf")]
+    require(0 < len(dropins) <= 64
+            and "00-symbi-headless.conf" in dropins
+            and Path(LISTENER).name in dropins,
+            "sshd drop-in source set changed")
+    snapshots = {}
+    for name in dropins:
+        path = SSHD_DROPIN_DIRECTORY + "/" + name
+        raw, snapshots[name] = sshd_source_file(root, path)
+        sshd_directives(raw, path)
+    return directories, main_snapshot, snapshots
+
+
+def activation_directory_controls(root):
+    return tuple((path, controlled_directory_snapshot(root, path))
+                 for path in CONTROL_DIRECTORIES)
 
 
 def records(root, path, fields):
@@ -206,7 +318,13 @@ def one_named(rows, name):
 
 
 def validate_account(root):
-    user = one_named(records(root, "/etc/passwd", 7), ADMIN)
+    passwd = records(root, "/etc/passwd", 7)
+    usernames = [row[0] for row in passwd]
+    require(len(usernames) == len(set(usernames))
+            and all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,255}\$?", name)
+                    for name in usernames),
+            "local account name set is malformed or ambiguous")
+    user = one_named(passwd, ADMIN)
     try:
         uid, gid = int(user[2]), int(user[3])
     except ValueError as error:
@@ -221,7 +339,19 @@ def validate_account(root):
     shadow = one_named(records(root, "/etc/shadow", 9), ADMIN)
     require(shadow[1].startswith(("!", "*")),
             "qualification administrator has a usable password hash")
-    return uid, gid
+    return uid, gid, tuple(sorted(usernames))
+
+
+def sshd_contexts(usernames):
+    local_users = set(usernames)
+    probes = sorted(local_users | set(SSHD_REQUIRED_USER_PROBES))
+    return tuple(
+        ",".join((f"user={username}", f"addr={address}", f"host={host}",
+                  f"laddr={LISTEN_ADDRESS}", "lport=22")
+                 + (("invalid-user",) if username not in local_users else ()))
+        for username in probes
+        for address, host in SSHD_PEERS
+    )
 
 
 def validate_home_layout(root):
@@ -344,6 +474,40 @@ def dependencies(values, name):
     return set(values[name].split()) if values[name] else set()
 
 
+def validate_pull_dependencies(values, *, required_requires=(),
+                               required_wants=()):
+    required_requires = set(required_requires)
+    required_wants = set(required_wants)
+    requires = dependencies(values, "Requires")
+    wants = dependencies(values, "Wants")
+    require(required_requires <= requires
+            and requires <= required_requires | SYSTEMD_REQUIRES_ALLOWLIST
+            and required_wants <= wants
+            and wants <= required_wants,
+            "systemd unit pull-in dependency boundary changed")
+    require(all(not dependencies(values, name)
+                for name in SYSTEMD_TRANSACTION_DEPENDENCIES),
+            "systemd unit transaction-expansion dependency changed")
+    require(dependencies(values, "Conflicts") <= SYSTEMD_CONFLICT_ALLOWLIST,
+            "systemd unit conflict dependency boundary changed")
+
+
+def validate_ordering_dependencies(values, *, required_after=(),
+                                   required_before=(), allowed_after=(),
+                                   allowed_before=()):
+    required_after = set(required_after)
+    required_before = set(required_before)
+    after = dependencies(values, "After")
+    before = dependencies(values, "Before")
+    require(required_after <= after
+            and after <= (required_after | SYSTEMD_AFTER_ALLOWLIST
+                          | set(allowed_after))
+            and required_before <= before
+            and before <= (required_before | SYSTEMD_BEFORE_ALLOWLIST
+                           | set(allowed_before)),
+            "systemd unit ordering dependency boundary changed")
+
+
 def validate_unit_graph(runner):
     keygen = read_unit_properties("sshd-keygen.target", runner)
     require(keygen["LoadState"] == "loaded"
@@ -352,6 +516,21 @@ def validate_unit_graph(runner):
             and keygen["DropInPaths"] == ""
             and dependencies(keygen, "Wants") == KEYGEN_SERVICES,
             "Fedora SSH host-key generation target changed")
+    validate_pull_dependencies(keygen, required_wants=KEYGEN_SERVICES)
+    validate_ordering_dependencies(
+        keygen, required_after=KEYGEN_SERVICES,
+        allowed_before={"sshd.service", "sshd@.service",
+                        "symbi-headless-provision.service"})
+    for keygen_service in sorted(KEYGEN_SERVICES):
+        values = read_unit_properties(keygen_service, runner)
+        require(values["LoadState"] == "loaded"
+                and values["FragmentPath"]
+                == "/usr/lib/systemd/system/sshd-keygen@.service"
+                and values["DropInPaths"] == "",
+                "Fedora SSH host-key generation service changed")
+        validate_pull_dependencies(values)
+        validate_ordering_dependencies(
+            values, required_before={"sshd-keygen.target"})
 
     provision = read_unit_properties("symbi-headless-provision.service", runner)
     require(provision["LoadState"] == "loaded"
@@ -359,9 +538,16 @@ def validate_unit_graph(runner):
             == "/usr/lib/systemd/system/symbi-headless-provision.service"
             and provision["DropInPaths"] == ""
             and "sshd-keygen.target" in dependencies(provision, "Wants")
-            and "sshd-keygen.target" in dependencies(provision, "After")
+            and {"local-fs.target", "sshd-keygen.target"}
+            <= dependencies(provision, "After")
             and "sshd.service" in dependencies(provision, "Before"),
             "headless provisioning unit ordering changed")
+    validate_pull_dependencies(
+        provision, required_wants={"sshd-keygen.target"})
+    validate_ordering_dependencies(
+        provision, required_after={"local-fs.target", "sshd-keygen.target"},
+        required_before={"sshd.service"},
+        allowed_before={"sshd@.service"})
 
     sshd = read_unit_properties("sshd.service", runner)
     require(sshd["LoadState"] == "loaded"
@@ -375,6 +561,12 @@ def validate_unit_graph(runner):
             and "symbi-headless-provision.service"
             in dependencies(sshd, "Requires"),
             "conditioned SSH service graph changed")
+    validate_pull_dependencies(
+        sshd, required_requires={"symbi-headless-provision.service"},
+        required_wants={"sshd-keygen.target"})
+    validate_ordering_dependencies(
+        sshd, required_after={"sshd-keygen.target",
+                              "symbi-headless-provision.service"})
 
     template = read_unit_properties("sshd@.service", runner)
     require(template["LoadState"] == "loaded"
@@ -389,6 +581,12 @@ def validate_unit_graph(runner):
             and "symbi-headless-provision.service"
             in dependencies(template, "Requires"),
             "conditioned SSH template graph changed")
+    validate_pull_dependencies(
+        template, required_requires={"symbi-headless-provision.service"},
+        required_wants={"sshd-keygen.target"})
+    validate_ordering_dependencies(
+        template, required_after={"sshd-keygen.target",
+                                  "symbi-headless-provision.service"})
 
     socket = read_unit_properties("sshd.socket", runner)
     require(socket["LoadState"] == "masked",
@@ -419,6 +617,16 @@ def host_key_entries(root):
         os.close(descriptor)
 
 
+def positive_mpint(raw, label):
+    require(raw and not raw[0] & 0x80
+            and not (len(raw) > 1 and raw[0] == 0 and not raw[1] & 0x80),
+            f"generated RSA host public-key {label} is not a canonical positive mpint")
+    value = int.from_bytes(raw, "big")
+    require(value > 0,
+            f"generated RSA host public-key {label} is not positive")
+    return value
+
+
 def validate_public_host_key(raw, algorithm):
     try:
         text = raw.decode("ascii")
@@ -427,7 +635,7 @@ def validate_public_host_key(raw, algorithm):
     require(text.endswith("\n") and "\n" not in text[:-1] and "\r" not in text,
             "generated SSH host public key must be one line")
     fields = text[:-1].split(" ")
-    require(len(fields) in (2, 3) and all(fields[:2])
+    require(len(fields) in (2, 3) and all(fields)
             and fields[0] == KEY_TYPES[algorithm],
             "generated SSH host public-key algorithm changed")
     try:
@@ -442,14 +650,28 @@ def validate_public_host_key(raw, algorithm):
         key, offset = ssh_field(blob, offset)
         require(len(key) == 32 and any(key) and offset == len(blob),
                 "generated Ed25519 host public key is malformed")
+    elif algorithm == "ecdsa":
+        curve, offset = ssh_field(blob, offset)
+        point, offset = ssh_field(blob, offset)
+        require(curve == b"nistp256" and len(point) == 65 and point[0] == 4
+                and any(point[1:]) and offset == len(blob),
+                "generated ECDSA host public key is malformed")
+    else:
+        exponent_raw, offset = ssh_field(blob, offset)
+        modulus_raw, offset = ssh_field(blob, offset)
+        exponent = positive_mpint(exponent_raw, "exponent")
+        modulus = positive_mpint(modulus_raw, "modulus")
+        require(exponent >= 3 and exponent & 1 and modulus & 1
+                and modulus.bit_length() >= 2048 and offset == len(blob),
+                "generated RSA host public key is malformed")
     fingerprint = "SHA256:" + base64.b64encode(
         hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
     require(re.fullmatch(r"SHA256:[A-Za-z0-9+/]+", fingerprint) is not None,
             "generated SSH host-key fingerprint is malformed")
-    return fingerprint
+    return fingerprint, blob
 
 
-def validate_host_keys(root):
+def validate_host_keys(root, runner):
     entries = host_key_entries(root)
     private = {name for name in entries if not name.endswith(".pub")}
     public = {name.removesuffix(".pub") for name in entries if name.endswith(".pub")}
@@ -472,9 +694,15 @@ def validate_host_keys(root):
         public_raw, _ = read_regular(root, "/etc/ssh/" + name + ".pub", 16384,
                                      exact_mode=0o644,
                                      root_owned=(Path(root) == Path("/")))
-        observed.append({"name": name,
-                         "fingerprint": validate_public_host_key(
-                             public_raw, algorithm)})
+        fingerprint, public_blob = validate_public_host_key(public_raw, algorithm)
+        derived_raw = run_bounded([
+            "/usr/bin/ssh-keygen", "-y", "-f",
+            str(rooted(root, "/etc/ssh/" + name)),
+        ], runner=runner)
+        _, derived_blob = validate_public_host_key(derived_raw, algorithm)
+        require(derived_blob == public_blob,
+                "generated SSH host public key does not match its private key")
+        observed.append({"name": name, "fingerprint": fingerprint})
     return observed
 
 
@@ -494,6 +722,8 @@ def validate_effective_sshd(raw):
             listeners.append(value)
         elif name == "hostkey":
             host_keys.append(value)
+        elif name == "hostcertificate":
+            require(False, "effective sshd host certificate source changed")
         elif name in ("denyusers", "denygroups", "allowgroups"):
             require(False, "effective sshd account allowlist changed")
         elif name in SSHD_VALUES:
@@ -515,13 +745,32 @@ def write_marker(root):
     parent_info = target.parent.lstat()
     require(stat.S_ISDIR(parent_info.st_mode) and not stat.S_ISLNK(parent_info.st_mode),
             "headless provisioning marker parent changed")
+    require(not stat.S_IMODE(parent_info.st_mode) & 0o022
+            and (Path(root) != Path("/")
+                 or (parent_info.st_uid == 0 and parent_info.st_gid == 0)),
+            "headless provisioning marker parent controls changed")
     parent = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY
                      | os.O_CLOEXEC | os.O_NOFOLLOW)
     candidate = ".headless-provisioned.candidate"
     descriptor = None
     candidate_created = False
+    candidate_identity = None
     marker_linked = False
     complete = False
+
+    def identity(value):
+        return value.st_dev, value.st_ino
+
+    def unlink_if_identity(name, expected):
+        if expected is None:
+            return
+        try:
+            current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        if identity(current) == expected:
+            os.unlink(name, dir_fd=parent)
+
     try:
         opened_parent = os.fstat(parent)
         require((opened_parent.st_dev, opened_parent.st_ino)
@@ -531,6 +780,7 @@ def write_marker(root):
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
             0o600, dir_fd=parent)
         candidate_created = True
+        candidate_identity = identity(os.fstat(descriptor))
         raw = b"validated-qualification-only\n"
         view = memoryview(raw)
         while view:
@@ -545,32 +795,35 @@ def write_marker(root):
                 and candidate_info.st_size == len(raw)
                 and stat.S_IMODE(candidate_info.st_mode) == 0o600,
                 "provisioning marker candidate controls changed")
+        require(identity(candidate_info) == candidate_identity,
+                "provisioning marker candidate identity changed")
         os.link(candidate, Path(MARKER).name, src_dir_fd=parent,
                 dst_dir_fd=parent, follow_symlinks=False)
         marker_linked = True
+        linked = os.stat(Path(MARKER).name, dir_fd=parent, follow_symlinks=False)
+        named_candidate = os.stat(candidate, dir_fd=parent, follow_symlinks=False)
+        require(identity(linked) == candidate_identity
+                and identity(named_candidate) == candidate_identity
+                and linked.st_nlink == 2 and named_candidate.st_nlink == 2,
+                "provisioning marker link identity changed")
         os.unlink(candidate, dir_fd=parent)
         candidate_created = False
         info = os.stat(Path(MARKER).name, dir_fd=parent, follow_symlinks=False)
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+        require(identity(info) == candidate_identity
+                and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
                 and info.st_size == len(raw)
                 and stat.S_IMODE(info.st_mode) == 0o600,
                 "provisioning marker controls changed")
         os.fsync(parent)
         complete = True
     finally:
+        if candidate_created:
+            unlink_if_identity(candidate, candidate_identity)
+        if marker_linked and not complete:
+            unlink_if_identity(Path(MARKER).name, candidate_identity)
+            os.fsync(parent)
         if descriptor is not None:
             os.close(descriptor)
-        if candidate_created:
-            try:
-                os.unlink(candidate, dir_fd=parent)
-            except FileNotFoundError:
-                pass
-        if marker_linked and not complete:
-            try:
-                os.unlink(Path(MARKER).name, dir_fd=parent)
-                os.fsync(parent)
-            except FileNotFoundError:
-                pass
         os.close(parent)
 
 
@@ -578,12 +831,14 @@ def activate(root=Path("/"), runner=subprocess.run):
     root = Path(root).resolve(strict=True)
     require(os.geteuid() == 0 or root != Path("/"),
             "headless activation requires root")
+    source_snapshot = validate_sshd_sources(root)
+    directory_controls = activation_directory_controls(root)
     for path, expected in EXPECTED.items():
         mode = 0o644 if path == LISTENER else 0o600
         raw, _ = read_regular(root, path, len(expected), exact_mode=mode,
                               root_owned=(root == Path("/")))
         require(raw == expected, "headless provisioning request changed")
-    uid, gid = validate_account(root)
+    uid, gid, usernames = validate_account(root)
     validate_authorized_key(root, uid, gid)
     require(not rooted(root, MARKER).exists() and not rooted(root, MARKER).is_symlink(),
             "headless provisioning marker must start absent")
@@ -591,15 +846,19 @@ def activate(root=Path("/"), runner=subprocess.run):
             "test roots require an injected command runner")
     validate_generator_override(root)
     validate_unit_graph(runner)
-    validate_host_keys(root)
+    validate_host_keys(root, runner)
     run_bounded(["/usr/sbin/sshd", "-t", "-f", "/etc/ssh/sshd_config"],
                 runner=runner)
-    for username in SSHD_CONTEXTS:
+    for context in sshd_contexts(usernames):
         effective = run_bounded([
             "/usr/sbin/sshd", "-T", "-f", "/etc/ssh/sshd_config", "-C",
-            f"user={username},addr=10.0.2.2,host=qualification",
+            context,
         ], runner=runner)
         validate_effective_sshd(effective)
+    require(validate_sshd_sources(root) == source_snapshot,
+            "sshd configuration sources changed during activation")
+    require(activation_directory_controls(root) == directory_controls,
+            "activation control directories changed during activation")
     write_marker(root)
 
 

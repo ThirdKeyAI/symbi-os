@@ -35,16 +35,24 @@ def fixture_key(seed=1):
     return "ssh-ed25519 " + base64.b64encode(blob).decode("ascii")
 
 
-def host_fixture_key(algorithm):
+def host_fixture_key(algorithm, seed=1):
     kind = {
         "ecdsa": b"ecdsa-sha2-nistp256",
         "ed25519": b"ssh-ed25519",
         "rsa": b"ssh-rsa",
     }[algorithm]
     if algorithm == "ed25519":
-        blob = field(kind) + field(bytes(range(1, 33)))
+        key = bytes(((seed + offset) % 255) + 1 for offset in range(32))
+        blob = field(kind) + field(key)
+    elif algorithm == "ecdsa":
+        point = b"\x04" + bytes(
+            ((seed + offset) % 255) + 1 for offset in range(64))
+        blob = field(kind) + field(b"nistp256") + field(point)
     else:
-        blob = field(kind) + field(b"fixture-host-key-material")
+        exponent = b"\x01\x00\x01"
+        modulus = b"\x00\x80" + bytes(
+            ((seed + offset) % 255) + 1 for offset in range(254)) + b"\x01"
+        blob = field(kind) + field(exponent) + field(modulus)
     return kind.decode("ascii") + " " + base64.b64encode(blob).decode("ascii")
 
 
@@ -240,6 +248,18 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
                          "etc/systemd/system-generators",
                          "var/home/symbi-admin/.ssh/authorized_keys.d"):
             (root / relative).mkdir(parents=True, exist_ok=True)
+        for relative in ("etc", "etc/ssh", "etc/ssh/sshd_config.d",
+                         "etc/systemd", "etc/systemd/system-generators"):
+            (root / relative).chmod(0o755)
+        (root / "etc/symbi").chmod(0o755)
+        (root / "etc/ssh/sshd_config").write_text(
+            "Include /etc/ssh/sshd_config.d/*.conf\n")
+        (root / "etc/ssh/sshd_config").chmod(0o644)
+        policy_source = (HEADLESS / "overlay/etc/ssh/sshd_config.d/"
+                         "00-symbi-headless.conf")
+        policy = root / "etc/ssh/sshd_config.d/00-symbi-headless.conf"
+        policy.write_bytes(policy_source.read_bytes())
+        policy.chmod(0o644)
         (root / "home").symlink_to("var/home", target_is_directory=True)
         (root / "etc/systemd/system-generators/systemd-ssh-generator").symlink_to(
             "/dev/null")
@@ -282,6 +302,11 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
         if unit == "sshd-keygen.target":
             values["FragmentPath"] = "/usr/lib/systemd/system/sshd-keygen.target"
             values["Wants"] = " ".join(sorted(self.activation.KEYGEN_SERVICES))
+            values["After"] = " ".join(sorted(self.activation.KEYGEN_SERVICES))
+        elif unit in self.activation.KEYGEN_SERVICES:
+            values["FragmentPath"] = ("/usr/lib/systemd/system/"
+                                      "sshd-keygen@.service")
+            values["Before"] = "sshd-keygen.target"
         elif unit == "symbi-headless-provision.service":
             values.update({
                            "FragmentPath": ("/usr/lib/systemd/system/"
@@ -307,7 +332,7 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
         return values
 
     def activation_runner(self, root, overrides=None, unit_overrides=None,
-                          commands=None):
+                          commands=None, context_overrides=None):
         values = dict(self.activation.SSHD_VALUES)
         values.update(overrides or {})
         unit_overrides = unit_overrides or {}
@@ -323,8 +348,21 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
                     f"{name}={properties[name]}\n"
                     for name in self.activation.SYSTEMD_PROPERTIES).encode()
                 return SimpleNamespace(returncode=0, stdout=stdout, stderr=b"")
+            if command[:3] == ["/usr/bin/ssh-keygen", "-y", "-f"]:
+                match = self.activation.KEY_ENTRY.fullmatch(Path(command[-1]).name)
+                if match is None:
+                    raise AssertionError(f"unexpected host-key path: {command[-1]}")
+                stdout = (host_fixture_key(match[1]) + "\n").encode()
+                return SimpleNamespace(returncode=0, stdout=stdout, stderr=b"")
             if "-T" in command:
-                lines = [f"{name} {value}" for name, value in values.items()]
+                effective = dict(values)
+                if context_overrides is not None:
+                    context = {}
+                    for item in command[-1].split(","):
+                        name, separator, value = item.partition("=")
+                        context[name] = value if separator else True
+                    effective.update(context_overrides(context))
+                lines = [f"{name} {value}" for name, value in effective.items()]
                 lines.extend(f"hostkey {path}" for path in sorted(
                     self.activation.EXPECTED_HOST_KEY_PATHS))
                 lines.append("listenaddress 10.0.2.15:22")
@@ -347,11 +385,17 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
             self.assertEqual(marker.read_text(), "validated-qualification-only\n")
             self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
             self.assertFalse((root / "etc/symbi/.headless-provisioned.candidate").exists())
-            contexts = [command[-1].split(",")[0].removeprefix("user=")
-                        for command in commands if "-T" in command]
-            self.assertEqual(contexts, list(self.activation.SSHD_CONTEXTS))
-            self.assertFalse(any("ssh-keygen" in part
-                                 for command in commands for part in command))
+            contexts = [command[-1] for command in commands if "-T" in command]
+            self.assertEqual(
+                contexts,
+                list(self.activation.sshd_contexts(("root", "symbi-admin"))))
+            for context in contexts:
+                self.assertIn(f"laddr={self.activation.LISTEN_ADDRESS}", context)
+                self.assertIn("lport=22", context)
+            key_checks = [command for command in commands
+                          if command[:3] == ["/usr/bin/ssh-keygen", "-y", "-f"]]
+            self.assertEqual(len(key_checks), len(self.activation.EXPECTED_HOST_KEYS))
+            self.assertFalse(any("-A" in command for command in commands))
             test_index = next(index for index, command in enumerate(commands)
                               if command[:2] == ["/usr/sbin/sshd", "-t"])
             effective_index = next(index for index, command in enumerate(commands)
@@ -402,6 +446,31 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
                 self.activation.activate(root, runner=self.activation_runner(root))
             self.assertFalse((root / self.activation.MARKER.removeprefix("/")).exists())
 
+    def test_descriptor_snapshot_rejects_in_place_input_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "input"
+            target.write_bytes(b"before")
+            original_mtime = target.stat().st_mtime_ns
+            real_read = self.activation.os.read
+            changed = False
+
+            def mutate_then_read(descriptor, maximum):
+                nonlocal changed
+                if not changed:
+                    changed = True
+                    target.write_bytes(b"after!")
+                    self.activation.os.utime(
+                        target,
+                        ns=(original_mtime + 2_000_000_000,
+                            original_mtime + 2_000_000_000))
+                return real_read(descriptor, maximum)
+
+            with mock.patch.object(
+                    self.activation.os, "read", side_effect=mutate_then_read):
+                with self.assertRaisesRegex(ValueError, "changed while reading"):
+                    self.activation.read_regular(root, "/input", 16)
+
     def test_activation_rejects_effective_sshd_policy_drift(self):
         mutations = {
             "extra-key-source": {
@@ -409,7 +478,10 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
                     ".ssh/authorized_keys.d/ignition .ssh/authorized_keys"},
             "key-command": {"authorizedkeyscommand": "/usr/libexec/ssh-key-dir"},
             "command-user": {"authorizedkeyscommanduser": "root"},
+            "host-key-agent": {"hostkeyagent": "SSH_AUTH_SOCK"},
+            "host-certificate": {"hostcertificate": "/etc/ssh/host-cert.pub"},
             "extra-account": {"allowusers": "symbi-admin core"},
+            "dns-host-matching": {"usedns": "yes"},
             "tcp-forwarding": {"allowtcpforwarding": "yes"},
             "stream-forwarding": {"allowstreamlocalforwarding": "yes"},
         }
@@ -422,6 +494,109 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
                         root, runner=self.activation_runner(root, changed))
                 self.assertFalse(
                     (root / self.activation.MARKER.removeprefix("/")).exists())
+
+    def test_activation_checks_match_policy_for_the_actual_listener_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+
+            def match_local_listener(context):
+                if (context.get("laddr") == self.activation.LISTEN_ADDRESS
+                        and context.get("lport") == "22"):
+                    return {"passwordauthentication": "yes",
+                            "allowusers": "root"}
+                return {}
+
+            with self.assertRaisesRegex(ValueError, "effective sshd"):
+                self.activation.activate(
+                    root, runner=self.activation_runner(
+                        root, context_overrides=match_local_listener))
+            self.assertFalse(
+                (root / self.activation.MARKER.removeprefix("/")).exists())
+
+    def test_activation_binds_a_match_free_sshd_source_closure(self):
+        for mutation in ("match", "include"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.activation_root(root)
+                if mutation == "match":
+                    policy = root / "etc/ssh/sshd_config.d/00-symbi-headless.conf"
+                    policy.write_text(policy.read_text() + "Match Address *\n")
+                else:
+                    main = root / "etc/ssh/sshd_config"
+                    main.write_text(main.read_text() + "Include /tmp/*.conf\n")
+                with self.assertRaisesRegex(ValueError, "Match|include closure"):
+                    self.activation.activate(
+                        root, runner=self.activation_runner(root))
+
+    def test_activation_rechecks_sshd_sources_after_effective_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+            policy = root / "etc/ssh/sshd_config.d/00-symbi-headless.conf"
+            changed = False
+
+            def mutate_source(_context):
+                nonlocal changed
+                if not changed:
+                    changed = True
+                    policy.write_text(policy.read_text() + "# changed\n")
+                return {}
+
+            with self.assertRaisesRegex(ValueError, "changed during activation"):
+                self.activation.activate(
+                    root, runner=self.activation_runner(
+                        root, context_overrides=mutate_source))
+            self.assertFalse(
+                (root / self.activation.MARKER.removeprefix("/")).exists())
+
+    def test_activation_checks_every_local_account_match_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+            passwd = root / "etc/passwd"
+            passwd.write_text(
+                passwd.read_text()
+                + "service-user:x:2000:2000:Service:/var/empty:/usr/sbin/nologin\n")
+
+            def match_service_user(context):
+                if context.get("user") == "service-user":
+                    return {"passwordauthentication": "yes",
+                            "allowusers": "service-user"}
+                return {}
+
+            with self.assertRaisesRegex(ValueError, "effective sshd"):
+                self.activation.activate(
+                    root, runner=self.activation_runner(
+                        root, context_overrides=match_service_user))
+            self.assertFalse(
+                (root / self.activation.MARKER.removeprefix("/")).exists())
+
+    def test_host_public_keys_are_canonical_and_match_the_private_keys(self):
+        for algorithm, kind in (("ecdsa", b"ecdsa-sha2-nistp256"),
+                                ("rsa", b"ssh-rsa")):
+            malformed = (kind + b" " + base64.b64encode(field(kind) + b"x")
+                         + b"\n")
+            with self.subTest(algorithm=algorithm), self.assertRaises(ValueError):
+                self.activation.validate_public_host_key(malformed, algorithm)
+
+        rsa_kind = b"ssh-rsa"
+        rsa_modulus = b"\x00\x80" + b"\x01" * 255
+        noncanonical_rsa = (field(rsa_kind) + field(b"\x00\x01\x00\x01")
+                            + field(rsa_modulus))
+        with self.assertRaisesRegex(ValueError, "canonical positive mpint"):
+            self.activation.validate_public_host_key(
+                rsa_kind + b" " + base64.b64encode(noncanonical_rsa) + b"\n",
+                "rsa")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+            public = root / "etc/ssh/ssh_host_rsa_key.pub"
+            public.write_text(host_fixture_key("rsa", seed=2) + " replaced\n")
+            public.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                self.activation.activate(root, runner=self.activation_runner(root))
 
     def test_activation_requires_distro_generated_host_keys_before_sshd_test(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -478,6 +653,22 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
     def test_activation_rejects_merged_unit_graph_or_generated_socket_drift(self):
         mutations = [
             {"symbi-headless-provision.service": {"After": "local-fs.target"}},
+            {"symbi-headless-provision.service": {
+                "After": ("local-fs.target sshd-keygen.target "
+                          "qualification-sidecar.service")}},
+            {"symbi-headless-provision.service": {
+                "Before": "sshd.service qualification-sidecar.service"}},
+            {"symbi-headless-provision.service": {
+                "Before": "basic.target sshd.service"}},
+            {"symbi-headless-provision.service": {
+                "Requires": "qualification-sidecar.service"}},
+            {"sshd.service": {
+                "Wants": "sshd-keygen.target qualification-sidecar.service"}},
+            {"sshd.service": {"Upholds": "qualification-sidecar.service"}},
+            {"sshd.service": {"PartOf": "qualification-sidecar.service"}},
+            {"sshd.service": {"Conflicts": "qualification-sidecar.service"}},
+            {"sshd-keygen@rsa.service": {
+                "Wants": "qualification-sidecar.service"}},
             {"sshd-keygen.target": {"Wants": "sshd-keygen@ed25519.service"}},
             {"sshd@.service": {"Requires": ""}},
             {"sshd.service": {
@@ -493,6 +684,37 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
                     self.activation.activate(
                         root, runner=self.activation_runner(
                             root, unit_overrides=mutation))
+
+    def test_activation_allows_only_documented_systemd_default_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+            allowed = {
+                "symbi-headless-provision.service": {
+                    "Requires": "system.slice sysinit.target",
+                    "Wants": "sshd-keygen.target",
+                    "After": ("basic.target local-fs.target sshd-keygen.target "
+                              "system.slice sysinit.target "
+                              "systemd-journald.socket"),
+                    "Before": "shutdown.target sshd.service",
+                    "Conflicts": "shutdown.target"},
+                "sshd.service": {
+                    "Requires": ("symbi-headless-provision.service "
+                                 "system.slice sysinit.target"),
+                    "Wants": "sshd-keygen.target",
+                    "After": ("auditd.service basic.target network.target "
+                              "sshd-keygen.target symbi-headless-provision.service "
+                              "system.slice sysinit.target "
+                              "systemd-journald.socket"),
+                    "Before": "shutdown.target",
+                    "Conflicts": "shutdown.target"},
+            }
+            self.activation.activate(
+                root, runner=self.activation_runner(
+                    root, unit_overrides=allowed))
+            self.assertEqual(
+                (root / self.activation.MARKER.removeprefix("/")).read_text(),
+                "validated-qualification-only\n")
 
     def test_activation_rejects_missing_systemd_ssh_generator_override(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -521,6 +743,47 @@ class HeadlessQualificationProvisioning(unittest.TestCase):
                     self.activation.activate(root, runner=self.activation_runner(root))
             self.assertFalse((root / self.activation.MARKER.removeprefix("/")).exists())
             self.assertFalse((root / "etc/symbi/.headless-provisioned.candidate").exists())
+
+    def test_marker_parent_must_not_be_writable_by_non_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+            parent = root / "etc/symbi"
+            parent.chmod(0o777)
+            with self.assertRaisesRegex(
+                    ValueError, "control directory|marker parent controls"):
+                self.activation.activate(root, runner=self.activation_runner(root))
+            self.assertFalse((root / self.activation.MARKER.removeprefix("/")).exists())
+
+    def test_marker_link_race_never_deletes_an_unrelated_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.activation_root(root)
+            real_link = self.activation.os.link
+
+            def replace_candidate(source, destination, *, src_dir_fd,
+                                  dst_dir_fd, follow_symlinks):
+                real_link(source, destination, src_dir_fd=src_dir_fd,
+                          dst_dir_fd=dst_dir_fd,
+                          follow_symlinks=follow_symlinks)
+                self.activation.os.unlink(source, dir_fd=src_dir_fd)
+                replacement = self.activation.os.open(
+                    source, self.activation.os.O_WRONLY | self.activation.os.O_CREAT
+                    | self.activation.os.O_EXCL, 0o600, dir_fd=src_dir_fd)
+                try:
+                    self.activation.os.write(replacement, b"unrelated")
+                finally:
+                    self.activation.os.close(replacement)
+
+            with mock.patch.object(
+                    self.activation.os, "link", side_effect=replace_candidate):
+                with self.assertRaisesRegex(ValueError, "link identity"):
+                    self.activation.activate(
+                        root, runner=self.activation_runner(root))
+            marker = root / self.activation.MARKER.removeprefix("/")
+            candidate = root / "etc/symbi/.headless-provisioned.candidate"
+            self.assertFalse(marker.exists())
+            self.assertEqual(candidate.read_bytes(), b"unrelated")
 
     def test_fixture_never_enters_the_immutable_image_overlay(self):
         overlay = HEADLESS / "overlay"

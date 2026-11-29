@@ -861,7 +861,7 @@ class HeadlessPolicy(unittest.TestCase):
                           "AuthorizedKeysCommand none",
                           "AuthorizedKeysCommandUser nobody",
                           "TrustedUserCAKeys none", "AllowUsers symbi-admin",
-                          "StrictModes yes"):
+                          "HostKeyAgent none", "StrictModes yes", "UseDNS no"):
             self.assertIn(directive, ssh)
         provision = (HEADLESS / "overlay/usr/lib/systemd/system/"
                      "symbi-headless-provision.service").read_text()
@@ -906,7 +906,7 @@ class HeadlessPolicy(unittest.TestCase):
                       "IMAGE_ID:-} == securecore-main-hardened"):
             self.assertIn(field, script)
         for executable in ("bootc", "semodule", "sesearch", "matchpathcon",
-                           "sshd", "gcc", "make"):
+                           "sshd", "ssh-keygen", "gcc", "make"):
             self.assertIn(executable, script)
         self.assertIn("/usr/share/selinux/devel/Makefile", script)
         self.assertNotIn("sshd -T -f /etc/ssh/sshd_config", script)
@@ -924,18 +924,24 @@ class HeadlessPolicy(unittest.TestCase):
                 stderr=subprocess.PIPE, timeout=5, check=False)
             self.assertEqual(absent.returncode, 0, absent.stderr.decode())
 
-            forbidden = path / "Hyprland"
-            forbidden.write_text("#!/bin/sh\nexit 0\n")
-            forbidden.chmod(0o755)
-            present = subprocess.run(
-                ["/bin/bash", "-c",
-                 'source "$1"; PATH="$2"; reject_forbidden_desktop_executables',
-                 "fixture", str(script), str(path)],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, timeout=5, check=False)
-            self.assertNotEqual(present.returncode, 0)
-            self.assertIn(b"Forbidden desktop executable is present: Hyprland",
-                          present.stderr)
+            for name in ("Hyprland", "hyprctl", "waybar", "walker", "elephant",
+                         "foot"):
+                with self.subTest(name=name):
+                    forbidden = path / name
+                    forbidden.write_text("#!/bin/sh\nexit 0\n")
+                    forbidden.chmod(0o755)
+                    present = subprocess.run(
+                        ["/bin/bash", "-c",
+                         ('source "$1"; PATH="$2"; '
+                          'reject_forbidden_desktop_executables'),
+                         "fixture", str(script), str(path)],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, timeout=5, check=False)
+                    self.assertNotEqual(present.returncode, 0)
+                    self.assertIn(
+                        f"Forbidden desktop executable is present: {name}".encode(),
+                        present.stderr)
+                    forbidden.unlink()
 
 
 if __name__ == "__main__":

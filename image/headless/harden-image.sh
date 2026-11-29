@@ -25,7 +25,7 @@ main() {
     printf 'The selected Fedora CoreOS securecore family is required.\n' >&2
     return 1
   }
-  for executable in bootc python3 rpm semodule sesearch matchpathcon sshd gcc make; do
+  for executable in bootc python3 rpm semodule sesearch matchpathcon sshd ssh-keygen gcc make; do
     command -v "$executable" >/dev/null
   done
   test -f /usr/share/selinux/devel/Makefile

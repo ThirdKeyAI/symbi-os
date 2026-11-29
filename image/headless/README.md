@@ -185,9 +185,14 @@ commands, principal files and trusted user CAs, and denies `core`, `root` and
 every other account. It also denies password, keyboard-interactive and
 host-based authentication and disables agent, X11, TCP and stream-local
 forwarding, tunnels and gateway ports. The `00-symbi-headless.conf` name is
-intentional: OpenSSH keeps the first value it obtains for these directives, and
-activation still compares the complete effective result for the allowed account
-and refused-account contexts. Agent service identities have locked passwords,
+intentional: it fixes the global defaults before Fedora's fragments, while
+activation rejects active `Match` and nested `Include` directives across the
+root-controlled standard drop-in closure and rechecks the source snapshot after
+the effective probes. It compares the complete effective result for every local
+account and explicit denied-user
+probe over both actual qualification connection paths, with the remote address
+and numeric host plus the bound local address and port supplied to `sshd -T -C`.
+Agent service identities have locked passwords,
 no interactive shell, no SSH key and no administrative group membership. The
 firewall opens SSH only for an explicitly provisioned management path. No
 runtime, worker or approval API listens on an external socket by default.
@@ -219,18 +224,28 @@ overlay.
 The image-owned activation service wants and follows Fedora's
 `sshd-keygen.target`; that distro target, rather than activation, owns
 per-machine RSA, ECDSA and Ed25519 host-key generation. Activation verifies the
-merged target, service, template and socket graph, proves the generator override
-left no generated SSH socket units, and validates all three generated key pairs
-before it invokes `sshd -t` or `sshd -T`. It also checks the exact request and
-listener, locked account and one option-free Ed25519 qualification key. Fedora
-CoreOS exposes `/home` as the exact relative symlink `var/home`; activation
-validates that link without following it and opens the fixed
-`/var/home/symbi-admin` key path component by component with `O_NOFOLLOW`. It
-rejects any second file in `.ssh` or `authorized_keys.d`. Only after the exact
-authentication, account, forwarding and listener controls pass does it create
-`/etc/symbi/headless-provisioned` with an exclusive, directory-bound write. A
-failed or partial activation leaves that final marker absent, so the SSH service
-condition remains false. The image build never creates a host private key.
+target's exact key-generation wants, all three pulled service instances and the
+exact profile pull-ins, allowing only systemd's default `sysinit.target`
+and `system.slice` requirements. Transaction-propagation
+dependencies must stay empty and ordering/conflict edges must remain in an
+explicit OS-only allowlist. It also requires the masked socket and proves the
+generator override left no generated SSH socket units. It then parses all three
+public-key wire formats canonically and derives each public key from its private
+key, while rejecting a host-key agent or host
+certificate source, before it invokes `sshd -t` or `sshd -T`. It also checks
+the exact request and listener, locked account and one option-free Ed25519
+qualification key. Fedora CoreOS exposes `/home` as the exact relative symlink
+`var/home`; activation validates that link without following it and opens the
+fixed `/var/home/symbi-admin` key path component by component with
+`O_NOFOLLOW`. It rejects any second file in `.ssh` or `authorized_keys.d`. Only
+after the exact
+authentication, account, forwarding and listener controls pass for the QEMU
+gateway and guest-local connection contexts does it create
+`/etc/symbi/headless-provisioned` with an exclusive, directory-bound write in a
+root-owned parent that is not writable by group or other. Candidate cleanup is
+bound to the inode activation created. A failed or partial activation leaves
+that final marker absent, so the SSH service condition remains false. The image
+build never creates a host private key.
 
 A later hosted boot workflow must authenticate and pin a real Butane converter,
 run it with `--strict`, and pass the rendered document to
