@@ -144,16 +144,8 @@ class ContainerRuntimeImage(unittest.TestCase):
             "conclusion": producer["conclusion"], "repository": producer["repository"],
             "head_repository": producer["head_repository"],
         }
-        with self.assertRaisesRegex(
-                ValueError, "desktop image workflow metadata differs"):
-            inputs.validate_source_workflow_metadata(run, current, self.lock)
-
-        # Retain mutation coverage for a coherent synthetic copy without
-        # pretending that the historical candidate closure selects the current
-        # generic image.  Production remains fail-closed until P0-05 is rerun.
-        selected = copy.deepcopy(current)
-        selected["run_id"] = producer["run_id"]
-        selected["tested_commit"] = producer["head_sha"]
+        selected = current
+        inputs.validate_source_workflow_metadata(run, selected, self.lock)
         artifact = selected["artifact"]
         metadata = {
             "id": artifact["id"], "name": artifact["name"],
@@ -166,6 +158,9 @@ class ContainerRuntimeImage(unittest.TestCase):
         }
         inputs.validate_source_workflow_metadata(run, selected, self.lock)
         inputs.validate_source_artifact_metadata(metadata, selected, self.lock)
+        source_plan = self.lock["source_package_plan"]
+        self.assertEqual(source_plan["inventory"]["run_id"], producer["run_id"])
+        self.assertEqual(source_plan["inventory"]["retained_from_run_id"], 46107995231)
         run_mutations = (
             ("id", producer["run_id"] + 1),
             ("run_attempt", 2), ("event", "pull_request"),
@@ -208,6 +203,73 @@ class ContainerRuntimeImage(unittest.TestCase):
             changed_selected[field] = value
             with self.subTest(source_lock=field), self.assertRaises(ValueError):
                 inputs.validate_source_workflow_metadata(run, changed_selected, self.lock)
+        changed_lock = copy.deepcopy(self.lock)
+        changed_lock["source_image_producer"]["run_id"] += 1
+        with self.assertRaisesRegex(ValueError, "producer selection changed"):
+            inputs.validate_selection(ROOT, changed_lock)
+
+    def test_download_gate_rejects_live_metadata_before_any_zip(self):
+        images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
+        producer = self.lock["source_image_producer"]
+        source = images["images"]["generic"]
+
+        def artifact_record(binding, run_id, head_sha, repository_id):
+            return {
+                "id": binding["id"], "name": binding["name"],
+                "size_in_bytes": binding["bytes"],
+                "digest": "sha256:" + binding["sha256"], "expired": False,
+                "workflow_run": {
+                    "id": run_id, "head_sha": head_sha,
+                    "repository_id": repository_id,
+                    "head_repository_id": repository_id,
+                },
+            }
+
+        records = {
+            "candidate_run": {
+                "id": self.lock["run_id"],
+                "run_attempt": self.lock["run_attempt"],
+                "status": "completed", "conclusion": "success",
+                "event": "push", "path": self.lock["workflow"],
+                "head_sha": self.lock["source_commit"],
+                "repository": self.lock["repository"],
+                "head_repository": self.lock["repository"],
+            },
+            "candidate_artifact": artifact_record(
+                self.lock["candidate_artifact"], self.lock["run_id"],
+                self.lock["source_commit"], self.lock["repository"]["id"]),
+            "evidence_artifact": artifact_record(
+                self.lock["evidence_artifact"], self.lock["run_id"],
+                self.lock["source_commit"], self.lock["repository"]["id"]),
+            "source_run": {
+                "id": producer["run_id"],
+                "run_attempt": producer["run_attempt"],
+                "event": producer["event"], "path": producer["workflow"]["path"],
+                "workflow_id": producer["workflow"]["id"],
+                "head_sha": producer["head_sha"],
+                "head_branch": producer["head_branch"],
+                "status": producer["status"],
+                "conclusion": producer["conclusion"],
+                "repository": producer["repository"],
+                "head_repository": producer["head_repository"],
+            },
+            "source_artifact": artifact_record(
+                source["artifact"], producer["run_id"],
+                producer["head_sha"], producer["repository"]["id"]),
+        }
+        self.assertIs(
+            inputs.validate_download_metadata(
+                ROOT, self.lock, images, records),
+            source)
+        for name in records:
+            changed = copy.deepcopy(records)
+            if name.endswith("run"):
+                changed[name]["status"] = "in_progress"
+            else:
+                changed[name]["expired"] = True
+            with self.subTest(record=name), self.assertRaises(ValueError):
+                inputs.validate_download_metadata(
+                    ROOT, self.lock, images, changed)
 
     def test_inventory_canonicalization_accepts_order_only_and_rejects_bad_rows(self):
         rows = ["zstd\t0\t1.6.0\t1.fc45\tx86_64",
@@ -228,6 +290,74 @@ class ContainerRuntimeImage(unittest.TestCase):
         for raw_fault in faults:
             with self.subTest(raw=raw_fault), self.assertRaises(ValueError):
                 package_inventory.inventory_digest(raw_fault)
+
+    def test_current_source_controller_rejects_semantically_rebound_inventory(self):
+        producer = self.lock["source_image_producer"]
+        inventory = self.lock["source_package_plan"]["inventory"]
+        controller_relative = (Path("docs/security/reports/P0-03-desktop")
+                               / str(producer["run_id"]) / "controller-inputs.json")
+        paths = (
+            Path("image/desktop-images.lock.json"),
+            Path("image/base-images.json"),
+            Path(inventory["path"]),
+            controller_relative,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in paths:
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / relative).read_bytes())
+            roots = self.lock["source_package_plan"]["requested_root_nevras"]
+            inputs.validate_source_package_plan(root, self.lock, roots)
+
+            controller = inputs.unique_json(root / controller_relative)
+            controller["package_inventory"]["raw_sha256"] = "0" * 64
+            raw = (json.dumps(controller, sort_keys=True) + "\n").encode()
+            (root / controller_relative).write_bytes(raw)
+            images = inputs.unique_json(root / "image/desktop-images.lock.json")
+            selected = images["images"]["generic"]
+            selected["controller_inputs"]["bytes"] = len(raw)
+            selected["controller_inputs"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            selected["manifest"]["controller_inputs_sha256"] = hashlib.sha256(raw).hexdigest()
+            selected["manifest_sha256"] = hashlib.sha256(
+                (json.dumps(selected["manifest"], indent=2) + "\n").encode()
+            ).hexdigest()
+            (root / "image/desktop-images.lock.json").write_text(
+                json.dumps(images, indent=2) + "\n")
+            with self.assertRaisesRegex(ValueError, "inventory attestation changed"):
+                inputs.validate_source_package_plan(root, self.lock, roots)
+
+    def test_current_source_controller_is_bound_to_immutable_manifest_bytes(self):
+        producer = self.lock["source_image_producer"]
+        relative = (Path("docs/security/reports/P0-03-desktop")
+                    / str(producer["run_id"]) / "controller-inputs.json")
+        paths = (
+            Path("image/desktop-images.lock.json"),
+            Path("image/base-images.json"),
+            Path(self.lock["source_package_plan"]["inventory"]["path"]),
+            relative,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path in paths:
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / path).read_bytes())
+            controller = inputs.unique_json(root / relative)
+            first = sorted(controller["payload"])[0]
+            controller["payload"][first]["sha256"] = "0" * 64
+            raw = (json.dumps(controller, indent=2) + "\n").encode()
+            (root / relative).write_bytes(raw)
+            images = inputs.unique_json(root / "image/desktop-images.lock.json")
+            selected = images["images"]["generic"]
+            selected["controller_inputs"]["bytes"] = len(raw)
+            selected["controller_inputs"]["sha256"] = hashlib.sha256(raw).hexdigest()
+            selected["manifest"]["controller_inputs_sha256"] = hashlib.sha256(raw).hexdigest()
+            (root / "image/desktop-images.lock.json").write_text(
+                json.dumps(images, indent=2) + "\n")
+            with self.assertRaisesRegex(ValueError, "selected producer inventory"):
+                inputs.validate_selection(root, self.lock)
 
     def test_retained_source_inventory_requires_exact_signed_roots_and_empty_delta(self):
         roots = self.lock["source_package_plan"]["requested_root_nevras"]
@@ -261,6 +391,8 @@ class ContainerRuntimeImage(unittest.TestCase):
         for field, value in (
             ("additive_nevras", ["fedora-release-45-14.noarch"]),
             ("replacements_allowed", True),
+            ("inventory.run_id", 46107995231),
+            ("inventory.retained_from_run_id", 46264979084),
             ("inventory.canonical_sha256", "0" * 64),
             ("requested_root_nevras.moby-engine", "moby-engine-0-0.fc45.x86_64"),
         ):
@@ -427,6 +559,13 @@ class ContainerRuntimeImage(unittest.TestCase):
         self.assertNotIn("\n  push:", workflow)
         self.assertIn("actions: read", workflow)
         self.assertIn("atomic-image-run.json", workflow)
+        self.assertIn("validate_selection(root, candidates)", workflow)
+        self.assertIn("validate_download_metadata(root, candidates, images", workflow)
+        first_zip = workflow.index("actions/artifacts/${values[1]}/zip")
+        self.assertLess(workflow.index("validate_selection(root, candidates)"), first_zip)
+        self.assertLess(
+            workflow.index("validate_download_metadata(root, candidates, images"),
+            first_zip)
         self.assertIn("check-container-runtime-image.sh prepare", workflow)
         self.assertIn("check-container-runtime-image.sh build", workflow)
         self.assertIn("MemoryMax=4G", wrapper)

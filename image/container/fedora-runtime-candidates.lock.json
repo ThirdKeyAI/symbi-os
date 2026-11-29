@@ -17,7 +17,8 @@
   "package_bytes": 116875288,
   "source_package_plan": {
     "inventory": {
-      "run_id": 46107995231,
+      "run_id": 46264979084,
+      "retained_from_run_id": 46107995231,
       "path": "docs/security/reports/P0-03-desktop/46107995231/install/installed-after-stdout.log",
       "bytes": 88016,
       "sha256": "4142fa70cff7227a164225f6ebff5bbbaf7816c5d5d864a4a47c454969445387",
@@ -57,13 +58,13 @@
       "id": 431169773,
       "path": ".github/workflows/desktop-image.yml"
     },
-    "run_id": 46107995231,
+    "run_id": 46264979084,
     "run_attempt": 1,
     "event": "workflow_dispatch",
-    "head_sha": "c6bf3ed9eba34562d886b6b315dd9cb46340c525",
-    "head_branch": "card/P0-04-hosted-fix",
+    "head_sha": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+    "head_branch": "card/P0-04-source-device-fix",
     "status": "completed",
     "conclusion": "success"
   },
-  "scope": "Signed empty-rpmdb closure retained as provenance; exact roots already exist in the source and the source-aware RPM transaction is empty"
+  "scope": "Signed empty-rpmdb closure retained as provenance; exact roots exist in the current producer-bound source inventory and the source-aware RPM transaction is empty"
 }
