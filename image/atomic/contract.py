@@ -132,7 +132,8 @@ def unpack_oci(archive,target,manifest_digest,image_id,*,max_bytes=32*1024**3):
             raise ValueError('Missing OCI layers')
         for layer in manifest['layers']:
             if (layer.get('mediaType') not in ('application/vnd.oci.image.layer.v1.tar',
-                    'application/vnd.oci.image.layer.v1.tar+gzip','application/vnd.oci.image.layer.v1.tar+zstd')
+                    'application/vnd.oci.image.layer.v1.tar+gzip','application/vnd.oci.image.layer.v1.tar+zstd',
+                    'application/vnd.docker.image.rootfs.diff.tar.gzip')
                     or layer.get('urls')):
                 raise ValueError('Unreviewed or remote OCI layer transport')
             referenced.add(descriptor(layer))

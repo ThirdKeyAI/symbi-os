@@ -45,9 +45,12 @@ MAX_DOCKER_MANIFEST_BYTES = 1024**2
 MAX_INSPECT_BYTES = 4 * 1024**2
 OCI_MANIFEST_MEDIA_TYPE = "application/vnd.oci.image.manifest.v1+json"
 OCI_CONFIG_MEDIA_TYPE = "application/vnd.oci.image.config.v1+json"
+DOCKER_SCHEMA2_GZIP_LAYER_MEDIA_TYPE = (
+    "application/vnd.docker.image.rootfs.diff.tar.gzip")
 OCI_LAYER_MEDIA_TYPES = {
     "application/vnd.oci.image.layer.v1.tar": False,
     "application/vnd.oci.image.layer.v1.tar+gzip": True,
+    DOCKER_SCHEMA2_GZIP_LAYER_MEDIA_TYPE: True,
 }
 SOURCE_TARGET_ANNOTATION = "org.symbi-os.fixture.source-target.digest"
 QUALIFICATION_REFERENCE = IMAGE_REPOSITORY + ":qualification"

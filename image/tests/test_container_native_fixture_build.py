@@ -69,7 +69,7 @@ class NativeFixtureBuild(unittest.TestCase):
     def docker_archive(self, path, *, inspect_target=None, diff_id=None,
                        duplicate=False, unsafe=False, repeat_layer=False,
                        compressed=False, extra_blob=False,
-                       layer_size_delta=0):
+                       layer_size_delta=0, layer_media_type=None):
         layer_uncompressed = b"bounded fixture image layer"
         layer_raw = (gzip.compress(layer_uncompressed, mtime=0)
                      if compressed else layer_uncompressed)
@@ -77,8 +77,10 @@ class NativeFixtureBuild(unittest.TestCase):
         layer_diff_id = "sha256:" + digest(layer_uncompressed)
         layer_descriptors = [{
             "mediaType": (
-                "application/vnd.oci.image.layer.v1.tar+gzip"
-                if compressed else "application/vnd.oci.image.layer.v1.tar"),
+                layer_media_type
+                if layer_media_type is not None else
+                ("application/vnd.oci.image.layer.v1.tar+gzip"
+                 if compressed else "application/vnd.oci.image.layer.v1.tar")),
             "digest": layer_digest,
             "size": len(layer_raw) + layer_size_delta,
             "annotations": {"org.symbi-os.test.layer": "preserved"},
@@ -518,6 +520,45 @@ class NativeFixtureBuild(unittest.TestCase):
             self.assertEqual(
                 generated_manifest["layers"],
                 [inspected["layers"][0]["descriptor"]])
+
+    def test_docker_schema2_gzip_layer_in_oci_manifest_is_verified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, archive, _ = self.root(directory)
+            initial_target_digest = self.docker_archive(
+                archive, compressed=True,
+                layer_media_type=build.DOCKER_SCHEMA2_GZIP_LAYER_MEDIA_TYPE)
+            inspected = build.inspect_docker_archive(
+                archive, initial_target_digest,
+                build.load_image_inspect(
+                    archive.with_name("fixture-image-inspect.json")))
+            descriptor = inspected["layers"][0]["descriptor"]
+            self.assertEqual(
+                descriptor["mediaType"],
+                build.DOCKER_SCHEMA2_GZIP_LAYER_MEDIA_TYPE)
+            record = build._export_fixture_output(
+                root, initial_target_digest, self.environment,
+                available_bytes=build.MIN_FREE_AFTER_SAVE)
+            output = root / ".cache/container-native-fixture-output"
+            with tarfile.open(output / inputs.ARCHIVE_NAME, "r:gz") as generated:
+                raw = generated.extractfile(build._blob_name(
+                    record["image"]["generated_target_digest"])).read()
+            generated_manifest = json.loads(raw)
+            self.assertEqual(generated_manifest["layers"], [descriptor])
+
+    def test_rejects_similar_unrecognized_docker_layer_media_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, archive, _ = self.root(directory)
+            initial_target_digest = self.docker_archive(
+                archive, compressed=True,
+                layer_media_type=(
+                    "application/vnd.docker.image.rootfs.diff.tar"))
+            with self.assertRaisesRegex(
+                    ValueError, "layer descriptor is malformed or unsupported"):
+                build._export_fixture_output(
+                    root, initial_target_digest, self.environment,
+                    available_bytes=build.MIN_FREE_AFTER_SAVE)
+            self.assertFalse(
+                (root / ".cache/container-native-fixture-output").exists())
 
     def test_rejects_unreferenced_blob_and_wrong_descriptor_size(self):
         for options in ({"extra_blob": True}, {"layer_size_delta": 1}):
