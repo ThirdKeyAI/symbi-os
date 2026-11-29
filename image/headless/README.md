@@ -119,6 +119,19 @@ permitted in the final payload. Compatibility remains false until a pinned
 offline build-only stage proves removal of every build package, or a separately
 authenticated and reproducibly verified prebuilt-policy path is reviewed.
 
+`selinux-build-requirements.json` fixes the authenticated base index and
+`linux/amd64` child, complete base RPM inventory identity, source hashes,
+two-pass build commands, unprivileged networkless resource boundary, inherited
+development-package removals and forbidden final paths. The accompanying code
+validates candidate payload identity and binds the expected expanded-policy
+contract. It does not execute or attest the build boundary. This is a reviewed
+discovery contract, not an RPM or artifact lock: the signed GCC closure, two
+hosted build observations and prebuilt artifact hashes must be retained before
+assembly can consume them. The future executor must derive and verify the policy
+semantics from each produced module. Final assembly still starts from the
+pristine authenticated base and must prove the exact package equation and
+absence of every build input.
+
 ## Administration and grants
 
 Each machine is provisioned with a strict, per-machine Butane configuration that

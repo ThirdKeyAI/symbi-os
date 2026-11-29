@@ -260,6 +260,13 @@ class HeadlessBaseCandidate(unittest.TestCase):
         primary_group = copy.deepcopy(report)
         primary_group["isolation"]["groups"] = [10001]
         self.assertEqual(self.verifier.validate_inventory(primary_group, contract), [])
+        compiler_free_base = copy.deepcopy(report)
+        for name in contract["build_only_tools"]:
+            compiler_free_base["tools"][name] = {"present": False}
+        for name in contract["build_only_paths"]:
+            compiler_free_base["build_only_paths"][name] = {"present": False}
+        self.assertEqual(
+            self.verifier.validate_inventory(compiler_free_base, contract), [])
         session_entry = copy.deepcopy(report)
         session_entry["forbidden_desktop"]["session_directories"] = [
             "/usr/share/wayland-sessions/unexpected.desktop"]

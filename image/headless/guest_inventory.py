@@ -290,8 +290,8 @@ def main():
     tools = {name: file_identity(name, executable=True)
              for name in contract["required_tools"] + contract["build_only_tools"]}
     paths = {name: file_identity(name) for name in contract["build_only_paths"]}
-    for name, identity in {**tools, **paths}.items():
-        if identity.get("usable") is not True:
+    for name in contract["required_tools"]:
+        if tools[name].get("usable") is not True:
             blockers.append("required-input:" + name)
 
     bootc = {"commands": []}

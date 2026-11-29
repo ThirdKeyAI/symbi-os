@@ -286,13 +286,15 @@ def validate_inventory(report, contract):
             raise ValueError("headless tool inventory changed")
         if set(report["build_only_paths"]) != set(contract["build_only_paths"]):
             raise ValueError("headless build-input inventory changed")
-        for name in tool_names:
+        for name in contract["required_tools"]:
             if not _validate_optional_identity(report["tools"][name], name,
                                                executable=True):
                 blockers.append("required-input:" + name)
+        for name in contract["build_only_tools"]:
+            _validate_optional_identity(report["tools"][name], name,
+                                        executable=True)
         for name in contract["build_only_paths"]:
-            if not _validate_optional_identity(report["build_only_paths"][name], name):
-                blockers.append("required-input:" + name)
+            _validate_optional_identity(report["build_only_paths"][name], name)
         bootc = report["bootc"]
         _exact_keys(bootc, {"commands", "install_options"}, "bootc inventory")
         commands = bootc["commands"]
