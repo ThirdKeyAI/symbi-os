@@ -44,6 +44,24 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      - name: Reject stale selected Atomic controller context
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from image.boot.inputs import require_desktop_image
+          from image.desktop.controller_inputs import (
+              load_controller_inputs,
+              validate_current_context,
+          )
+          from image.toolchain.reuse import unique_json
+
+          root = Path.cwd().resolve()
+          lock = unique_json((root / 'image/desktop-images.lock.json').read_bytes())
+          pins = unique_json((root / 'image/base-images.json').read_bytes())
+          manifest = require_desktop_image(lock, pins, 'generic')
+          retained = load_controller_inputs(root, lock, manifest, 'generic')
+          validate_current_context(root, retained)
+          PY
       - name: Download the exact retained development artifact
         env:
           GH_TOKEN: ${{ github.token }}

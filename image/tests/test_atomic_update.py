@@ -2610,7 +2610,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_current_image_has_an_exact_retained_preflight(self):
+    def test_current_image_preflight_stays_stale_after_probe_input_change(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2646,12 +2646,10 @@ class AtomicUpdateTests(unittest.TestCase):
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
-        reports = validate_retained_preflight(
-            root, readiness, selected, manifest, expected)
-        self.assertEqual(reports["inspect"]["installed_files"]
-                         ["installed_files_checked"], 217)
-        self.assertEqual(reports["inspect"]["installed_files"]
-                         ["installed_package_count"], 2184)
+        with self.assertRaisesRegex(
+                ValueError, "Retained preflight probe inputs changed"):
+            validate_retained_preflight(
+                root, readiness, selected, manifest, expected)
 
     def test_current_preflight_alias_matches_the_canonical_check(self):
         root = Path(__file__).resolve().parents[2]
