@@ -29,9 +29,10 @@ checks, bounded host/runtime identities, resource results and cleanup. Podman's
 graph, run, static, temporary, image-copy and volume directories, private home,
 XDG data and cache directories, storage and engine configuration, hooks
 directory and registry authentication file live on a verified 8 GiB ext4 loop
-filesystem inside the verifier's private mount namespace. The verifier also
-binds an ext4 directory over `/var/lib/containers` in that private namespace, so
-the rootful containers/image blob cache cannot escape the ceiling. It restores
+filesystem inside the verifier's distinct, recursively private mount namespace.
+The verifier proves that propagation is `private`, then binds an ext4 directory
+over `/var/lib/containers` in that namespace, so the rootful containers/image
+blob cache cannot escape the ceiling or propagate to the host. It restores
 the original host path before authorizing backing-file cleanup. Evidence and the
 signature-tool bootstrap remain in the repository's bounded `.cache`; they are
 not OCI storage. Host engine configuration is ignored and event logging is

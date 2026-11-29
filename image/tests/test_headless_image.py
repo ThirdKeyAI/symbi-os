@@ -406,6 +406,44 @@ class HeadlessBaseCandidate(unittest.TestCase):
                     self.verifier._require_private_mount_propagation(
                         target, root, "shared-propagation")
 
+    def test_mount_namespace_is_made_recursively_private_before_storage(self):
+        before = {"filesystems": [{"target": "/", "propagation": "shared,slave"}]}
+        after = {"filesystems": [{"target": "/", "propagation": "private"}]}
+        changed = mock.Mock()
+        changed.record.return_value = {"exit_code": 0}
+        with mock.patch.object(self.verifier.os, "readlink",
+                               side_effect=["mnt:[2]", "mnt:[1]"]), \
+                mock.patch.object(self.verifier, "run_json",
+                                  side_effect=[(before, {}), (after, {})]), \
+                mock.patch.object(self.verifier, "bounded_run",
+                                  return_value=changed) as bounded:
+            result = self.verifier.privatize_mount_namespace(Path("unused"))
+        self.assertEqual(result["before"]["propagation"], ["shared", "slave"])
+        self.assertEqual(result["after"]["propagation"], ["private"])
+        self.assertEqual(bounded.call_args.args[0],
+                         ["/usr/bin/mount", "--make-rprivate", "/"])
+        changed.check_returncode.assert_called_once_with()
+
+    def test_mount_namespace_privatization_fails_closed(self):
+        unsafe = {"filesystems": [{"target": "/", "propagation": "shared,slave"}]}
+        with mock.patch.object(self.verifier.os, "readlink",
+                               side_effect=["mnt:[1]", "mnt:[1]"]), \
+                mock.patch.object(self.verifier, "bounded_run") as bounded:
+            with self.assertRaisesRegex(ValueError, "lacks a private mount namespace"):
+                self.verifier.privatize_mount_namespace(Path("unused"))
+        bounded.assert_not_called()
+
+        changed = mock.Mock()
+        with mock.patch.object(self.verifier.os, "readlink",
+                               side_effect=["mnt:[2]", "mnt:[1]"]), \
+                mock.patch.object(self.verifier, "run_json",
+                                  side_effect=[(unsafe, {}), (unsafe, {})]), \
+                mock.patch.object(self.verifier, "bounded_run",
+                                  return_value=changed):
+            with self.assertRaisesRegex(ValueError, "propagation remained unsafe"):
+                self.verifier.privatize_mount_namespace(Path("unused"))
+        changed.check_returncode.assert_not_called()
+
     def test_bind_records_verified_state_before_reported_mount_failure(self):
         source_identity = {"device": 7, "inode": 11, "mode": 0o700,
                            "uid": 0, "gid": 0}

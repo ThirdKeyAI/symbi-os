@@ -104,7 +104,7 @@ class WorkflowScopeTests(unittest.TestCase):
                       "nodev,nosuid", "PrivateMounts", "post_unit_cleanup",
                       '"--associated"', '"--detach"',
                       'HOST_CONTAINERS = Path("/var/lib/containers")',
-                      '"--bind"', '"XDG_CACHE_HOME"',
+                      '"--make-rprivate"', '"--bind"', '"XDG_CACHE_HOME"',
                       "release_private_host_state"):
             self.assertIn(value, controller + (ROOT / "scripts/check-headless-base.sh").read_text())
         self.assertNotIn('losetup", "--detach-all', controller)

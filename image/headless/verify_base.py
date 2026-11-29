@@ -531,7 +531,7 @@ def _find_mount(mountpoint, evidence, name, *, must_exist):
     return filesystems[0], saved
 
 
-def _require_private_mount_propagation(path, evidence, name):
+def _mount_propagation(path, evidence, name):
     document, saved = run_json(
         [STORAGE_TOOLS["findmnt"], "--json", "--target", str(path), "--output",
          "TARGET,PROPAGATION"], CLEANUP_TIMEOUT, evidence, name)
@@ -539,13 +539,36 @@ def _require_private_mount_propagation(path, evidence, name):
     propagation = (rows[0].get("propagation")
                    if isinstance(rows, list) and len(rows) == 1
                    and isinstance(rows[0], dict) else None)
-    propagation_set = set(propagation.split(",")) if isinstance(propagation, str) else set()
     if (not isinstance(rows, list) or len(rows) != 1
-            or not propagation_set.intersection({"private", "slave"})
-            or "shared" in propagation_set
-            or not isinstance(rows[0].get("target"), str)):
+            or not isinstance(rows[0].get("target"), str)
+            or not isinstance(propagation, str)
+            or re.fullmatch(r"[a-z]+(?:,[a-z]+)*", propagation) is None):
+        raise ValueError("host mount propagation inventory is malformed")
+    return {"mount": rows[0], "propagation": propagation.split(","),
+            "record": saved}
+
+
+def privatize_mount_namespace(evidence):
+    if os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt"):
+        raise ValueError("headless verifier lacks a private mount namespace")
+    before = _mount_propagation(
+        Path("/"), evidence, "host-mount-propagation-before")
+    changed = bounded_run(
+        [STORAGE_TOOLS["mount"], "--make-rprivate", "/"], CLEANUP_TIMEOUT,
+        evidence, "host-mount-make-rprivate")
+    after = _mount_propagation(
+        Path("/"), evidence, "host-mount-propagation-after")
+    if after["propagation"] != ["private"]:
+        raise ValueError("private mount namespace propagation remained unsafe")
+    changed.check_returncode()
+    return {"before": before, "change": save_output(changed), "after": after}
+
+
+def _require_private_mount_propagation(path, evidence, name):
+    observed = _mount_propagation(path, evidence, name)
+    if observed["propagation"] != ["private"]:
         raise ValueError("host container-state mount propagation is unsafe")
-    return {"mount": rows[0], "record": saved}
+    return observed
 
 
 def _verify_mount(row, mountpoint, loop):
@@ -1378,6 +1401,7 @@ def main():
         # Compatibility inventory alone needs OCI storage and a container runtime.
         # Discovery authenticates signatures without mounting or pulling anything.
         storage_tools = host_storage_tool_identities(evidence)
+        result["mount_namespace"] = privatize_mount_namespace(evidence)
         storage = create_storage(root, evidence, os.environ["GITHUB_RUN_ID"],
                                  os.environ["GITHUB_RUN_ATTEMPT"])
         result["storage"] = {"backing": str(storage["backing"]),
