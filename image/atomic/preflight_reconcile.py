@@ -1,0 +1,770 @@
+"""Stage one exact hosted Atomic preflight for review without selecting it.
+
+The caller downloads authenticated GitHub API responses and the artifact ZIP.
+This module has no network client and never writes into the repository.  A
+successful run creates a fresh candidate tree whose paths match the eventual
+repository paths; review and a separate commit are still required.
+"""
+import argparse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import secrets
+import stat
+import subprocess
+import zipfile
+
+from image.atomic.hosted import (
+    RETAINED_RECONCILIATION_CHECKS,
+    RETAINED_REPORT_MAX_BYTES,
+    validate_retained_preflight,
+)
+from image.boot.inputs import require_desktop_image
+from image.boot.preflight import expected_inputs
+from image.toolchain.reuse import unique_json
+
+
+REPOSITORY = {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"}
+WORKFLOW = "Atomic image preflight"
+WORKFLOW_PATH = ".github/workflows/atomic-preflight.yml"
+ARTIFACT_NAME = "atomic-image-preflight-generic"
+REQUIRED_STEPS = (
+    "Check out the proposed inspection revision",
+    "Download the exact retained development artifact",
+    "Verify metadata and stream the exact retained image",
+    "Inspect installed payload, kernel, installer and trust without privileges",
+    "Retain bounded public preflight evidence",
+)
+MAX_API_BYTES = 4 * 1024**2
+MAX_ARCHIVE_MEMBERS = 128
+MAX_EXPANDED_BYTES = 4 * 1024**2
+SHA40 = re.compile(r"[0-9a-f]{40}")
+GIT = Path("/usr/bin/git")
+VALIDATOR_PATHS = (
+    "image/atomic/preflight_reconcile.py",
+    "image/atomic/hosted.py",
+    "image/atomic/contract.py",
+    "image/atomic/update_contract.py",
+    "image/boot/inputs.py",
+    "image/boot/preflight.py",
+    "image/desktop/controller_inputs.py",
+    "image/signing.py",
+    "image/toolchain/reuse.py",
+)
+RECONCILIATION_INPUT_PATHS = (
+    "image/desktop-images.lock.json",
+    "image/base-images.json",
+    WORKFLOW_PATH,
+)
+
+
+@dataclass(frozen=True)
+class ApiResponse:
+    """One bounded API object plus the identity of its authenticated bytes."""
+
+    value: dict
+    raw: bytes
+    sha256: str
+
+    @property
+    def bytes(self):
+        return len(self.raw)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest_bytes(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _read_direct_file(path, maximum, description):
+    path = Path(path)
+    info = path.lstat()
+    require(not path.is_symlink() and stat.S_ISREG(info.st_mode)
+            and info.st_nlink == 1 and 0 < info.st_size <= maximum,
+            description + " is not one bounded direct regular file")
+    descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+                         | os.O_NONBLOCK)
+    try:
+        opened = os.fstat(descriptor)
+        require((opened.st_dev, opened.st_ino, opened.st_mode, opened.st_nlink,
+                 opened.st_size)
+                == (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+                    info.st_size),
+                description + " changed while opening")
+        raw = bytearray()
+        while len(raw) <= maximum:
+            block = os.read(descriptor, min(65536, maximum + 1 - len(raw)))
+            if not block:
+                break
+            raw.extend(block)
+        final = os.fstat(descriptor)
+        require(len(raw) == info.st_size
+                and (final.st_dev, final.st_ino, final.st_mode, final.st_nlink,
+                     final.st_size)
+                == (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+                    info.st_size),
+                description + " changed while reading")
+        return bytes(raw)
+    finally:
+        os.close(descriptor)
+
+
+def load_api(path):
+    raw = _read_direct_file(path, MAX_API_BYTES, "GitHub API response")
+    value = unique_json(raw)
+    require(isinstance(value, dict), "GitHub API response is not an object")
+    return ApiResponse(value, raw, digest_bytes(raw))
+
+
+def _repository(value):
+    return (isinstance(value, dict)
+            and value.get("id") == REPOSITORY["id"]
+            and value.get("full_name") == REPOSITORY["full_name"])
+
+
+def _utc(value, description):
+    require(isinstance(value, str) and value.endswith("Z"),
+            description + " is not a UTC timestamp")
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError as error:
+        raise ValueError(description + " is not an ISO timestamp") from error
+    require(parsed.tzinfo is not None, description + " has no timezone")
+    return parsed
+
+
+def validate_run(run, run_id, source_commit, source_ref):
+    require(type(run_id) is int and run_id > 0
+            and isinstance(source_commit, str) and SHA40.fullmatch(source_commit)
+            and isinstance(source_ref, str) and source_ref
+            and not any(character.isspace() for character in source_ref),
+            "expected hosted run identity is invalid")
+    require(isinstance(run, dict)
+            and run.get("id") == run_id
+            and run.get("name") == WORKFLOW
+            and run.get("path") == WORKFLOW_PATH
+            and run.get("event") == "workflow_dispatch"
+            and run.get("head_sha") == source_commit
+            and run.get("head_branch") == source_ref
+            and type(run.get("run_attempt")) is int
+            and run["run_attempt"] > 0
+            and run.get("status") == "completed"
+            and run.get("conclusion") == "success"
+            and type(run.get("workflow_id")) is int
+            and run["workflow_id"] > 0
+            and _repository(run.get("repository"))
+            and _repository(run.get("head_repository")),
+            "workflow run is not the requested exact repository success")
+    return run
+
+
+def validate_jobs(jobs, run):
+    rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+    require(type(jobs.get("total_count")) is int
+            and jobs["total_count"] == 1
+            and isinstance(rows, list) and len(rows) == 1,
+            "preflight run does not have exactly one job")
+    job = rows[0]
+    steps = job.get("steps") if isinstance(job, dict) else None
+    require(isinstance(job, dict)
+            and job.get("run_id") == run["id"]
+            and job.get("run_attempt") == run["run_attempt"]
+            and job.get("workflow_name") == WORKFLOW
+            and job.get("head_sha") == run["head_sha"]
+            and job.get("name") == "preflight"
+            and job.get("status") == "completed"
+            and job.get("conclusion") == "success"
+            and isinstance(job.get("labels"), list)
+            and "ubuntu-24.04" in job["labels"]
+            and isinstance(steps, list) and steps,
+            "preflight job identity or result changed")
+    names = [step.get("name") for step in steps if isinstance(step, dict)]
+    require(all(isinstance(step, dict)
+                and type(step.get("number")) is int
+                and step.get("status") == "completed"
+                and step.get("conclusion") == "success"
+                for step in steps)
+            and len(names) == len(set(names))
+            and all(names.count(name) == 1 for name in REQUIRED_STEPS),
+            "preflight job has an incomplete, failed or duplicate step")
+    return job
+
+
+def validate_artifact(metadata, archive, run, now=None):
+    archive = Path(archive)
+    raw = _read_direct_file(
+        archive, RETAINED_REPORT_MAX_BYTES, "preflight artifact ZIP")
+    archive_digest = digest_bytes(raw)
+    workflow = metadata.get("workflow_run") if isinstance(metadata, dict) else None
+    require(isinstance(metadata, dict)
+            and type(metadata.get("id")) is int and metadata["id"] > 0
+            and metadata.get("name") == ARTIFACT_NAME
+            and type(metadata.get("size_in_bytes")) is int
+            and metadata["size_in_bytes"] == len(raw)
+            and metadata.get("expired") is False
+            and isinstance(metadata.get("digest"), str)
+            and metadata["digest"] == "sha256:" + archive_digest
+            and isinstance(workflow, dict)
+            and workflow.get("id") == run["id"]
+            and workflow.get("head_sha") == run["head_sha"]
+            and workflow.get("head_branch") == run["head_branch"]
+            and workflow.get("repository_id") == REPOSITORY["id"]
+            and workflow.get("head_repository_id") == REPOSITORY["id"],
+            "artifact API identity and downloaded ZIP differ")
+    expires = _utc(metadata.get("expires_at"), "preflight artifact expiry")
+    now = datetime.now(timezone.utc) if now is None else now
+    require(isinstance(now, datetime) and now.tzinfo is not None
+            and expires > now.astimezone(timezone.utc),
+            "preflight evidence artifact is already expired")
+    return {"raw": raw, "bytes": len(raw), "sha256": archive_digest}
+
+
+def read_artifact(archive):
+    """Read a small evidence ZIP without extracting any path."""
+    if isinstance(archive, dict):
+        require(set(archive) == {"raw", "bytes", "sha256"}
+                and isinstance(archive["raw"], bytes)
+                and archive["bytes"] == len(archive["raw"])
+                and archive["sha256"] == digest_bytes(archive["raw"]),
+                "preflight artifact byte binding changed")
+        raw_archive = archive["raw"]
+    else:
+        raw_archive = _read_direct_file(
+            archive, RETAINED_REPORT_MAX_BYTES, "preflight artifact ZIP")
+    from io import BytesIO
+    with zipfile.ZipFile(BytesIO(raw_archive), "r") as bundle:
+        rows = bundle.infolist()
+        require(0 < len(rows) <= MAX_ARCHIVE_MEMBERS,
+                "preflight artifact has no or too many members")
+        names = [row.filename for row in rows]
+        folded = [name.casefold() for name in names]
+        require(len(names) == len(set(names)) == len(set(folded)),
+                "preflight artifact has duplicate or colliding members")
+        total = 0
+        by_name = {}
+        for row in rows:
+            path = PurePosixPath(row.filename)
+            kind = stat.S_IFMT(row.external_attr >> 16)
+            require(not row.is_dir() and not row.flag_bits & 1
+                    and kind in (0, stat.S_IFREG)
+                    and row.compress_type in (zipfile.ZIP_STORED,
+                                              zipfile.ZIP_DEFLATED)
+                    and not path.is_absolute() and path.parts
+                    and all(part not in ("", ".", "..") for part in path.parts)
+                    and path.as_posix() == row.filename
+                    and "\\" not in row.filename and "\x00" not in row.filename
+                    and 0 <= row.file_size <= RETAINED_REPORT_MAX_BYTES,
+                    "preflight artifact has an unsafe or oversized member")
+            total += row.file_size
+            require(total <= MAX_EXPANDED_BYTES,
+                    "preflight artifact expands beyond its evidence bound")
+            by_name[row.filename] = row
+        require("prepare.json" in by_name and "inspect.json" in by_name
+                and not {"independent-check.json", "preflight.lock.json"}
+                & set(by_name),
+                "preflight artifact is missing reports or contains selector output")
+        required = {}
+        for name in ("prepare.json", "inspect.json"):
+            raw = bundle.read(by_name[name])
+            require(0 < len(raw) <= RETAINED_REPORT_MAX_BYTES
+                    and len(raw) == by_name[name].file_size,
+                    "preflight report changed while reading the ZIP")
+            unique_json(raw)
+            required[name.removesuffix(".json")] = raw
+        require(bundle.testzip() is None, "preflight artifact failed its CRC check")
+    return required, {
+        "regular_members": len(rows),
+        "compressed_bytes": sum(row.compress_size for row in rows),
+        "uncompressed_bytes": total,
+        "unsafe_duplicate_encrypted_special_colliding_or_crc_failed_members": 0,
+        "extracted": False,
+    }
+
+
+def _git(root, *arguments, text=True):
+    info = GIT.lstat()
+    parents = (GIT.parent, GIT.parent.parent, GIT.parent.parent.parent)
+    require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o022
+            and all(stat.S_ISDIR(parent.lstat().st_mode)
+                    and not parent.lstat().st_mode & 0o022 for parent in parents),
+            "trusted absolute Git executable is unavailable")
+    environment = {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+        "HOME": "/nonexistent",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+    }
+    return subprocess.run(
+        [str(GIT), "-C", str(root), *arguments], check=True,
+        capture_output=True, text=text, timeout=10, env=environment).stdout
+
+
+def _git_object(root, source_commit):
+    commit = _git(root, "rev-parse", "--verify",
+                  source_commit + "^{commit}").strip()
+    tree = _git(root, "rev-parse", "--verify",
+                source_commit + "^{tree}").strip()
+    require(commit == source_commit and SHA40.fullmatch(tree),
+            "hosted source commit is not an exact local Git object")
+    return tree
+
+
+def _git_blob(root, commit, relative):
+    path = PurePosixPath(relative)
+    require(not path.is_absolute() and path.parts
+            and all(part not in ("", ".", "..") for part in path.parts)
+            and path.as_posix() == relative,
+            "committed input path is not direct")
+    object_name = commit + ":" + relative
+    size = _git(root, "cat-file", "-s", object_name).strip()
+    require(size.isdigit() and 0 < int(size) <= MAX_API_BYTES,
+            "committed input is missing or oversized")
+    raw = _git(root, "cat-file", "blob", object_name, text=False)
+    require(len(raw) == int(size), "committed input changed while reading")
+    return raw
+
+
+def _reconciler_context(root):
+    """Bind the clean committed validator and reconciliation input bytes."""
+    root = Path(root).resolve(strict=True)
+    top = Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
+    require(top == root, "reconciler root is not the Git worktree root")
+    status = _git(root, "status", "--porcelain=v1", "--untracked-files=all")
+    require(status == "", "reconciler worktree is not clean")
+    head = _git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    tree = _git(root, "rev-parse", "--verify", "HEAD^{tree}").strip()
+    require(SHA40.fullmatch(head) and SHA40.fullmatch(tree),
+            "reconciler Git identity is malformed")
+    validators = {}
+    inputs = {}
+    for relative in VALIDATOR_PATHS + RECONCILIATION_INPUT_PATHS:
+        path = root / relative
+        raw = _read_direct_file(
+            path, MAX_API_BYTES, "reconciler committed source")
+        committed = _git_blob(root, head, relative)
+        require(raw == committed,
+                "reconciler source differs from its committed bytes")
+        if relative in VALIDATOR_PATHS:
+            validators[relative] = digest_bytes(raw)
+        else:
+            inputs[relative] = raw
+    identity = {
+        "head_commit": head,
+        "head_tree": tree,
+        "validator_sha256": validators,
+        "input_sha256": {
+            relative: digest_bytes(raw) for relative, raw in inputs.items()
+        },
+    }
+    return identity, inputs
+
+
+def reconciler_identity(root):
+    """Return the identity of the clean, committed candidate reconciler."""
+    identity, _inputs = _reconciler_context(root)
+    return identity
+
+
+def _producer_identity(root, source_commit, reconciler_inputs):
+    tree = _git_object(root, source_commit)
+    inputs = {}
+    for relative, reconciler_raw in reconciler_inputs.items():
+        producer_raw = _git_blob(root, source_commit, relative)
+        require(producer_raw == reconciler_raw,
+                "hosted producer and reconciler inputs differ: " + relative)
+        inputs[relative] = digest_bytes(producer_raw)
+    return {
+        "head_commit": source_commit,
+        "head_tree": tree,
+        "input_sha256": inputs,
+    }
+
+
+def _events(final):
+    result = {}
+    for line in final["memory.events"].splitlines():
+        fields = line.split()
+        require(len(fields) == 2 and fields[0] not in result
+                and fields[1].isdigit(),
+                "preflight memory event record is malformed")
+        result[fields[0]] = int(fields[1])
+    return result
+
+
+def _independent_check(readiness, selected, current_lock, reports, metadata):
+    inspect_final = reports["inspect"]["cgroup_final"]
+    events = _events(inspect_final)
+    return {
+        "schema": 1,
+        "passed": True,
+        "workflow_run": readiness["preflight_run"],
+        "workflow": WORKFLOW,
+        "source_commit": readiness["source_commit"],
+        "variant": "generic",
+        "image_source_commit": selected["tested_commit"],
+        "manifest_digest": readiness["manifest_digest"],
+        "desktop_images_lock_sha256": current_lock,
+        "retained_reports": {
+            "inspect.json": readiness["inspect_sha256"],
+            "prepare.json": readiness["prepare_sha256"],
+        },
+        "evidence_artifact": {
+            "id": metadata["id"],
+            "name": metadata["name"],
+            "bytes": metadata["size_in_bytes"],
+            "sha256": metadata["digest"].removeprefix("sha256:"),
+            "expires_at": metadata["expires_at"],
+        },
+        "development_image_artifact": selected["artifact"],
+        "checks": RETAINED_RECONCILIATION_CHECKS,
+        "resource_observation": {
+            "prepare_memory_peak_bytes": int(
+                reports["prepare"]["cgroup_final"]["memory.peak"]),
+            "inspect_memory_peak_bytes": int(inspect_final["memory.peak"]),
+            "inspect_memory_max_events": events["max"],
+            "swap_max_bytes": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0,
+        },
+        "os_qualified": False,
+        "release_qualified": False,
+        "scope": ("Exact generic development-image preflight; no installation, "
+                  "boot, update, NVIDIA, desktop or release qualification"),
+    }
+
+
+def _api_response(response, description):
+    require(isinstance(response, ApiResponse)
+            and isinstance(response.value, dict)
+            and isinstance(response.raw, bytes)
+            and type(response.bytes) is int and 0 < response.bytes <= MAX_API_BYTES
+            and isinstance(response.sha256, str)
+            and re.fullmatch(r"[0-9a-f]{64}", response.sha256)
+            and digest_bytes(response.raw) == response.sha256
+            and unique_json(response.raw) == response.value,
+            description + " is not authenticated bounded API input")
+    return response.value
+
+
+def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
+                    source_ref, now=None):
+    root = Path(root).resolve(strict=True)
+    reconciler, inputs = _reconciler_context(root)
+    producer = _producer_identity(root, source_commit, inputs)
+    run_response = _api_response(run, "workflow run response")
+    jobs_response = _api_response(jobs, "workflow jobs response")
+    artifact_response = _api_response(metadata, "artifact response")
+    api_responses = {
+        "run": {"bytes": run.bytes, "sha256": run.sha256},
+        "jobs": {"bytes": jobs.bytes, "sha256": jobs.sha256},
+        "artifact": {"bytes": metadata.bytes, "sha256": metadata.sha256},
+    }
+    run = validate_run(
+        run_response, run_id, source_commit, source_ref)
+    job = validate_jobs(jobs_response, run)
+    metadata = artifact_response
+    archive = validate_artifact(metadata, archive, run, now)
+    report_raw, archive_audit = read_artifact(archive)
+    reports = {name: unique_json(raw) for name, raw in report_raw.items()}
+
+    lock_raw = inputs["image/desktop-images.lock.json"]
+    lock = unique_json(lock_raw)
+    pins = unique_json(inputs["image/base-images.json"])
+    selected = lock["images"]["generic"]
+    manifest = require_desktop_image(lock, pins, "generic")
+    expected = expected_inputs(root, lock, pins, "generic")
+    image_expires = _utc(selected.get("expires_at"), "development image expiry")
+    current = datetime.now(timezone.utc) if now is None else now
+    require(image_expires > current.astimezone(timezone.utc),
+            "selected development image artifact is already expired")
+
+    readiness = {
+        "schema": 1,
+        "variant": "generic",
+        "preflight_run": run_id,
+        "repository_id": REPOSITORY["id"],
+        "evidence_artifact_id": metadata["id"],
+        "evidence_artifact_bytes": metadata["size_in_bytes"],
+        "evidence_artifact_sha256": metadata["digest"].removeprefix("sha256:"),
+        "source_commit": source_commit,
+        "inspect_sha256": digest_bytes(report_raw["inspect"]),
+        "prepare_sha256": digest_bytes(report_raw["prepare"]),
+        "independent_check_sha256": "0" * 64,
+        "kernel_observation_sha256": reports["inspect"].get(
+            "kernel_copy", {}).get("observation_sha256"),
+        "manifest_digest": reports["inspect"].get(
+            "loaded_image", {}).get("Digest"),
+    }
+    current_lock = digest_bytes(lock_raw)
+    independent = _independent_check(
+        readiness, selected, current_lock, reports, metadata)
+    independent_raw = (json.dumps(independent, indent=2) + "\n").encode()
+    readiness["independent_check_sha256"] = digest_bytes(independent_raw)
+    candidate_bytes = {**report_raw, "independent_check": independent_raw}
+    validated = validate_retained_preflight(
+        root, readiness, selected, manifest, expected, candidate_bytes)
+    reconciliation = {
+        "schema": 1,
+        "candidate_staged": True,
+        "repository_selected": False,
+        "source": readiness,
+        "run": {
+            "id": run_id,
+            "attempt": run["run_attempt"],
+            "head_ref": source_ref,
+            "head_sha": source_commit,
+            "head_tree": producer["head_tree"],
+            "event": run["event"],
+            "workflow": WORKFLOW,
+            "job_id": job.get("id"),
+            "job_name": job["name"],
+            "conclusion": job["conclusion"],
+            "url": run.get("html_url"),
+        },
+        "artifact": {
+            "id": metadata["id"],
+            "name": metadata["name"],
+            "bytes": metadata["size_in_bytes"],
+            "digest": metadata["digest"],
+            "expires_at": metadata["expires_at"],
+            "downloaded_digest_matched": True,
+        },
+        "archive_audit": archive_audit,
+        "api_responses": api_responses,
+        "producer": producer,
+        "reconciler": reconciler,
+        "image_binding": {
+            "desktop_lock_sha256": current_lock,
+            "base_images_sha256": digest_bytes(
+                inputs["image/base-images.json"]),
+            "workflow_sha256": digest_bytes(inputs[WORKFLOW_PATH]),
+            "image_artifact": selected["artifact"],
+            "image_source_run": selected["run_id"],
+            "image_source_commit": selected["tested_commit"],
+            "image_manifest_sha256": selected["manifest_sha256"],
+            "oci_archive": manifest["archive"],
+            "manifest_digest": readiness["manifest_digest"],
+        },
+        "checks": {
+            "required_workflow_steps": len(REQUIRED_STEPS),
+            "prepare_passed": validated["prepare"]["passed"],
+            "inspect_passed": validated["inspect"]["passed"],
+            "installed_files_checked": validated["inspect"]["installed_files"]
+                ["installed_files_checked"],
+            "installed_package_identities_preserved": validated["inspect"]
+                ["installed_files"]["all_package_identities_preserved_after_build"],
+            "cleanup_complete": validated["inspect"]["image_removed"],
+        },
+        "claims": {
+            "installation_attempted": False,
+            "guest_booted": False,
+            "landlock_qualified": False,
+            "containment_qualified": False,
+            "os_qualified": False,
+            "signature_qualified": False,
+            "release_qualified": False,
+        },
+        "limitations": ("This candidate authenticates and validates a read-only "
+                        "hosted preflight. It is not selected until its staged "
+                        "files are reviewed and committed."),
+    }
+    return {
+        "readiness": readiness,
+        "report_bytes": candidate_bytes,
+        "reconciliation": reconciliation,
+    }
+
+
+def _write_new_at(directory, name, raw):
+    require(isinstance(name, str) and name and "/" not in name,
+            "candidate filename is not direct")
+    descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                         | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600,
+                         dir_fd=directory)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            descriptor = -1
+            output.write(raw)
+            output.flush()
+            os.fchmod(output.fileno(), 0o644)
+            os.fsync(output.fileno())
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    os.fsync(directory)
+
+
+def _mkdirs_at(directory, parts):
+    current = os.dup(directory)
+    try:
+        for name in parts:
+            require(isinstance(name, str) and name and "/" not in name
+                    and name not in (".", ".."),
+                    "candidate directory name is not direct")
+            os.mkdir(name, mode=0o700, dir_fd=current)
+            os.fsync(current)
+            following = os.open(
+                name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                | os.O_NOFOLLOW, dir_fd=current)
+            os.close(current)
+            current = following
+        return current
+    except BaseException:
+        os.close(current)
+        raise
+
+
+def _remove_tree_at(parent, name):
+    directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                        | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        for child in os.listdir(directory):
+            info = os.stat(child, dir_fd=directory, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                _remove_tree_at(directory, child)
+            else:
+                os.unlink(child, dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    os.rmdir(name, dir_fd=parent)
+    os.fsync(parent)
+
+
+def _same_directory(path, info):
+    try:
+        current = path.lstat()
+    except OSError:
+        return False
+    return (stat.S_ISDIR(current.st_mode)
+            and (current.st_dev, current.st_ino, current.st_mode)
+            == (info.st_dev, info.st_ino, info.st_mode))
+
+
+def write_candidate(destination, candidate):
+    destination = Path(destination)
+    require(destination.is_absolute()
+            and destination.resolve(strict=False) == destination
+            and not destination.exists() and not destination.is_symlink()
+            and destination.parent.is_dir()
+            and destination.parent.resolve() == destination.parent,
+            "candidate destination must be a fresh absolute direct path")
+    run_id = candidate["readiness"]["preflight_run"]
+    parent_path = destination.parent
+    parent_info = parent_path.lstat()
+    require(stat.S_ISDIR(parent_info.st_mode),
+            "candidate parent is not a direct directory")
+    parent = os.open(parent_path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                     | os.O_NOFOLLOW)
+    opened = os.fstat(parent)
+    require((opened.st_dev, opened.st_ino, opened.st_mode)
+            == (parent_info.st_dev, parent_info.st_ino, parent_info.st_mode),
+            "candidate parent changed while opening")
+    staging_name = "." + destination.name + ".staging-" + secrets.token_hex(12)
+    created = False
+    published = False
+    try:
+        os.mkdir(staging_name, mode=0o700, dir_fd=parent)
+        created = True
+        os.fsync(parent)
+        stage = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY
+                        | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            reports = _mkdirs_at(
+                stage, ("docs", "security", "reports",
+                        "P0-03-atomic-preflight"))
+            try:
+                evidence = _mkdirs_at(reports, (str(run_id),))
+                try:
+                    for name in ("prepare", "inspect", "independent_check"):
+                        _write_new_at(
+                            evidence, name.replace("_", "-") + ".json",
+                            candidate["report_bytes"][name])
+                finally:
+                    os.close(evidence)
+                _write_new_at(
+                    reports, str(run_id) + "-reconciled.json",
+                    (json.dumps(candidate["reconciliation"], indent=2)
+                     + "\n").encode())
+            finally:
+                os.close(reports)
+            atomic = _mkdirs_at(stage, ("image", "atomic"))
+            try:
+                _write_new_at(
+                    atomic, "preflight.lock.json",
+                    (json.dumps(candidate["readiness"], indent=2)
+                     + "\n").encode())
+            finally:
+                os.close(atomic)
+            os.fsync(stage)
+        finally:
+            os.close(stage)
+        require(_same_directory(parent_path, parent_info),
+                "candidate parent changed before publication")
+        os.rename(staging_name, destination.name,
+                  src_dir_fd=parent, dst_dir_fd=parent)
+        created = False
+        published = True
+        os.fsync(parent)
+        require(_same_directory(parent_path, parent_info),
+                "candidate parent changed during publication")
+        return destination
+    except BaseException:
+        name = destination.name if published else staging_name
+        if published or created:
+            try:
+                _remove_tree_at(parent, name)
+            except OSError:
+                pass
+        raise
+    finally:
+        os.close(parent)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Validate one exact hosted preflight into a fresh review tree")
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--run-id", type=int, required=True)
+    parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--source-ref", required=True)
+    parser.add_argument("--run-metadata", type=Path, required=True)
+    parser.add_argument("--jobs-metadata", type=Path, required=True)
+    parser.add_argument("--artifact-metadata", type=Path, required=True)
+    parser.add_argument("--artifact-zip", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        candidate = build_candidate(
+            args.root, load_api(args.run_metadata), load_api(args.jobs_metadata),
+            load_api(args.artifact_metadata), args.artifact_zip, args.run_id,
+            args.source_commit, args.source_ref)
+        destination = write_candidate(args.output, candidate)
+        print(json.dumps({
+            "candidate": str(destination),
+            "preflight_run": candidate["readiness"]["preflight_run"],
+            "source_commit": candidate["readiness"]["source_commit"],
+            "selected": False,
+            "os_qualified": False,
+            "release_qualified": False,
+        }, sort_keys=True))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
+            zipfile.BadZipFile) as error:
+        parser.exit(1, "Hosted preflight candidate rejected: " + str(error) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

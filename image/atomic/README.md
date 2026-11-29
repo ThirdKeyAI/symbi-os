@@ -9,6 +9,36 @@ The ordinary Atomic workflow now extends that harness through an exact retained
 predecessor, signed switch and booted rollback. Passing it does not establish
 desktop, sandbox, release or NVIDIA qualification.
 
+## Staging a new preflight result
+
+After a successful hosted preflight, download the authenticated run JSON, jobs
+JSON, artifact JSON and evidence ZIP into `.cache/`. Stage them with
+`python3 -m image.atomic.preflight_reconcile`, supplying the exact numeric run,
+full source commit and dispatched branch or tag plus a fresh absolute output
+directory. The command has no network client. It reads every API response and
+the ZIP through one bounded `O_NOFOLLOW` descriptor, checks the exact successful
+workflow job and required steps, validates the complete report bundle through
+the downstream retained-preflight contract, and writes a review tree without
+changing this repository.
+
+The staged reconciliation binds the producer commit and tree separately from
+the clean committed reconciler HEAD and tree. It also records the committed
+SHA-256 of every validator source used. The desktop image lock, base-image pins
+and hosted workflow must be identical committed blobs in both the producer and
+reconciler commits; their hashes are retained for both identities. The raw API
+responses are not copied into the candidate: their byte counts and SHA-256
+hashes are retained alongside the validated run, artifact and check summary,
+and the downloaded ZIP is bound by its API digest. The ZIP reader accepts at
+most 128 regular members,
+1 MiB per member and 4 MiB expanded in total, so bounded logs and systemd
+results remain covered by the artifact digest even though only the two report
+files are retained. Output is assembled under an opened parent directory with
+descriptor-relative creation, directory synchronization and one final rename.
+A result is not selected until a reviewer compares that tree with the
+authenticated inputs and commits the retained reports and
+`preflight.lock.json`. Never copy a partial staging directory or invent a
+selector from a run URL.
+
 The current generic image target is retained run
 [`46264979084`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46264979084)
 at `9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3`, with 217 installed files and

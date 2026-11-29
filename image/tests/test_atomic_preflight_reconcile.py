@@ -1,0 +1,441 @@
+"""Offline tests for staging exact hosted preflight evidence."""
+import copy
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import warnings
+import zipfile
+
+from image.atomic.preflight_reconcile import (
+    ApiResponse,
+    ARTIFACT_NAME,
+    REPOSITORY,
+    RECONCILIATION_INPUT_PATHS,
+    REQUIRED_STEPS,
+    VALIDATOR_PATHS,
+    WORKFLOW,
+    WORKFLOW_PATH,
+    _git_object,
+    _producer_identity,
+    build_candidate,
+    load_api,
+    read_artifact,
+    reconciler_identity,
+    validate_artifact,
+    write_candidate,
+)
+from image.boot.inputs import require_desktop_image
+from image.boot.preflight import expected_inputs
+
+
+ROOT = Path(__file__).resolve().parents[2]
+NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class AtomicPreflightReconcileTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.stage = Path(self.temporary.name)
+        self.reconciler = subprocess.run(
+            ["/usr/bin/git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True,
+            capture_output=True, text=True, timeout=5).stdout.strip()
+        self.source = subprocess.run(
+            ["/usr/bin/git", "-C", str(ROOT), "rev-parse", "HEAD^"], check=True,
+            capture_output=True, text=True, timeout=5).stdout.strip()
+        self.source_ref = "p0-03-fixture-ref"
+        self.run_id = 90000000001
+        self.lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
+        self.pins = json.loads((ROOT / "image/base-images.json").read_text())
+        self.selected = self.lock["images"]["generic"]
+        self.manifest = require_desktop_image(
+            self.lock, self.pins, "generic")
+        self.expected = expected_inputs(ROOT, self.lock, self.pins, "generic")
+        self.prepare, self.inspect = self.fixture_reports()
+        self.archive = self.stage / "evidence.zip"
+        self.write_archive(self.archive, {
+            "prepare.json": self.prepare,
+            "inspect.json": self.inspect,
+            "hosted-prepare.log": b"preflight fixture\n",
+            "empty-stderr.log": b"",
+        })
+        self.run = self.bind_api("run", self.run_metadata())
+        self.jobs = self.bind_api("jobs", self.jobs_metadata())
+        self.metadata = self.bind_api(
+            "artifact", self.artifact_metadata(self.archive))
+
+    def bind_api(self, name, value):
+        path = self.stage / (name + ".json")
+        path.write_text(json.dumps(value, indent=2) + "\n")
+        return load_api(path)
+
+    def fixture_reports(self):
+        previous = (ROOT / "docs/security/reports/P0-03-atomic-preflight"
+                    / "46267437261")
+        prepare = json.loads((previous / "prepare.json").read_text())
+        inspect = json.loads((previous / "inspect.json").read_text())
+        lock_sha = sha256(ROOT / "image/desktop-images.lock.json")
+        for report in (prepare, inspect):
+            report["source_commit"] = self.source
+            report["image_source_commit"] = self.selected["tested_commit"]
+            report["base"] = self.manifest["base"]
+            report["expected_inputs"] = self.expected
+            report["lock_sha256"] = lock_sha
+        artifact = copy.deepcopy(prepare["artifact"])
+        artifact.update({
+            "id": self.selected["artifact"]["id"],
+            "name": self.selected["artifact"]["name"],
+            "size_in_bytes": self.selected["artifact"]["bytes"],
+            "digest": "sha256:" + self.selected["artifact"]["sha256"],
+            "expired": False,
+            "expires_at": "2026-12-02T18:50:36Z",
+        })
+        artifact["workflow_run"].update({
+            "id": self.selected["run_id"],
+            "repository_id": REPOSITORY["id"],
+            "head_repository_id": REPOSITORY["id"],
+            "head_sha": self.selected["tested_commit"],
+        })
+        prepare["artifact"] = artifact
+        prepare["verified_archive"] = self.manifest["archive"]
+
+        image_id = self.manifest["archive"]["image_id"]
+        inspect["loaded_image"]["Id"] = image_id.removeprefix("sha256:")
+        inspect["loaded_image"]["Digest"] = "sha256:" + "a" * 64
+        inspect["probe_hashes"] = {
+            "probe.py": sha256(ROOT / "image/boot/probe.py"),
+            "verify.py": sha256(ROOT / "image/desktop/verify.py"),
+            "controller_inputs.py": sha256(
+                ROOT / "image/desktop/controller_inputs.py"),
+            "controller-inputs.json": self.selected["controller_inputs"]["sha256"],
+            "font_verify.py": sha256(ROOT / "image/fonts/verify.py"),
+            "expected.json": hashlib.sha256(
+                (json.dumps(self.expected) + "\n").encode()).hexdigest(),
+        }
+        inspect["installed_files"]["installed_files_checked"] = 217
+        return ((json.dumps(prepare, indent=2) + "\n").encode(),
+                (json.dumps(inspect, indent=2) + "\n").encode())
+
+    @staticmethod
+    def write_archive(path, members, mutation=None):
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            for index, (name, raw) in enumerate(members.items()):
+                info = zipfile.ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = (stat.S_IFREG | 0o600) << 16
+                if mutation is not None:
+                    mutation(index, info)
+                bundle.writestr(info, raw)
+
+    def run_metadata(self):
+        repository = {**REPOSITORY}
+        return {
+            "id": self.run_id,
+            "name": WORKFLOW,
+            "path": WORKFLOW_PATH,
+            "event": "workflow_dispatch",
+            "head_sha": self.source,
+            "head_branch": self.source_ref,
+            "run_attempt": 1,
+            "status": "completed",
+            "conclusion": "success",
+            "workflow_id": 700,
+            "repository": repository,
+            "head_repository": repository,
+            "html_url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/"
+                        + str(self.run_id),
+        }
+
+    def jobs_metadata(self):
+        names = ("Set up job",) + REQUIRED_STEPS + ("Complete job",)
+        return {"total_count": 1, "jobs": [{
+            "id": 800,
+            "run_id": self.run_id,
+            "run_attempt": 1,
+            "workflow_name": WORKFLOW,
+            "head_sha": self.source,
+            "name": "preflight",
+            "status": "completed",
+            "conclusion": "success",
+            "labels": ["ubuntu-24.04"],
+            "steps": [
+                {"name": name, "number": number, "status": "completed",
+                 "conclusion": "success"}
+                for number, name in enumerate(names, 1)
+            ],
+        }]}
+
+    def artifact_metadata(self, archive):
+        return {
+            "id": 91000000001,
+            "name": ARTIFACT_NAME,
+            "size_in_bytes": archive.stat().st_size,
+            "expired": False,
+            "digest": "sha256:" + sha256(archive),
+            "expires_at": "2099-01-01T00:00:00Z",
+            "workflow_run": {
+                "id": self.run_id,
+                "head_sha": self.source,
+                "head_branch": self.source_ref,
+                "repository_id": REPOSITORY["id"],
+                "head_repository_id": REPOSITORY["id"],
+            },
+        }
+
+    def candidate(self):
+        return build_candidate(
+            ROOT, self.run, self.jobs, self.metadata, self.archive,
+            self.run_id, self.source, self.source_ref, now=NOW)
+
+    def test_stages_exact_candidate_without_selecting_repository_state(self):
+        before = (ROOT / "image/atomic/preflight.lock.json").read_bytes()
+        candidate = self.candidate()
+        self.assertEqual(candidate["readiness"]["preflight_run"], self.run_id)
+        self.assertEqual(candidate["readiness"]["source_commit"], self.source)
+        self.assertFalse(candidate["reconciliation"]["repository_selected"])
+        self.assertFalse(candidate["reconciliation"]["claims"]["os_qualified"])
+        identity = candidate["reconciliation"]["reconciler"]
+        self.assertEqual(set(identity["validator_sha256"]), set(VALIDATOR_PATHS))
+        self.assertEqual(
+            set(identity["input_sha256"]), set(RECONCILIATION_INPUT_PATHS))
+        self.assertEqual(identity["head_commit"], self.reconciler)
+        producer = candidate["reconciliation"]["producer"]
+        self.assertEqual(producer["head_commit"], self.source)
+        self.assertNotEqual(producer["head_commit"], identity["head_commit"])
+        reconciler_parent = subprocess.run(
+            ["/usr/bin/git", "-C", str(ROOT), "rev-parse",
+             identity["head_commit"] + "^"], check=True, capture_output=True,
+            text=True, timeout=5).stdout.strip()
+        self.assertEqual(producer["head_commit"], reconciler_parent)
+        self.assertEqual(producer["input_sha256"], identity["input_sha256"])
+        self.assertEqual(
+            candidate["reconciliation"]["api_responses"]["run"]["sha256"],
+            self.run.sha256)
+        self.assertEqual(
+            candidate["reconciliation"]["api_responses"]["jobs"]["bytes"],
+            self.jobs.bytes)
+
+        output = self.stage / "candidate"
+        write_candidate(output, candidate)
+        evidence = (output / "docs/security/reports/P0-03-atomic-preflight"
+                    / str(self.run_id))
+        self.assertEqual((evidence / "prepare.json").read_bytes(), self.prepare)
+        self.assertEqual((evidence / "inspect.json").read_bytes(), self.inspect)
+        staged = json.loads((output / "image/atomic/preflight.lock.json").read_text())
+        self.assertEqual(staged, candidate["readiness"])
+        self.assertEqual((ROOT / "image/atomic/preflight.lock.json").read_bytes(), before)
+
+    def test_rejects_run_job_artifact_and_source_mismatches(self):
+        cases = []
+        changed = copy.deepcopy(self.run.value)
+        changed["head_sha"] = "0" * 40
+        cases.append(("run", self.bind_api("bad-run", changed), self.jobs,
+                      self.metadata, self.source))
+        changed_jobs = copy.deepcopy(self.jobs.value)
+        changed_jobs["jobs"][0]["steps"][2]["conclusion"] = "failure"
+        cases.append(("job", self.run, self.bind_api("bad-jobs", changed_jobs),
+                      self.metadata, self.source))
+        changed_metadata = copy.deepcopy(self.metadata.value)
+        changed_metadata["workflow_run"]["repository_id"] = 1
+        cases.append(("artifact", self.run, self.jobs,
+                      self.bind_api("bad-artifact", changed_metadata),
+                      self.source))
+        for name, run, jobs, metadata, source in cases:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                build_candidate(
+                    ROOT, run, jobs, metadata, self.archive, self.run_id,
+                    source, self.source_ref, now=NOW)
+
+        with self.archive.open("ab") as stream:
+            stream.write(b"tamper")
+        with self.assertRaisesRegex(ValueError, "downloaded ZIP differ"):
+            self.candidate()
+
+        bad_binding = ApiResponse(
+            self.run.value, self.run.raw, "0" * 64)
+        with self.assertRaisesRegex(ValueError, "authenticated bounded API"):
+            build_candidate(
+                ROOT, bad_binding, self.jobs, self.metadata, self.archive,
+                self.run_id, self.source, self.source_ref, now=NOW)
+
+    def test_rejects_unsafe_duplicate_reserved_and_excessive_zip_members(self):
+        base = {"prepare.json": self.prepare, "inspect.json": self.inspect}
+        for name, build in (
+            ("traversal", lambda path: self.write_archive(
+                path, {**base, "../escape": b"x"})),
+            ("symlink", lambda path: self.write_archive(
+                path, base, lambda index, info: setattr(
+                    info, "external_attr", (stat.S_IFLNK | 0o777) << 16)
+                if index == 0 else None)),
+            ("reserved", lambda path: self.write_archive(
+                path, {**base, "independent-check.json": b"{}\n"})),
+            ("oversized", lambda path: self.write_archive(
+                path, {**base, "large.log": b"x" * (1024**2 + 1)})),
+        ):
+            with self.subTest(name=name):
+                changed = self.stage / (name + ".zip")
+                build(changed)
+                with self.assertRaises(ValueError):
+                    read_artifact(changed)
+
+        duplicate = self.stage / "duplicate.zip"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(duplicate, "w") as bundle:
+                for name in ("prepare.json", "inspect.json", "prepare.json"):
+                    bundle.writestr(name, self.prepare if name == "prepare.json"
+                                    else self.inspect)
+        with self.assertRaisesRegex(ValueError, "duplicate or colliding"):
+            read_artifact(duplicate)
+
+    def test_archive_bound_accepts_retained_workflow_logs(self):
+        archive = (ROOT / "docs/security/reports/P0-03-atomic-preflight"
+                   / "45869526766/artifact.zip")
+        reports, audit = read_artifact(archive)
+        self.assertEqual(set(reports), {"prepare", "inspect"})
+        self.assertEqual(audit["regular_members"], 35)
+        self.assertEqual(audit["uncompressed_bytes"], 172780)
+        self.assertLess(audit["uncompressed_bytes"], 4 * 1024**2)
+        with zipfile.ZipFile(archive) as bundle:
+            names = {row.filename for row in bundle.infolist()}
+        self.assertIn("hosted-inspect.log", names)
+        self.assertIn("inspect-systemd-result.txt", names)
+
+    def test_authenticated_input_descriptors_defeat_path_swaps(self):
+        original_prepare = self.prepare
+        binding = validate_artifact(
+            self.metadata.value, self.archive, self.run.value, now=NOW)
+        replacement = self.stage / "replacement.zip"
+        self.write_archive(replacement, {
+            "prepare.json": b"{\"replacement\":true}\n",
+            "inspect.json": b"{\"replacement\":true}\n",
+        })
+        self.archive.unlink()
+        replacement.rename(self.archive)
+        reports, _audit = read_artifact(binding)
+        self.assertEqual(reports["prepare"], original_prepare)
+
+        api = self.stage / "api.json"
+        api.write_text('{"state":"original"}\n')
+        real_read = os.read
+        swapped = False
+
+        def swap_after_read(descriptor, count):
+            nonlocal swapped
+            raw = real_read(descriptor, count)
+            if not swapped:
+                swapped = True
+                api.unlink()
+                api.write_text('{"state":"replacement"}\n')
+            return raw
+
+        with patch("image.atomic.preflight_reconcile.os.read",
+                   side_effect=swap_after_read), self.assertRaisesRegex(
+                       ValueError, "changed while reading"):
+            load_api(api)
+
+    def test_absolute_git_and_clean_validator_identity_are_enforced(self):
+        fake_bin = self.stage / "bin"
+        fake_bin.mkdir()
+        marker = self.stage / "fake-git-ran"
+        fake_git = fake_bin / "git"
+        fake_git.write_text("#!/bin/sh\ntouch '" + str(marker) + "'\nexit 99\n")
+        fake_git.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": str(fake_bin)}):
+            tree = _git_object(ROOT, self.source)
+        self.assertRegex(tree, r"^[0-9a-f]{40}$")
+        self.assertFalse(marker.exists())
+
+        repository = self.stage / "identity-repo"
+        repository.mkdir()
+        for relative in VALIDATOR_PATHS + RECONCILIATION_INPUT_PATHS:
+            target = repository / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, target)
+        git = "/usr/bin/git"
+        subprocess.run([git, "-C", str(repository), "init", "-q"], check=True)
+        subprocess.run([git, "-C", str(repository), "add", "--", "."], check=True)
+        subprocess.run([
+            git, "-C", str(repository), "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", "commit", "-qm",
+            "fixture",
+        ], check=True)
+        identity = reconciler_identity(repository)
+        self.assertEqual(set(identity["validator_sha256"]), set(VALIDATOR_PATHS))
+        self.assertEqual(
+            set(identity["input_sha256"]), set(RECONCILIATION_INPUT_PATHS))
+        source = identity["head_commit"]
+        with (repository / RECONCILIATION_INPUT_PATHS[1]).open("a") as stream:
+            stream.write("\n")
+        subprocess.run(
+            [git, "-C", str(repository), "add", "--",
+             RECONCILIATION_INPUT_PATHS[1]], check=True)
+        subprocess.run([
+            git, "-C", str(repository), "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", "commit", "-qm",
+            "change input",
+        ], check=True)
+        current_inputs = {
+            relative: (repository / relative).read_bytes()
+            for relative in RECONCILIATION_INPUT_PATHS
+        }
+        with self.assertRaisesRegex(ValueError, "producer and reconciler inputs"):
+            _producer_identity(repository, source, current_inputs)
+        with (repository / VALIDATOR_PATHS[0]).open("a") as stream:
+            stream.write("# dirty\n")
+        with self.assertRaisesRegex(ValueError, "worktree is not clean"):
+            reconciler_identity(repository)
+
+    def test_fresh_destination_and_expiry_are_mandatory(self):
+        candidate = self.candidate()
+        existing = self.stage / "existing"
+        existing.mkdir()
+        with self.assertRaisesRegex(ValueError, "fresh absolute"):
+            write_candidate(existing, candidate)
+        expired = copy.deepcopy(self.metadata.value)
+        expired["expires_at"] = "2020-01-01T00:00:00Z"
+        with self.assertRaisesRegex(ValueError, "already expired"):
+            build_candidate(
+                ROOT, self.run, self.jobs,
+                self.bind_api("expired-artifact", expired), self.archive,
+                self.run_id, self.source, self.source_ref, now=NOW)
+
+    def test_parent_swap_during_publication_fails_and_cleans_by_descriptor(self):
+        candidate = self.candidate()
+        parent = self.stage / "publish-parent"
+        moved = self.stage / "publish-parent-moved"
+        parent.mkdir()
+        output = parent / "candidate"
+        real_rename = os.rename
+        raced = False
+
+        def race_parent(source, destination, *args, **kwargs):
+            nonlocal raced
+            if not raced:
+                raced = True
+                real_rename(parent, moved)
+                parent.mkdir()
+            return real_rename(source, destination, *args, **kwargs)
+
+        with patch("image.atomic.preflight_reconcile.os.rename",
+                   side_effect=race_parent), self.assertRaisesRegex(
+                       ValueError, "parent changed during publication"):
+            write_candidate(output, candidate)
+        self.assertFalse((parent / "candidate").exists())
+        self.assertFalse((moved / "candidate").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
