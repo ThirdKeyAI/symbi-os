@@ -6,6 +6,7 @@ recorded separately while it downloads, validates, and prepares those bytes.
 No result from this module is an OS or containment qualification claim.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -13,6 +14,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import tempfile
 import tomllib
 import zipfile
 
@@ -346,6 +348,118 @@ def _read_member(bundle, row, maximum):
     return raw
 
 
+def _hash_member(bundle, row):
+    """Hash one bounded ZIP member without retaining a second archive copy."""
+    checksum = hashlib.sha256()
+    total = 0
+    with bundle.open(row) as stream:
+        while chunk := stream.read(64 * 1024):
+            total += len(chunk)
+            require(total <= row.file_size,
+                    "native fixture artifact member exceeded its recorded size")
+            checksum.update(chunk)
+    require(total == row.file_size,
+            "native fixture artifact member length changed")
+    return checksum.hexdigest()
+
+
+def _copy_authenticated_bundle(source, target, expected_bytes, expected_sha256):
+    """Descriptor-copy authenticated bytes before any parser reopens a pathname."""
+    source = absolute_without_dereference(source)
+    target = absolute_without_dereference(target)
+    require(target.parent.is_dir() and not target.parent.is_symlink()
+            and target.parent.resolve() == target.parent
+            and stat.S_IMODE(target.parent.stat().st_mode) == 0o700
+            and not target.exists() and not target.is_symlink(),
+            "native fixture bound-copy destination is unsafe")
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    source_fd = os.open(source, flags)
+    target_fd = -1
+    try:
+        before = os.fstat(source_fd)
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                and before.st_size == expected_bytes,
+                "native fixture artifact source is not one exact regular file")
+        target_fd = os.open(
+            target,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o400,
+        )
+        checksum = hashlib.sha256()
+        total = 0
+        while chunk := os.read(source_fd, 64 * 1024):
+            total += len(chunk)
+            require(total <= expected_bytes,
+                    "native fixture artifact source exceeded its recorded size")
+            checksum.update(chunk)
+            view = memoryview(chunk)
+            while view:
+                written = os.write(target_fd, view)
+                require(written > 0,
+                        "native fixture bound-copy write was truncated")
+                view = view[written:]
+        os.fsync(target_fd)
+        after = os.fstat(source_fd)
+        copied = os.fstat(target_fd)
+        source_identity = (
+            before.st_dev, before.st_ino, before.st_mode, before.st_nlink,
+            before.st_size, before.st_mtime_ns,
+        )
+        require(source_identity == (
+            after.st_dev, after.st_ino, after.st_mode, after.st_nlink,
+            after.st_size, after.st_mtime_ns,
+        ), "native fixture artifact source changed while it was bound")
+        require(total == expected_bytes and checksum.hexdigest() == expected_sha256
+                and stat.S_ISREG(copied.st_mode) and copied.st_nlink == 1
+                and copied.st_size == expected_bytes
+                and stat.S_IMODE(copied.st_mode) == 0o400,
+                "native fixture artifact bytes differ from authenticated metadata")
+    except BaseException:
+        if target_fd >= 0:
+            os.close(target_fd)
+            target_fd = -1
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        os.close(source_fd)
+        if target_fd >= 0:
+            os.close(target_fd)
+    return target
+
+
+@contextmanager
+def _authenticated_bundle(path, expected_bytes, expected_sha256):
+    """Hash and parse one regular file through the same stable descriptor."""
+    path = absolute_without_dereference(path)
+    descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        before = os.fstat(descriptor)
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                and before.st_size == expected_bytes,
+                "native fixture artifact source is not one exact regular file")
+        checksum = hashlib.sha256()
+        total = 0
+        while chunk := os.read(descriptor, 64 * 1024):
+            total += len(chunk)
+            require(total <= expected_bytes,
+                    "native fixture artifact source exceeded its recorded size")
+            checksum.update(chunk)
+        require(total == expected_bytes
+                and checksum.hexdigest() == expected_sha256,
+                "native fixture artifact bytes differ from authenticated metadata")
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            yield stream
+        after = os.fstat(descriptor)
+        require((before.st_dev, before.st_ino, before.st_mode, before.st_nlink,
+                 before.st_size, before.st_mtime_ns)
+                == (after.st_dev, after.st_ino, after.st_mode, after.st_nlink,
+                    after.st_size, after.st_mtime_ns),
+                "native fixture artifact changed while it was parsed")
+    finally:
+        os.close(descriptor)
+
+
 def validate_generated_manifest(manifest, manifest_raw, selection):
     archive = manifest.get("archive") if isinstance(manifest, dict) else None
     image = manifest.get("image") if isinstance(manifest, dict) else None
@@ -404,6 +518,108 @@ def validate_generated_manifest(manifest, manifest_raw, selection):
             and manifest.get("scope") == MANIFEST_SCOPE,
             "native fixture manifest differs from the selected producer output")
     return image
+
+
+def propose_fixture_selection(pending, run, metadata, bundle_path, fixture_source):
+    """Create a reviewable selector from one real successful producer artifact."""
+    require(validate_selection(pending, fixture_source)["ready"] is False,
+            "recording requires the unchanged pending native fixture slot")
+    repository = run.get("repository") if isinstance(run, dict) else None
+    head_repository = run.get("head_repository") if isinstance(run, dict) else None
+    require(isinstance(repository, dict) and isinstance(head_repository, dict)
+            and type(run.get("id")) is int and run["id"] > 0
+            and type(run.get("run_attempt")) is int and run["run_attempt"] > 0
+            and run.get("event") == "workflow_dispatch"
+            and run.get("path") == PRODUCER_WORKFLOW
+            and type(run.get("workflow_id")) is int and run["workflow_id"] > 0
+            and exact_hash(run.get("head_sha"), 40)
+            and isinstance(run.get("head_branch"), str)
+            and run["head_branch"] and not any(
+                character.isspace() for character in run["head_branch"])
+            and run.get("status") == "completed"
+            and run.get("conclusion") == "success"
+            and exact_record(repository.get("id"), REPOSITORY["id"])
+            and repository.get("full_name") == REPOSITORY["full_name"]
+            and exact_record(head_repository.get("id"), REPOSITORY["id"])
+            and head_repository.get("full_name") == REPOSITORY["full_name"],
+            "cannot record a different or unsuccessful native fixture producer")
+    workflow = metadata.get("workflow_run") if isinstance(metadata, dict) else None
+    digest_value = metadata.get("digest") if isinstance(metadata, dict) else None
+    require(isinstance(workflow, dict)
+            and type(metadata.get("id")) is int and metadata["id"] > 0
+            and metadata.get("name") == ARTIFACT_NAME
+            and type(metadata.get("size_in_bytes")) is int
+            and 0 < metadata["size_in_bytes"] <= MAX_ARTIFACT_BYTES
+            and isinstance(digest_value, str)
+            and digest_value.startswith("sha256:")
+            and exact_hash(digest_value.removeprefix("sha256:"))
+            and metadata.get("expired") is False
+            and exact_record(workflow.get("id"), run["id"])
+            and workflow.get("head_sha") == run["head_sha"]
+            and exact_record(workflow.get("repository_id"), REPOSITORY["id"])
+            and exact_record(
+                workflow.get("head_repository_id"), REPOSITORY["id"]),
+            "cannot record a different or expired native fixture artifact")
+    with tempfile.TemporaryDirectory() as directory:
+        private = Path(directory)
+        private.chmod(0o700)
+        bound_bundle = _copy_authenticated_bundle(
+            bundle_path, private / "artifact.zip", metadata["size_in_bytes"],
+            digest_value.removeprefix("sha256:"))
+        with _authenticated_bundle(
+                bound_bundle, metadata["size_in_bytes"],
+                digest_value.removeprefix("sha256:")) as bound_stream:
+            with zipfile.ZipFile(bound_stream) as bundle:
+                rows = _bundle_rows(bundle)
+                manifest_raw = _read_member(
+                    bundle, rows["manifest.json"], MAX_MANIFEST_BYTES)
+                manifest = unique_json_bytes(manifest_raw)
+                archive = (
+                    manifest.get("archive")
+                    if isinstance(manifest, dict) else None)
+                require(isinstance(archive, dict)
+                        and set(archive) == ARCHIVE_FIELDS
+                        and archive.get("name") == ARCHIVE_NAME
+                        and type(archive.get("bytes")) is int
+                        and 0 < archive["bytes"] <= MAX_ARCHIVE_BYTES
+                        and exact_hash(archive.get("sha256"))
+                        and rows[ARCHIVE_NAME].file_size == archive["bytes"]
+                        and _hash_member(bundle, rows[ARCHIVE_NAME])
+                        == archive["sha256"],
+                        "native fixture producer bundle has an invalid OCI binding")
+        selected = json.loads(json.dumps(pending))
+        selected.update(state="selected", selected=True)
+        selected["workflow"]["id"] = run["workflow_id"]
+        selected["producer"] = {
+            "run_id": run["id"],
+            "run_attempt": run["run_attempt"],
+            "event": run["event"],
+            "head_sha": run["head_sha"],
+            "head_branch": run["head_branch"],
+            "status": run["status"],
+            "conclusion": run["conclusion"],
+        }
+        selected["artifact"] = {
+            "id": metadata["id"],
+            "name": metadata["name"],
+            "bytes": metadata["size_in_bytes"],
+            "sha256": digest_value.removeprefix("sha256:"),
+        }
+        selected["manifest"] = {
+            "sha256": hashlib.sha256(manifest_raw).hexdigest(),
+            "archive": archive,
+        }
+        require(validate_selection(selected, fixture_source)["ready"] is True,
+                "recorded native fixture selection is not consumable")
+        validate_producer_metadata(run, selected)
+        validate_artifact_metadata(metadata, selected)
+        image = validate_generated_manifest(manifest, manifest_raw, selected)
+        destination = private / "prepared"
+        observed = consume_fixture_bundle(
+            bound_bundle, selected, run, metadata, destination, fixture_source)
+        require(observed.get("image") == image,
+                "recorded native fixture OCI identity changed during validation")
+    return selected
 
 
 def validate_generated_source_binding(directory, image, tested_image):
@@ -833,52 +1049,51 @@ def consume_fixture_bundle(bundle_path, selection, run, metadata, destination,
     validate_artifact_metadata(metadata, selection)
     bundle_path = absolute_without_dereference(bundle_path)
     destination = absolute_without_dereference(destination)
-    info = bundle_path.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-            and not bundle_path.is_symlink() and bundle_path.resolve() == bundle_path
-            and info.st_size == selection["artifact"]["bytes"]
-            and sha256(bundle_path) == selection["artifact"]["sha256"],
-            "native fixture artifact ZIP differs from the selected digest")
     require(not destination.exists() and not destination.is_symlink()
             and destination.parent.is_dir() and destination.parent.resolve() == destination.parent,
             "use a new regular native fixture input directory")
-    initial = bundle_path.stat()
     created = False
     try:
-        with zipfile.ZipFile(bundle_path) as bundle:
-            rows = _bundle_rows(bundle)
-            manifest_raw = _read_member(
-                bundle, rows["manifest.json"], MAX_MANIFEST_BYTES)
-            manifest = unique_json_bytes(manifest_raw)
-            image = validate_generated_manifest(manifest, manifest_raw, selection)
-            archive = manifest["archive"]
-            require(rows[ARCHIVE_NAME].file_size == archive["bytes"],
-                    "native fixture OCI archive length changed")
-            destination.mkdir(mode=0o700)
-            created = True
-            archive_path = destination / ARCHIVE_NAME
-            checksum = hashlib.sha256()
-            total = pending = 0
-            with bundle.open(rows[ARCHIVE_NAME]) as incoming, archive_path.open("xb") as outgoing:
-                while chunk := incoming.read(64 * 1024):
-                    total += len(chunk)
-                    pending += len(chunk)
-                    require(total <= archive["bytes"],
-                            "native fixture OCI stream exceeded its selected size")
-                    checksum.update(chunk)
-                    outgoing.write(chunk)
-                    if pending >= 16 * 1024**2:
-                        outgoing.flush()
-                        os.fsync(outgoing.fileno())
-                        os.posix_fadvise(outgoing.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-                        pending = 0
-                outgoing.flush()
-                os.fsync(outgoing.fileno())
-            require(total == archive["bytes"] and checksum.hexdigest() == archive["sha256"],
-                    "native fixture OCI archive content changed")
-            archive_path.chmod(0o644)
-            (destination / "manifest.json").write_bytes(manifest_raw)
-            (destination / "manifest.json").chmod(0o644)
+        with _authenticated_bundle(
+                bundle_path, selection["artifact"]["bytes"],
+                selection["artifact"]["sha256"]) as bundle_stream:
+            with zipfile.ZipFile(bundle_stream) as bundle:
+                rows = _bundle_rows(bundle)
+                manifest_raw = _read_member(
+                    bundle, rows["manifest.json"], MAX_MANIFEST_BYTES)
+                manifest = unique_json_bytes(manifest_raw)
+                image = validate_generated_manifest(
+                    manifest, manifest_raw, selection)
+                archive = manifest["archive"]
+                require(rows[ARCHIVE_NAME].file_size == archive["bytes"],
+                        "native fixture OCI archive length changed")
+                destination.mkdir(mode=0o700)
+                created = True
+                archive_path = destination / ARCHIVE_NAME
+                checksum = hashlib.sha256()
+                total = pending = 0
+                with bundle.open(rows[ARCHIVE_NAME]) as incoming, archive_path.open("xb") as outgoing:
+                    while chunk := incoming.read(64 * 1024):
+                        total += len(chunk)
+                        pending += len(chunk)
+                        require(total <= archive["bytes"],
+                                "native fixture OCI stream exceeded its selected size")
+                        checksum.update(chunk)
+                        outgoing.write(chunk)
+                        if pending >= 16 * 1024**2:
+                            outgoing.flush()
+                            os.fsync(outgoing.fileno())
+                            os.posix_fadvise(
+                                outgoing.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                            pending = 0
+                    outgoing.flush()
+                    os.fsync(outgoing.fileno())
+                require(total == archive["bytes"]
+                        and checksum.hexdigest() == archive["sha256"],
+                        "native fixture OCI archive content changed")
+                archive_path.chmod(0o644)
+                (destination / "manifest.json").write_bytes(manifest_raw)
+                (destination / "manifest.json").chmod(0o644)
         verify = destination / "verified-oci"
         oci = unpack_oci(
             archive_path, verify, image["generated_target_digest"],
@@ -887,12 +1102,6 @@ def consume_fixture_bundle(bundle_path, selection, run, metadata, destination,
         validate_generated_source_binding(
             verify, image, manifest["tested_image"])
         shutil.rmtree(verify)
-        final = bundle_path.stat()
-        require((initial.st_dev, initial.st_ino, initial.st_mode, initial.st_nlink,
-                 initial.st_size, initial.st_mtime_ns)
-                == (final.st_dev, final.st_ino, final.st_mode, final.st_nlink,
-                    final.st_size, final.st_mtime_ns),
-                "native fixture artifact changed while it was consumed")
         return {
             "manifest": manifest,
             "image": image,
@@ -1099,6 +1308,10 @@ def main():
     consume_parser.add_argument("--artifact-metadata", type=Path, required=True)
     consume_parser.add_argument("--destination", type=Path, required=True)
     consume_parser.add_argument("--evidence", type=Path, required=True)
+    record_parser = subparsers.add_parser("record-selection")
+    record_parser.add_argument("--bundle", type=Path, required=True)
+    record_parser.add_argument("--run-metadata", type=Path, required=True)
+    record_parser.add_argument("--artifact-metadata", type=Path, required=True)
     arguments = parser.parse_args()
     root = arguments.root.resolve()
     if arguments.command == "pre-transfer":
@@ -1117,6 +1330,17 @@ def main():
     if arguments.command == "validate-unit-result":
         record = unique_json(root / ".cache/container-fixture-native-evidence/prepare.json")
         validate_systemd_result(arguments.result, record.get("hosted"))
+        return
+    if arguments.command == "record-selection":
+        pending = unique_json(
+            root / "image/container/native-fixture-image.lock.json")
+        selected = propose_fixture_selection(
+            pending, unique_json(arguments.run_metadata),
+            unique_json(arguments.artifact_metadata),
+            absolute_without_dereference(arguments.bundle),
+            load_fixture_pin(root),
+        )
+        print(json.dumps(selected, indent=2))
         return
     consume(
         root, arguments.bundle, arguments.run_metadata, arguments.artifact_metadata,

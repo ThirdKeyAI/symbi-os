@@ -613,6 +613,7 @@ class NativeFixtureBuild(unittest.TestCase):
                     "reference": "manifest-digest",
                     "repository": inputs.IMAGE_REPOSITORY,
                 },
+                "evidence_review": build.PENDING_EVIDENCE_REVIEW,
                 "artifact_upload": {
                     "enabled": False,
                     "approval": "pending-evidence-review",
@@ -640,7 +641,7 @@ class NativeFixtureBuild(unittest.TestCase):
                     ValueError, "offline-ubuntu-package-selection"):
                 build.preflight_fixture_output(root)
 
-    def test_run_ready_prerequisite_rejects_claims_or_upload_enablement(self):
+    def test_run_ready_prerequisite_rejects_claims_or_unreviewed_upload(self):
         mutations = (
             (("selected",), True),
             (("built",), True),
@@ -652,6 +653,8 @@ class NativeFixtureBuild(unittest.TestCase):
             (("artifact_upload", "enabled"), True),
             (("artifact_upload", "enabled"), 0),
             (("artifact_upload", "approval"), "approved"),
+            (("evidence_review", "state"), "reviewed"),
+            (("evidence_review", "producer", "run_id"), 812),
             (("cold_load", "required"), 1),
             (("cold_load", "timing"), "pre-existing"),
             (("execution", "authorized"), 1),
@@ -671,8 +674,71 @@ class NativeFixtureBuild(unittest.TestCase):
                 target[path[-1]] = value
                 prerequisite.write_text(json.dumps(record, indent=2) + "\n")
                 with self.assertRaisesRegex(
-                        ValueError, "prerequisite.*changed|made a claim"):
+                        ValueError,
+                        "prerequisite.*changed|made a claim|"
+                        "pending native fixture evidence review changed"):
                     build.preflight_fixture_output(root)
+
+    def test_artifact_ready_requires_exact_review_and_validates_generated_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, initial_target_digest = self.root(directory)
+            prerequisite_path = (
+                root / "image/container/native-fixture-build.lock.json")
+            prerequisite = json.loads(prerequisite_path.read_text())
+            prerequisite.update(
+                state="artifact-ready",
+                scope=build.READY_PREREQUISITE_SCOPE,
+            )
+            prerequisite["evidence_review"] = {
+                "state": "reviewed",
+                "workflow": {
+                    "id": 77,
+                    "path": inputs.PRODUCER_WORKFLOW,
+                },
+                "producer": {
+                    "run_id": 811,
+                    "run_attempt": 1,
+                    "event": "workflow_dispatch",
+                    "head_sha": "3" * 40,
+                    "head_branch": "card/P0-05-fixture-evidence",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                "artifact": {
+                    "id": 99,
+                    "name": "container-fixture-evidence",
+                    "bytes": 4096,
+                    "sha256": "5" * 64,
+                },
+                "result_sha256": "6" * 64,
+            }
+            prerequisite["artifact_upload"] = dict(
+                build.READY_ARTIFACT_UPLOAD_POLICY)
+            prerequisite_path.write_text(
+                json.dumps(prerequisite, indent=2) + "\n")
+            record = build._export_fixture_output(
+                root, initial_target_digest, self.environment,
+                available_bytes=build.MIN_FREE_AFTER_SAVE)
+            self.assertTrue(record["built"])
+            state = build.artifact_upload_state(root, self.environment)
+            self.assertTrue(state["ready"])
+            self.assertIsNone(state["blocker"])
+            self.assertEqual(state["archive_sha256"], record["archive"]["sha256"])
+            self.assertEqual(state["archive_bytes"], record["archive"]["bytes"])
+            output = root / ".cache/container-native-fixture-output"
+            self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o755)
+
+            (output / "manifest.json").write_bytes(b"{}\n")
+            with self.assertRaises(ValueError):
+                build.artifact_upload_state(root, self.environment)
+
+    def test_current_prerequisite_keeps_artifact_upload_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, _ = self.root(directory)
+            self.assertEqual(
+                build.artifact_upload_state(root, self.environment),
+                {"ready": False, "blocker": "pending-evidence-review"},
+            )
 
     def test_hosted_producer_preflight_and_cold_load_are_wired_without_upload(self):
         check = (ROOT / "image/container/hosted/check.py").read_text()

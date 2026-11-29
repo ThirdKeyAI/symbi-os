@@ -18,6 +18,7 @@ import warnings
 import zipfile
 
 from image.container import ubuntu_fixture_inputs as inputs
+from image.container import native_fixture_build as fixture_build
 from image.container import ubuntu_fixture_package_build as build
 from image.container import ubuntu_fixture_package_hosted as hosted
 from image.container import ubuntu_fixture_packages as packages
@@ -1155,7 +1156,7 @@ class UbuntuFixtureInputContract(unittest.TestCase):
         self.assertIn("def preflight_fixture_output", native)
         prerequisites = json.loads((
             ROOT / "image/container/native-fixture-build.lock.json").read_text())
-        self.assertEqual(prerequisites["schema"], 2)
+        self.assertEqual(prerequisites["schema"], 3)
         self.assertEqual(prerequisites["state"], "run-ready")
         self.assertEqual(prerequisites["package_selection"], {
             "path": "image/container/ubuntu-fixture-packages.lock.json",
@@ -1168,6 +1169,9 @@ class UbuntuFixtureInputContract(unittest.TestCase):
         self.assertEqual(
             prerequisites["artifact_upload"]["approval"],
             "pending-evidence-review")
+        self.assertEqual(
+            prerequisites["evidence_review"],
+            fixture_build.PENDING_EVIDENCE_REVIEW)
         for claim in (
                 "selected", "built", "qualified", "container_qualified",
                 "signature_qualified", "os_qualified", "release_qualified"):

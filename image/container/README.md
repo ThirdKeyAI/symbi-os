@@ -239,7 +239,7 @@ identity and need not equal the earlier producer commit. The existing producer
 workflow has not emitted this OCI, so the gate remains closed.
 
 A standard-library streaming exporter is wired behind the reviewed public
-package selection and the schema-2 `native-fixture-build.lock.json` run-ready
+package selection and the schema-3 `native-fixture-build.lock.json` run-ready
 gate. It
 converts one Docker-save image only after checking the ordered uncompressed
 layer `diff_id` values, Linux/amd64 configuration, current manual-run identity
@@ -269,6 +269,11 @@ pass all six profiles, export deterministically, remove the tested image and
 cold-load the generated OCI by `G`. Cold-load success is required later in that
 same run; it is not pre-existing evidence. Native OCI upload is disabled for
 this run, and every build, verification and qualification claim remains false.
+The schema-3 lock also contains an exact pending evidence-review slot. It can
+advance to `artifact-ready` only with a reviewed successful workflow identity,
+evidence-artifact identity and result hash; that transition still does not make
+the generated image selected or qualified. It authorizes only a later successful
+run to retain its separately revalidated output.
 
 The manual `containers` choice in the shared Fedora runtime workflow is a
 preflight skeleton. It verifies the retained signed gVisor Debian repository
@@ -473,3 +478,10 @@ the OCI by its manifest digest before success is recorded. Artifact upload is
 disabled for this evidence run, so no upload approval blocks execution. The
 workflow has no native OCI upload step, and none of these source changes
 verifies or qualifies the retained candidate.
+
+`native_fixture_inputs record-selection` prepares the later review without
+hand-editing identities. It accepts only the unchanged pending selector, exact
+successful run and artifact API records, and the exact two-member artifact ZIP.
+It independently checks the bounded manifest, inner OCI graph, tested-source
+annotation and all hashes, then prints a reviewable selector with every
+qualification field false. It does not change the selector on disk.

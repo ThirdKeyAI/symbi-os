@@ -65,7 +65,7 @@ PREREQUISITE_FIELDS = {
     "schema", "state", "selected", "built", "qualified",
     "container_qualified", "os_qualified", "release_qualified",
     "signature_qualified", "fixture_source", "package_selection", "limits",
-    "execution", "cold_load", "artifact_upload", "scope",
+    "execution", "cold_load", "evidence_review", "artifact_upload", "scope",
 }
 PACKAGE_SELECTION_POLICY = {
     "path": "image/container/ubuntu-fixture-packages.lock.json",
@@ -93,15 +93,39 @@ COLD_LOAD_POLICY = {
     "reference": "manifest-digest",
     "repository": IMAGE_REPOSITORY,
 }
-ARTIFACT_UPLOAD_POLICY = {
+PENDING_ARTIFACT_UPLOAD_POLICY = {
     "enabled": False,
     "approval": "pending-evidence-review",
     "name": ARTIFACT_NAME,
 }
-PREREQUISITE_SCOPE = (
+READY_ARTIFACT_UPLOAD_POLICY = {
+    "enabled": True,
+    "approval": "reviewed-hosted-success",
+    "name": ARTIFACT_NAME,
+}
+PENDING_EVIDENCE_REVIEW = {
+    "state": "pending",
+    "workflow": {"id": None, "path": PRODUCER_WORKFLOW},
+    "producer": {
+        "run_id": None, "run_attempt": None, "event": "workflow_dispatch",
+        "head_sha": None, "head_branch": None, "status": "pending",
+        "conclusion": None,
+    },
+    "artifact": {
+        "id": None, "name": "container-fixture-evidence",
+        "bytes": None, "sha256": None,
+    },
+    "result_sha256": None,
+}
+PENDING_PREREQUISITE_SCOPE = (
     "Reviewed evidence-only native fixture run; exact offline packages, six "
     "profiles, deterministic export, removal and same-run cold load are "
     "authorized; OCI upload and every qualification claim remain disabled"
+)
+READY_PREREQUISITE_SCOPE = (
+    "Reviewed hosted fixture evidence authorizes a subsequent successful run to "
+    "retain its independently revalidated OCI; native container, OS, release and "
+    "signature qualification remain open"
 )
 OUTPUT_SCOPE = (
     "Hosted development fixture OCI; native container, OS and release "
@@ -302,8 +326,8 @@ def load_prerequisites(root, fixture_source):
             "native fixture build prerequisite changed while reading")
     value = unique_json_bytes(raw)
     require(isinstance(value, dict) and set(value) == PREREQUISITE_FIELDS
-            and type(value.get("schema")) is int and value["schema"] == 2
-            and value.get("state") == "run-ready"
+            and type(value.get("schema")) is int and value["schema"] == 3
+            and value.get("state") in {"run-ready", "artifact-ready"}
             and value.get("selected") is False
             and value.get("built") is False
             and value.get("qualified") is False
@@ -317,15 +341,58 @@ def load_prerequisites(root, fixture_source):
             and exact_record(value.get("limits"), PREREQUISITE_LIMITS)
             and exact_record(value.get("execution"), EXECUTION_POLICY)
             and exact_record(value.get("cold_load"), COLD_LOAD_POLICY)
-            and exact_record(
-                value.get("artifact_upload"), ARTIFACT_UPLOAD_POLICY)
-            and value.get("scope") == PREREQUISITE_SCOPE,
+            and isinstance(value.get("evidence_review"), dict)
+            and isinstance(value.get("artifact_upload"), dict),
             "native fixture build prerequisite slot changed or made a claim")
+    review = value["evidence_review"]
+    if value["state"] == "run-ready":
+        require(exact_record(review, PENDING_EVIDENCE_REVIEW)
+                and exact_record(
+                    value["artifact_upload"], PENDING_ARTIFACT_UPLOAD_POLICY)
+                and value.get("scope") == PENDING_PREREQUISITE_SCOPE,
+                "pending native fixture evidence review changed or enabled upload")
+    else:
+        workflow = review.get("workflow") if isinstance(review, dict) else None
+        producer = review.get("producer") if isinstance(review, dict) else None
+        artifact = review.get("artifact") if isinstance(review, dict) else None
+        require(set(review) == set(PENDING_EVIDENCE_REVIEW)
+                and review.get("state") == "reviewed"
+                and isinstance(workflow, dict)
+                and set(workflow) == {"id", "path"}
+                and type(workflow.get("id")) is int and workflow["id"] > 0
+                and workflow.get("path") == PRODUCER_WORKFLOW
+                and isinstance(producer, dict)
+                and set(producer) == set(PENDING_EVIDENCE_REVIEW["producer"])
+                and type(producer.get("run_id")) is int
+                and producer["run_id"] > 0
+                and type(producer.get("run_attempt")) is int
+                and producer["run_attempt"] > 0
+                and producer.get("event") == "workflow_dispatch"
+                and exact_hash(producer.get("head_sha"), 40)
+                and isinstance(producer.get("head_branch"), str)
+                and producer["head_branch"]
+                and not any(character.isspace()
+                            for character in producer["head_branch"])
+                and producer.get("status") == "completed"
+                and producer.get("conclusion") == "success"
+                and isinstance(artifact, dict)
+                and set(artifact) == set(PENDING_EVIDENCE_REVIEW["artifact"])
+                and type(artifact.get("id")) is int and artifact["id"] > 0
+                and artifact.get("name") == "container-fixture-evidence"
+                and type(artifact.get("bytes")) is int
+                and 0 < artifact["bytes"] <= 64 * 1024**2
+                and exact_hash(artifact.get("sha256"))
+                and exact_hash(review.get("result_sha256"))
+                and exact_record(
+                    value["artifact_upload"], READY_ARTIFACT_UPLOAD_POLICY)
+                and value.get("scope") == READY_PREREQUISITE_SCOPE,
+                "reviewed native fixture evidence or upload authorization changed")
     return {
         "ready": True,
         "execution": dict(EXECUTION_POLICY),
         "cold_load": dict(COLD_LOAD_POLICY),
-        "artifact_upload": dict(ARTIFACT_UPLOAD_POLICY),
+        "evidence_review": review,
+        "artifact_upload": value["artifact_upload"],
     }
 
 
@@ -931,6 +998,7 @@ def _export_fixture_output(
         require({path.name for path in output.iterdir()}
                 == {"manifest.json", ARCHIVE_NAME},
                 "native fixture output contains unexpected members")
+        output.chmod(0o755)
         return {
             "schema": 1,
             "built": True,
@@ -949,6 +1017,95 @@ def _export_fixture_output(
     except BaseException:
         shutil.rmtree(output)
         raise
+
+
+def artifact_upload_state(root, environment=None):
+    """Validate the exact generated upload path after a successful hosted run."""
+    root = Path(root).resolve()
+    environment = dict(os.environ if environment is None else environment)
+    prerequisite = preflight_fixture_output(root)
+    if prerequisite["artifact_upload"]["enabled"] is False:
+        return {"ready": False, "blocker": "pending-evidence-review"}
+    require(prerequisite["artifact_upload"] == READY_ARTIFACT_UPLOAD_POLICY
+            and prerequisite["evidence_review"].get("state") == "reviewed",
+            "native fixture upload lacks a reviewed hosted success")
+    cache = root / ".cache"
+    output = cache / "container-native-fixture-output"
+    cache_info = cache.lstat()
+    output_info = output.lstat()
+    require(stat.S_ISDIR(cache_info.st_mode) and not cache.is_symlink()
+            and cache.resolve() == cache
+            and stat.S_ISDIR(output_info.st_mode) and not output.is_symlink()
+            and output.resolve() == output
+            and stat.S_IMODE(output_info.st_mode) == 0o755,
+            "native fixture upload path is not one direct readable directory")
+    paths = {path.name: path for path in output.iterdir()}
+    require(set(paths) == {"manifest.json", ARCHIVE_NAME},
+            "native fixture upload path contains unexpected members")
+    identities = {}
+    for name, maximum in (
+            ("manifest.json", MAX_MANIFEST_BYTES),
+            (ARCHIVE_NAME, MAX_PRODUCED_ARCHIVE_BYTES)):
+        path = paths[name]
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and not path.is_symlink() and path.resolve() == path
+                and stat.S_IMODE(info.st_mode) == 0o644
+                and 0 < info.st_size <= maximum,
+                "native fixture upload member is unsafe or oversized")
+        identities[name] = (
+            info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+            info.st_size, info.st_mtime_ns,
+        )
+    manifest_raw = paths["manifest.json"].read_bytes()
+    require(len(manifest_raw) == identities["manifest.json"][4],
+            "native fixture upload manifest changed while reading")
+    manifest = unique_json_bytes(manifest_raw)
+    archive = manifest.get("archive") if isinstance(manifest, dict) else None
+    require(isinstance(archive, dict)
+            and archive.get("name") == ARCHIVE_NAME
+            and archive.get("bytes") == identities[ARCHIVE_NAME][4]
+            and archive.get("sha256") == sha256(paths[ARCHIVE_NAME]),
+            "native fixture upload archive differs from its manifest")
+    identity = validate_producer_identity(
+        environment,
+        load_producer_metadata(
+            cache / "container-fixture-producer-run.json"))
+    fixture_source = load_fixture_pin(root)
+    selection = {
+        "producer": {
+            "run_id": identity["run_id"],
+            "run_attempt": identity["run_attempt"],
+            "head_sha": identity["source_commit"],
+        },
+        "workflow": {"id": identity["workflow_id"]},
+        "fixture_source": fixture_source,
+        "manifest": {
+            "sha256": hashlib.sha256(manifest_raw).hexdigest(),
+            "archive": archive,
+        },
+    }
+    validate_generated_manifest(manifest, manifest_raw, selection)
+    for name, path in paths.items():
+        info = path.lstat()
+        require(identities[name] == (
+            info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+            info.st_size, info.st_mtime_ns,
+        ), "native fixture upload member changed during validation")
+    final_output = output.lstat()
+    require((output_info.st_dev, output_info.st_ino, output_info.st_mode,
+             output_info.st_nlink, output_info.st_mtime_ns)
+            == (final_output.st_dev, final_output.st_ino, final_output.st_mode,
+                final_output.st_nlink, final_output.st_mtime_ns),
+            "native fixture upload directory changed during validation")
+    return {
+        "ready": True,
+        "blocker": None,
+        "path": str(output),
+        "manifest_sha256": selection["manifest"]["sha256"],
+        "archive_sha256": archive["sha256"],
+        "archive_bytes": archive["bytes"],
+    }
 
 
 def build_fixture_output(
@@ -970,9 +1127,14 @@ def main(argv=None):
     parser.add_argument("--root", required=True, type=Path)
     subparsers = parser.add_subparsers(dest="mode", required=True)
     subparsers.add_parser("preflight")
+    subparsers.add_parser("upload-state")
     export = subparsers.add_parser("export")
     export.add_argument("--initial-target-digest", required=True)
     args = parser.parse_args(argv)
+    if args.mode == "upload-state":
+        state = artifact_upload_state(args.root)
+        print("ready" if state["ready"] else "disabled")
+        return
     record = (preflight_fixture_output(args.root) if args.mode == "preflight"
               else build_fixture_output(args.root, args.initial_target_digest))
     print(json.dumps(record, sort_keys=True))

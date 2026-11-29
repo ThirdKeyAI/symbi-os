@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "state": "run-ready",
   "selected": false,
   "built": false,
@@ -42,6 +42,29 @@
     "network": "none",
     "reference": "manifest-digest",
     "repository": "localhost/symbi-ci/native-fixture"
+  },
+  "evidence_review": {
+    "state": "pending",
+    "workflow": {
+      "id": null,
+      "path": ".github/workflows/container-fixtures.yml"
+    },
+    "producer": {
+      "run_id": null,
+      "run_attempt": null,
+      "event": "workflow_dispatch",
+      "head_sha": null,
+      "head_branch": null,
+      "status": "pending",
+      "conclusion": null
+    },
+    "artifact": {
+      "id": null,
+      "name": "container-fixture-evidence",
+      "bytes": null,
+      "sha256": null
+    },
+    "result_sha256": null
   },
   "artifact_upload": {
     "enabled": false,

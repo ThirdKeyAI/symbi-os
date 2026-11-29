@@ -9,6 +9,7 @@ import stat
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 from image.container import native_fixture_inputs as inputs
@@ -237,6 +238,128 @@ class NativeFixtureInput(unittest.TestCase):
         self.assertIsNone(self.pending["artifact"]["sha256"])
         self.assertIsNone(self.pending["manifest"]["sha256"])
         self.assertNotIn("image", self.pending["manifest"])
+
+    def test_successful_artifact_proposes_exact_unqualified_selector(self):
+        with tempfile.TemporaryDirectory() as directory:
+            selection, run, metadata, bundle, _, _ = self.ready_fixture(directory)
+            proposed = inputs.propose_fixture_selection(
+                self.pending, run, metadata, bundle, self.source)
+            self.assertEqual(proposed, selection)
+            self.assertTrue(inputs.validate_selection(
+                proposed, self.source)["ready"])
+            self.assertTrue(proposed["selected"])
+            for field in (
+                    "qualified", "container_qualified", "os_qualified",
+                    "release_qualified", "signature_qualified"):
+                self.assertFalse(proposed[field])
+
+    def test_selector_parses_bound_copy_if_original_path_is_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            selection, run, metadata, bundle, _, _ = self.ready_fixture(directory)
+            replacement = Path(directory) / "replacement.zip"
+            replacement.write_bytes(b"x" * bundle.stat().st_size)
+            real_zip = inputs.zipfile.ZipFile
+            replaced = False
+
+            def replace_original_then_open(path, *args, **kwargs):
+                nonlocal replaced
+                if not replaced:
+                    replaced = True
+                    replacement.replace(bundle)
+                return real_zip(path, *args, **kwargs)
+
+            with mock.patch.object(
+                    inputs.zipfile, "ZipFile",
+                    side_effect=replace_original_then_open):
+                proposed = inputs.propose_fixture_selection(
+                    self.pending, run, metadata, bundle, self.source)
+            self.assertTrue(replaced)
+            self.assertEqual(proposed, selection)
+            self.assertEqual(bundle.read_bytes(), b"x" * metadata["size_in_bytes"])
+
+    def test_selector_rejects_replaced_private_bound_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, run, metadata, bundle, _, _ = self.ready_fixture(directory)
+            real_consume = inputs.consume_fixture_bundle
+
+            def replace_bound_copy_then_consume(path, *args, **kwargs):
+                path = Path(path)
+                replacement = path.with_name("replacement.zip")
+                replacement.write_bytes(b"x" * path.stat().st_size)
+                replacement.chmod(0o400)
+                replacement.replace(path)
+                return real_consume(path, *args, **kwargs)
+
+            with mock.patch.object(
+                    inputs, "consume_fixture_bundle",
+                    side_effect=replace_bound_copy_then_consume):
+                with self.assertRaisesRegex(
+                        ValueError, "bytes differ from authenticated metadata"):
+                    inputs.propose_fixture_selection(
+                        self.pending, run, metadata, bundle, self.source)
+
+    def test_selector_proposal_rejects_untrusted_metadata_or_payload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            selection, run, metadata, bundle, archive, manifest = (
+                self.ready_fixture(directory))
+            cases = []
+            changed_run = copy.deepcopy(run)
+            changed_run["conclusion"] = "failure"
+            cases.append(("failed-run", changed_run, metadata, bundle))
+            changed_run = copy.deepcopy(run)
+            changed_run["id"] = True
+            cases.append(("bool-run-id", changed_run, metadata, bundle))
+            changed_run = copy.deepcopy(run)
+            changed_run["repository"]["id"] += 1
+            cases.append(("wrong-repository", changed_run, metadata, bundle))
+            changed_metadata = copy.deepcopy(metadata)
+            changed_metadata["expired"] = True
+            cases.append(("expired-artifact", run, changed_metadata, bundle))
+            changed_metadata = copy.deepcopy(metadata)
+            changed_metadata["id"] = True
+            cases.append(("bool-artifact-id", run, changed_metadata, bundle))
+            changed_metadata = copy.deepcopy(metadata)
+            changed_metadata["digest"] = "sha256:" + "0" * 64
+            cases.append(("wrong-outer-digest", run, changed_metadata, bundle))
+            tampered = Path(directory) / "tampered.zip"
+            tampered.write_bytes(bundle.read_bytes() + b"tamper")
+            cases.append(("tampered-outer-bytes", run, metadata, tampered))
+            for label, candidate_run, candidate_metadata, candidate_bundle in cases:
+                with self.subTest(label=label), self.assertRaises(ValueError):
+                    inputs.propose_fixture_selection(
+                        self.pending, candidate_run, candidate_metadata,
+                        candidate_bundle, self.source)
+
+            claimed_manifest = copy.deepcopy(manifest)
+            claimed_manifest["container_qualified"] = True
+            claimed_raw = (
+                json.dumps(claimed_manifest, indent=2) + "\n").encode()
+            claimed_bundle = Path(directory) / "claimed.zip"
+            self.write_bundle(claimed_bundle, claimed_raw, archive)
+            claimed_metadata = copy.deepcopy(metadata)
+            claimed_metadata.update(
+                size_in_bytes=claimed_bundle.stat().st_size,
+                digest="sha256:" + inputs.sha256(claimed_bundle),
+            )
+            with self.assertRaises(ValueError):
+                inputs.propose_fixture_selection(
+                    self.pending, run, claimed_metadata, claimed_bundle,
+                    self.source)
+
+            unexpected_bundle = Path(directory) / "unexpected.zip"
+            self.write_bundle(
+                unexpected_bundle,
+                (json.dumps(manifest, indent=2) + "\n").encode(),
+                archive, extra=b"unexpected")
+            unexpected_metadata = copy.deepcopy(metadata)
+            unexpected_metadata.update(
+                size_in_bytes=unexpected_bundle.stat().st_size,
+                digest="sha256:" + inputs.sha256(unexpected_bundle),
+            )
+            with self.assertRaises(ValueError):
+                inputs.propose_fixture_selection(
+                    self.pending, run, unexpected_metadata,
+                    unexpected_bundle, self.source)
 
     def test_producer_and_consumer_commits_are_independent_exact_identities(self):
         with tempfile.TemporaryDirectory() as directory:
