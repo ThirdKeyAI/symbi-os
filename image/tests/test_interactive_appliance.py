@@ -41,6 +41,7 @@ from image.appliance.hosted import (EVIDENCE_FILE_LIMITS,
                                     consume_appliance_cleanup_receipt,
                                     create_outer_failure_evidence,
                                     create_uncaptured_outer_failure_evidence,
+                                    finalize_failed_appliance_evidence,
                                     invalidate_appliance_output, outer_failure_record,
                                     produce_appliance,
                                     validate_public_artifact,
@@ -1015,6 +1016,46 @@ class InteractiveApplianceContract(unittest.TestCase):
             (evidence / "display.ppm").write_bytes(b"stale")
             with self.assertRaisesRegex(ValueError, "non-controller evidence"):
                 validate_failure_fixture(root)
+
+    def test_uncaptured_inner_failure_keeps_only_bounded_diagnostics(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / ".cache/interactive-appliance-evidence"
+            evidence.mkdir(parents=True)
+            cleanup = {
+                "stage_directory_removed": True, "user_artifact_absent": True,
+                "screenshot_artifact_absent": True,
+                "non_controller_evidence_removed": True,
+            }
+            resource = {
+                "limits": dict(CHILD_LIMITS), "cgroup_final": cgroup_final(),
+            }
+            result = controller_failure_record(
+                source_binding(), "producer", "CalledProcessError", cleanup,
+                {"producer": resource},
+                child_results={"producer": "accepted", "reboot": "missing"},
+                producer_container=producer_container_evidence(exit_code=7),
+            )
+            rewrite_json(evidence / "result.json", result)
+
+            self.assertTrue(finalize_failed_appliance_evidence(
+                root, capture_failure="control-group-empty"))
+
+            retained = json.loads((evidence / "result.json").read_text())
+            self.assertEqual(retained["stage"], "producer")
+            self.assertEqual(retained["producer_container"],
+                             producer_container_evidence(exit_code=7))
+            self.assertEqual(retained["resources"], {"producer": resource})
+            self.assertEqual(retained["child_results"]["producer"], "accepted")
+            self.assertIs(retained["systemd_evidence_available"], False)
+            self.assertEqual(retained["capture_failure"], "control-group-empty")
+            self.assertEqual(retained["oom_status"], "unknown")
+            self.assertEqual({path.name for path in evidence.iterdir()}, {"result.json"})
+            self.assertGreater(validate_failure_fixture(root), 0)
+            write_outer_systemd_result(evidence / "systemd-result.txt")
+            with self.assertRaisesRegex(ValueError, "non-controller evidence"):
+                validate_failure_fixture(root)
+            self.assertFalse(evidence.exists())
 
     def test_retained_failure_preserves_observed_outer_peak_above_limit(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -3183,6 +3224,29 @@ class InteractiveApplianceContract(unittest.TestCase):
             self.assertFalse(receipt.exists() or receipt.is_symlink())
             self.assertTrue((cache / "saved-cleanup-receipt").exists())
 
+    def test_cleanup_receipt_rejects_recreation_during_directory_sync(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / ".cache"
+            cache.mkdir()
+            receipt = write_appliance_cleanup_receipt(root, source_binding())
+            real_fsync = os.fsync
+
+            def recreate_after_unlink(descriptor):
+                real_fsync(descriptor)
+                replacement = os.open(
+                    receipt.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600,
+                    dir_fd=descriptor)
+                os.close(replacement)
+
+            with mock.patch("image.appliance.hosted.os.fsync",
+                            side_effect=recreate_after_unlink):
+                with self.assertRaisesRegex(ValueError, "reappeared"):
+                    consume_appliance_cleanup_receipt(
+                        root, source_binding()["source_commit"],
+                        source_binding()["source_tree"])
+            self.assertTrue(receipt.exists())
+
     def test_failure_sanitizer_replaces_stale_positive_child_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -3605,6 +3669,8 @@ class InteractiveApplianceContract(unittest.TestCase):
             absence)
         ownership = script.index(
             'for path in "$cache/atomic-disk-evidence"', consume)
+        uncaptured_sanitize = script.index(
+            'if ! sanitize_uncaptured_evidence "$capture_failure"', consume)
         cleanup = script.index("if ! stop_and_reset_unit", collect)
         stop_function = script.index("stop_and_reset_unit()")
         mismatch_guard = script.index(
@@ -3625,6 +3691,8 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertLess(absence, consume)
         self.assertLess(collect, consume)
         self.assertLess(consume, ownership)
+        self.assertLess(consume, uncaptured_sanitize)
+        self.assertLess(uncaptured_sanitize, cleanup)
         self.assertLess(mismatch_guard, stop_command)
         self.assertLess(stop_command, cleanup_refusal)
         self.assertLess(cleanup, create)
@@ -3696,9 +3764,15 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("`oom_status=unknown`", readme)
         self.assertIn("successful stop/reset and confirmed absence", readme_flat)
         self.assertIn(
-            "first requires successful stop/reset and confirmed unit and cgroup absence. "
-            "It then removes every inner, stage, public, and marker output",
+            "The wrapper still requires successful stop/reset and confirmed absence "
+            "of the unit and expected cgroup before upload",
             readme_flat)
+        self.assertIn(
+            "A missing or invalid cleanup receipt, or any other retainable "
+            "capture-failure reason, deletes every inner, staging, public, and "
+            "marker output and retains only the content-free unknown-status outer receipt",
+            readme_flat)
+        self.assertIn("bounded child-resource cgroup diagnostics", readme_flat)
         self.assertIn("content-free outer receipt", card)
         self.assertIn(
             "unit start or before a terminal failure is observed",

@@ -46,6 +46,30 @@ if sys.argv[1:] == ["--consume-cleanup-receipt"]:
         raise SystemExit(1)
     receipt.unlink()
     raise SystemExit(0)
+if (len(sys.argv) == 3
+        and sys.argv[1] == "--sanitize-uncaptured-failure"):
+    capture_failure = sys.argv[2]
+    if capture_failure != "control-group-empty":
+        raise SystemExit(2)
+    if (evidence / "force-sanitizer-failure").exists():
+        raise SystemExit(1)
+    for path in (
+            root / ".cache/interactive-appliance-stage",
+            root / ".cache/interactive-appliance-artifact"):
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+    for path in tuple(evidence.iterdir()):
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+    (evidence / "result.json").write_bytes(
+        b'{"passed":false,"inner_diagnostic":"bounded",'
+        b'"systemd_evidence_available":false,'
+        b'"capture_failure":"control-group-empty","oom_status":"unknown"}\n')
+    raise SystemExit(0)
 if sys.argv[1:] == ["--sanitize-failure"]:
     raise SystemExit(0)
 if sys.argv[1:] == ["--create-outer-failure"]:
@@ -84,6 +108,15 @@ uncaptured_prefix = (
     b'{"passed":false,"systemd_evidence_available":false,'
     b'"capture_failure":"'
 )
+uncaptured_inner = (
+    b'{"passed":false,"inner_diagnostic":"bounded",'
+    b'"systemd_evidence_available":false,'
+    b'"capture_failure":"control-group-empty","oom_status":"unknown"}\n'
+)
+if receipt == uncaptured_inner:
+    if names != {"result.json"}:
+        raise SystemExit(1)
+    raise SystemExit(0)
 if receipt.startswith(uncaptured_prefix) and receipt.endswith(
         b'","oom_status":"unknown"}\n'):
     if names != {"result.json"}:
@@ -226,7 +259,11 @@ if [[ $RACE_MODE == capture-control-empty ]]; then
   printf 'bearer must-be-discarded\n' \
     > "$FIXTURE_ROOT/.cache/interactive-appliance-stage/private.log"
 fi
-if [[ $RACE_MODE != missing-cleanup-receipt ]]; then
+if [[ $RACE_MODE == capture-control-empty-sanitize-failure ]]; then
+  printf 'force bounded sanitizer failure\n' > "$evidence/force-sanitizer-failure"
+fi
+if [[ $RACE_MODE != missing-cleanup-receipt \
+    && $RACE_MODE != capture-control-empty-no-receipt ]]; then
   cat > "$FIXTURE_ROOT/.cache/interactive-appliance-evidence.ready" <<'EOF'
 source_commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 source_tree=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -312,15 +349,29 @@ case "$operation" in
         active=failed
         sub=failed
         result=exit-code
+        code=1
         status=1
       else
         active=active
         sub=exited
         result=success
+        code=1
         status=0
+      fi
+      swap_peak=0
+      if [[ $RACE_MODE == capture-control-empty-oom ]]; then
+        result=oom-kill
+        code=2
+        status=9
+      elif [[ $RACE_MODE == capture-control-empty-swap ]]; then
+        swap_peak=1
       fi
       if [[ $RACE_MODE == terminal-empty-failure \
           || $RACE_MODE == capture-control-empty \
+          || $RACE_MODE == capture-control-empty-no-receipt \
+          || $RACE_MODE == capture-control-empty-oom \
+          || $RACE_MODE == capture-control-empty-sanitize-failure \
+          || $RACE_MODE == capture-control-empty-swap \
           || $RACE_MODE == capture-control-empty-success \
           || $RACE_MODE == capture-control-empty-survival ]]; then
         control_group=
@@ -346,9 +397,9 @@ OOMPolicy=stop
 MemoryPeak=1
 MemoryMax=5368709120
 MemorySwapMax=0
-MemorySwapPeak=0
+MemorySwapPeak=$swap_peak
 CPUUsageNSec=1
-ExecMainCode=1
+ExecMainCode=$code
 ExecMainStatus=$status
 ControlGroup=$control_group
 EOF
@@ -363,6 +414,10 @@ EOF
         printf 'Unexpected=ignored\nControlGroup=/system.slice/unexpected.service\nLoadState=loaded\n'
       elif [[ $RACE_MODE == terminal-empty-failure \
           || $RACE_MODE == capture-control-empty \
+          || $RACE_MODE == capture-control-empty-no-receipt \
+          || $RACE_MODE == capture-control-empty-oom \
+          || $RACE_MODE == capture-control-empty-sanitize-failure \
+          || $RACE_MODE == capture-control-empty-swap \
           || $RACE_MODE == capture-control-empty-success \
           || $RACE_MODE == capture-control-empty-survival ]]; then
         printf 'LoadState=loaded\nControlGroup=\n'
@@ -534,7 +589,7 @@ assert_uncaptured_failure() {
 for case_and_reason in \
     capture-systemd-show:systemd-show \
     capture-systemd-record:systemd-record \
-    capture-control-empty:control-group-empty \
+    capture-control-empty-no-receipt:control-group-empty \
     capture-cgroup-path:cgroup-path \
     capture-cgroup-resource:cgroup-resource \
     capture-cgroup-resource-linked:cgroup-resource \
@@ -544,6 +599,42 @@ for case_and_reason in \
 done
 ! grep -R -q -e 'PRIVATE KEY-----' -e 'bearer must-be-discarded' \
   "$fixture/.cache/interactive-appliance-evidence"
+
+reset_capture_case
+set +e
+run_wrapper capture-control-empty 2> "$temporary/capture-control-empty.stderr"
+status=$?
+set -e
+[[ $status -ne 0 ]]
+grep -qx 'evidence_ready=true' "$temporary/github-output"
+grep -q 'capture_failure=control-group-empty' \
+  "$temporary/capture-control-empty.stderr"
+[[ -d $fixture/.cache/interactive-appliance-evidence ]]
+[[ $(find "$fixture/.cache/interactive-appliance-evidence" -mindepth 1 \
+  -maxdepth 1 -type f -printf '%f\n') == result.json ]]
+grep -qx '{"passed":false,"inner_diagnostic":"bounded","systemd_evidence_available":false,"capture_failure":"control-group-empty","oom_status":"unknown"}' \
+  "$fixture/.cache/interactive-appliance-evidence/result.json"
+[[ ! -e $fixture/.cache/interactive-appliance-evidence/systemd-result.txt ]]
+[[ ! -e $fixture/.cache/interactive-appliance-stage ]]
+[[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+[[ ! -e $fixture/.cache/interactive-appliance-evidence.ready ]]
+
+assert_uncaptured_failure \
+  capture-control-empty-sanitize-failure control-group-empty
+
+for mode in capture-control-empty-oom capture-control-empty-swap; do
+  reset_capture_case
+  set +e
+  run_wrapper "$mode" 2> "$temporary/$mode.stderr"
+  status=$?
+  set -e
+  [[ $status -ne 0 ]]
+  grep -q 'capture_failure=systemd-unsafe' "$temporary/$mode.stderr"
+  [[ ! -s $temporary/github-output ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-evidence ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-artifact ]]
+  [[ ! -e $fixture/.cache/interactive-appliance-evidence.ready ]]
+done
 
 reset_capture_case
 set +e
@@ -646,7 +737,7 @@ run_wrapper capture-control-empty-success \
 status=$?
 set -e
 [[ $status -ne 0 ]]
-grep -q 'capture_failure=control-group-empty' \
+grep -q 'capture_failure=systemd-unsafe' \
   "$temporary/capture-control-empty-success.stderr"
 [[ ! -s $temporary/github-output ]]
 [[ ! -e $fixture/.cache/interactive-appliance-evidence ]]

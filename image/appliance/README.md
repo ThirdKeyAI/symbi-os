@@ -131,7 +131,8 @@ expected control-group path to be gone, and validates the final evidence invento
 and contents only after no unit descendant can still write them. A failed full
 capture, cleanup, swap, local outer-unit OOM, or final validation removes all prior
 evidence and public output. The only capture-failure artifact is the result-only
-terminal-failure receipt described below; it makes no systemd, cgroup, or OOM claim.
+terminal-failure receipt described below; it makes no outer-unit systemd or cgroup
+claim and no OOM claim.
 A failed run can retain exactly one all-false receipt plus the fixed-field systemd
 record. When the appliance controller produced a receipt, the wrapper removes every
 other output and validates that source-bound inner receipt. When the outer unit
@@ -139,11 +140,17 @@ started, reached a terminal failure, and produced a valid systemd record but no 
 evidence path, the wrapper can instead create a content-free outer receipt with a
 fixed stage, failed-command class, cleanup result, and
 `inner_evidence_available=false`.
-If that terminal failure cannot be fully captured, the wrapper first requires a
-successful stop/reset and confirmed absence of the expected cgroup. It then deletes
-all inner, staging, public, and marker output before creating the exact same
-content-free receipt with `systemd_evidence_available=false`, the bounded
-`capture_failure` reason, and `oom_status=unknown`; its sole file is `result.json`.
+If that terminal failure cannot be fully captured because systemd has already
+cleared `ControlGroup`, the wrapper may preserve the sanitized inner controller
+receipt only after consuming its exact source-bound, one-use cleanup receipt. The
+result-only record is marked `systemd_evidence_available=false`,
+`capture_failure=control-group-empty`, and `oom_status=unknown`; bounded child
+resource, diagnostic, result-state, and container-status fields remain diagnostic
+only. It contains no raw log, systemd record, qcow2, screenshot, or no-OOM claim.
+The wrapper still requires successful stop/reset and confirmed absence of the unit
+and expected cgroup before upload. A missing or invalid cleanup receipt, or any other
+retainable capture-failure reason, deletes every inner, staging, public, and marker
+output and retains only the content-free unknown-status outer receipt.
 Failures before the unit starts or reaches an observed terminal failure, and any
 failed cleanup or evidence validation, produce no
 `interactive-appliance-evidence` artifact; their workflow logs remain available. An
@@ -158,6 +165,14 @@ bounded evidence may already have uploaded and remains a record of the earlier
 controller result; it is not proof that the rejected public bytes were delivered.
 After the two-day artifact expires, the longer-lived evidence can still establish
 what the independent reboot observed, but it cannot rehash the absent qcow2 bytes.
+
+Exact-head run `46202937297` at `6bb26428f928968160b9c95ef85fdc2faaa45f47`
+failed in the appliance producer and retained only an all-false, content-free outer
+receipt because systemd had already cleared `ControlGroup`. It published no qcow2
+and made no boot, systemd, cgroup, OOM, OS, signature, or release claim. The current
+diagnostic change preserves the sanitized inner result for that one capture reason
+only when the exact cleanup receipt is consumed and final unit/cgroup absence is
+proven.
 
 The diagnostic retry keeps the 5 GiB outer limit, 4 GiB child limits, and zero-swap
 policy unchanged. Failure evidence assigns each child result one fixed state:
@@ -180,11 +195,12 @@ controller mint a source-bound, one-use cleanup receipt; the wrapper consumes it
 before adopting inner evidence. A missing or malformed receipt blocks adoption of a
 pre-existing inner receipt. The full-capture outer fallback remains limited to a terminal failed unit
 that created no inner evidence path and whose wrapper-level capture and cleanup both
-succeed. The capture-unavailable fallback requires the same observed terminal
-failure plus successful stop/reset and cgroup-absence proof, discards every existing
-inner, staging, and public byte, and retains only the unknown-status receipt. Raw
-inspect output, logs, systemd records, child evidence, and arbitrary paths are not
-retained in that fallback. The cleanup probe distinguishes unavailable, empty,
+succeed. When the observed capture failure is an empty `ControlGroup`, a valid
+source-bound cleanup receipt permits only the sanitized result-only inner diagnostic
+described above; missing or invalid receipt bytes fall back to the content-free
+unknown-status receipt. Other capture-unavailable fallbacks discard every existing
+inner, staging, and public byte. Raw inspect output, logs, systemd records, and
+arbitrary paths are not retained. The cleanup probe distinguishes unavailable, empty,
 expected and mismatched control-group results. Any parsed nonempty path other than
 the exact unit path blocks fallback even when terminal failure was already observed;
 an explicit control-group mismatch remains artifact-free.
@@ -362,11 +378,15 @@ arbitrary excerpt is retained. Missing, empty, linked,
 hard-linked, special, unreadable, changing, and oversized inputs receive fixed refusal
 states. If the terminal outer unit produced no inner evidence, the wrapper may instead
 create the content-free outer receipt described above. If full systemd/cgroup capture
-is unavailable, it first requires successful stop/reset and confirmed unit and cgroup
-absence. It then removes every inner, stage, public, and marker output before retaining
-just `result.json` with `systemd_evidence_available=false`, the bounded
-`capture_failure` reason, and `oom_status=unknown`. It carries no raw log, systemd
-result, child diagnostic, cgroup receipt, or no-OOM claim. A failure before unit start
+is unavailable because `ControlGroup` is empty, an exact consumed cleanup receipt may
+retain only the sanitized inner `result.json`; it is marked
+`systemd_evidence_available=false`, `capture_failure=control-group-empty`, and
+`oom_status=unknown`. Without that receipt, or for another retainable capture reason,
+the wrapper removes every inner, stage, public, and marker output and retains the
+content-free outer result. Both paths require successful stop/reset and confirmed
+unit and cgroup absence. Neither carries a raw log, systemd result, outer-unit cgroup
+receipt, or no-OOM claim. The sanitized inner result may retain its already bounded
+child-resource cgroup diagnostics, which cannot satisfy the outer-unit gate. A failure before unit start
 or before a terminal failure is observed, a local outer-unit OOM, or any failure to
 clean up or validate the allowed inventory retains no appliance evidence artifact.
 A later public revalidation failure

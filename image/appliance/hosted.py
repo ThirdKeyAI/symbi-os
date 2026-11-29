@@ -90,13 +90,14 @@ EVIDENCE_FILE_LIMITS = {
 SUCCESS_EVIDENCE_FILES = frozenset(EVIDENCE_FILE_LIMITS)
 FAILURE_EVIDENCE_FILES = frozenset({"result.json", "systemd-result.txt"})
 UNCAPTURED_OUTER_FAILURE_FILES = frozenset({"result.json"})
+UNCAPTURED_INNER_FAILURE_FILES = frozenset({"result.json"})
 CAPTURE_FAILURE_REASONS = frozenset({
     "unit-state", "systemd-show", "systemd-record", "control-group-empty",
     "control-group-mismatch", "cgroup-path", "cgroup-resource", "cgroup-read",
-    "evidence-bounds",
+    "evidence-bounds", "systemd-unsafe",
 })
 RETAINABLE_CAPTURE_FAILURE_REASONS = CAPTURE_FAILURE_REASONS - {
-    "unit-state", "control-group-mismatch",
+    "unit-state", "control-group-mismatch", "systemd-unsafe",
 }
 OUTER_FAILURE_KIND = "outer-systemd-failure"
 OUTER_FAILURE_ATOMIC_RESULT_MAX_BYTES = 256 * 1024
@@ -134,6 +135,26 @@ PUBLIC_ARTIFACT_LIMITS = {
     "manifest.json": EVIDENCE_FILE_LIMITS["manifest.json"],
     "display.ppm": EVIDENCE_FILE_LIMITS["display.ppm"],
 }
+
+
+def _uncaptured_inner_failure_record(result, capture_failure):
+    """Mark a bounded inner failure without asserting outer-unit qualification."""
+    if (not isinstance(result, dict) or result.get("passed") is not False
+            or result.get("evidence_kind") == OUTER_FAILURE_KIND
+            or not isinstance(capture_failure, str)
+            or capture_failure not in RETAINABLE_CAPTURE_FAILURE_REASONS
+            or capture_failure != "control-group-empty"
+            or any(name in result for name in (
+                "systemd_evidence_available", "capture_failure", "oom_status",
+            ))):
+        raise ValueError("Invalid uncaptured inner appliance failure")
+    retained = dict(result)
+    retained.update({
+        "systemd_evidence_available": False,
+        "capture_failure": capture_failure,
+        "oom_status": "unknown",
+    })
+    return retained
 
 
 def source_tree(root, commit):
@@ -653,6 +674,12 @@ def consume_appliance_cleanup_receipt(root, source_commit, source_tree):
         else:
             raise ValueError("Appliance cleanup receipt survived consumption")
         os.fsync(directory)
+        try:
+            os.stat(name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError("Appliance cleanup receipt reappeared after consumption")
         directory_after = os.fstat(directory)
         directory_named = os.stat(root / ".cache", follow_symlinks=False)
         if (any(getattr(directory_before, field) != getattr(directory_after, field)
@@ -998,12 +1025,18 @@ def validate_retained_evidence(root, expected_expiry=None):
     outer_failure = result.get("evidence_kind") == OUTER_FAILURE_KIND
     uncaptured_outer_failure = (
         outer_failure and result.get("systemd_evidence_available") is False)
+    uncaptured_inner_failure = (
+        failure and not outer_failure
+        and result.get("systemd_evidence_available") is False)
     if outer_failure and not failure:
         raise ValueError("Outer appliance receipt must remain failed")
     if failure:
-        expected_failure_files = (UNCAPTURED_OUTER_FAILURE_FILES
-                                  if uncaptured_outer_failure
-                                  else FAILURE_EVIDENCE_FILES)
+        if uncaptured_outer_failure:
+            expected_failure_files = UNCAPTURED_OUTER_FAILURE_FILES
+        elif uncaptured_inner_failure:
+            expected_failure_files = UNCAPTURED_INNER_FAILURE_FILES
+        else:
+            expected_failure_files = FAILURE_EVIDENCE_FILES
         if set(entries) != expected_failure_files:
             _discard_failed_appliance_outputs(root)
             raise ValueError("Failed appliance retained non-controller evidence")
@@ -1039,12 +1072,16 @@ def validate_retained_evidence(root, expected_expiry=None):
             result.get("cleanup"), result.get("resources"), result.get("diagnostics"),
             result.get("child_results"), result.get("producer_container"),
         )
+        if uncaptured_inner_failure:
+            exact = _uncaptured_inner_failure_record(
+                exact, result.get("capture_failure"))
         if result != exact:
             raise ValueError("Appliance failure receipt changed")
         for name, resource in result["resources"].items():
             _validate_failure_resource_evidence(
                 resource, result["child_results"].get(name))
-        _systemd_result(entries["systemd-result.txt"], result)
+        if not uncaptured_inner_failure:
+            _systemd_result(entries["systemd-result.txt"], result)
         return total
 
     if set(entries) != SUCCESS_EVIDENCE_FILES:
@@ -1554,12 +1591,30 @@ def invalidate_appliance_output(root, source_binding):
     return failure
 
 
-def finalize_failed_appliance_evidence(root):
-    """Leave only one exact failure receipt after any outer-controller failure."""
+def finalize_failed_appliance_evidence(root, capture_failure=None):
+    """Leave one exact inner failure, optionally without outer-systemd evidence."""
     root = Path(root).resolve()
     evidence = root / ".cache/interactive-appliance-evidence"
     ready = root / ".cache/interactive-appliance-evidence.ready"
     result_path = evidence / "result.json"
+
+    def finish(candidate):
+        try:
+            children = {path.name for path in evidence.iterdir()}
+            if (children != {"result.json"}
+                    or not _failure_cleanup_complete(root, candidate)):
+                return False
+            if capture_failure is None:
+                return True
+            retained = _uncaptured_inner_failure_record(candidate, capture_failure)
+            _write_controller_record(evidence, retained)
+            final = unique_json(result_path.read_bytes())
+            children = {path.name for path in evidence.iterdir()}
+            return (final == retained and children == {"result.json"}
+                    and _failure_cleanup_complete(root, final))
+        except (OSError, TypeError, UnicodeError, ValueError, json.JSONDecodeError):
+            return False
+
     if not _remove_local_output(ready):
         _discard_failed_appliance_outputs(root)
         return False
@@ -1589,7 +1644,7 @@ def finalize_failed_appliance_evidence(root):
     except OSError:
         children = set()
     if result == exact:
-        if children == {"result.json"} and _failure_cleanup_complete(root, result):
+        if children == {"result.json"} and finish(result):
             return True
         _discard_failed_appliance_outputs(root)
         return False
@@ -1600,8 +1655,7 @@ def finalize_failed_appliance_evidence(root):
     except (OSError, TypeError, UnicodeError, ValueError, json.JSONDecodeError):
         _discard_failed_appliance_outputs(root)
         return False
-    if (final == sanitized and children == {"result.json"}
-            and _failure_cleanup_complete(root, final)):
+    if final == sanitized and children == {"result.json"} and finish(final):
         return True
     _discard_failed_appliance_outputs(root)
     return False
@@ -1667,6 +1721,9 @@ def main():
         return
     if sys.argv[1:] == ["--sanitize-failure"]:
         prepared = finalize_failed_appliance_evidence(Path.cwd().resolve())
+    elif len(sys.argv) == 3 and sys.argv[1] == "--sanitize-uncaptured-failure":
+        prepared = finalize_failed_appliance_evidence(
+            Path.cwd().resolve(), capture_failure=sys.argv[2])
     elif sys.argv[1:] == ["--create-outer-failure"]:
         prepared = create_outer_failure_evidence(Path.cwd().resolve())
     elif len(sys.argv) == 3 and sys.argv[1] == "--create-outer-capture-failure":

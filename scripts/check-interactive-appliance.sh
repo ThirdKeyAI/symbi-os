@@ -257,6 +257,15 @@ sanitize_evidence() {
     PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m image.appliance.hosted --sanitize-failure
 }
 
+sanitize_uncaptured_evidence() {
+  local reason=$1
+  sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin PYTHONPATH="$root" \
+    GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
+    "GITHUB_SHA=$source_commit" "SYMBI_APPLIANCE_SOURCE_TREE=$source_tree" \
+    PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m image.appliance.hosted \
+    --sanitize-uncaptured-failure "$reason"
+}
+
 create_outer_evidence() {
   sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin PYTHONPATH="$root" \
     GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
@@ -337,6 +346,43 @@ capture_outer_memory_events() {
   outer_memory_events_local_base64=$events_local
 }
 
+validate_uncaptured_systemd_failure() {
+  local canonical=$1 code key status value
+  local -A fields=()
+  while IFS='=' read -r key value; do
+    case "$key" in
+      LoadState|Type|RemainAfterExit|ActiveState|SubState|Result|OOMPolicy|\
+        MemoryPeak|MemoryMax|MemorySwapMax|MemorySwapPeak|CPUUsageNSec|\
+        ExecMainCode|ExecMainStatus) ;;
+      *) return 1 ;;
+    esac
+    [[ -z ${fields[$key]+present} ]] || return 1
+    fields[$key]=$value
+  done <<< "${canonical%$'\n'}"
+  (( ${#fields[@]} == 14 )) || return 1
+  [[ ${fields[LoadState]} == loaded \
+      && ${fields[Type]} == oneshot \
+      && ${fields[RemainAfterExit]} == yes \
+      && ${fields[ActiveState]} == failed \
+      && ${fields[SubState]} == failed \
+      && ${fields[OOMPolicy]} == stop \
+      && ${fields[MemoryMax]} == 5368709120 \
+      && ${fields[MemorySwapMax]} == 0 \
+      && ${fields[MemorySwapPeak]} == 0 \
+      && ${fields[MemoryPeak]} =~ ^(0|[1-9][0-9]{0,19})$ \
+      && ${fields[CPUUsageNSec]} =~ ^(0|[1-9][0-9]{0,19})$ \
+      && ${fields[ExecMainCode]} =~ ^(0|[1-9][0-9]{0,1})$ \
+      && ${fields[ExecMainStatus]} =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+  code=${fields[ExecMainCode]}
+  status=${fields[ExecMainStatus]}
+  case "${fields[Result]}" in
+    exit-code) (( code == 1 && status >= 1 && status <= 255 )) ;;
+    signal|timeout) (( code == 2 && status >= 1 && status <= 64 )) ;;
+    core-dump) (( code == 3 && status >= 1 && status <= 64 )) ;;
+    *) return 1 ;;
+  esac
+}
+
 capture_systemd_result() {
   local bounds=0 canonical='' control_bound=0 control_seen=0 key snapshot \
     show_status=0 valid=1 value
@@ -397,7 +443,11 @@ capture_systemd_result() {
     return 1
   fi
   if (( control_bound != 1 )); then
-    capture_failure=control-group-empty
+    if validate_uncaptured_systemd_failure "$canonical"; then
+      capture_failure=control-group-empty
+    else
+      capture_failure=systemd-unsafe
+    fi
     return 1
   fi
   if [[ -z $canonical ]]; then
@@ -473,12 +523,29 @@ evidence_status=0
 evidence_valid=0
 fallback_requested=0
 uncaptured_fallback_requested=0
+uncaptured_inner_requested=0
+capture_failure_retainable=0
+uncaptured_inner_eligible=0
 capture_systemd_result || true
 if (( systemd_captured == 0 )); then
   printf 'Appliance systemd evidence unavailable: capture_failure=%s\n' \
     "$capture_failure" >&2
 fi
-if (( systemd_captured == 1 )); then
+if (( systemd_captured == 0 && control_group_mismatch_seen == 0 \
+      && status != 0 && unit_started == 1 \
+      && unit_terminal == 1 )) && [[ $unit_outcome == failure ]]; then
+  case "$capture_failure" in
+    systemd-show|systemd-record|control-group-empty|cgroup-path|\
+      cgroup-resource|cgroup-read|evidence-bounds)
+      capture_failure_retainable=1
+      ;;
+  esac
+fi
+if (( capture_failure_retainable == 1 )) \
+    && [[ $capture_failure == control-group-empty ]]; then
+  uncaptured_inner_eligible=1
+fi
+if (( systemd_captured == 1 || uncaptured_inner_eligible == 1 )); then
   if [[ ! -e $cache/interactive-appliance-evidence && \
         ! -L $cache/interactive-appliance-evidence ]]; then
     inner_evidence_absent=1
@@ -491,8 +558,9 @@ if (( systemd_captured == 1 )); then
     [[ ! -e $evidence_ready && ! -L $evidence_ready ]] || ownership_status=5
   fi
 fi
-if (( systemd_captured == 1 \
-      && (inner_evidence_absent == 1 || inner_cleanup_receipt == 1) )); then
+if (( (systemd_captured == 1 \
+        && (inner_evidence_absent == 1 || inner_cleanup_receipt == 1)) \
+      || (uncaptured_inner_eligible == 1 && inner_cleanup_receipt == 1) )); then
   for path in "$cache/atomic-disk-evidence" "$cache/interactive-appliance-evidence" \
               "$cache/interactive-appliance-artifact"; do
     if [[ -e $path || -L $path ]]; then
@@ -512,21 +580,33 @@ if (( status != 0 && ownership_status == 0 && inner_evidence_absent == 1 \
       && [[ $unit_outcome == failure ]]; then
   fallback_requested=1
 fi
-if (( systemd_captured == 0 && control_group_mismatch_seen == 0 \
-      && status != 0 && unit_started == 1 \
-      && unit_terminal == 1 )) && [[ $unit_outcome == failure ]]; then
-  case "$capture_failure" in
-    systemd-show|systemd-record|control-group-empty|cgroup-path|\
-      cgroup-resource|cgroup-read|evidence-bounds)
-      uncaptured_fallback_requested=1
-      ;;
-  esac
+if (( capture_failure_retainable == 1 )); then
+  if (( uncaptured_inner_eligible == 1 && inner_cleanup_receipt == 1 \
+        && ownership_status == 0 )); then
+    uncaptured_inner_requested=1
+  elif (( uncaptured_inner_eligible == 0 || inner_cleanup_receipt == 0 )); then
+    uncaptured_fallback_requested=1
+  fi
 fi
-if (( fallback_requested == 0 && uncaptured_fallback_requested == 0 )); then
+if (( fallback_requested == 0 && uncaptured_fallback_requested == 0 \
+      && uncaptured_inner_requested == 0 )); then
   if (( status != 0 || ownership_status != 0 )) && ! sanitize_evidence; then
     evidence_status=4
   elif ! adopt_evidence; then
     evidence_status=4
+  else
+    evidence_prepared=1
+  fi
+fi
+if (( uncaptured_inner_requested == 1 )); then
+  if ! sanitize_uncaptured_evidence "$capture_failure"; then
+    evidence_status=0
+    uncaptured_inner_requested=0
+    uncaptured_fallback_requested=1
+  elif ! adopt_evidence; then
+    evidence_status=0
+    uncaptured_inner_requested=0
+    uncaptured_fallback_requested=1
   else
     evidence_prepared=1
   fi
@@ -559,7 +639,8 @@ fi
 if (( evidence_prepared == 1 && cleanup_status == 0 )); then
   if (( systemd_captured == 1 )) && ! write_systemd_result; then
     evidence_status=5
-  elif (( systemd_captured == 0 && uncaptured_fallback_requested == 0 )); then
+  elif (( systemd_captured == 0 && uncaptured_fallback_requested == 0 \
+          && uncaptured_inner_requested == 0 )); then
     evidence_status=5
   fi
   if (( evidence_status == 0 )); then
