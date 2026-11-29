@@ -32,6 +32,18 @@ MANIFEST_TYPES = {"application/vnd.oci.image.manifest.v1+json",
 CAPABILITY_FIELDS = ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
 STORAGE_BYTES = 8 * 1024**3
 HOST_RESERVE_BYTES = 4 * 1024**3
+STORAGE_PROFILES = {
+    "headless-base": {
+        "backing": "headless-base-storage.ext4",
+        "label": "SYMBIHEADLESS",
+        "mount_prefix": "symbi-headless-base-",
+    },
+    "headless-selinux-artifact": {
+        "backing": "headless-selinux-artifact-storage.ext4",
+        "label": "SYMBISELINUX",
+        "mount_prefix": "symbi-headless-selinux-",
+    },
+}
 HOST_CONTAINERS = Path("/var/lib/containers")
 STORAGE_TOOLS = {"mount": "/usr/bin/mount", "umount": "/usr/bin/umount",
                  "losetup": "/usr/sbin/losetup", "findmnt": "/usr/bin/findmnt",
@@ -604,9 +616,13 @@ def _verify_mount(row, mountpoint, loop):
     return capacity
 
 
-def create_storage(root, evidence, run_id, attempt):
+def create_storage(root, evidence, run_id, attempt, *,
+                   profile="headless-base"):
     if not re.fullmatch(r"[0-9]{1,32}", run_id) or not re.fullmatch(r"[0-9]{1,8}", attempt):
         raise ValueError("invalid hosted run identity for private storage")
+    if profile not in STORAGE_PROFILES:
+        raise ValueError("unknown private storage profile")
+    storage_profile = STORAGE_PROFILES[profile]
     cache = root / ".cache"
     if cache.is_symlink() or not cache.is_dir() or cache.resolve() != cache:
         raise ValueError("headless cache root must be a direct directory")
@@ -615,7 +631,7 @@ def create_storage(root, evidence, run_id, attempt):
         raise ValueError("host lacks the private storage ceiling plus reserve")
     if os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt"):
         raise ValueError("headless verifier lacks a private mount namespace")
-    backing = cache / "headless-base-storage.ext4"
+    backing = cache / storage_profile["backing"]
     if backing.exists() or backing.is_symlink():
         raise ValueError("private storage backing must start absent")
     descriptor = os.open(backing, os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -629,7 +645,8 @@ def create_storage(root, evidence, run_id, attempt):
                                owner=0)
     filesystem_uuid = str(uuid.uuid4())
     formatted = bounded_run(
-        [STORAGE_TOOLS["mkfs.ext4"], "-q", "-F", "-m", "0", "-L", "SYMBIHEADLESS",
+        [STORAGE_TOOLS["mkfs.ext4"], "-q", "-F", "-m", "0", "-L",
+         storage_profile["label"],
          "-U", filesystem_uuid, "-E", "lazy_itable_init=0,lazy_journal_init=0",
          str(backing)], 90, evidence, "storage-mkfs")
     formatted.check_returncode()
@@ -638,13 +655,15 @@ def create_storage(root, evidence, run_id, attempt):
                         CLEANUP_TIMEOUT, evidence, "storage-blkid")
     blkid.check_returncode()
     fields = _parse_blkid(blkid.stdout)
-    if (fields.get("TYPE") != "ext4" or fields.get("LABEL") != "SYMBIHEADLESS"
+    if (fields.get("TYPE") != "ext4"
+            or fields.get("LABEL") != storage_profile["label"]
             or fields.get("UUID") != filesystem_uuid):
         raise ValueError("private storage filesystem identity changed")
     rows, no_loop = associated_loops(backing, evidence, "storage-loops-before")
     if rows:
         raise ValueError("private storage backing was already loop-attached")
-    mountpoint = Path("/run") / ("symbi-headless-base-" + run_id + "-" + attempt)
+    mountpoint = Path("/run") / (
+        storage_profile["mount_prefix"] + run_id + "-" + attempt)
     if mountpoint.exists() or mountpoint.is_symlink():
         raise ValueError("private storage mountpoint must start absent")
     mountpoint.mkdir(mode=0o700)
@@ -691,7 +710,8 @@ def create_storage(root, evidence, run_id, attempt):
                        f"volume_path = \"{mountpoint / 'root/volumes'}\"\n")
     containers_conf_identity = _write_exclusive(containers_conf, containers_text)
     containers_conf_sha256 = sha256(containers_conf)
-    return {"backing": backing, "backing_identity": identity,
+    return {"profile": profile, "backing": backing,
+            "backing_identity": identity,
             "filesystem_uuid": filesystem_uuid, "mountpoint": mountpoint,
             "mountpoint_identity": mount_identity, "loop": loop,
             "capacity_bytes": capacity, "auth": auth,

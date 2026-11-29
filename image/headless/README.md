@@ -151,6 +151,24 @@ host reserve. Success is published only after normal restoration of the bound
 persistent-storage path, backing removal, unchanged resource limits, zero swap
 and zero OOM events.
 
+The manual-only `headless-selinux-artifact.yml` observation workflow now wires
+those reviewed package bytes to the offline two-pass controller. Before either
+pass it revalidates the producer run and artifact API records, ZIP digest,
+secureblue signature, signed index-to-child relationship and private-store base
+identity. The enclosing unit permits one CPU, caps memory at 4 GiB, disables
+swap, and places all OCI writes on a distinct 8 GiB ext4 filesystem. Each pass
+still runs as UID 10001 with no network and its separate 1 GiB, one-CPU,
+64-task boundary. Success retains both byte-identical observations and their
+semantic policy evidence; neither candidate is selected or consumable. A
+second bounded unit verifies that no mount, loop device or backing file
+survived cleanup.
+
+That workflow has not been dispatched. There is no hosted build observation,
+retained candidate result or reviewed output lock, so `compatibility_verified`,
+`os_qualified` and `release_qualified` remain false. This qualification-only
+workflow publishes no image and is not triggered by pushes or pull requests.
+The later headless image workflow remains the single assembly workflow.
+
 ## Administration and grants
 
 Each machine is provisioned with a strict, per-machine Butane configuration that
