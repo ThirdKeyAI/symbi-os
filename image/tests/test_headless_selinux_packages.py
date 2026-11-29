@@ -63,6 +63,164 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
         self.assertIs(trust["qualified"], False)
         self.assertIs(trust["os_qualified"], False)
 
+    def test_headless_uses_slirp_without_host_loopback_or_published_ports(self):
+        self.assertEqual(
+            self.inventory.package_network_mode("headless-selinux"),
+            "slirp4netns:allow_host_loopback=false,enable_ipv6=false")
+        self.assertEqual(
+            self.inventory.package_network_mode("container-runtime"),
+            "bridge")
+        mode = self.inventory.HEADLESS_NETWORK_MODE
+        self.assertTrue(mode.startswith("slirp4netns:"))
+        self.assertFalse(mode.startswith(("host", "pasta", "bridge")))
+        self.assertIn("allow_host_loopback=false", mode)
+        self.assertIn("enable_ipv6=false", mode)
+        self.assertNotIn("--dns", mode)
+        self.assertNotIn("publish", mode)
+        source = (ROOT / "image/hyprland/resolve_packages.py").read_text()
+        self.assertLess(
+            source.index("run('dns-preflight'"),
+            source.index("run('resolve-download'"))
+
+    def test_slirp_helper_must_be_direct_exact_and_feature_complete(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            helper = root / "slirp4netns"
+            helper.write_bytes(b"bounded helper")
+            helper.chmod(0o755)
+            identity = self.inventory.inspect_slirp4netns(
+                helper, expected_uid=os.getuid(), expected_gid=os.getgid())
+            self.assertEqual(identity["path"], str(helper))
+            self.assertEqual(
+                identity["sha256"],
+                hashlib.sha256(b"bounded helper").hexdigest())
+
+            alias = root / "helper-link"
+            alias.symlink_to(helper)
+            with self.assertRaises(ValueError):
+                self.inventory.inspect_slirp4netns(
+                    alias, expected_uid=os.getuid(), expected_gid=os.getgid())
+
+            helper.chmod(0o775)
+            with self.assertRaises(ValueError):
+                self.inventory.inspect_slirp4netns(
+                    helper, expected_uid=os.getuid(), expected_gid=os.getgid())
+
+            helper.chmod(0o755)
+            proc = root / "proc"
+            process = proc / "123"
+            process.mkdir(parents=True)
+            (process / "exe").symlink_to(helper)
+            fields = ["S", *(["0"] * 18), "456"]
+            (process / "stat").write_text("123 (slirp4netns) " +
+                                           " ".join(fields) + "\n")
+            self.assertEqual(
+                self.inventory.slirp4netns_processes(identity, proc),
+                [{"pid": 123, "start_time_ticks": 456}])
+
+            info = {"host": {"slirp4netns": {
+                "executable": "/usr/bin/slirp4netns",
+                "package": "slirp4netns-test",
+                "version": "slirp4netns version 1.3.3",
+            }}, "version": {
+                "Version": "5.7.0",
+                "APIVersion": "5.7.0",
+                "BuildOrigin": "Ubuntu",
+                "OsArch": "linux/amd64",
+            }}
+
+            class Result:
+                returncode = 0
+                stderr = ""
+
+                def __init__(self, stdout):
+                    self.stdout = stdout
+
+                def check_returncode(self):
+                    return None
+
+            def bounded(command, _timeout, _evidence, _name):
+                if command[-1] == "--version":
+                    return Result("slirp4netns version 1.3.3\n")
+                return Result(
+                    "--disable-host-loopback --enable-sandbox "
+                    "--enable-seccomp\n")
+
+            with mock.patch.object(
+                    self.inventory, "inspect_slirp4netns",
+                    return_value=identity):
+                qualified = self.inventory.qualify_slirp4netns(
+                    info, root, bounded)
+            self.assertEqual(
+                qualified["required_features"],
+                ["--disable-host-loopback", "--enable-sandbox",
+                 "--enable-seccomp"])
+            self.assertEqual(
+                qualified["podman_semantics"]["version"], "5.7.0")
+
+            changed_info = copy.deepcopy(info)
+            changed_info["version"]["Version"] = "5.8.0"
+            with mock.patch.object(
+                    self.inventory, "inspect_slirp4netns",
+                    return_value=identity), self.assertRaises(ValueError):
+                self.inventory.qualify_slirp4netns(
+                    changed_info, root, bounded)
+
+            def missing_feature(command, _timeout, _evidence, _name):
+                if command[-1] == "--version":
+                    return Result("slirp4netns version 1.3.3\n")
+                return Result("--disable-host-loopback --enable-sandbox\n")
+
+            with mock.patch.object(
+                    self.inventory, "inspect_slirp4netns",
+                    return_value=identity), self.assertRaises(ValueError):
+                self.inventory.qualify_slirp4netns(
+                    info, root, missing_feature)
+
+            with mock.patch.object(
+                    Path, "read_text", side_effect=PermissionError), \
+                    self.assertRaises(PermissionError):
+                self.inventory.slirp4netns_processes(identity, proc)
+
+    def test_guest_network_context_is_bounded_and_explicit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resolver = root / "resolv.conf"
+            nsswitch = root / "nsswitch.conf"
+            mountinfo = root / "mountinfo"
+            resolver.write_text("nameserver 10.0.2.3\n")
+            nsswitch.write_text("hosts: files dns\n")
+            mountinfo.write_text(
+                "1 2 0:1 / /etc/resolv.conf rw - tmpfs tmpfs rw\n")
+            context = self.resolver.network_context(
+                resolver, nsswitch, mountinfo)
+            self.assertEqual(context["schema"], 1)
+            self.assertEqual(
+                context["files"]["resolv.conf"]["content"],
+                "nameserver 10.0.2.3\n")
+            self.assertEqual(len(context["resolv_mounts"]), 1)
+            actual = root / "actual-resolv.conf"
+            actual.write_text("nameserver 10.0.2.4\n")
+            resolver.unlink()
+            resolver.symlink_to(actual)
+            context = self.resolver.network_context(
+                resolver, nsswitch, mountinfo)
+            self.assertEqual(
+                context["files"]["resolv.conf"]["kind"], "symlink")
+            self.assertEqual(
+                context["files"]["resolv.conf"]["symlink_target"],
+                str(actual))
+            resolver.unlink()
+            resolver.write_bytes(b"x" * 65537)
+            with self.assertRaises(ValueError):
+                self.resolver.network_context(
+                    resolver, nsswitch, mountinfo)
+            resolver.unlink()
+            os.mkfifo(resolver)
+            with self.assertRaises(ValueError):
+                self.resolver.network_context(
+                    resolver, nsswitch, mountinfo)
+
     def test_image_owned_key_must_be_direct_regular_and_exact(self):
         reviewed = b"reviewed Fedora key\n"
         with tempfile.TemporaryDirectory() as temporary:
@@ -522,7 +680,7 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
 
     def test_headless_success_gate_requires_every_cleanup_and_resource_proof(self):
         limits = {
-            "memory.max": "3221225472",
+            "memory.max": "4294967296",
             "memory.swap.max": "0",
             "cpu.max": "200000 100000",
             "pids.max": "256",
@@ -547,6 +705,7 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
             "storage_teardown_confirmed": True,
             "backing_absent": True,
             "evidence_retained": True,
+            "network_helper_cleanup_confirmed": True,
         }
         passed, blockers = self.inventory.headless_final_gate(**arguments)
         self.assertTrue(passed)
@@ -555,7 +714,7 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
                 "candidate_passed", "cleanup_confirmed",
                 "host_state_restored", "host_state_normal_unmount",
                 "storage_teardown_confirmed", "backing_absent",
-                "evidence_retained"):
+                "evidence_retained", "network_helper_cleanup_confirmed"):
             changed = dict(arguments)
             changed[name] = False
             with self.subTest(missing=name):
@@ -627,7 +786,16 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
                 for node in ast.walk(main) if isinstance(node, ast.Try)),
                 guarded_call + " failure must not bypass later finalization")
 
-        final_gate = calls("headless_final_gate")
+        final_gate_nodes = [
+            node for node in ast.walk(main)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "headless_final_gate"]
+        final_gate = sorted(node.lineno for node in final_gate_nodes)
+        self.assertEqual(len(final_gate_nodes), 2)
+        self.assertTrue(all(
+            len(node.args) == 10 and not node.keywords
+            for node in final_gate_nodes))
         result_writes = sorted(
             node.lineno for node in ast.walk(main)
             if isinstance(node, ast.Call)
@@ -846,6 +1014,9 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
                 '"GITHUB_RUN_ID=$GITHUB_RUN_ID"',
                 '"GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT"'):
             self.assertIn(boundary, wrapper)
+        self.assertIn("memory_max=3G", wrapper)
+        self.assertIn("memory_max=4G", wrapper)
+        self.assertIn('[[ "$profile" == headless-selinux ]]', wrapper)
         source = (ROOT / "image/hyprland/package_inventory.py").read_text()
         for boundary in (
                 "create_storage(", "validate_podman_store(",

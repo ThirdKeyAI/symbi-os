@@ -25,6 +25,13 @@ MAX_EVIDENCE_DIRECTORIES = 1024
 MAX_EVIDENCE_FILES = 4096
 MAX_EVIDENCE_BYTES = 64 * 1024**2
 MAX_EVIDENCE_DEPTH = 64
+HEADLESS_NETWORK_MODE = (
+    'slirp4netns:allow_host_loopback=false,enable_ipv6=false')
+SLIRP4NETNS = Path('/usr/bin/slirp4netns')
+PODMAN_SLIRP_SEMANTICS_VERSION = '5.7.0'
+SLIRP4NETNS_VERSION = '1.3.3'
+MAX_HELPER_BYTES = 32 * 1024**2
+DNS_PROBE_HOST = 'mirrors.fedoraproject.org'
 
 
 def digest(path):
@@ -49,6 +56,172 @@ def requirements_input(root, profile):
     if not path.is_file() or path.is_symlink() or path.resolve() != path:
         raise ValueError('Package requirements must be a regular reviewed file without linked parents')
     return relative
+
+
+def package_network_mode(profile):
+    """Keep legacy discovery unchanged and isolate the headless resolver."""
+    if profile == 'headless-selinux':
+        return HEADLESS_NETWORK_MODE
+    return 'bridge'
+
+
+def inspect_slirp4netns(path=SLIRP4NETNS, *, expected_uid=0,
+                        expected_gid=0):
+    """Hash one direct, root-owned helper without following path links."""
+    path = Path(path)
+    if not path.is_absolute():
+        raise ValueError('slirp4netns path must be absolute')
+    parent = Path(path.anchor)
+    for component in path.parts[1:-1]:
+        parent /= component
+        parent_info = parent.lstat()
+        if not stat.S_ISDIR(parent_info.st_mode):
+            raise ValueError('slirp4netns has a linked path component')
+    direct = path.lstat()
+    if (not stat.S_ISREG(direct.st_mode) or direct.st_nlink != 1
+            or direct.st_uid != expected_uid or direct.st_gid != expected_gid
+            or stat.S_IMODE(direct.st_mode) != 0o755
+            or not 0 < direct.st_size <= MAX_HELPER_BYTES):
+        raise ValueError('slirp4netns helper identity is unsafe')
+    descriptor = os.open(
+        path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(descriptor)
+        if _file_identity(opened) != _file_identity(direct):
+            raise ValueError('slirp4netns changed while opening')
+        value = hashlib.sha256()
+        count = 0
+        while True:
+            chunk = os.read(descriptor, min(1024 * 1024,
+                                            MAX_HELPER_BYTES + 1 - count))
+            if not chunk:
+                break
+            count += len(chunk)
+            if count > MAX_HELPER_BYTES:
+                raise ValueError('slirp4netns exceeds the helper bound')
+            value.update(chunk)
+        if (count != opened.st_size
+                or _file_identity(os.fstat(descriptor)) !=
+                _file_identity(opened)):
+            raise ValueError('slirp4netns changed while hashing')
+    finally:
+        os.close(descriptor)
+    return {
+        'path': str(path), 'bytes': count, 'uid': opened.st_uid,
+        'gid': opened.st_gid, 'mode': stat.S_IMODE(opened.st_mode),
+        'links': opened.st_nlink, 'device': opened.st_dev,
+        'inode': opened.st_ino, 'sha256': value.hexdigest(),
+    }
+
+
+def slirp4netns_processes(identity, proc_root=Path('/proc')):
+    """Inventory only processes executing the exact reviewed helper inode."""
+    if (not isinstance(identity, dict)
+            or type(identity.get('device')) is not int
+            or type(identity.get('inode')) is not int):
+        raise ValueError('slirp4netns identity is incomplete')
+    rows = []
+    for process in sorted(
+            (entry for entry in Path(proc_root).iterdir()
+             if entry.name.isdigit()), key=lambda entry: int(entry.name)):
+        try:
+            executable = (process / 'exe').stat()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if ((executable.st_dev, executable.st_ino) !=
+                (identity['device'], identity['inode'])):
+            continue
+        try:
+            raw = (process / 'stat').read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        parts = raw.split(') ', 1)
+        if len(parts) != 2:
+            raise ValueError('malformed slirp4netns process identity')
+        fields = parts[1].split()
+        if len(fields) <= 19:
+            raise ValueError('malformed slirp4netns process identity')
+        rows.append({'pid': int(process.name),
+                     'start_time_ticks': int(fields[19])})
+    return rows
+
+
+def resource_snapshot(group, evidence, name):
+    """Retain one bounded phase view of the enclosing resource unit."""
+    if re.fullmatch(r'[a-z0-9-]+', name) is None:
+        raise ValueError('resource snapshot name is unsafe')
+    fields = ('memory.max', 'memory.current', 'memory.peak',
+              'memory.swap.max', 'memory.swap.current', 'memory.events',
+              'cpu.max', 'cpu.stat', 'pids.max', 'pids.current')
+    result = {field: (Path(group) / field).read_text().strip()
+              for field in fields}
+    (Path(evidence) / ('resource-' + name + '.json')).write_text(
+        json.dumps(result, indent=2) + '\n')
+    return result
+
+
+def qualify_slirp4netns(info, evidence, bounded_run):
+    """Require the observed Podman helper and its isolation features."""
+    try:
+        observed = info['host']['slirp4netns']
+        podman_version = info['version']
+        if (set(observed) != {'executable', 'package', 'version'}
+                or observed['executable'] != str(SLIRP4NETNS)
+                or not all(isinstance(observed[name], str)
+                           and observed[name]
+                           for name in ('package', 'version'))):
+            raise ValueError('Podman reported an unexpected slirp4netns helper')
+        if (podman_version.get('Version') !=
+                PODMAN_SLIRP_SEMANTICS_VERSION
+                or podman_version.get('APIVersion') !=
+                PODMAN_SLIRP_SEMANTICS_VERSION
+                or podman_version.get('BuildOrigin') != 'Ubuntu'
+                or podman_version.get('OsArch') != 'linux/amd64'):
+            raise ValueError('Podman rootful slirp semantics are unreviewed')
+    except (KeyError, TypeError) as error:
+        raise ValueError('Podman slirp4netns inventory is incomplete') from error
+    identity = inspect_slirp4netns()
+    version = bounded_run(
+        [str(SLIRP4NETNS), '--version'], 15, evidence,
+        'slirp4netns-version')
+    version.check_returncode()
+    help_result = bounded_run(
+        [str(SLIRP4NETNS), '--help'], 15, evidence, 'slirp4netns-help')
+    help_result.check_returncode()
+    help_text = help_result.stdout + help_result.stderr
+    features = ('--disable-host-loopback', '--enable-sandbox',
+                '--enable-seccomp')
+    version_text = version.stdout + version.stderr
+    if (version_text.strip() != observed['version'].strip()
+            or version_text.splitlines()[:1] != [
+                'slirp4netns version ' + SLIRP4NETNS_VERSION]
+            or any(feature not in help_text for feature in features)):
+        raise ValueError('slirp4netns lacks required isolation features')
+    result = {
+        'schema': 1,
+        'identity': identity,
+        'podman_inventory': observed,
+        'podman_semantics': {
+            'version': podman_version['Version'],
+            'api_version': podman_version['APIVersion'],
+            'build_origin': podman_version['BuildOrigin'],
+            'os_arch': podman_version['OsArch'],
+        },
+        'required_features': list(features),
+        'network_mode': HEADLESS_NETWORK_MODE,
+    }
+    (Path(evidence) / 'slirp4netns-helper.json').write_text(
+        json.dumps(result, indent=2) + '\n')
+    return result
+
+
+def write_slirp4netns_processes(identity, evidence, name):
+    if name not in ('before', 'after'):
+        raise ValueError('slirp4netns process phase is invalid')
+    rows = slirp4netns_processes(identity)
+    (Path(evidence) / ('slirp4netns-processes-' + name + '.json')).write_text(
+        json.dumps({'schema': 1, 'processes': rows}, indent=2) + '\n')
+    return rows
 
 
 CONTAINER_CLOSURE_FIELDS = {
@@ -427,7 +600,8 @@ def copy_exact_candidate_rpms(source, destination, packages):
 def headless_final_gate(candidate_passed, final, limits, cleanup_confirmed,
                         host_state_restored, host_state_normal_unmount,
                         storage_teardown_confirmed, backing_absent,
-                        evidence_retained):
+                        evidence_retained,
+                        network_helper_cleanup_confirmed):
     """Return the final hosted result and explicit failed gate names."""
     failures = []
     if candidate_passed is not True:
@@ -444,6 +618,8 @@ def headless_final_gate(candidate_passed, final, limits, cleanup_confirmed,
         failures.append('storage-teardown')
     if backing_absent is not True:
         failures.append('storage-backing')
+    if network_helper_cleanup_confirmed is not True:
+        failures.append('network-helper-cleanup')
     if (not isinstance(final, dict) or not isinstance(limits, dict)
             or any(final.get(name) != value
                    for name, value in limits.items())):
@@ -624,6 +800,7 @@ def main():
         'walker-build', 'tolaria-build', 'container-runtime',
         'headless-selinux'), default='hyprland')
     args = parser.parse_args()
+    headless = args.profile == 'headless-selinux'
     root = Path.cwd()
     selected_requirements = requirements_input(root, args.profile)
     sys.path.insert(0, str(root / 'image/toolchain'))
@@ -638,10 +815,11 @@ def main():
     names = ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')
     limits = {name: (group / name).read_text().strip() for name in names}
     (evidence / 'cgroup-limits.json').write_text(json.dumps(limits, indent=2) + '\n')
-    assert limits == {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}
+    expected_memory = '4294967296' if headless else '3221225472'
+    assert limits == {'memory.max': expected_memory, 'memory.swap.max': '0',
+                      'cpu.max': '200000 100000', 'pids.max': '256'}
     output = root / '.cache/fedora-package-output'
     run_output = output
-    headless = args.profile == 'headless-selinux'
     private_storage = None
     podman = None
     podman_env = None
@@ -656,6 +834,9 @@ def main():
     host_state_restored = False
     host_state_normal_unmount = False
     storage_teardown_confirmed = False
+    network_helper_cleanup_confirmed = False
+    slirp_qualification = None
+    slirp_processes_before = None
     recovery_authorized = False
     summary = None
     failure = None
@@ -788,8 +969,13 @@ def main():
                 podman + ['info', '--format=json'], 30, evidence,
                 'headless-podman-info', env=podman_env)
             info_result.check_returncode()
+            podman_info = unique_json_output(info_result.stdout)
             private_store = validate_podman_store(
-                unique_json_output(info_result.stdout), private_storage)
+                podman_info, private_storage)
+            slirp_qualification = qualify_slirp4netns(
+                podman_info, evidence, bounded_run)
+            slirp_processes_before = write_slirp4netns_processes(
+                slirp_qualification['identity'], evidence, 'before')
             host_state_after_info = revalidate_private_host_state(
                 private_storage, evidence, 'after-host-info')
             (evidence / 'headless-private-storage.json').write_text(
@@ -836,6 +1022,11 @@ def main():
                 pull + [resolver_image], 1200, evidence, 'pull',
                 8 * 1024**2, env=podman_env)
             pull_result.check_returncode()
+            resource_snapshot(group, evidence, 'after-pull')
+            host_dns = bounded_run(
+                ['/usr/bin/getent', 'ahostsv4', DNS_PROBE_HOST],
+                15, evidence, 'host-dns-preflight')
+            host_dns.check_returncode()
         else:
             with (evidence / 'pull.log').open('w') as log:
                 subprocess.run(
@@ -853,7 +1044,8 @@ def main():
         command = podman + ['run', '--rm', '--pull=never']
         if headless:
             command.append('--name=' + container)
-        command += ['--user=0', '--read-only', '--network=bridge',
+        command += ['--user=0', '--read-only',
+                            '--network=' + package_network_mode(args.profile),
                             '--cgroup-parent=/' + str(group.relative_to('/sys/fs/cgroup')),
                             '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128',
                             '--memory=2g', '--memory-swap=2g', '--cpus=1',
@@ -862,9 +1054,13 @@ def main():
                             '--env=PYTHONDONTWRITEBYTECODE=1', '--env=LANG=C.UTF-8',
                             '--entrypoint=/usr/bin/python3', resolver_image, '/inputs/resolve_packages.py']
         if headless:
-            resolver_result = bounded_run(
-                command, 1500, evidence, 'resolver-container',
-                8 * 1024**2, env=podman_env)
+            resource_snapshot(group, evidence, 'before-resolver')
+            try:
+                resolver_result = bounded_run(
+                    command, 1500, evidence, 'resolver-container',
+                    8 * 1024**2, env=podman_env)
+            finally:
+                resource_snapshot(group, evidence, 'after-resolver')
             resolver_result.check_returncode()
         else:
             subprocess.run(command, check=True, timeout=1500)
@@ -952,6 +1148,15 @@ def main():
                 private_cleanup = cleanup_private_store(
                     podman, podman_env, container, evidence)
                 cleanup_confirmed = True
+                if (slirp_qualification is None
+                        or slirp_processes_before is None):
+                    raise ValueError(
+                        'slirp4netns cleanup evidence is unavailable')
+                slirp_processes_after = write_slirp4netns_processes(
+                    slirp_qualification['identity'], evidence, 'after')
+                if slirp_processes_after != slirp_processes_before:
+                    raise ValueError('slirp4netns helper survived cleanup')
+                network_helper_cleanup_confirmed = True
             except Exception as error:
                 finalization_failures.append(
                     'private-store-cleanup: ' + type(error).__name__ + ': '
@@ -1039,7 +1244,7 @@ def main():
                 cleanup_confirmed and recovery_authorized,
                 host_state_restored, host_state_normal_unmount,
                 storage_teardown_confirmed, backing_absent,
-                evidence_retained)
+                evidence_retained, network_helper_cleanup_confirmed)
             if finalization_failures:
                 passed = False
                 gate_failures.append('finalization')
@@ -1062,6 +1267,8 @@ def main():
                 'cleanup_marker_written': recovery_authorized,
                 'storage_teardown_confirmed': storage_teardown_confirmed,
                 'private_storage_removed': backing_absent,
+                'network_helper_cleanup_confirmed':
+                    network_helper_cleanup_confirmed,
                 'resource_final': final,
                 'final_gate_failures': gate_failures,
                 'finalization_failures': finalization_failures,
@@ -1087,7 +1294,7 @@ def main():
         else:
             passed, resource_failures = headless_final_gate(
                 candidate_passed, final, limits, True, True, True,
-                True, True, evidence_retained)
+                True, True, evidence_retained, True)
             if finalization_failures:
                 passed = False
                 resource_failures.append('finalization')

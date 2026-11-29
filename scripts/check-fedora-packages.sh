@@ -36,11 +36,15 @@ restore_artifact_ownership() {
 trap restore_artifact_ownership EXIT
 
 unit="symbi-fedora-packages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+memory_max=3G
+if [[ "$profile" == headless-selinux ]]; then
+  memory_max=4G
+fi
 post_status=0
 evidence_status=0
 set +e
 sudo systemd-run --unit="$unit" --wait --pipe --working-directory="$root" \
-  --property=MemoryMax=3G --property=MemorySwapMax=0 --property=CPUQuota=200% \
+  --property="MemoryMax=$memory_max" --property=MemorySwapMax=0 --property=CPUQuota=200% \
   --property=TasksMax=256 --property=Nice=10 --property=RuntimeMaxSec=45min \
   --property=Delegate=yes --property=DelegateSubgroup=supervisor --property=KillMode=control-group \
   --property=PrivateMounts=yes --property=UMask=0077 \

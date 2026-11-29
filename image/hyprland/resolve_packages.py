@@ -17,6 +17,85 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def _network_file_identity(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+            info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _bounded_file(path, limit=65536):
+    """Read one diagnostic file without allowing an unbounded artifact."""
+    descriptor = os.open(
+        Path(path), os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode)
+                or before.st_size > limit):
+            raise ValueError('Network diagnostic input is not bounded')
+        content = bytearray()
+        while len(content) <= limit:
+            chunk = os.read(descriptor, min(65536, limit + 1 - len(content)))
+            if not chunk:
+                break
+            content.extend(chunk)
+        after = os.fstat(descriptor)
+        if (len(content) > limit
+                or _network_file_identity(before) !=
+                _network_file_identity(after)):
+            raise ValueError('Network diagnostic file exceeds its bound')
+        return bytes(content), before
+    finally:
+        os.close(descriptor)
+
+
+def network_context(resolver=Path('/etc/resolv.conf'),
+                    nsswitch=Path('/etc/nsswitch.conf'),
+                    mountinfo=Path('/proc/self/mountinfo')):
+    """Describe the resolver inputs presented to this exact container."""
+    result = {'schema': 1, 'files': {}, 'resolv_mounts': []}
+    for name, path in (('resolv.conf', Path(resolver)),
+                       ('nsswitch.conf', Path(nsswitch))):
+        direct = path.lstat()
+        symlink_target = (os.readlink(path)
+                          if stat.S_ISLNK(direct.st_mode) else None)
+        content, opened = _bounded_file(path)
+        direct_after = path.lstat()
+        if (_network_file_identity(direct) !=
+                _network_file_identity(direct_after)
+                or (symlink_target is not None
+                    and os.readlink(path) != symlink_target)):
+            raise ValueError('Network diagnostic path changed while reading')
+        resolved = path.resolve(strict=True)
+        if (_network_file_identity(resolved.stat()) !=
+                _network_file_identity(opened)
+                or (stat.S_ISREG(direct.st_mode)
+                    and _network_file_identity(direct) !=
+                    _network_file_identity(opened))):
+            raise ValueError('Network diagnostic target changed while reading')
+        text = content.decode('utf-8', errors='strict')
+        row = {
+            'path': str(path),
+            'kind': ('symlink' if stat.S_ISLNK(direct.st_mode)
+                     else 'regular' if stat.S_ISREG(direct.st_mode)
+                     else 'other'),
+            'symlink_target': symlink_target,
+            'resolved': str(resolved),
+            'bytes': len(content),
+            'sha256': hashlib.sha256(content).hexdigest(),
+            'content': text,
+        }
+        result['files'][name] = row
+    mount_content, _mount_identity = _bounded_file(
+        mountinfo, 1024 * 1024)
+    mount_rows = mount_content.decode(
+        'utf-8', errors='strict').splitlines()
+    result['resolv_mounts'] = [
+        line for line in mount_rows
+        if ' /etc/resolv.conf ' in line or line.endswith(' /etc/resolv.conf')]
+    if len(result['resolv_mounts']) > 4:
+        raise ValueError('Resolver mount evidence is ambiguous')
+    return result
+
+
 def inspect_image_owned_key(path, reviewed_bytes, expected_sha256,
                             expected_uid=0, expected_gid=0):
     """Describe and verify one direct, bounded regular key file."""
@@ -341,6 +420,12 @@ def main():
             validate_installed_roots(requirements, installed_roots)
             record['installed_root_nevras'] = installed_roots
             save()
+        if headless:
+            (evidence / 'network-context.json').write_text(
+                json.dumps(network_context(), indent=2) + '\n')
+            run('dns-preflight',
+                ['/usr/bin/getent', 'ahostsv4',
+                 'mirrors.fedoraproject.org'], timeout=15)
         # The root filesystem is read-only. DNF gets only the two reviewed Fedora
         # repos and private cache/log/state paths. Both command forms only download.
         command = resolve_command(requirements, installed_roots)
