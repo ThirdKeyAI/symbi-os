@@ -92,8 +92,10 @@ class WorkflowScopeTests(unittest.TestCase):
         for value in ('"--read-only"', '"--network=none"', '"--user=10001:10001"',
                       '"--cap-drop=ALL"', '"--security-opt=no-new-privileges"',
                       '"--memory=512m"', '"--memory-swap=512m"', '"--cpus=0.5"',
-                      '"--pids-limit=64"'):
+                      '"--pids-limit=64"',
+                      '"--tmpfs=/tmp:rw,noexec,nodev,nosuid,size=16m,mode=1777,notmpcopyup"'):
             self.assertIn(value, controller)
+        self.assertNotRegex(controller, r'"--tmpfs=[^"]*(?:uid|gid)=')
         self.assertIn('"--events-backend=none"', controller)
         self.assertIn('"CONTAINERS_CONF"', controller)
         self.assertLess(420, 40 * 60)

@@ -1481,7 +1481,8 @@ def main():
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=64",
             "--memory=512m", "--memory-swap=512m", "--cpus=0.5",
             "--cgroup-parent=/" + str(group.relative_to("/sys/fs/cgroup")),
-            "--tmpfs=/tmp:rw,noexec,nodev,nosuid,size=16m,mode=700,uid=10001,gid=10001",
+            # A private sticky tmpfs stays writable to the non-root inventory user.
+            "--tmpfs=/tmp:rw,noexec,nodev,nosuid,size=16m,mode=1777,notmpcopyup",
             "--mount", "type=bind,src=" + str(contract_path) + ",dst=/qualification/base-contract.json,ro",
             "--entrypoint=/usr/bin/python3", image_id, "-", "/qualification/base-contract.json"]
         guest = bounded_run(command, GUEST_TIMEOUT, evidence, "guest-inventory",
