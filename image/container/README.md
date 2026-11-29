@@ -273,7 +273,10 @@ The schema-3 lock also contains an exact pending evidence-review slot. It can
 advance to `artifact-ready` only with a reviewed successful workflow identity,
 evidence-artifact identity and result hash; that transition still does not make
 the generated image selected or qualified. It authorizes only a later successful
-run to retain its separately revalidated output.
+run to retain its separately revalidated output. The dormant retention validator
+accepts no manifest/hash-only substitute: it descriptor-copies the archive,
+performs the bounded OCI-layout validation, and checks the generated target,
+tested config and tested-source binding before it can report ready.
 
 The manual `containers` choice in the shared Fedora runtime workflow is a
 preflight skeleton. It verifies the retained signed gVisor Debian repository

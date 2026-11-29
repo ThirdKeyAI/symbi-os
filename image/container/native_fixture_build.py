@@ -8,6 +8,7 @@ and blobs, verifies each uncompressed layer diff ID, and records provenance
 without a qualification claim.
 """
 import argparse
+from contextlib import contextmanager
 import gzip
 import hashlib
 import io
@@ -18,6 +19,7 @@ import re
 import shutil
 import stat
 import tarfile
+import tempfile
 
 from image.atomic.contract import unpack_oci
 from image.container.native_fixture_inputs import (
@@ -30,6 +32,7 @@ from image.container.native_fixture_inputs import (
     REPOSITORY,
     load_fixture_pin,
     validate_generated_manifest,
+    validate_generated_source_binding,
 )
 
 
@@ -161,6 +164,87 @@ def exact_hash(value, length=64):
 def sha256(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _file_identity(info):
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+        info.st_size, info.st_mtime_ns,
+    )
+
+
+@contextmanager
+def _bound_archive_copy(source, directory, expected_bytes, expected_sha256):
+    """Copy, authenticate and expose one OCI through a stable private descriptor."""
+    source = Path(source)
+    directory = Path(directory)
+    directory_info = directory.lstat()
+    require(directory.is_absolute() and directory.resolve() == directory
+            and stat.S_ISDIR(directory_info.st_mode)
+            and directory_info.st_uid == os.geteuid()
+            and stat.S_IMODE(directory_info.st_mode) == 0o700,
+            "native fixture archive staging directory is unsafe")
+    directory_fd = os.open(
+        directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    source_fd = -1
+    target_fd = -1
+    try:
+        source_fd = os.open(
+            source, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        source_before = os.fstat(source_fd)
+        require(stat.S_ISREG(source_before.st_mode)
+                and source_before.st_nlink == 1
+                and stat.S_IMODE(source_before.st_mode) == 0o644
+                and source_before.st_size == expected_bytes,
+                "native fixture upload archive is not one exact regular file")
+        target_fd = os.open(
+            "bound.oci.tar.gz",
+            os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o400,
+            dir_fd=directory_fd,
+        )
+        checksum = hashlib.sha256()
+        total = 0
+        while chunk := os.read(source_fd, 64 * 1024):
+            total += len(chunk)
+            require(total <= expected_bytes,
+                    "native fixture upload archive exceeded its manifest size")
+            checksum.update(chunk)
+            view = memoryview(chunk)
+            while view:
+                written = os.write(target_fd, view)
+                require(written > 0,
+                        "native fixture upload archive copy was truncated")
+                view = view[written:]
+        os.fsync(target_fd)
+        os.fchmod(target_fd, 0o400)
+        source_after_copy = os.fstat(source_fd)
+        target_before = os.fstat(target_fd)
+        require(_file_identity(source_before) == _file_identity(source_after_copy)
+                and total == expected_bytes
+                and checksum.hexdigest() == expected_sha256
+                and stat.S_ISREG(target_before.st_mode)
+                and target_before.st_nlink == 1
+                and target_before.st_size == expected_bytes
+                and stat.S_IMODE(target_before.st_mode) == 0o400,
+                "native fixture upload archive changed while it was bound")
+        os.lseek(target_fd, 0, os.SEEK_SET)
+        with os.fdopen(os.dup(target_fd), "rb") as stream:
+            try:
+                yield stream
+            finally:
+                source_after = os.fstat(source_fd)
+                target_after = os.fstat(target_fd)
+                require(_file_identity(source_before) == _file_identity(source_after)
+                        and _file_identity(target_before)
+                        == _file_identity(target_after),
+                        "bound native fixture archive changed during OCI validation")
+    finally:
+        if target_fd >= 0:
+            os.close(target_fd)
+        if source_fd >= 0:
+            os.close(source_fd)
+        os.close(directory_fd)
 
 
 def canonical(value):
@@ -1062,10 +1146,12 @@ def artifact_upload_state(root, environment=None):
             "native fixture upload manifest changed while reading")
     manifest = unique_json_bytes(manifest_raw)
     archive = manifest.get("archive") if isinstance(manifest, dict) else None
-    require(isinstance(archive, dict)
+    require(isinstance(archive, dict) and set(archive) == {
+                "name", "bytes", "sha256"}
             and archive.get("name") == ARCHIVE_NAME
+            and type(archive.get("bytes")) is int
             and archive.get("bytes") == identities[ARCHIVE_NAME][4]
-            and archive.get("sha256") == sha256(paths[ARCHIVE_NAME]),
+            and exact_hash(archive.get("sha256")),
             "native fixture upload archive differs from its manifest")
     identity = validate_producer_identity(
         environment,
@@ -1085,7 +1171,30 @@ def artifact_upload_state(root, environment=None):
             "archive": archive,
         },
     }
-    validate_generated_manifest(manifest, manifest_raw, selection)
+    image = validate_generated_manifest(manifest, manifest_raw, selection)
+    with tempfile.TemporaryDirectory() as directory:
+        private = Path(directory)
+        private.chmod(0o700)
+        with _bound_archive_copy(
+                paths[ARCHIVE_NAME], private, archive["bytes"],
+                archive["sha256"]) as bound_archive:
+            verify = private / "verified-oci"
+            try:
+                oci = unpack_oci(
+                    bound_archive, verify, image["generated_target_digest"],
+                    manifest["tested_image"]["config_digest"],
+                    max_bytes=MAX_PRODUCED_OCI_BYTES)
+                require(oci.get("root_filesystem_extracted") is False
+                        and oci.get("manifest_digest")
+                        == image["generated_target_digest"]
+                        and oci.get("config_digest")
+                        == manifest["tested_image"]["config_digest"],
+                        "native fixture upload OCI identity changed")
+                validate_generated_source_binding(
+                    verify, image, manifest["tested_image"])
+            finally:
+                if verify.exists():
+                    shutil.rmtree(verify)
     for name, path in paths.items():
         info = path.lstat()
         require(identities[name] == (

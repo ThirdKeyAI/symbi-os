@@ -182,6 +182,43 @@ class NativeFixtureBuild(unittest.TestCase):
         image_id = self.docker_archive(archive)
         return root, archive, image_id
 
+    @staticmethod
+    def enable_artifact_ready(root):
+        prerequisite_path = (
+            root / "image/container/native-fixture-build.lock.json")
+        prerequisite = json.loads(prerequisite_path.read_text())
+        prerequisite.update(
+            state="artifact-ready",
+            scope=build.READY_PREREQUISITE_SCOPE,
+        )
+        prerequisite["evidence_review"] = {
+            "state": "reviewed",
+            "workflow": {
+                "id": 77,
+                "path": inputs.PRODUCER_WORKFLOW,
+            },
+            "producer": {
+                "run_id": 811,
+                "run_attempt": 1,
+                "event": "workflow_dispatch",
+                "head_sha": "3" * 40,
+                "head_branch": "card/P0-05-fixture-evidence",
+                "status": "completed",
+                "conclusion": "success",
+            },
+            "artifact": {
+                "id": 99,
+                "name": "container-fixture-evidence",
+                "bytes": 4096,
+                "sha256": "5" * 64,
+            },
+            "result_sha256": "6" * 64,
+        }
+        prerequisite["artifact_upload"] = dict(
+            build.READY_ARTIFACT_UPLOAD_POLICY)
+        prerequisite_path.write_text(
+            json.dumps(prerequisite, indent=2) + "\n")
+
     def test_external_attempt_work_keeps_authority_and_output_separate(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, _ = self.root(directory)
@@ -682,40 +719,7 @@ class NativeFixtureBuild(unittest.TestCase):
     def test_artifact_ready_requires_exact_review_and_validates_generated_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, initial_target_digest = self.root(directory)
-            prerequisite_path = (
-                root / "image/container/native-fixture-build.lock.json")
-            prerequisite = json.loads(prerequisite_path.read_text())
-            prerequisite.update(
-                state="artifact-ready",
-                scope=build.READY_PREREQUISITE_SCOPE,
-            )
-            prerequisite["evidence_review"] = {
-                "state": "reviewed",
-                "workflow": {
-                    "id": 77,
-                    "path": inputs.PRODUCER_WORKFLOW,
-                },
-                "producer": {
-                    "run_id": 811,
-                    "run_attempt": 1,
-                    "event": "workflow_dispatch",
-                    "head_sha": "3" * 40,
-                    "head_branch": "card/P0-05-fixture-evidence",
-                    "status": "completed",
-                    "conclusion": "success",
-                },
-                "artifact": {
-                    "id": 99,
-                    "name": "container-fixture-evidence",
-                    "bytes": 4096,
-                    "sha256": "5" * 64,
-                },
-                "result_sha256": "6" * 64,
-            }
-            prerequisite["artifact_upload"] = dict(
-                build.READY_ARTIFACT_UPLOAD_POLICY)
-            prerequisite_path.write_text(
-                json.dumps(prerequisite, indent=2) + "\n")
+            self.enable_artifact_ready(root)
             record = build._export_fixture_output(
                 root, initial_target_digest, self.environment,
                 available_bytes=build.MIN_FREE_AFTER_SAVE)
@@ -731,6 +735,52 @@ class NativeFixtureBuild(unittest.TestCase):
             (output / "manifest.json").write_bytes(b"{}\n")
             with self.assertRaises(ValueError):
                 build.artifact_upload_state(root, self.environment)
+
+    def test_artifact_ready_rejects_self_consistent_non_oci_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, initial_target_digest = self.root(directory)
+            self.enable_artifact_ready(root)
+            build._export_fixture_output(
+                root, initial_target_digest, self.environment,
+                available_bytes=build.MIN_FREE_AFTER_SAVE)
+            output = root / ".cache/container-native-fixture-output"
+            archive_path = output / inputs.ARCHIVE_NAME
+            invalid = b"not an OCI archive"
+            archive_path.write_bytes(invalid)
+            archive_path.chmod(0o644)
+            manifest_path = output / "manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["archive"].update(
+                bytes=len(invalid), sha256=digest(invalid))
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+
+            with self.assertRaisesRegex(ValueError, "Malformed OCI layout"):
+                build.artifact_upload_state(root, self.environment)
+
+    def test_artifact_ready_rejects_same_size_private_copy_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _, initial_target_digest = self.root(directory)
+            self.enable_artifact_ready(root)
+            build._export_fixture_output(
+                root, initial_target_digest, self.environment,
+                available_bytes=build.MIN_FREE_AFTER_SAVE)
+            real_unpack = build.unpack_oci
+
+            def replace_private_copy_then_unpack(archive, *args, **kwargs):
+                private_path = Path(os.readlink(
+                    f"/proc/self/fd/{archive.fileno()}"))
+                replacement = private_path.with_name("replacement.oci.tar.gz")
+                replacement.write_bytes(b"x" * os.fstat(archive.fileno()).st_size)
+                replacement.chmod(0o400)
+                replacement.replace(private_path)
+                return real_unpack(archive, *args, **kwargs)
+
+            with mock.patch.object(
+                    build, "unpack_oci",
+                    side_effect=replace_private_copy_then_unpack):
+                with self.assertRaisesRegex(
+                        ValueError, "bound native fixture archive changed"):
+                    build.artifact_upload_state(root, self.environment)
 
     def test_current_prerequisite_keeps_artifact_upload_disabled(self):
         with tempfile.TemporaryDirectory() as directory:

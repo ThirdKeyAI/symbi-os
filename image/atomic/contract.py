@@ -72,12 +72,26 @@ def unpack_oci(archive,target,manifest_digest,image_id,*,max_bytes=32*1024**3):
     digest_value(manifest_digest);digest_value(image_id)
     if target.exists() or target.is_symlink() or target.parent.resolve()!=target.parent:
         raise ValueError('OCI layout destination must be new under a canonical parent')
-    if archive.is_symlink() or not archive.is_file(): raise ValueError('Expected regular OCI archive')
+    archive_stream=hasattr(archive,'read')
+    archive_identity=None
+    if archive_stream:
+        try:
+            info=os.fstat(archive.fileno());archive.seek(0)
+        except (AttributeError,OSError,ValueError) as error:
+            raise ValueError('Expected regular OCI archive descriptor') from error
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            raise ValueError('Expected regular OCI archive descriptor')
+        archive_identity=(info.st_dev,info.st_ino,info.st_mode,info.st_nlink,
+                          info.st_size,info.st_mtime_ns)
+    elif archive.is_symlink() or not archive.is_file():
+        raise ValueError('Expected regular OCI archive')
     if type(max_bytes) is not int or not 1<=max_bytes<=32*1024**3: raise ValueError('Invalid OCI size limit')
     target.mkdir(mode=0o700)
     names=set();blobs={};total=0
     try:
-        with tarfile.open(archive,'r|gz') as stream:
+        opened=(tarfile.open(fileobj=archive,mode='r|gz') if archive_stream
+                else tarfile.open(archive,'r|gz'))
+        with opened as stream:
             for member in stream:
                 name=member.name
                 if name in names or len(names)>=4096: raise ValueError('Duplicate or excessive OCI member')
@@ -138,6 +152,11 @@ def unpack_oci(archive,target,manifest_digest,image_id,*,max_bytes=32*1024**3):
                 raise ValueError('Unreviewed or remote OCI layer transport')
             referenced.add(descriptor(layer))
         if set(blobs)!=referenced: raise ValueError('Unreferenced OCI payload')
+        if archive_stream:
+            info=os.fstat(archive.fileno())
+            if archive_identity!=(info.st_dev,info.st_ino,info.st_mode,info.st_nlink,
+                                  info.st_size,info.st_mtime_ns):
+                raise ValueError('OCI archive descriptor changed while reading')
         return {'manifest_digest':manifest_digest,'config_digest':image_id,
                 'blobs':len(blobs),'layers':len(manifest['layers']),'bytes':total,
                 'root_filesystem_extracted':False}
