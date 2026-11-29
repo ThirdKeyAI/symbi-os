@@ -1,0 +1,85 @@
+name: Headless SELinux artifact candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: headless-selinux-artifact-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Check out the explicitly selected revision
+        timeout-minutes: 5
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Download the exact reviewed package artifact and API records
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          input=.cache/headless-selinux-artifact-input
+          [[ ! -e "$input" && ! -L "$input" ]]
+          mkdir -p -- "$input"
+          readarray -t selected < <(PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          from pathlib import Path
+          from image.headless import selinux_package_inputs
+          lock = selinux_package_inputs.load_lock(Path.cwd())
+          print(lock["repository"]["full_name"])
+          print(lock["run"]["id"])
+          print(lock["run"]["attempt"])
+          print(lock["artifacts"]["candidate"]["id"])
+          print(lock["artifacts"]["candidate"]["sha256"])
+          PY
+          )
+          [[ ${#selected[@]} -eq 5 ]]
+          [[ ${selected[0]} == ThirdKeyAI/symbi-os ]]
+          [[ ${selected[1]} =~ ^[0-9]+$ && ${selected[2]} =~ ^[0-9]+$ ]]
+          [[ ${selected[3]} =~ ^[0-9]+$ && ${selected[4]} =~ ^[a-f0-9]{64}$ ]]
+          timeout 30 gh api \
+            "repos/${selected[0]}/actions/runs/${selected[1]}/attempts/${selected[2]}" \
+            > "$input/run.json"
+          timeout 30 gh api \
+            "repos/${selected[0]}/actions/artifacts/${selected[3]}" \
+            > "$input/artifact.json"
+          timeout 900 gh api \
+            "repos/${selected[0]}/actions/artifacts/${selected[3]}/zip" \
+            > "$input/candidate.zip"
+          printf '%s  %s\n' "${selected[4]}" "$input/candidate.zip" \
+            | sha256sum --check --strict
+
+      - name: Build and compare two bounded offline candidates
+        id: artifact
+        timeout-minutes: 48
+        run: bash scripts/check-headless-selinux-artifact.sh
+
+      - name: Retain bounded evidence including failures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: headless-selinux-artifact-evidence
+          path: .cache/headless-selinux-artifact-evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Retain both unselected candidate observations
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: headless-selinux-artifact-candidates
+          path: .cache/headless-selinux-artifact-candidates/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
