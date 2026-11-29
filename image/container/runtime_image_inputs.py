@@ -19,6 +19,13 @@ EXPECTED_LIMITS = {
     "memory.max": "2147483648", "memory.swap.max": "0",
     "cpu.max": "100000 100000", "pids.max": "128",
 }
+INSTALL_DIRECT_LIMITS = {
+    "memory.max": "2147483648", "memory.swap.max": "0",
+    "cpu.max": "100000 100000", "pids.max": "max",
+}
+MEMORY_EVENTS_BASELINE = {
+    "low", "high", "max", "oom", "oom_kill", "oom_group_kill",
+}
 SUMMARY_SCOPE = "Candidate signed package closure; not installed, compiled or qualified"
 GUEST_SCOPE = "Candidate RPM download and signature verification; no package install or build"
 EXPECTED_SOURCE_PACKAGE_PLAN = {
@@ -577,7 +584,69 @@ def input_inventory(root):
     return result
 
 
-def validate_install_record(record, packages, package_plan, runsc_files, daemon_sha256):
+def parse_cgroup_rows(raw, label, required):
+    """Parse one cgroup key/value file without accepting ambiguous rows."""
+    require(isinstance(raw, str) and raw.strip(), label + " are missing")
+    rows = {}
+    for line in raw.splitlines():
+        fields = line.split()
+        require(len(fields) == 2 and fields[0] not in rows and fields[1].isdigit(),
+                label + " are malformed")
+        rows[fields[0]] = fields[1]
+    require(set(required).issubset(rows), label + " omit required fields")
+    return rows
+
+
+def validate_cgroup_statistics(final, label):
+    """Require stable kernel fields while allowing numeric extension rows."""
+    events = parse_cgroup_rows(
+        final.get("memory.events") if isinstance(final, dict) else None,
+        label + " memory events", MEMORY_EVENTS_BASELINE)
+    cpu = parse_cgroup_rows(
+        final.get("cpu.stat") if isinstance(final, dict) else None,
+        label + " CPU statistics", {"usage_usec"})
+    require(all(events[name] == "0"
+                for name in ("oom", "oom_kill", "oom_group_kill")),
+            label + " reports an out-of-memory event")
+    return events, cpu
+
+
+def _canonical_cgroup_path(value):
+    return (isinstance(value, str) and value.startswith("/")
+            and "//" not in value
+            and all(part not in (".", "..")
+                    and re.fullmatch(r"[A-Za-z0-9_.:@+-]+", part) is not None
+                    for part in value.removeprefix("/").split("/")))
+
+
+def validate_install_resources(record, requested_parent=None):
+    final = record.get("cgroup_final") if isinstance(record, dict) else None
+    observed = record.get("observed_cgroup") if isinstance(record, dict) else None
+    expected_final = set(INSTALL_DIRECT_LIMITS) | {
+        "memory.peak", "memory.events", "cpu.stat",
+    }
+    require(isinstance(record, dict)
+            and _canonical_cgroup_path(observed)
+            and (requested_parent is None
+                 or (_canonical_cgroup_path(requested_parent)
+                     and observed.startswith(requested_parent + "/")))
+            and record.get("limits") == INSTALL_DIRECT_LIMITS
+            and isinstance(final, dict) and set(final) == expected_final
+            and all(final.get(name) == value
+                    for name, value in INSTALL_DIRECT_LIMITS.items())
+            and isinstance(final.get("memory.peak"), str)
+            and final["memory.peak"].isdigit()
+            and int(final["memory.peak"])
+            <= int(INSTALL_DIRECT_LIMITS["memory.max"]) + 4096
+            and isinstance(final.get("cpu.stat"), str),
+            "container-runtime installation resource evidence is incomplete")
+    validate_cgroup_statistics(final, "container-runtime installation")
+    return record
+
+
+def validate_install_record(record, packages, package_plan, runsc_files, daemon_sha256,
+                            requested_parent=None):
+    validate_install_resources(record, requested_parent)
     package_nevras = sorted(row["nevra"] for row in packages)
     require(isinstance(record, dict) and record.get("passed") is True
             and record.get("installed") is True and record.get("qualified") is False

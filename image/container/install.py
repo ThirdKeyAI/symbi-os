@@ -18,8 +18,10 @@ PACKAGE_FIELDS = {
     "filename", "bytes", "sha256", "nevra", "vendor", "license",
     "signature_verified", "key_fingerprint",
 }
+# Buildah leaves the RUN cgroup's PID limit at its default.  The hosted
+# controller separately verifies the exact enclosing 128-task cgroup.
 LIMITS = {"memory.max": "2147483648", "memory.swap.max": "0",
-          "cpu.max": "100000 100000", "pids.max": "128"}
+          "cpu.max": "100000 100000", "pids.max": "max"}
 FORMAT = "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\\n"
 QUERY_FORMAT = "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{NEVRA}\\n"
 
@@ -27,6 +29,23 @@ QUERY_FORMAT = "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{NEVRA}\
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def unified_cgroup_path(raw):
+    """Return the one absolute cgroup-v2 path reported for this process."""
+    require(isinstance(raw, str), "installer cgroup identity is missing")
+    rows = raw.splitlines()
+    require(len(rows) == 1, "installer must run in one unified cgroup")
+    fields = rows[0].split(":", 2)
+    require(len(fields) == 3 and fields[:2] == ["0", ""],
+            "installer is not running in the unified cgroup hierarchy")
+    path = fields[2]
+    require(path.startswith("/") and "//" not in path
+            and all(part not in (".", "..")
+                    and re.fullmatch(r"[A-Za-z0-9_.:@+-]+", part) is not None
+                    for part in path.removeprefix("/").split("/")),
+            "installer cgroup path is malformed")
+    return path
 
 
 def digest(path):
@@ -202,23 +221,10 @@ def main():
     if (os.geteuid() != 0 or not (Path("/run/.containerenv").exists() or Path("/.dockerenv").exists())
             or not inputs.is_dir() or not output.is_mount()):
         raise SystemExit("Use the isolated offline container-runtime image build")
-    release = platform.freedesktop_os_release()
-    require(release.get("ID") in ("fedora", "secureblue")
-            and "fedora" in (release.get("ID_LIKE") or "fedora").split()
-            and release.get("VERSION_ID") == "45", "container runtime requires the selected Fedora 45 image")
-    group = Path("/sys/fs/cgroup") / Path(
-        Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
-    limits = {name: (group / name).read_text().strip() for name in LIMITS}
-    require(limits == LIMITS, "offline installation resource limits changed")
-    require(sorted(path.name for path in Path("/sys/class/net").iterdir()) == ["lo"],
-            "offline installation unexpectedly has a network interface")
-    manifest = validate_manifest(unique_json(inputs / "install-manifest.json"))
     record = {"schema": 1, "passed": False, "installed": False, "qualified": False,
-              "os_qualified": False, "release_qualified": False, "limits": limits,
+              "os_qualified": False, "release_qualified": False,
               "commands": [], "scope": "Offline signed-root verification and gVisor file installation; native containment qualification remains open"}
-
-    from bounded_process import run_bounded
-    from resolve_packages import require_keyring, require_verified_rpm
+    group = None
 
     def save():
         (output / "result.json").write_text(json.dumps(record, indent=2) + "\n")
@@ -234,7 +240,25 @@ def main():
         result.check_returncode()
         return result
 
+    save()
     try:
+        release = platform.freedesktop_os_release()
+        cgroup = unified_cgroup_path(Path("/proc/self/cgroup").read_text())
+        group = Path("/sys/fs/cgroup") / cgroup.removeprefix("/")
+        limits = {name: (group / name).read_text().strip() for name in LIMITS}
+        record.update(observed_cgroup=cgroup, limits=limits)
+        save()
+        from bounded_process import run_bounded
+        from resolve_packages import require_keyring, require_verified_rpm
+
+        require(release.get("ID") in ("fedora", "secureblue")
+                and "fedora" in (release.get("ID_LIKE") or "fedora").split()
+                and release.get("VERSION_ID") == "45",
+                "container runtime requires the selected Fedora 45 image")
+        require(limits == LIMITS, "offline installation direct resource limits changed")
+        require(sorted(path.name for path in Path("/sys/class/net").iterdir()) == ["lo"],
+                "offline installation unexpectedly has a network interface")
+        manifest = validate_manifest(unique_json(inputs / "install-manifest.json"))
         key = inputs / "fedora-45-primary.asc"
         require(key.is_file() and not key.is_symlink() and digest(key) == manifest["key"]["sha256"],
                 "Fedora verification key changed")
@@ -314,8 +338,13 @@ def main():
         record["failure"] = type(error).__name__ + ": " + str(error)
         raise
     finally:
-        record["cgroup_final"] = {name: (group / name).read_text().strip()
-                                  for name in (*LIMITS, "memory.peak", "memory.events", "cpu.stat")}
+        if group is not None:
+            try:
+                record["cgroup_final"] = {
+                    name: (group / name).read_text().strip()
+                    for name in (*LIMITS, "memory.peak", "memory.events", "cpu.stat")}
+            except Exception as error:
+                record["cgroup_capture_failure"] = type(error).__name__ + ": " + str(error)
         save()
 
 

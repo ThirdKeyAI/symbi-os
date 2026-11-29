@@ -10,6 +10,7 @@ import zipfile
 
 from image.container import install
 from image.container import package_inventory
+from image.container import runtime_image_build
 from image.container import runtime_image_inputs as inputs
 from image.qualification import container_hosted
 
@@ -556,6 +557,203 @@ class ContainerRuntimeImage(unittest.TestCase):
             container_hosted.validate_fedora_contract(
                 changed, runsc, ROOT, selected["tested_commit"])
 
+    def test_nested_build_resources_bind_observed_leaf_and_requested_parent(self):
+        clean_events = ("low 0\nhigh 0\nmax 3\noom 0\noom_kill 0\n"
+                        "oom_group_kill 0\nsock_throttled 0")
+        requested_parent = (
+            "/system.slice/symbi-container-image-build-test.service/image-build/run")
+        installer_cgroup = requested_parent + "/libpod-" + "a" * 64
+        direct = {
+            "observed_cgroup": installer_cgroup,
+            "limits": copy.deepcopy(inputs.INSTALL_DIRECT_LIMITS),
+            "cgroup_final": {
+                **inputs.INSTALL_DIRECT_LIMITS, "memory.peak": "1048576",
+                "memory.events": clean_events,
+                "cpu.stat": "usage_usec 1\nuser_usec 1\nsystem_usec 0",
+            },
+        }
+        inputs.validate_install_resources(direct, requested_parent)
+        parent_path = Path(
+            "/sys/fs/cgroup/system.slice/symbi-container-image-build-test.service/image-build")
+        parent = {
+            "image_build_parent_cgroup":
+                "/system.slice/symbi-container-image-build-test.service/image-build",
+            "image_run_cgroup_parent":
+                "/system.slice/symbi-container-image-build-test.service/image-build/run",
+            "image_build_limits_verified": copy.deepcopy(
+                runtime_image_build.BUILD_PARENT_LIMITS),
+            "image_build_cgroup_final": {
+                **runtime_image_build.BUILD_PARENT_LIMITS, "memory.peak": "2097152",
+                "memory.events": clean_events, "cpu.stat": "usage_usec 2",
+            },
+        }
+        runtime_image_build.validate_build_parent_record(parent, parent_path)
+
+        direct_mutations = (
+            ("observed_cgroup", None, requested_parent),
+            ("observed_cgroup", None,
+             requested_parent.replace("/run", "/other") + "/leaf"),
+            ("observed_cgroup", None, requested_parent + "//leaf"),
+            ("observed_cgroup", None, requested_parent + "/../escape"),
+            ("limits", "pids.max", "128"),
+            ("cgroup_final", "pids.max", "128"),
+            ("cgroup_final", "memory.events", clean_events.replace("oom 0", "oom 1")),
+            ("cgroup_final", "memory.events", clean_events.replace("low 0\n", "")),
+            ("cgroup_final", "memory.events", clean_events + "\nmax 4"),
+            ("cgroup_final", "memory.events",
+             clean_events.replace("sock_throttled 0", "sock_throttled unknown")),
+            ("cgroup_final", "cpu.stat", "user_usec 1\nsystem_usec 0"),
+            ("cgroup_final", "cpu.stat", "usage_usec 1\nusage_usec 2"),
+            ("cgroup_final", "cpu.stat", "usage_usec unknown"),
+        )
+        for section, field, value in direct_mutations:
+            changed = copy.deepcopy(direct)
+            if field is None:
+                changed[section] = value
+            else:
+                changed[section][field] = value
+            with self.subTest(level="direct", section=section, field=field), \
+                    self.assertRaises(ValueError):
+                inputs.validate_install_resources(changed, requested_parent)
+
+        parent_mutations = (
+            ("image_build_parent_cgroup", None, "/system.slice/other/image-build"),
+            ("image_run_cgroup_parent", None,
+             "/system.slice/symbi-container-image-build-test.service/other/run"),
+            ("image_build_limits_verified", "pids.max", "max"),
+            ("image_build_cgroup_final", "pids.max", "max"),
+            ("image_build_cgroup_final", "memory.events",
+             clean_events.replace("oom_kill 0", "oom_kill 1")),
+            ("image_build_cgroup_final", "memory.events",
+             clean_events.replace("high 0\n", "")),
+            ("image_build_cgroup_final", "cpu.stat", "user_usec 1"),
+            ("image_build_cgroup_final", "cpu.stat",
+             "usage_usec 1\nusage_usec 2"),
+        )
+        for section, field, value in parent_mutations:
+            changed = copy.deepcopy(parent)
+            if field is None:
+                changed[section] = value
+            else:
+                changed[section][field] = value
+            with self.subTest(level="parent", section=section, field=field), \
+                    self.assertRaises(ValueError):
+                runtime_image_build.validate_build_parent_record(changed, parent_path)
+
+        self.assertEqual(
+            install.unified_cgroup_path("0::" + installer_cgroup + "\n"),
+            installer_cgroup)
+        for raw in ("", "1:name:/group\n", "0::/group\n0::/other\n",
+                    "0::/group/../escape\n", "0:://group\n"):
+            with self.subTest(cgroup_identity=raw), self.assertRaises(ValueError):
+                install.unified_cgroup_path(raw)
+
+    def test_failed_build_retains_bounded_installer_result_without_masking_failure(self):
+        requested_parent = (
+            "/system.slice/symbi-container-image-build-test.service/image-build/run")
+        installer_cgroup = requested_parent + "/libpod-" + "b" * 64
+        clean_events = ("low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n"
+                        "oom_group_kill 0\nsock_throttled 0")
+        result = {
+            "schema": 1, "passed": False, "installed": False,
+            "observed_cgroup": installer_cgroup,
+            "limits": copy.deepcopy(inputs.INSTALL_DIRECT_LIMITS),
+            "cgroup_final": {
+                **inputs.INSTALL_DIRECT_LIMITS, "memory.peak": "1048576",
+                "memory.events": clean_events,
+                "cpu.stat": "usage_usec 2\nuser_usec 1\nsystem_usec 1",
+            },
+            "failure": "ValueError: deliberate installer failure",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output, evidence = root / "output", root / "evidence"
+            output.mkdir(mode=0o700); evidence.mkdir()
+            raw = (json.dumps(result, indent=2) + "\n").encode()
+            build_record, saved = {}, []
+            failure = RuntimeError("primary image build failure")
+
+            def fail_build():
+                (output / "result.json").write_bytes(raw)
+                (output / "result.json").chmod(0o600)
+                raise failure
+
+            try:
+                runtime_image_build.run_with_install_retention(
+                    fail_build, output, evidence, requested_parent,
+                    build_record, lambda: saved.append(copy.deepcopy(build_record)))
+            except RuntimeError as caught:
+                self.assertIs(caught, failure)
+            else:
+                self.fail("the primary build failure was not restored")
+            self.assertEqual((evidence / "install/result.json").read_bytes(), raw)
+            self.assertEqual(build_record["observed_installer_cgroup"], installer_cgroup)
+            self.assertEqual(build_record["retained_install_result"]["bytes"], len(raw))
+            self.assertTrue(saved)
+
+            mismatched = copy.deepcopy(result)
+            mismatched["observed_cgroup"] = requested_parent
+            other_output, other_evidence = root / "other-output", root / "other-evidence"
+            other_output.mkdir(mode=0o700); other_evidence.mkdir()
+            mismatch_raw = (json.dumps(mismatched) + "\n").encode()
+            (other_output / "result.json").write_bytes(mismatch_raw)
+            (other_output / "result.json").chmod(0o600)
+            mismatch_record = {}
+            with self.assertRaisesRegex(ValueError, "resource evidence is incomplete"):
+                runtime_image_build.run_with_install_retention(
+                    lambda: None, other_output, other_evidence, requested_parent,
+                    mismatch_record, lambda: None)
+            self.assertEqual(
+                (other_evidence / "install/result.json").read_bytes(), mismatch_raw)
+
+            unsafe_output, unsafe_evidence = root / "unsafe-output", root / "unsafe-evidence"
+            unsafe_output.mkdir(mode=0o700); unsafe_evidence.mkdir()
+            (unsafe_output / "real.json").write_bytes(raw)
+            (unsafe_output / "real.json").chmod(0o600)
+            (unsafe_output / "result.json").symlink_to("real.json")
+            unsafe_failure = RuntimeError("preserve this failure")
+            unsafe_record = {}
+
+            def fail_unsafe():
+                raise unsafe_failure
+
+            try:
+                runtime_image_build.run_with_install_retention(
+                    fail_unsafe, unsafe_output, unsafe_evidence, requested_parent,
+                    unsafe_record, lambda: None)
+            except RuntimeError as caught:
+                self.assertIs(caught, unsafe_failure)
+            else:
+                self.fail("unsafe diagnostic copy masked the primary failure")
+            self.assertIn("bounded regular file",
+                          unsafe_record["install_evidence_retention_failure"])
+            self.assertFalse((unsafe_evidence / "install").exists())
+
+            linked_output, linked_evidence = root / "linked-output", root / "linked-evidence"
+            linked_output.mkdir(mode=0o700); linked_evidence.mkdir()
+            (linked_output / "result.json").write_bytes(raw)
+            (linked_output / "result.json").chmod(0o600)
+            outside = root / "outside"
+            outside.mkdir()
+            (linked_evidence / "install").symlink_to(outside, target_is_directory=True)
+            linked_failure = RuntimeError("preserve destination failure")
+            linked_record = {}
+
+            def fail_linked():
+                raise linked_failure
+
+            try:
+                runtime_image_build.run_with_install_retention(
+                    fail_linked, linked_output, linked_evidence, requested_parent,
+                    linked_record, lambda: None)
+            except RuntimeError as caught:
+                self.assertIs(caught, linked_failure)
+            else:
+                self.fail("unsafe retained destination masked the primary failure")
+            self.assertIn("direct regular directory",
+                          linked_record["install_evidence_retention_failure"])
+            self.assertEqual(list(outside.iterdir()), [])
+
     def test_manual_hosted_workflow_has_bounded_offline_build_and_false_claims(self):
         workflow = (ROOT / ".github/workflows/container-runtime-image.yml").read_text()
         wrapper = (ROOT / "scripts/check-container-runtime-image.sh").read_text()
@@ -578,6 +776,16 @@ class ContainerRuntimeImage(unittest.TestCase):
         self.assertIn("MemorySwapMax=0", wrapper)
         self.assertIn('"--network=none"', builder)
         self.assertIn('"--jobs=1"', builder)
+        self.assertNotIn('"--pids-limit=128"', builder)
+        self.assertIn(
+            '"--cgroup-parent=" + record["image_run_cgroup_parent"]', builder)
+        self.assertEqual(install.LIMITS, inputs.INSTALL_DIRECT_LIMITS)
+        self.assertEqual(install.LIMITS["pids.max"], "max")
+        self.assertEqual(runtime_image_build.BUILD_PARENT_LIMITS["pids.max"], "128")
+        self.assertLess(installer.index("record ="),
+                        installer.index("require(limits == LIMITS"))
+        self.assertLess(installer.index("    save()\n    try:"),
+                        installer.index("require(limits == LIMITS"))
         self.assertIn("package_inventory.py", (ROOT / "image/container/runtime_image_prepare.py").read_text())
         self.assertIn('"qualified": False', installer)
         self.assertNotIn("--nodeps", installer)
