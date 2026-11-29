@@ -372,7 +372,17 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             "-c", "user.email=fixture@example.invalid", "commit", "-qm",
             "fixture",
         ], check=True)
+        fsmonitor_marker = self.stage / "fsmonitor-ran"
+        fsmonitor = self.stage / "fsmonitor"
+        fsmonitor.write_text(
+            "#!/bin/sh\ntouch '" + str(fsmonitor_marker) + "'\nexit 1\n")
+        fsmonitor.chmod(0o755)
+        subprocess.run([
+            git, "-C", str(repository), "config", "core.fsmonitor",
+            str(fsmonitor),
+        ], check=True)
         identity = reconciler_identity(repository)
+        self.assertFalse(fsmonitor_marker.exists())
         self.assertEqual(set(identity["validator_sha256"]), set(VALIDATOR_PATHS))
         self.assertEqual(
             set(identity["input_sha256"]), set(RECONCILIATION_INPUT_PATHS))

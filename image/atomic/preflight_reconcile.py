@@ -302,11 +302,16 @@ def _git(root, *arguments, text=True):
         "LC_ALL": "C",
         "HOME": "/nonexistent",
         "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_PAGER": "cat",
+        "GIT_TERMINAL_PROMPT": "0",
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
     }
     return subprocess.run(
-        [str(GIT), "-C", str(root), *arguments], check=True,
+        [str(GIT), "-c", "core.fsmonitor=false",
+         "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false",
+         "-C", str(root), *arguments], check=True,
         capture_output=True, text=text, timeout=10, env=environment).stdout
 
 
