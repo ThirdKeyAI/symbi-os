@@ -1192,6 +1192,7 @@ def firmware_arguments(directory):
     files = [
         ("fstab.extra", "fstab.extra"),
         ("systemd.extra-unit.d.service", "d.service"),
+        ("systemd.extra-unit.o.service", "o.service"),
         ("systemd.extra-unit.m.service", "m.service"),
         ("systemd.extra-unit.p.service", "p.service"),
         ("systemd.extra-unit.q.service", "q.service"),

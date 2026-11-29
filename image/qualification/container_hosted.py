@@ -34,6 +34,7 @@ SHARED_BOOT_STATUS_INPUTS = {
     "d.service": "image/qualification/d.service",
     "fstab.extra": "image/qualification/fstab.extra",
     "m.service": "image/qualification/m.service",
+    "o.service": "image/qualification/o.service",
     "symbi_mountinfo.py": "image/qualification/symbi_mountinfo.py",
     "prepare.py": "image/qualification/prepare.py",
     "q.service": "image/qualification/q.service",

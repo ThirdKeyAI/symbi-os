@@ -204,6 +204,7 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(set(names), {
             "opt/io.systemd.credentials/fstab.extra",
             "opt/io.systemd.credentials/systemd.extra-unit.d.service",
+            "opt/io.systemd.credentials/systemd.extra-unit.o.service",
             "opt/io.systemd.credentials/systemd.extra-unit.m.service",
             "opt/io.systemd.credentials/systemd.extra-unit.p.service",
             "opt/io.systemd.credentials/systemd.extra-unit.q.service",
@@ -229,7 +230,7 @@ class HostedLandlock(unittest.TestCase):
         fstab = (ROOT / "image/qualification/fstab.extra").read_text().split()
         self.assertEqual(fstab, ["/dev/disk/by-id/virtio-SYMBIQUAL",
                                  "/run/symbi-qualification/source", "ext4",
-                                 "ro,nosuid,nodev,noexec,x-systemd.device-timeout=30s,x-systemd.requires=d.service",
+                                 "ro,nosuid,nodev,noexec,x-systemd.device-timeout=30s,x-systemd.required-by=m.service,x-systemd.before=m.service,x-systemd.after=d.service",
                                  "0", "0"])
         prepare = settings("p.service")
         self.assertEqual(prepare["Requires"], ["m.service"])
@@ -242,8 +243,10 @@ class HostedLandlock(unittest.TestCase):
                          ["/usr/bin/python3 %d/symbi-prepare.py %d/symbi-sysusers.conf"])
         mount = settings("m.service")
         diagnostic = settings("d.service")
+        orchestrator = settings("o.service")
         self.assertEqual(diagnostic["ExecStart"],
                          ["/usr/libexec/symbi-qualification-source-diagnostic.py"])
+        self.assertEqual(diagnostic["RemainAfterExit"], ["yes"])
         self.assertNotIn("ImportCredential", diagnostic)
         self.assertEqual(diagnostic["CapabilityBoundingSet"], [""])
         self.assertEqual(diagnostic["AmbientCapabilities"], [""])
@@ -252,15 +255,16 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(diagnostic["ProtectControlGroups"], ["yes"])
         self.assertEqual(diagnostic["RestrictAddressFamilies"],
                          ["AF_UNIX AF_NETLINK"])
-        self.assertEqual(diagnostic["MemoryMax"], ["64M"])
+        self.assertEqual(diagnostic["MemoryMax"], ["128M"])
         self.assertEqual(diagnostic["MemorySwapMax"], ["0"])
-        self.assertEqual(diagnostic["CPUQuota"], ["25%"])
-        self.assertEqual(diagnostic["TasksMax"], ["8"])
-        self.assertEqual(diagnostic["TimeoutStartSec"], ["20"])
+        self.assertEqual(diagnostic["CPUQuota"], ["100%"])
+        self.assertEqual(diagnostic["TasksMax"], ["16"])
+        self.assertEqual(diagnostic["TimeoutStartSec"], ["120"])
+        self.assertEqual(diagnostic["OnFailure"], ["poweroff.target"])
         self.assertEqual(diagnostic["StandardOutput"], ["journal+console"])
         self.assertEqual(diagnostic["Before"], ["m.service"])
-        self.assertIn("d.service", mount["Wants"])
-        self.assertNotIn("d.service", mount.get("Requires", []))
+        self.assertEqual(mount["Wants"], ["systemd-udevd.service"])
+        self.assertIn("d.service", mount["Requires"])
         self.assertIn("d.service", mount["After"])
         self.assertEqual(mount["CapabilityBoundingSet"], [""])
         self.assertEqual(mount["RequiresMountsFor"],
@@ -270,6 +274,36 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(set(mount["ImportCredential"]),
                          {"symbi-source-mount.py", "symbi_mountinfo.py",
                           "symbi-expected.json"})
+        self.assertEqual(orchestrator["Wants"],
+                         ["systemd-udevd.service systemd-udev-trigger.service"])
+        self.assertEqual(orchestrator["After"],
+                         ["systemd-udevd.service systemd-udev-trigger.service"])
+        self.assertEqual(orchestrator["OnFailure"], ["poweroff.target"])
+        self.assertEqual(orchestrator["Type"], ["oneshot"])
+        self.assertEqual(orchestrator["ExecStartPre"], [
+            "/usr/bin/udevadm trigger --type=devices --action=change --subsystem-match=block --attr-match=serial=SYMBIQUAL --wait-daemon=10 --settle"])
+        self.assertEqual(orchestrator["ExecStart"], [
+            "/usr/bin/systemctl start d.service",
+            "/usr/bin/systemctl start l.service",
+        ])
+        self.assertEqual(orchestrator["CapabilityBoundingSet"], [""])
+        self.assertEqual(orchestrator["AmbientCapabilities"], [""])
+        self.assertEqual(orchestrator["NoNewPrivileges"], ["yes"])
+        self.assertEqual(orchestrator["ProtectKernelTunables"], ["yes"])
+        self.assertEqual(orchestrator["ReadWritePaths"], ["/sys/devices"])
+        self.assertEqual(orchestrator["RestrictAddressFamilies"],
+                         ["AF_UNIX AF_NETLINK"])
+        self.assertNotIn("PrivateNetwork", orchestrator)
+        self.assertNotIn("ImportCredential", orchestrator)
+        self.assertNotIn("l.service", orchestrator.get("Requires", []))
+        self.assertEqual(orchestrator["MemorySwapMax"], ["0"])
+        self.assertEqual(orchestrator["TimeoutStartSec"], ["600"])
+        self.assertNotIn("--no-block", " ".join(orchestrator["ExecStart"]))
+        self.assertNotIn("/bin/sh", " ".join(orchestrator["ExecStart"]))
+        contract = (ROOT / "image/atomic/contract.py").read_text()
+        self.assertEqual(contract.count("'--karg=systemd.wants=o.service'"), 1)
+        for name in ("d.service", "m.service", "p.service", "q.service", "l.service"):
+            self.assertNotIn("o.service", (ROOT / "image/qualification" / name).read_text())
         self.assertNotIn('"/usr/bin/mount"',
                          (ROOT / "image/qualification/source_mount.py").read_text())
         setup = (ROOT / "image/qualification/prepare.py").read_text()

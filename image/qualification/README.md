@@ -227,19 +227,35 @@ fails, bounded regular evidence is retained without either private leaf, and
 the root parent removes its identity-bound private storage only after verifying
 exact Podman-container absence.
 
-Before the fixed 30-second by-id device wait can fail, a credential-free,
-image-owned helper records one diagnostic-only JSON line on the retained serial
-console. It inventories at most eight whole disks from a bounded 64-entry sysfs
-view and records their read-only state, parent and event serials, transport
-subsystem and driver, exact uevent properties, and bounded `udevadm info`
-properties and hashes. It also records the installed rule hash and shape, the
-fixed link before and after a ten-second settle, and whether udev's database
-mentions that link. The record keeps `qualified` and `selector_applied` false;
-it neither creates a link nor chooses a kernel device, and the mount still
-requires only `/dev/disk/by-id/virtio-SYMBIQUAL`.
-The controller treats this record as optional failure context: malformed or
-missing diagnostics cannot replace the primary failure or prevent final cgroup
-and result retention. Process-control interrupts still propagate.
+The installed disk already requests `o.service` from the multi-user boot. For
+the second boot, firmware supplies a qualification-specific `o.service`. It
+waits for real-root udev, replays only the block event whose sysfs serial is
+exactly `SYMBIQUAL`, and waits for that event to settle. Only this direct,
+credential-free unit can write `/sys/devices`; it cannot open internet
+sockets, invokes no shell and retains an empty capability set. It then
+synchronously starts the
+diagnostic service and, only after that service completes, starts the complete
+Landlock chain. A dependency failure is therefore returned to the active
+controller, whose 600-second bound and `OnFailure` action power off the guest.
+
+The source fstab entry is required by and ordered before `m.service`, rather
+than being part of `local-fs.target`. This prevents its fixed 30-second device
+job from starting before the exact event replay. `m.service` independently
+requires the completed diagnostic and the mount. The mount still accepts only
+`/dev/disk/by-id/virtio-SYMBIQUAL`; the verifier then requires the exact event
+serial, virtio transport and driver, read-only device, ext4 identity, secure
+mount flags and authenticated source manifest. No kernel-name or device-order
+fallback is available.
+
+The credential-free, image-owned diagnostic records one JSON line on the
+retained serial console. It inventories at most eight whole disks from a
+bounded 64-entry sysfs view and records their read-only state, parent and event
+serials, transport subsystem and driver, exact uevent properties, bounded
+`udevadm info` properties and hashes, the installed rule, and the fixed link.
+The record keeps `qualified` and `selector_applied` false; it cannot create a
+link or choose a device. The controller treats it as optional failure context:
+malformed or missing diagnostics cannot replace the primary failure or prevent
+final cgroup and result retention. Process-control interrupts still propagate.
 
 When executable-link access remains denied, the kernel signals above cannot
 distinguish a same-task re-exec with identical argv. The authenticated QEMU
