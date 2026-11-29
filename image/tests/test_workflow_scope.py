@@ -19,8 +19,6 @@ HEAVY = {
 }
 P0_05_PASSIVE_INPUTS = {"fedora-packages.yml", "gvisor-intake.yml"}
 P0_05_PREP_BRANCH = "card/P0-05-native-prep"
-P0_07_PASSIVE_INPUTS = {"headless-base.yml"}
-P0_07_PREP_BRANCH = "card/P0-07-headless-image"
 
 
 class WorkflowScopeTests(unittest.TestCase):
@@ -53,27 +51,17 @@ class WorkflowScopeTests(unittest.TestCase):
                 self.assertEqual(document.get("permissions"), {"contents": "read"})
         self.assertEqual(selected, P0_05_PASSIVE_INPUTS)
 
-    def test_only_headless_base_verification_runs_on_p0_07_branch(self):
-        root = ROOT / ".github/workflows"
-        selected = set()
-        for path in sorted(root.glob("*.yml")):
-            document = yaml.safe_load(path.read_text())
-            triggers = document[True]
-            if not isinstance(triggers, dict) or "push" not in triggers:
-                continue
-            push = triggers["push"]
-            if P0_07_PREP_BRANCH in push.get("branches", []):
-                selected.add(path.name)
-                self.assertEqual(push["branches"], ["main", P0_07_PREP_BRANCH])
-                self.assertEqual(document.get("permissions"), {"contents": "read"})
-        self.assertEqual(selected, P0_07_PASSIVE_INPUTS)
-
     def test_headless_base_tracks_all_imported_verifier_inputs(self):
         document = yaml.safe_load(
             (ROOT / ".github/workflows/headless-base.yml").read_text())
         triggers = document[True]
         required = {
+            "image/__init__.py",
+            "image/headless/__init__.py",
             "image/headless/base-images.json",
+            "image/headless/base-contract.json",
+            "image/headless/bounded_process.py",
+            "image/headless/guest_inventory.py",
             "image/headless/verify_base.py",
             "image/toolchain/bootstrap_cosign.py",
             "image/toolchain/cosign.json",
@@ -82,7 +70,44 @@ class WorkflowScopeTests(unittest.TestCase):
         }
         for event in ("push", "pull_request"):
             self.assertTrue(required <= set(triggers[event]["paths"]))
+        self.assertEqual(triggers["push"]["branches"], ["main"])
         self.assertNotIn("if", document["jobs"]["verify"])
+
+    def test_headless_compatibility_resources_are_explicit_and_bounded(self):
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows/headless-base.yml").read_text())
+        self.assertEqual(workflow["jobs"]["verify"]["timeout-minutes"], 50)
+        self.assertEqual(workflow["concurrency"],
+                         {"group": "headless-base-${{ github.ref }}",
+                          "cancel-in-progress": True})
+        script = (ROOT / "scripts/check-headless-base.sh").read_text()
+        for value in ("MemoryMax=2G", "MemorySwapMax=0", "CPUQuota=100%",
+                      "TasksMax=256", "DelegateSubgroup=supervisor",
+                      "PrivateMounts=yes", "UMask=0077", "RuntimeMaxSec=40min",
+                      "RuntimeMaxSec=3min"):
+            self.assertIn(value, script)
+        controller = (ROOT / "image/headless/verify_base.py").read_text()
+        self.assertIn('"/usr/lib/systemd/systemd"', controller)
+        self.assertNotIn('"/usr/bin/systemd"', controller)
+        for value in ('"--read-only"', '"--network=none"', '"--user=10001:10001"',
+                      '"--cap-drop=ALL"', '"--security-opt=no-new-privileges"',
+                      '"--memory=512m"', '"--memory-swap=512m"', '"--cpus=0.5"',
+                      '"--pids-limit=64"'):
+            self.assertIn(value, controller)
+        self.assertIn('"--events-backend=none"', controller)
+        self.assertIn('"CONTAINERS_CONF"', controller)
+        self.assertLess(420, 40 * 60)
+
+    def test_headless_private_storage_has_a_real_ceiling_and_exact_backstop(self):
+        controller = (ROOT / "image/headless/verify_base.py").read_text()
+        for value in ("STORAGE_BYTES = 8 * 1024**3", "mkfs.ext4", "losetup",
+                      "nodev,nosuid", "PrivateMounts", "post_unit_cleanup",
+                      '"--associated"', '"--detach"',
+                      'HOST_CONTAINERS = Path("/var/lib/containers")',
+                      '"--bind"', '"XDG_CACHE_HOME"',
+                      "release_private_host_state"):
+            self.assertIn(value, controller + (ROOT / "scripts/check-headless-base.sh").read_text())
+        self.assertNotIn('losetup", "--detach-all', controller)
 
 
 if __name__ == "__main__":

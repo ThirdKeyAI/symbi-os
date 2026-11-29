@@ -2,9 +2,14 @@ name: Headless securecore base verification
 
 on:
   push:
-    branches: [main, card/P0-07-headless-image]
+    branches: [main]
     paths:
+      - "image/__init__.py"
+      - "image/headless/__init__.py"
       - "image/headless/base-images.json"
+      - "image/headless/base-contract.json"
+      - "image/headless/bounded_process.py"
+      - "image/headless/guest_inventory.py"
       - "image/headless/verify_base.py"
       - "scripts/check-headless-base.sh"
       - "image/keys/secureblue-2026.pub"
@@ -15,7 +20,12 @@ on:
       - ".github/workflows/headless-base.yml"
   pull_request:
     paths:
+      - "image/__init__.py"
+      - "image/headless/__init__.py"
       - "image/headless/base-images.json"
+      - "image/headless/base-contract.json"
+      - "image/headless/bounded_process.py"
+      - "image/headless/guest_inventory.py"
       - "image/headless/verify_base.py"
       - "scripts/check-headless-base.sh"
       - "image/keys/secureblue-2026.pub"
@@ -36,13 +46,14 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The bounded 40 + 3 minute units leave seven minutes for setup and evidence upload.
+    timeout-minutes: 50
     steps:
       - name: Check out the proposed OS revision
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Verify the selected securecore tag and digest
+      - name: Authenticate and inventory the exact securecore base
         run: bash scripts/check-headless-base.sh
       - name: Retain public base-verification evidence
         if: always()

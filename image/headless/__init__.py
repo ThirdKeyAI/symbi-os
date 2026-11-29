@@ -1,0 +1,1 @@
+"""Headless image qualification helpers."""

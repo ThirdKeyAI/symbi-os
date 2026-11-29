@@ -20,6 +20,28 @@ in the [base-authentication report](../../docs/security/reports/P0-07-headless-b
 That result authorizes only the exact input identity; compatibility and every OS
 gate remain pending.
 
+The next hosted run uses `base-contract.json` to inspect only that authenticated
+digest. It selects one `linux/amd64` child manifest, pulls the child by digest,
+and runs a read-only, networkless inventory as UID 10001. The retained evidence
+includes the complete canonical RPM list, bootc installer and lint observations,
+SELinux policy identity, server-tool availability, absent desktop and SSH host-key
+checks, bounded host/runtime identities, resource results and cleanup. Podman's
+graph, run, static, temporary, image-copy and volume directories, private home,
+XDG data and cache directories, storage and engine configuration, hooks
+directory and registry authentication file live on a verified 8 GiB ext4 loop
+filesystem inside the verifier's private mount namespace. The verifier also
+binds an ext4 directory over `/var/lib/containers` in that private namespace, so
+the rootful containers/image blob cache cannot escape the ceiling. It restores
+the original host path before authorizing backing-file cleanup. Evidence and the
+signature-tool bootstrap remain in the repository's bounded `.cache`; they are
+not OCI storage. Host engine configuration is ignored and event logging is
+disabled. The controller requires `nodev,nosuid`, tracks the exact backing,
+mount, loop and configuration identities, and treats any recovery detach or
+unconfirmed container absence as failure. A successful run is still a review input:
+the committed `compatibility_verified` value remains false until its exact
+evidence is independently reviewed. Compiler and SELinux development inputs are
+assembly blockers here; they are forbidden from the final installed payload.
+
 The first output is one generic `linux/amd64` stream in the planned
 `ghcr.io/thirdkeyai/symbiont-os-headless` repository. A future GPU or additional
 architecture profile needs its own base, package, boot and hardware evidence.
@@ -66,8 +88,9 @@ or evidence with the desktop profile.
 The path-filtered base-authentication workflow, one later headless image workflow
 and the existing protected release workflow are enough. The implementation
 should not add separate workflows for each internal image stage. Every hosted
-image or VM job uses a profile-specific concurrency group of one and explicit
-CPU, memory, task, disk and timeout caps.
+image or VM job uses a profile-specific, per-ref concurrency group that keeps
+only the latest run for that ref, plus explicit CPU, memory, task, disk and
+timeout caps. Independent refs may run concurrently.
 
 ## Payload contract
 
