@@ -232,16 +232,18 @@ def main():
     status = dict(row.split(":", 1) for row in Path("/proc/self/status").read_text().splitlines()
                   if ":" in row)
     capabilities = {name: status[name].strip() for name in CAPABILITY_FIELDS}
-    isolation = {"uid": os.geteuid(), "gid": os.getegid(), "groups": os.getgroups(),
+    isolation = {"uid": os.geteuid(), "gid": os.getegid(),
+                 "groups": sorted(os.getgroups()),
                  "limits": limits, "capabilities": capabilities,
                  "no_new_privileges": status["NoNewPrivs"].strip(),
                  "root_readonly": bool(os.statvfs("/").f_flag & os.ST_RDONLY),
                  "interfaces": sorted(path.name for path in Path("/sys/class/net").iterdir())}
-    if (limits != LIMITS or isolation["groups"]
+    if (limits != LIMITS or isolation["groups"] not in ([], [10001])
             or any(value != "0" * 16 for value in capabilities.values())
             or isolation["no_new_privileges"] != "1" or not isolation["root_readonly"]
             or isolation["interfaces"] != ["lo"]):
-        raise ValueError("headless inventory isolation changed")
+        raise ValueError("headless inventory isolation changed: "
+                         + json.dumps(isolation, sort_keys=True, separators=(",", ":")))
 
     blockers = []
     machine = platform.machine()

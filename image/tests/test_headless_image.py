@@ -252,6 +252,13 @@ class HeadlessBaseCandidate(unittest.TestCase):
                 "cpu.stat": "usage_usec 1\n"}, "os_qualified": False,
             "scope": "Read-only exact-base compatibility inventory; no build, boot, image or release qualification"}
         self.assertEqual(self.verifier.validate_inventory(report, contract), [])
+        primary_group = copy.deepcopy(report)
+        primary_group["isolation"]["groups"] = [10001]
+        self.assertEqual(self.verifier.validate_inventory(primary_group, contract), [])
+        extra_group = copy.deepcopy(report)
+        extra_group["isolation"]["groups"] = [0]
+        with self.assertRaisesRegex(ValueError, "isolation changed"):
+            self.verifier.validate_inventory(extra_group, contract)
         for capability in self.verifier.CAPABILITY_FIELDS:
             changed = copy.deepcopy(report)
             changed["isolation"]["capabilities"][capability] = "1" + "0" * 15

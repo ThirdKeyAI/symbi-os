@@ -259,12 +259,14 @@ def validate_inventory(report, contract):
                 or report.get("scope") != "Read-only exact-base compatibility inventory; no build, boot, image or release qualification"):
             raise ValueError("headless compatibility scope changed")
         isolation = report["isolation"]
-        if (isolation != {"uid": 10001, "gid": 10001, "groups": [],
-                          "limits": INNER_LIMITS,
-                          "capabilities": {name: "0" * 16
-                                           for name in CAPABILITY_FIELDS},
-                          "no_new_privileges": "1", "root_readonly": True,
-                          "interfaces": ["lo"]}):
+        groups = isolation.get("groups") if isinstance(isolation, dict) else None
+        if (groups not in ([], [10001])
+                or isolation != {"uid": 10001, "gid": 10001, "groups": groups,
+                                 "limits": INNER_LIMITS,
+                                 "capabilities": {name: "0" * 16
+                                                  for name in CAPABILITY_FIELDS},
+                                 "no_new_privileges": "1", "root_readonly": True,
+                                 "interfaces": ["lo"]}):
             raise ValueError("headless inventory isolation changed")
         blockers = []
         release = report["os_release"]
