@@ -93,10 +93,10 @@ def _runtime_identity(runtime):
     return tuple(runtime[name] for name in ("device", "inode", "mode", "uid", "gid"))
 
 
-def _systemctl(arguments, failure, runner):
+def _systemctl(arguments, failure, runner, *, timeout):
     command = [SYSTEMCTL, *arguments]
     completed = runner(
-        command, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+        command, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
         env=COMMAND_ENV,
     )
     require(type(completed.returncode) is int
@@ -115,12 +115,12 @@ def activate_user_manager(runner=subprocess.run, observe_runtime=None):
     observe = globals()["observe_runtime"] if observe_runtime is None else observe_runtime
     require(observe() is None, "qualification user runtime directory must be absent")
     _systemctl(["start", "user-runtime-dir@10001.service"],
-               "qualification user runtime service failed", runner)
+               "qualification user runtime service failed", runner, timeout=30)
     before = validate_runtime(observe())
     _systemctl(["start", "user@10001.service"],
-               "qualification user manager failed", runner)
+               "qualification user manager failed", runner, timeout=120)
     active = _systemctl(["is-active", "user@10001.service"],
-                        "qualification user manager is inactive", runner)
+                        "qualification user manager is inactive", runner, timeout=10)
     require(active.stdout == b"active\n" and active.stderr == b"",
             "qualification user manager returned an unexpected state")
     after = validate_runtime(observe())

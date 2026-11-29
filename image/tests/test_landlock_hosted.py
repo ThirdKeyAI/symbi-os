@@ -340,7 +340,7 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(activation["MemorySwapMax"], ["0"])
         self.assertEqual(activation["CPUQuota"], ["25%"])
         self.assertEqual(activation["TasksMax"], ["16"])
-        self.assertEqual(activation["TimeoutStartSec"], ["60"])
+        self.assertEqual(activation["TimeoutStartSec"], ["180"])
         self.assertEqual(activation["FailureAction"], ["poweroff-force"])
         self.assertNotIn("OnFailure", activation)
         status = settings("q.service")
@@ -437,12 +437,66 @@ class HostedLandlock(unittest.TestCase):
             ["/usr/bin/systemctl", "start", "user@10001.service"],
             ["/usr/bin/systemctl", "is-active", "user@10001.service"],
         ])
+        self.assertEqual([kwargs["timeout"] for _command, kwargs in calls],
+                         [30, 120, 10])
+        self.assertGreater(int(settings("u.service")["TimeoutStartSec"][0]),
+                           sum(kwargs["timeout"] for _command, kwargs in calls))
         for _command, kwargs in calls:
             self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
             self.assertTrue(kwargs["capture_output"])
-            self.assertEqual(kwargs["timeout"], 30)
             self.assertEqual(kwargs["env"],
                              {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+
+    def test_user_manager_activation_allows_delayed_start_within_budget(self):
+        activate = activate_user_module()
+        runtime = {"device": 17, "inode": 23, "mode": 0o040700,
+                   "uid": 10001, "gid": 10001, "links": 2}
+        observations = iter((None, runtime, runtime))
+        calls = []
+
+        def delayed_runner(command, **kwargs):
+            calls.append((command, kwargs["timeout"]))
+            if command[1:] == ["start", "user@10001.service"]:
+                simulated_elapsed = 90
+                if simulated_elapsed > kwargs["timeout"]:
+                    raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            stdout = b"active\n" if command[1] == "is-active" else b""
+            return subprocess.CompletedProcess(command, 0, stdout, b"")
+
+        self.assertEqual(
+            activate.activate_user_manager(
+                runner=delayed_runner,
+                observe_runtime=lambda: next(observations)),
+            runtime,
+        )
+        self.assertEqual([timeout for _command, timeout in calls], [30, 120, 10])
+
+    def test_user_manager_timeout_stops_state_check_and_downstream_units(self):
+        activate = activate_user_module()
+        runtime = {"device": 17, "inode": 23, "mode": 0o040700,
+                   "uid": 10001, "gid": 10001, "links": 2}
+        observations = iter((None, runtime))
+        calls = []
+
+        def timeout_runner(command, **kwargs):
+            calls.append((command, kwargs["timeout"]))
+            if command[1:] == ["start", "user@10001.service"]:
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        with self.assertRaises(subprocess.TimeoutExpired):
+            activate.activate_user_manager(
+                runner=timeout_runner,
+                observe_runtime=lambda: next(observations))
+        self.assertEqual(calls, [
+            (["/usr/bin/systemctl", "start",
+              "user-runtime-dir@10001.service"], 30),
+            (["/usr/bin/systemctl", "start", "user@10001.service"], 120),
+        ])
+        for unit in ("q.service", "l.service"):
+            controls = settings(unit)
+            self.assertIn("u.service", controls["Requires"][0].split())
+            self.assertIn("u.service", controls["After"][0].split())
 
     def test_user_manager_activation_fails_closed_before_widening_work(self):
         activate = activate_user_module()
