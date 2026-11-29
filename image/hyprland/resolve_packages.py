@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -14,6 +15,89 @@ import sys
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def inspect_image_owned_key(path, reviewed_bytes, expected_sha256,
+                            expected_uid=0, expected_gid=0):
+    """Describe and verify one direct, bounded regular key file."""
+    result = {
+        'schema': 1,
+        'path': str(path),
+        'kind': 'missing',
+        'bytes': None,
+        'uid': None,
+        'gid': None,
+        'mode': None,
+        'links': None,
+        'sha256': None,
+        'matches_reviewed': False,
+        'passed': False,
+    }
+    if (not path.is_absolute() or not isinstance(reviewed_bytes, bytes)
+            or not 0 < len(reviewed_bytes) <= 65536
+            or not re.fullmatch(r'[0-9a-f]{64}', expected_sha256)
+            or hashlib.sha256(reviewed_bytes).hexdigest() != expected_sha256):
+        result['kind'] = 'invalid-contract'
+        return result
+    parent = Path(path.anchor)
+    try:
+        for component in path.parts[1:-1]:
+            parent /= component
+            parent_info = parent.lstat()
+            if not stat.S_ISDIR(parent_info.st_mode):
+                result['kind'] = 'linked-or-nondirectory-parent'
+                return result
+        direct = path.lstat()
+    except OSError:
+        return result
+    if stat.S_ISLNK(direct.st_mode):
+        result['kind'] = 'symlink'
+        return result
+    if not stat.S_ISREG(direct.st_mode):
+        result['kind'] = 'other'
+        return result
+    result['kind'] = 'regular'
+    result['bytes'] = direct.st_size
+    result['uid'] = direct.st_uid
+    result['gid'] = direct.st_gid
+    result['mode'] = stat.S_IMODE(direct.st_mode)
+    result['links'] = direct.st_nlink
+    if (direct.st_size != len(reviewed_bytes)
+            or direct.st_uid != expected_uid
+            or direct.st_gid != expected_gid
+            or stat.S_IMODE(direct.st_mode) != 0o644
+            or direct.st_nlink != 1):
+        return result
+    descriptor = None
+    try:
+        descriptor = os.open(
+            path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        before = os.fstat(descriptor)
+        if ((before.st_dev, before.st_ino, before.st_size) !=
+                (direct.st_dev, direct.st_ino, direct.st_size)
+                or not stat.S_ISREG(before.st_mode)):
+            return result
+        content = bytearray()
+        while len(content) <= 65536:
+            chunk = os.read(descriptor, min(65536, 65537 - len(content)))
+            if not chunk:
+                break
+            content.extend(chunk)
+        after = os.fstat(descriptor)
+        if ((after.st_dev, after.st_ino, after.st_size) !=
+                (before.st_dev, before.st_ino, before.st_size)
+                or len(content) > 65536 or len(content) != before.st_size):
+            return result
+    except OSError:
+        return result
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    result['sha256'] = hashlib.sha256(content).hexdigest()
+    result['matches_reviewed'] = bytes(content) == reviewed_bytes
+    result['passed'] = (result['sha256'] == expected_sha256
+                        and result['matches_reviewed'])
+    return result
 
 
 def require_keyring(output, fingerprint):
@@ -187,6 +271,8 @@ def main():
     assert trust['architecture'] == platform.machine() == 'x86_64'
     key = inputs / 'fedora-45-primary.asc'
     assert digest(key) == trust['key']['sha256']
+    evidence = output / 'evidence'
+    evidence.mkdir()
     if headless:
         if (trust.get('source', {}).get('index') != requirements['base']['index']
                 or trust['source'].get('child') != requirements['base']['child']
@@ -194,13 +280,14 @@ def main():
                     requirements['base']['rpm_inventory']
                 or trust.get('os_qualified') is not False):
             raise ValueError('Headless trust does not select the exact base')
-        image_key = Path(trust['source']['path'])
-        if (image_key.is_symlink() or not image_key.is_file()
-                or digest(image_key) != digest(key)):
+        image_key_result = inspect_image_owned_key(
+            Path(trust['source']['path']), key.read_bytes(),
+            trust['key']['sha256'])
+        (evidence / 'image-owned-key.json').write_text(
+            json.dumps(image_key_result, indent=2) + '\n')
+        if not image_key_result['passed']:
             raise ValueError('Image-owned Fedora key differs from reviewed bytes')
     fingerprint = trust['key']['fingerprint']
-    evidence = output / 'evidence'
-    evidence.mkdir()
     rpms = output / 'rpms'
     rpms.mkdir()
     record = {'schema': 1, 'scope': 'Candidate RPM download and signature verification; no package install or build',

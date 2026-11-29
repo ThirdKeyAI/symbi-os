@@ -699,7 +699,9 @@ def main():
             pin = pins['variants']['generic']
             verification_key = root / pin['public_key']
             trust_source = 'image/hyprland/fedora-package-trust.json'
-        trust = json.loads((root / trust_source).read_text())
+        trust_bytes = (root / trust_source).read_bytes()
+        trust = unique_json(trust_bytes) if headless else json.loads(
+            trust_bytes)
         if headless:
             if (trust.get('key', {}).get('path') !=
                     'image/hyprland/keys/fedora-45-primary.asc'
@@ -707,7 +709,7 @@ def main():
                     or trust['key'].get('fingerprint') !=
                         FEDORA_45_FINGERPRINT
                     or trust['source'].get('path') !=
-                        '/usr/share/distribution-gpg-keys/fedora/'
+                        '/usr/share/pki/rpm-gpg/'
                         'RPM-GPG-KEY-fedora-45-primary'
                     or trust['source'].get('index') != pin['image']
                     or trust['source'].get('child') !=

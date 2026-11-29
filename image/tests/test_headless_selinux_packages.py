@@ -53,12 +53,88 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
         self.assertEqual(
             trust["source"]["rpm_inventory"],
             requirements["base"]["rpm_inventory"])
+        self.assertEqual(
+            trust["source"]["path"],
+            "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary")
         self.assertEqual(trust["key"]["fingerprint"],
                          "4F50A6114CD5C6976A7F1179655A4B02F577861E")
         self.assertIs(trust["packages_selected"], False)
         self.assertIs(trust["rpm_signatures_verified"], False)
         self.assertIs(trust["qualified"], False)
         self.assertIs(trust["os_qualified"], False)
+
+    def test_image_owned_key_must_be_direct_regular_and_exact(self):
+        reviewed = b"reviewed Fedora key\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            direct = root / "direct.asc"
+            direct.write_bytes(reviewed)
+            direct.chmod(0o644)
+            expected_sha256 = hashlib.sha256(reviewed).hexdigest()
+            result = self.resolver.inspect_image_owned_key(
+                direct, reviewed, expected_sha256,
+                expected_uid=os.getuid(), expected_gid=os.getgid())
+            self.assertEqual(result, {
+                "schema": 1,
+                "path": str(direct),
+                "kind": "regular",
+                "bytes": len(reviewed),
+                "uid": os.getuid(),
+                "gid": os.getgid(),
+                "mode": 0o644,
+                "links": 1,
+                "sha256": expected_sha256,
+                "matches_reviewed": True,
+                "passed": True,
+            })
+
+            alias = root / "alias.asc"
+            alias.symlink_to(direct)
+            self.assertEqual(
+                self.resolver.inspect_image_owned_key(
+                    alias, reviewed, expected_sha256,
+                    expected_uid=os.getuid(),
+                    expected_gid=os.getgid())["kind"],
+                "symlink")
+            self.assertFalse(
+                self.resolver.inspect_image_owned_key(
+                    alias, reviewed, expected_sha256,
+                    expected_uid=os.getuid(),
+                    expected_gid=os.getgid())["passed"])
+
+            direct_directory = root / "direct-directory"
+            direct_directory.mkdir()
+            linked_parent = root / "linked-parent"
+            linked_parent.symlink_to(direct_directory, target_is_directory=True)
+            (direct_directory / "key.asc").write_bytes(reviewed)
+            parent_result = self.resolver.inspect_image_owned_key(
+                linked_parent / "key.asc", reviewed, expected_sha256,
+                expected_uid=os.getuid(), expected_gid=os.getgid())
+            self.assertEqual(
+                parent_result["kind"], "linked-or-nondirectory-parent")
+            self.assertFalse(parent_result["passed"])
+
+            direct.write_bytes(b"different key\n")
+            changed = self.resolver.inspect_image_owned_key(
+                direct, reviewed, expected_sha256,
+                expected_uid=os.getuid(), expected_gid=os.getgid())
+            self.assertEqual(changed["kind"], "regular")
+            self.assertFalse(changed["matches_reviewed"])
+            self.assertFalse(changed["passed"])
+
+            missing = self.resolver.inspect_image_owned_key(
+                root / "missing.asc", reviewed, expected_sha256,
+                expected_uid=os.getuid(), expected_gid=os.getgid())
+            self.assertEqual(missing["kind"], "missing")
+            self.assertFalse(missing["passed"])
+
+            direct.write_bytes(reviewed)
+            direct.chmod(0o600)
+            wrong_mode = self.resolver.inspect_image_owned_key(
+                direct, reviewed, expected_sha256,
+                expected_uid=os.getuid(), expected_gid=os.getgid())
+            self.assertEqual(wrong_mode["mode"], 0o600)
+            self.assertFalse(wrong_mode["passed"])
 
     def test_shared_discovery_accepts_only_bound_headless_result(self):
         requirements = json.loads(

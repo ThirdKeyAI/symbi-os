@@ -15,7 +15,7 @@
       "count": 692,
       "sha256": "e0383c1c154202d6d0f2aa24dbe311a2909729423741c0d6ec751873051de8e9"
     },
-    "path": "/usr/share/distribution-gpg-keys/fedora/RPM-GPG-KEY-fedora-45-primary",
+    "path": "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary",
     "publisher_authentication_run": 46203360035,
     "base_inventory_run": 46234125762,
     "fingerprint_reference": "https://fedoraproject.org/en/security/"
