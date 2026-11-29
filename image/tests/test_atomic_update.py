@@ -2931,16 +2931,50 @@ class AtomicUpdateTests(unittest.TestCase):
         config = json.loads((root / "image/atomic/update-base.lock.json").read_text())
         pins = json.loads((root / "image/base-images.json").read_text())
         current = json.loads((root / "image/desktop-images.lock.json").read_text())
-        with self.assertRaisesRegex(
-                ValueError, "invalid retained predecessor preflight identity"):
-            require_update_base(config, pins, current)
-        config = copy.deepcopy(config)
-        config["preflight"]["controller"] = self.controller_identity()
         selected = require_update_base(config, pins, current)
-        self.assertEqual(selected["run_id"], 45792057599)
+        self.assertEqual(selected["run_id"], 46194690974)
         self.assertEqual(config["manifest_digest"],
-                         "sha256:9b6e8fdd9f6f98631895ccdfaaed6ffd88febd3ea6238d543935a524b572faf3")
+                         "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d")
         self.assertLess(selected["run_id"], current["images"]["generic"]["run_id"])
+
+        predecessor_check = json.loads((root / selected["evidence"]).read_text())
+        self.assertEqual(predecessor_check["workflow_run"],
+                         config["preflight"]["run_id"])
+        self.assertEqual(predecessor_check["image_source_commit"],
+                         selected["tested_commit"])
+        self.assertEqual(predecessor_check["manifest_digest"],
+                         config["manifest_digest"])
+        self.assertEqual(predecessor_check["development_image_artifact"]["id"],
+                         selected["artifact"]["id"])
+
+        predecessor_evidence = (root
+            / "docs/security/reports/P0-03-atomic-preflight"
+            / str(config["preflight"]["run_id"]))
+        predecessor_inspect_path = predecessor_evidence / "inspect.json"
+        predecessor_prepare_path = predecessor_evidence / "prepare.json"
+        self.assertEqual(hashlib.sha256(
+            predecessor_inspect_path.read_bytes()).hexdigest(),
+            config["preflight"]["inspect_sha256"])
+        self.assertEqual(hashlib.sha256(
+            predecessor_prepare_path.read_bytes()).hexdigest(),
+            config["preflight"]["prepare_sha256"])
+        self.assertEqual(predecessor_check["retained_reports"]["inspect.json"],
+                         config["preflight"]["inspect_sha256"])
+        self.assertEqual(predecessor_check["retained_reports"]["prepare.json"],
+                         config["preflight"]["prepare_sha256"])
+        predecessor_inspect = json.loads(predecessor_inspect_path.read_text())
+        predecessor_controller = \
+            predecessor_inspect["installed_files"]["atomic_update_controller"]
+        self.assertEqual(config["preflight"]["controller"],
+                         predecessor_controller)
+
+        current_inspect = json.loads((
+            root / "docs/security/reports/P0-03-atomic-preflight"
+            / "46267437261/inspect.json").read_text())
+        self.assertEqual(predecessor_controller,
+                         current_inspect["installed_files"]
+                         ["atomic_update_controller"])
+
         evidence_path = root / current["images"]["generic"]["evidence"]
         evidence = json.loads(evidence_path.read_text())
         self.assertEqual(evidence["run"]["head_sha"],

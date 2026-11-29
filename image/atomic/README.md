@@ -488,8 +488,8 @@ boot result. Its evidence and qualification claim remain separate under
 
 ## Signed update and booted rollback gate
 
-`update-base.lock.json` binds an older retained generic image, its hosted
-artifact and the exact preflight evidence that previously inspected it. The
+`update-base.lock.json` binds retained generic image run `46194690974`, hosted
+artifact `15282949200`, and exact preflight run `46199320974`. The
 Atomic workflow downloads both that predecessor and the current image by
 artifact ID, then validates workflow commit, name, size, digest and expiry. It
 uses the already-loaded current image only as the bounded installer and tooling
@@ -801,11 +801,10 @@ alternate transition or authorize a bootc operation.
 
 The installed-image inspection, retained preflight, guest expectation and host
 validator all require the same launcher, bridge, controller, manifest, source
-hashes, SELinux labels and expanded-policy result. The predecessor and current
-images must carry byte-identical controller identities before any update test
-can start. The checked-in predecessor predates this boundary and intentionally
-fails that gate; a newly built and independently retained preflight must replace
-it before production-mode update testing.
+hashes, SELinux labels and expanded-policy result. The selected predecessor and
+current images carry byte-identical controller identities. This permits the
+bounded hosted update test to start; it does not establish a successful switch,
+signature refusal, updated boot, rollback, OS qualification or release.
 
 The module adds no generic `unconfined_service_t` to `install_t` transition. A
 bounded complete query inventories every process `type_transition` from
