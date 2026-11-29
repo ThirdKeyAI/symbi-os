@@ -1,5 +1,6 @@
 """Offline tests for the bounded native fixture OCI producer."""
 import copy
+import errno
 import gzip
 import hashlib
 import io
@@ -720,6 +721,87 @@ class NativeFixtureBuild(unittest.TestCase):
         self.assertEqual(calls[1][0][-1], calls[0][0][-1])
         self.assertEqual(calls[1][1], {"check": False, "timeout": 30})
 
+    def test_clean_fixture_account_gets_bounded_exit_grace_without_kill(self):
+        account = SimpleNamespace(pw_uid=1234)
+        live = SimpleNamespace(returncode=0, stdout="321\n", stderr="")
+        absent = SimpleNamespace(returncode=1, stdout="", stderr="")
+        with mock.patch.object(
+                hosted.subprocess, "run", side_effect=[live, absent]) as run, \
+                mock.patch.object(hosted.time, "sleep") as sleep:
+            hosted.quiesce_fixture_account(account, require_clean=True)
+        self.assertEqual([call.args[0][0] for call in run.call_args_list], [
+            "/usr/bin/pgrep", "/usr/bin/pgrep",
+        ])
+        sleep.assert_called_once_with(hosted.FIXTURE_ACCOUNT_POLL_SECONDS)
+
+    def test_persistent_fixture_account_process_is_killed_and_rejected(self):
+        account = SimpleNamespace(pw_uid=1234)
+        live = SimpleNamespace(returncode=0, stdout="321\n", stderr="")
+        killed = SimpleNamespace(returncode=0, stdout=None, stderr=None)
+        absent = SimpleNamespace(returncode=1, stdout="", stderr="")
+        with mock.patch.object(
+                hosted.subprocess, "run",
+                side_effect=[live, live, killed, absent]) as run, \
+                mock.patch.object(
+                    hosted.time, "monotonic",
+                    side_effect=[10.0, 10.5, 11.0, 12.0]), \
+                mock.patch.object(hosted.time, "sleep"):
+            with self.assertRaisesRegex(
+                    ValueError, "left a background process"):
+                with mock.patch.object(
+                        hosted, "FIXTURE_ACCOUNT_EXIT_GRACE_SECONDS", 1):
+                    hosted.quiesce_fixture_account(account, require_clean=True)
+        self.assertEqual([call.args[0][0] for call in run.call_args_list], [
+            "/usr/bin/pgrep", "/usr/bin/pgrep", "/usr/bin/pkill",
+            "/usr/bin/pgrep",
+        ])
+
+    def test_fixture_account_kill_polls_through_transient_process_visibility(self):
+        account = SimpleNamespace(pw_uid=1234)
+        killed = SimpleNamespace(returncode=0, stdout=None, stderr=None)
+        live = SimpleNamespace(returncode=0, stdout="321\n", stderr="")
+        absent = SimpleNamespace(returncode=1, stdout="", stderr="")
+        with mock.patch.object(
+                hosted.subprocess, "run",
+                side_effect=[killed, live, absent]) as run, \
+                mock.patch.object(
+                    hosted.time, "monotonic", side_effect=[10.0, 10.5]), \
+                mock.patch.object(hosted.time, "sleep") as sleep:
+            hosted.quiesce_fixture_account(account)
+        self.assertEqual([call.args[0][0] for call in run.call_args_list], [
+            "/usr/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pgrep",
+        ])
+        sleep.assert_called_once_with(hosted.FIXTURE_ACCOUNT_POLL_SECONDS)
+
+    def test_fixture_account_kill_fails_closed_when_process_never_disappears(self):
+        account = SimpleNamespace(pw_uid=1234)
+        killed = SimpleNamespace(returncode=0, stdout=None, stderr=None)
+        live = SimpleNamespace(returncode=0, stdout="321\n", stderr="")
+        with mock.patch.object(
+                hosted.subprocess, "run",
+                side_effect=[killed, live, live]), \
+                mock.patch.object(
+                    hosted.time, "monotonic",
+                    side_effect=[10.0, 10.5, 11.0]), \
+                mock.patch.object(hosted.time, "sleep"):
+            with self.assertRaisesRegex(ValueError, "still has live processes"):
+                with mock.patch.object(
+                        hosted, "FIXTURE_ACCOUNT_KILL_GRACE_SECONDS", 1):
+                    hosted.quiesce_fixture_account(account)
+
+    def test_daemon_shutdown_survives_fixture_account_quiesce_failure(self):
+        account = SimpleNamespace(pw_uid=1234)
+        daemon = mock.Mock()
+        daemon.poll.return_value = None
+        with mock.patch.object(
+                hosted, "quiesce_fixture_account",
+                side_effect=ValueError("account did not quiesce")):
+            with self.assertRaisesRegex(ValueError, "account did not quiesce"):
+                hosted.quiesce_fixture_runtime(account, daemon)
+        daemon.terminate.assert_called_once_with()
+        daemon.wait.assert_called_once_with(timeout=30)
+        daemon.kill.assert_not_called()
+
     def test_fixture_runner_is_exact_read_only_and_removed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -847,6 +929,130 @@ class NativeFixtureBuild(unittest.TestCase):
             hosted.remove_fixture_work(work, identity, self.environment)
         work.chmod(0o711)
         hosted.remove_fixture_work(work, identity, self.environment)
+
+    def test_fixture_work_cleanup_retries_only_transient_busy_namespace(self):
+        work, identity = hosted.create_fixture_work(self.environment)
+        real_rmtree = shutil.rmtree
+        calls = []
+
+        def transient(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise OSError(errno.EBUSY, "namespace still mounted", path)
+            real_rmtree(path)
+
+        with mock.patch.object(hosted.shutil, "rmtree", side_effect=transient), \
+                mock.patch.object(hosted.time, "sleep") as sleep:
+            hosted.remove_fixture_work(work, identity, self.environment)
+        self.assertEqual(calls, [work, work])
+        sleep.assert_called_once_with(hosted.FIXTURE_WORK_CLEANUP_POLL_SECONDS)
+        self.assertFalse(work.exists())
+
+    def test_fixture_work_cleanup_retries_after_partial_busy_removal(self):
+        work, identity = hosted.create_fixture_work(self.environment)
+        removed = work / "removed-before-busy"
+        retained = work / "retained-before-busy"
+        removed.write_text("removed\n")
+        retained.write_text("retained\n")
+        real_rmtree = shutil.rmtree
+        calls = []
+
+        def partial(path):
+            calls.append(path)
+            if len(calls) == 1:
+                removed.unlink()
+                raise OSError(errno.EBUSY, "nested namespace still mounted", path)
+            self.assertFalse(removed.exists())
+            self.assertTrue(retained.exists())
+            real_rmtree(path)
+
+        with mock.patch.object(hosted.shutil, "rmtree", side_effect=partial), \
+                mock.patch.object(hosted.time, "sleep") as sleep:
+            hosted.remove_fixture_work(work, identity, self.environment)
+        self.assertEqual(calls, [work, work])
+        sleep.assert_called_once_with(hosted.FIXTURE_WORK_CLEANUP_POLL_SECONDS)
+        self.assertFalse(work.exists())
+
+    def test_fixture_work_cleanup_keeps_persistent_busy_fail_closed(self):
+        work, identity = hosted.create_fixture_work(self.environment)
+        try:
+            busy = OSError(errno.EBUSY, "namespace still mounted", work)
+            with mock.patch.object(hosted.shutil, "rmtree", side_effect=busy), \
+                    mock.patch.object(
+                        hosted.time, "monotonic", side_effect=[10.0, 11.0]), \
+                    mock.patch.object(hosted.time, "sleep"):
+                with self.assertRaises(OSError) as caught:
+                    with mock.patch.object(
+                            hosted, "FIXTURE_WORK_CLEANUP_RETRY_SECONDS", 1):
+                        hosted.remove_fixture_work(
+                            work, identity, self.environment)
+            self.assertEqual(caught.exception.errno, errno.EBUSY)
+            self.assertTrue(work.is_dir())
+        finally:
+            work.chmod(0o711)
+            hosted.remove_fixture_work(work, identity, self.environment)
+
+    def test_fixture_work_cleanup_revalidates_authority_before_retry(self):
+        work, identity = hosted.create_fixture_work(self.environment)
+        try:
+            def changed(path):
+                path.chmod(0o711)
+                raise OSError(errno.EBUSY, "namespace still mounted", path)
+
+            with mock.patch.object(hosted.shutil, "rmtree", side_effect=changed), \
+                    mock.patch.object(hosted.time, "sleep") as sleep:
+                with self.assertRaisesRegex(
+                        ValueError, "cleanup authority changed"):
+                    hosted.remove_fixture_work(
+                        work, identity, self.environment)
+            sleep.assert_called_once_with(
+                hosted.FIXTURE_WORK_CLEANUP_POLL_SECONDS)
+        finally:
+            work.chmod(0o711)
+            hosted.remove_fixture_work(work, identity, self.environment)
+
+    def test_fixture_work_cleanup_rejects_replacement_during_retry_sleep(self):
+        work, identity = hosted.create_fixture_work(self.environment)
+        original = work.with_name(work.name + "-original")
+        real_rmtree = shutil.rmtree
+        busy = OSError(errno.EBUSY, "namespace still mounted", work)
+
+        def replace_during_sleep(_):
+            work.rename(original)
+            work.mkdir(mode=0o700)
+
+        try:
+            with mock.patch.object(
+                    hosted.shutil, "rmtree", side_effect=busy) as rmtree, \
+                    mock.patch.object(
+                        hosted.time, "sleep", side_effect=replace_during_sleep):
+                with self.assertRaisesRegex(
+                        ValueError, "cleanup authority changed"):
+                    hosted.remove_fixture_work(
+                        work, identity, self.environment)
+            rmtree.assert_called_once_with(work)
+            self.assertTrue(work.is_dir())
+            self.assertTrue(original.is_dir())
+        finally:
+            if work.exists():
+                real_rmtree(work)
+            if original.exists():
+                original.rename(work)
+                work.chmod(0o711)
+                hosted.remove_fixture_work(work, identity, self.environment)
+
+    def test_fixture_work_cleanup_does_not_retry_other_errors(self):
+        work, identity = hosted.create_fixture_work(self.environment)
+        try:
+            denied = PermissionError(errno.EACCES, "denied", work)
+            with mock.patch.object(hosted.shutil, "rmtree", side_effect=denied), \
+                    mock.patch.object(hosted.time, "sleep") as sleep:
+                with self.assertRaises(PermissionError):
+                    hosted.remove_fixture_work(work, identity, self.environment)
+            sleep.assert_not_called()
+        finally:
+            work.chmod(0o711)
+            hosted.remove_fixture_work(work, identity, self.environment)
 
 
 if __name__ == "__main__":

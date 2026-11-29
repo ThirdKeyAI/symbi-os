@@ -209,8 +209,15 @@ class FedoraContainerController(unittest.TestCase):
                 candidate, identity, ROOT, selected_image["tested_commit"])
 
     def test_preflight_stays_unqualified_and_hash_binds_shared_boot_status_inputs(self):
-        result = self.module.build_preflight(ROOT, "1" * 40, "2" * 40,
-                                             verify=lambda *arguments: None)
+        with mock.patch(
+                "image.container.native_image_inputs.validate_consumed_candidate",
+                return_value={
+                    "ready": False,
+                    "blocker": "pending-container-runtime-native-intake",
+                }):
+            result = self.module.build_preflight(
+                ROOT, "1" * 40, "2" * 40,
+                verify=lambda *arguments: None)
         self.assertFalse(result["passed"])
         self.assertFalse(result["qualified"])
         self.assertFalse(result["container_qualified"])
@@ -220,7 +227,7 @@ class FedoraContainerController(unittest.TestCase):
         self.assertFalse(result["managed_route_qualified"])
         self.assertFalse(result["escape_suite_qualified"])
         self.assertFalse(result["review_complete"])
-        self.assertIn("pending-container-runtime-image", result["blockers"])
+        self.assertIn("pending-container-runtime-native-intake", result["blockers"])
         self.assertIn("pending-native-fixture-image", result["blockers"])
         self.assertFalse(result["native_fixture_image_ready"])
         self.assertEqual(len(result["native_fixture_image_selector_sha256"]), 64)

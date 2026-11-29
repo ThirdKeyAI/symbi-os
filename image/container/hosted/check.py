@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Authenticate and run container fixtures on a disposable hosted Ubuntu VM."""
+import errno
 import hashlib
 import json
 import os
@@ -27,6 +28,11 @@ CONTAINERD_SNAPSHOTTER_DRIVER = 'io.containerd.snapshotter.v1'
 FIXTURE_RUNNER_FILES = ('inputs.py', 'run_fixtures.py')
 MAX_FIXTURE_RUNNER_BYTES = 1024 * 1024
 FIXTURE_WORK_PREFIX = '.symbi-container-fixture-work-'
+FIXTURE_ACCOUNT_EXIT_GRACE_SECONDS = 5
+FIXTURE_ACCOUNT_KILL_GRACE_SECONDS = 5
+FIXTURE_ACCOUNT_POLL_SECONDS = 0.1
+FIXTURE_WORK_CLEANUP_RETRY_SECONDS = 30
+FIXTURE_WORK_CLEANUP_POLL_SECONDS = 0.1
 
 
 def docker_namespaces(environment):
@@ -191,21 +197,62 @@ def create_fixture_account(environment):
         raise
 
 
-def quiesce_fixture_account(account, require_clean=False):
-    """Kill and prove absence of every process under the disposable identity."""
-    killed = subprocess.run(
-        ['/usr/bin/pkill', '-KILL', '-u', str(account.pw_uid)],
-        check=False, timeout=30)
+def _fixture_account_has_processes(account):
+    """Report live processes only from one well-formed pgrep observation."""
     remaining = subprocess.run(
         ['/usr/bin/pgrep', '-u', str(account.pw_uid)],
         check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, timeout=10)
-    if (killed.returncode not in (0, 1)
-            or remaining.returncode not in (1,)
-            or remaining.stdout.strip()):
+    if (remaining.returncode == 1 and not remaining.stdout
+            and not remaining.stderr):
+        return False
+    if (remaining.returncode == 0 and not remaining.stderr
+            and re.fullmatch(r'[1-9][0-9]*(?:\n[1-9][0-9]*)*\n?',
+                             remaining.stdout) is not None):
+        return True
+    raise ValueError('dedicated fixture account process query failed')
+
+
+def _wait_for_fixture_account_exit(account, timeout):
+    """Poll one fixture identity until it is absent or a deadline expires."""
+    deadline = time.monotonic() + timeout
+    while _fixture_account_has_processes(account):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(FIXTURE_ACCOUNT_POLL_SECONDS)
+    return True
+
+
+def quiesce_fixture_account(account, require_clean=False):
+    """Bound normal exit, then kill and prove absence for a leftover identity."""
+    if (require_clean
+            and _wait_for_fixture_account_exit(
+                account, FIXTURE_ACCOUNT_EXIT_GRACE_SECONDS)):
+        return
+    killed = subprocess.run(
+        ['/usr/bin/pkill', '-KILL', '-u', str(account.pw_uid)],
+        check=False, timeout=30)
+    if killed.returncode not in (0, 1):
+        raise ValueError('dedicated fixture account kill failed')
+    if not _wait_for_fixture_account_exit(
+            account, FIXTURE_ACCOUNT_KILL_GRACE_SECONDS):
         raise ValueError('dedicated fixture account still has live processes')
-    if require_clean and killed.returncode == 0:
+    if require_clean:
         raise ValueError('fixture execution left a background process')
+
+
+def quiesce_fixture_runtime(account, daemon):
+    """Always stop the dedicated daemon, including after account failure."""
+    try:
+        quiesce_fixture_account(account)
+    finally:
+        if daemon is not None and daemon.poll() is None:
+            daemon.terminate()
+            try:
+                daemon.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                daemon.kill()
+                daemon.wait(timeout=5)
 
 
 def _stable_direct_bytes(path):
@@ -385,7 +432,29 @@ def remove_fixture_work(work, identity, environment):
             or identity != (metadata.st_dev, metadata.st_ino)):
         raise ValueError('fixture work cleanup authority changed')
     work.chmod(0o700)
-    shutil.rmtree(work)
+    retained = work.lstat()
+    if (work.is_symlink() or not stat.S_ISDIR(retained.st_mode)
+            or retained.st_uid != os.geteuid()
+            or stat.S_IMODE(retained.st_mode) != 0o700
+            or identity != (retained.st_dev, retained.st_ino)):
+        raise ValueError('fixture work cleanup authority changed')
+    deadline = time.monotonic() + FIXTURE_WORK_CLEANUP_RETRY_SECONDS
+    while True:
+        try:
+            shutil.rmtree(work)
+            break
+        except OSError as error:
+            if (error.errno != errno.EBUSY
+                    or time.monotonic() >= deadline):
+                raise
+            time.sleep(FIXTURE_WORK_CLEANUP_POLL_SECONDS)
+            retained = work.lstat()
+            if (work.is_symlink() or not stat.S_ISDIR(retained.st_mode)
+                    or retained.st_uid != os.geteuid()
+                    or stat.S_IMODE(retained.st_mode) != 0o700
+                    or identity != (retained.st_dev, retained.st_ino)):
+                raise ValueError(
+                    'fixture work cleanup authority changed') from error
     if work.exists() or work.is_symlink():
         raise ValueError('fixture work cleanup was incomplete')
 
@@ -696,16 +765,11 @@ def main():
         record['passed'] = True
     finally:
         try:
-            quiesce_fixture_account(account)
-            if daemon is not None and daemon.poll() is None:
-                daemon.terminate()
-                try:
-                    daemon.wait(timeout=30)
-                except subprocess.TimeoutExpired:
-                    daemon.kill()
-                    daemon.wait(timeout=5)
-            if daemon_log is not None:
-                daemon_log.close()
+            try:
+                quiesce_fixture_runtime(account, daemon)
+            finally:
+                if daemon_log is not None:
+                    daemon_log.close()
             record['daemon_stopped'] = daemon is None or daemon.poll() is not None
             save()
             final = {
