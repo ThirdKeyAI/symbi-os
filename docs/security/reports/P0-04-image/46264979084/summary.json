@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "image_build_passed": true,
+  "run": {
+    "id": 46264979084,
+    "head_branch": "card/P0-04-source-device-fix",
+    "head_sha": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+    "head_tree": "669814c299b205b1853ebd4a30119ba5dcbb27fd",
+    "job_id": 141352852426,
+    "job_name": "image",
+    "conclusion": "success",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46264979084"
+  },
+  "evidence_artifact": {
+    "id": 15312047284,
+    "name": "desktop-image-evidence-generic",
+    "bytes": 168481,
+    "digest": "sha256:16e1a9212d774f3c136d88197dcedc0f8f567157bd80b02eb510991ea70a7283",
+    "expires_at": "2026-12-13T13:07:47Z",
+    "downloaded_zip_digest_matched": true,
+    "regular_members": 198,
+    "compressed_member_bytes": 138263,
+    "uncompressed_bytes": 565982,
+    "strict_json_documents": 17,
+    "unsafe_duplicate_encrypted_special_or_crc_failed_members": 0
+  },
+  "image_artifact": {
+    "id": 15312650031,
+    "name": "desktop-development-image-generic",
+    "bytes": 4178137911,
+    "server_digest": "sha256:d2227bb2296617a89251ffc5b64ae65167db06d9c21746a3986abc5ad4082c54",
+    "expires_at": "2026-12-02T13:07:49Z",
+    "local_download_or_range_audit_performed": false,
+    "full_artifact_digest_locally_recomputed": false,
+    "full_stream_verification_required_by_next_gate": true
+  },
+  "manifest": {
+    "schema": 1,
+    "built": true,
+    "os_qualified": false,
+    "source_commit": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+    "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "variant": "generic",
+    "archive": {
+      "name": "symbiont-os-generic.oci.tar.gz",
+      "bytes": 4178136893,
+      "sha256": "48323bdaeb7375cc281a880bd2e0ba6667b030a1300d1d6b0301a184553f0129",
+      "image_id": "sha256:661170ca50013828f1ba888f079065d1461b60402d36170d97729d20602b6943"
+    },
+    "preparation_sha256": "a5419701257616a3e46630a991b9e52a6b9d4b7bb9906571f8e7b8611ff86186",
+    "controller_inputs_sha256": "0e908f902ff04376c117f7911d743c195623e4295ba60ba5e2bc320db21a7894"
+  },
+  "manifest_provenance": {
+    "source": "fully audited desktop-image-evidence-generic archive",
+    "bytes": 726,
+    "sha256": "36e4852f73885477ade900f3708c431159e80faf758e253d81addcbbe728304f",
+    "outer_image_artifact_member_not_yet_read": true
+  },
+  "installed_source_binding": {
+    "rule": {
+      "path": "/usr/lib/udev/rules.d/61-symbi-qualification-source.rules",
+      "sha256": "ac586b90886abf9d85348199c99afc395935806babebfa29aaac797463c2139c",
+      "bytes": 168,
+      "mode": 420
+    },
+    "diagnostic": {
+      "path": "/usr/libexec/symbi-qualification-source-diagnostic.py",
+      "sha256": "8a740d27fcd7ffae7fda45cd890ebe3489beed35408fd0864064f887769a81f3",
+      "bytes": 12397,
+      "mode": 493
+    },
+    "selector": "event-device serial SYMBIQUAL, vd* kernel name and virtio_blk parent driver",
+    "preparation_and_build_context_match": true
+  },
+  "controller_inputs": {
+    "path": "docs/security/reports/P0-03-desktop/46264979084/controller-inputs.json",
+    "bytes": 55029,
+    "sha256": "0e908f902ff04376c117f7911d743c195623e4295ba60ba5e2bc320db21a7894",
+    "producer_bound": true,
+    "raw_inputs_committed": false,
+    "derived_from": {
+      "preparation": {
+        "bytes": 148760,
+        "sha256": "a5419701257616a3e46630a991b9e52a6b9d4b7bb9906571f8e7b8611ff86186"
+      },
+      "installed_package_inventory": {
+        "bytes": 88016,
+        "sha256": "4142fa70cff7227a164225f6ebff5bbbaf7816c5d5d864a4a47c454969445387",
+        "entries": 2184,
+        "unique_entries": 2184,
+        "sorted_sha256": "7af38020fc34399648c491a007e089982395582ad2f79448fb853a57c93effc4"
+      }
+    }
+  },
+  "checks": {
+    "preparation_passed": true,
+    "image_build_passed": true,
+    "installation_passed": true,
+    "installed_files_passed": true,
+    "installed_files_checked": 217,
+    "installed_package_count": 2184,
+    "all_package_identities_preserved_after_build": true,
+    "all_build_containers_removed_and_absent": true,
+    "image_manifest_os_qualified": false
+  },
+  "resources": {
+    "preparation": {
+      "memory_max_bytes": 1073741824,
+      "memory_peak_bytes": 1073741824,
+      "memory_max_events": 4772,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    },
+    "image_build": {
+      "memory_max_bytes": 2147483648,
+      "memory_peak_bytes": 2147483648,
+      "memory_max_events": 2261,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    },
+    "installation": {
+      "memory_max_bytes": 2147483648,
+      "memory_peak_bytes": 338337792,
+      "memory_max_events": 0,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    },
+    "outer_controller": {
+      "memory_max_bytes": 4294967296,
+      "memory_peak_bytes": 4318076928,
+      "memory_max_events": 49663,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    }
+  },
+  "claims": {
+    "landlock_qualified": false,
+    "containment_qualified": false,
+    "os_qualified": false,
+    "signature_qualified": false,
+    "release_qualified": false
+  },
+  "next_gate": {
+    "atomic_preflight_required": true,
+    "atomic_preflight_requirement_satisfied": false,
+    "current_preflight_lock_run": 46199320974,
+    "current_preflight_lock_source_commit": "efce753d2f0e5e487d81970a581b71334c44cec1",
+    "current_preflight_lock_manifest_digest": "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d",
+    "current_preflight_lock_matches_this_image": false,
+    "landlock_ready": false
+  },
+  "limitations": "The small evidence ZIP was fully downloaded and safely audited. The large image artifact remains hosted and has not yet been streamed independently. A fresh atomic preflight must reproduce the outer artifact and inner OCI digests and inspect the selected image before native Landlock qualification. No installation, VM boot, containment, OS, signature or release claim follows from this build."
+}

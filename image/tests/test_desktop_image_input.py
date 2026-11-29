@@ -124,7 +124,7 @@ class DesktopImageInput(unittest.TestCase):
                   /str(selected["run_id"]))
         path = report/"controller-inputs.json"
         binding = selected["controller_inputs"]
-        self.assertIs(binding["producer_bound"], False)
+        self.assertIs(binding["producer_bound"], True)
         self.assertTrue(path.is_file())
         self.assertFalse(path.is_symlink())
         raw = path.read_bytes()
@@ -139,7 +139,7 @@ class DesktopImageInput(unittest.TestCase):
                          binding["bytes"])
         self.assertEqual(summary["controller_inputs"]["sha256"],
                          binding["sha256"])
-        self.assertIs(summary["controller_inputs"]["producer_bound"], False)
+        self.assertIs(summary["controller_inputs"]["producer_bound"], True)
         self.assertIs(summary["controller_inputs"]["raw_inputs_committed"],
                       False)
         self.assertIs(retained["passed"], True)
@@ -176,10 +176,10 @@ class DesktopImageInput(unittest.TestCase):
                             selected["tested_commit"])
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
-                      True)
+                      False)
         self.assertIs(next_gate["current_preflight_lock_matches_this_image"],
-                      True)
-        self.assertIs(next_gate["landlock_ready"], True)
+                      False)
+        self.assertIs(next_gate["landlock_ready"], False)
 
 
 

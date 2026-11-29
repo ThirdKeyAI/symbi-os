@@ -4,37 +4,38 @@
   "signature_qualified": false,
   "images": {
     "generic": {
-      "tested_commit": "0dd0e60b2003bbca0f2133f22ddeb551127066be",
-      "run_id": 46194690974,
-      "manifest_sha256": "3b55b627f22dfcd3d1e555fbbcd3283adfbcc327001cc088599fc40d58d96811",
+      "tested_commit": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+      "run_id": 46264979084,
+      "manifest_sha256": "36e4852f73885477ade900f3708c431159e80faf758e253d81addcbbe728304f",
       "manifest": {
         "schema": 1,
         "built": true,
         "os_qualified": false,
-        "source_commit": "0dd0e60b2003bbca0f2133f22ddeb551127066be",
+        "source_commit": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
         "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
         "variant": "generic",
         "archive": {
           "name": "symbiont-os-generic.oci.tar.gz",
-          "bytes": 4187338042,
-          "sha256": "9da1b6fe5c81b52b4ec6ce0e9a8d3feddd6a11ec271d8e76496228e7fcfaf9f6",
-          "image_id": "sha256:48ae05d969363e9782e667f74b5411578243ffbb702b79985c17fcd13468a2cf"
+          "bytes": 4178136893,
+          "sha256": "48323bdaeb7375cc281a880bd2e0ba6667b030a1300d1d6b0301a184553f0129",
+          "image_id": "sha256:661170ca50013828f1ba888f079065d1461b60402d36170d97729d20602b6943"
         },
-        "preparation_sha256": "1ffcd87c7bf4265642a9d778f43a50537e418cc314815037a4fc3c4e57693f60"
+        "preparation_sha256": "a5419701257616a3e46630a991b9e52a6b9d4b7bb9906571f8e7b8611ff86186",
+        "controller_inputs_sha256": "0e908f902ff04376c117f7911d743c195623e4295ba60ba5e2bc320db21a7894"
       },
       "artifact": {
-        "id": 15282949200,
+        "id": 15312650031,
         "name": "desktop-development-image-generic",
-        "bytes": 4187338962,
-        "sha256": "c3f6f6d28951fe836ba61d742e4b93c69b40a577d93c04cfe881b2cd73e60872"
+        "bytes": 4178137911,
+        "sha256": "d2227bb2296617a89251ffc5b64ae65167db06d9c21746a3986abc5ad4082c54"
       },
       "controller_inputs": {
         "bytes": 55029,
-        "sha256": "6c474f66991d03df002b2654477dbceb18299d9f6ce0f935bbc16747fafffe94",
-        "producer_bound": false
+        "sha256": "0e908f902ff04376c117f7911d743c195623e4295ba60ba5e2bc320db21a7894",
+        "producer_bound": true
       },
-      "expires_at": "2026-12-01T22:11:39Z",
-      "evidence": "docs/security/reports/P0-03-desktop/46194690974/summary.json"
+      "expires_at": "2026-12-02T13:07:49Z",
+      "evidence": "docs/security/reports/P0-04-image/46264979084/summary.json"
     },
     "nvidia": {
       "tested_commit": "d436c6ee8a7ed159afa59db9bd82377ae8ea2389",

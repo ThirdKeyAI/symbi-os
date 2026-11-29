@@ -10,13 +10,13 @@ predecessor, signed switch and booted rollback. Passing it does not establish
 desktop, sandbox, release or NVIDIA qualification.
 
 The current generic image target is retained run
-[`46194690974`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46194690974)
-at `0dd0e60b2003bbca0f2133f22ddeb551127066be`, with 217 installed files and
-2,184 packages in its reviewed evidence. The combined desktop-image lock preserves
-the newer NVIDIA entry and has SHA-256
-`83f078acc9c319e795b285a366a008fa2349d0e48bddf47966197b32110e506d`.
+[`46264979084`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46264979084)
+at `9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3`, with 217 installed files and
+2,184 packages in its reviewed evidence. The image contains the corrected
+event-device qualification selector. The combined desktop-image lock preserves
+the newer NVIDIA entry.
 
-Atomic preflight
+The earlier atomic preflight
 [`46199320974`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46199320974)
 passed at the exact controller head
 `efce753d2f0e5e487d81970a581b71334c44cec1`. It authenticated and fully
@@ -28,11 +28,13 @@ an independent reconciliation. `preflight.lock.json` binds those report bytes,
 the complete desktop-image lock, the evidence artifact and the observed OCI
 manifest with an exact 13-key selector. The preflight did not install or boot an
 image; Landlock, containment, OS, signature and release qualification remain
-false.
+false. That result is retained as historical evidence for the preceding generic
+image. It does not satisfy the current lock; a fresh full-stream preflight is
+required before native qualification or appliance production.
 
 The same independent-reconciliation bytes, SHA-256
 `71c8a3b3b5e1bac75a5cdac0d263154b0b5526f0e431b9a47ed475a9e4395473`,
-are retained under the selected [desktop run](../../docs/security/reports/P0-03-desktop/46194690974/independent-check.json)
+are retained under the preceding [desktop run](../../docs/security/reports/P0-03-desktop/46194690974/independent-check.json)
 as its predecessor-evidence alias. This is not a second review: the check binds
 the complete desktop-image lock containing run `46194690974` and exact artifact
 `15282949200`; its canonical location remains under preflight run `46199320974`.
