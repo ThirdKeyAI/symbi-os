@@ -38,6 +38,19 @@ single-use receipt from a separately qualified trusted device. A future remote
 approval protocol requires its own model, deliberate fault checks, trace
 conformance and human review before it can change this rule.
 
+P1-14 later lets an operator select one exact signed task profile only as the
+intersection of its template and pre-authorized signed policy. Selection cannot
+create or widen a grant. Work inside that fence remains Gate-checked and
+journaled but creates no approval prompt. Until a remote trusted path is
+separately qualified, every crossing is a fixed denial rather than an approval
+request. `symbi scope show`
+and `symbi scope show --json` report the profile and instance digests,
+generation, actual class, isolation, model route, egress, expiry, outputs and
+stable denial reason. SSH, serial, BMC and administration APIs cannot change or
+resolve that state. The worker receives the same secret-free session manifest
+through a runtime-owned, read-only directory with an acknowledged generation;
+it is informational and cannot widen enforcement.
+
 ## Provisioning and remote administration
 
 The unprovisioned image has locked root, no default account, no password, no
@@ -72,9 +85,13 @@ inspection and host tests do not satisfy those gates.
 ## Future microVM workers
 
 After the basic headless release is qualified, P5-08 adds microVM workers by
-qualifying the upstream Firecracker route instead of creating a parallel agent
-runtime. The milestone covers a pinned signed guest root image, KVM capability,
+qualifying the upstream managed Firecracker host service instead of creating a
+parallel agent runtime. A signed P1-14 profile instance backed by existing
+authority may require that tier, but absence
+must fail before launch and can never fall back. The milestone covers a pinned
+signed guest root image, KVM capability,
 per-worker cgroup and network isolation, broker-only egress, journal-before-
-effect behavior, clean teardown and secret erasure, update/rollback, and escape
-and side-channel testing. It cannot assume nested virtualization and is outside
-the first headless release.
+effect behavior, the bounded profile/result and signed-report channels, clean
+teardown and secret erasure, update/rollback, and escape and side-channel
+testing. It cannot assume nested virtualization and is outside the first
+headless release.
