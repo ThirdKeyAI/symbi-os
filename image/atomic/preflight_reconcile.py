@@ -6,8 +6,10 @@ successful run creates a fresh candidate tree whose paths match the eventual
 repository paths; review and a separate commit are still required.
 """
 import argparse
+import ctypes
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import os
@@ -16,6 +18,7 @@ import re
 import secrets
 import stat
 import subprocess
+import tempfile
 import zipfile
 
 from image.atomic.hosted import (
@@ -44,6 +47,7 @@ MAX_ARCHIVE_MEMBERS = 128
 MAX_EXPANDED_BYTES = 4 * 1024**2
 SHA40 = re.compile(r"[0-9a-f]{40}")
 GIT = Path("/usr/bin/git")
+_RENAME_NOREPLACE = 1
 VALIDATOR_PATHS = (
     "image/atomic/preflight_reconcile.py",
     "image/atomic/hosted.py",
@@ -52,13 +56,24 @@ VALIDATOR_PATHS = (
     "image/boot/inputs.py",
     "image/boot/preflight.py",
     "image/desktop/controller_inputs.py",
+    "image/desktop/verify.py",
+    "image/fonts/verify.py",
     "image/signing.py",
     "image/toolchain/reuse.py",
+    "image/atomic/update_guest.py",
+    "image/atomic/selinux/symbi_atomic_update.te",
+    "image/atomic/selinux/symbi_atomic_update.fc",
+    "image/atomic/selinux/symbi-atomic-update.c",
+    "image/atomic/selinux/symbi-bootc-transition.c",
+    "image/boot/probe.py",
 )
 RECONCILIATION_INPUT_PATHS = (
     "image/desktop-images.lock.json",
     "image/base-images.json",
     WORKFLOW_PATH,
+)
+RECONCILER_DATA_PATHS = (
+    "image/release-trust.json",
 )
 
 
@@ -309,7 +324,8 @@ def _git(root, *arguments, text=True):
         "GIT_CONFIG_GLOBAL": "/dev/null",
     }
     return subprocess.run(
-        [str(GIT), "-c", "core.fsmonitor=false",
+        [str(GIT), "-c", "core.preloadIndex=false",
+         "-c", "core.fsmonitor=false",
          "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false",
          "-C", str(root), *arguments], check=True,
         capture_output=True, text=text, timeout=10, env=environment).stdout
@@ -331,13 +347,63 @@ def _git_blob(root, commit, relative):
             and all(part not in ("", ".", "..") for part in path.parts)
             and path.as_posix() == relative,
             "committed input path is not direct")
-    object_name = commit + ":" + relative
+    entry = _git(
+        root, "ls-tree", "-z", "--full-tree", commit, "--",
+        ":(literal)" + relative,
+        text=False)
+    fields = entry.removesuffix(b"\0").split(b"\t", 1)
+    header = fields[0].split(b" ") if len(fields) == 2 else ()
+    require(entry.endswith(b"\0") and len(fields) == 2 and len(header) == 3
+            and fields[1] == os.fsencode(relative)
+            and header[0] in (b"100644", b"100755")
+            and header[1] == b"blob"
+            and re.fullmatch(b"[0-9a-f]{40}", header[2]),
+            "committed input is not a direct regular file")
+    object_name = header[2].decode("ascii")
     size = _git(root, "cat-file", "-s", object_name).strip()
     require(size.isdigit() and 0 < int(size) <= MAX_API_BYTES,
             "committed input is missing or oversized")
     raw = _git(root, "cat-file", "blob", object_name, text=False)
     require(len(raw) == int(size), "committed input changed while reading")
     return raw
+
+
+def _reconciler_data_paths(inputs, release_raw):
+    """Return every data path consumed through the reconciler snapshot root."""
+    lock = unique_json(inputs["image/desktop-images.lock.json"])
+    pins = unique_json(inputs["image/base-images.json"])
+    release = unique_json(release_raw)
+    try:
+        selected = lock["images"]["generic"]
+        run_id = selected["run_id"]
+        key_paths = {release["public_key"]}
+        key_paths.update(
+            row["public_key"] for row in pins["variants"].values())
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("reconciler committed inputs are incomplete") from error
+    require(type(run_id) is int and run_id > 0
+            and isinstance(key_paths, set) and key_paths,
+            "reconciler committed inputs are incomplete")
+    controller = ("docs/security/reports/P0-03-desktop/" + str(run_id)
+                  + "/controller-inputs.json")
+    return tuple(sorted(key_paths | {controller}))
+
+
+def _recheck_reconciler_context(root, head, snapshots):
+    """Reject a worktree, HEAD or captured Git input that changed mid-run."""
+    current = _git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    status = _git(root, "status", "--porcelain=v1", "--untracked-files=all")
+    require(current == head and status == "",
+            "reconciler HEAD or worktree changed while validating")
+    for relative, raw in snapshots.items():
+        require(_git_blob(root, head, relative) == raw,
+                "reconciler committed input changed while validating: "
+                + relative)
+    final = _git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    final_status = _git(
+        root, "status", "--porcelain=v1", "--untracked-files=all")
+    require(final == head and final_status == "",
+            "reconciler HEAD or worktree changed while validating")
 
 
 def _reconciler_context(root):
@@ -348,36 +414,43 @@ def _reconciler_context(root):
     status = _git(root, "status", "--porcelain=v1", "--untracked-files=all")
     require(status == "", "reconciler worktree is not clean")
     head = _git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
-    tree = _git(root, "rev-parse", "--verify", "HEAD^{tree}").strip()
+    tree = _git(root, "rev-parse", "--verify", head + "^{tree}").strip()
     require(SHA40.fullmatch(head) and SHA40.fullmatch(tree),
             "reconciler Git identity is malformed")
-    validators = {}
-    inputs = {}
-    for relative in VALIDATOR_PATHS + RECONCILIATION_INPUT_PATHS:
-        path = root / relative
-        raw = _read_direct_file(
-            path, MAX_API_BYTES, "reconciler committed source")
-        committed = _git_blob(root, head, relative)
-        require(raw == committed,
-                "reconciler source differs from its committed bytes")
-        if relative in VALIDATOR_PATHS:
-            validators[relative] = digest_bytes(raw)
-        else:
-            inputs[relative] = raw
+    snapshots = {
+        relative: _git_blob(root, head, relative)
+        for relative in (VALIDATOR_PATHS + RECONCILIATION_INPUT_PATHS
+                         + RECONCILER_DATA_PATHS)
+    }
+    inputs = {
+        relative: snapshots[relative]
+        for relative in RECONCILIATION_INPUT_PATHS
+    }
+    for relative in _reconciler_data_paths(
+            inputs, snapshots["image/release-trust.json"]):
+        snapshots[relative] = _git_blob(root, head, relative)
+    _recheck_reconciler_context(root, head, snapshots)
+    validators = {
+        relative: digest_bytes(snapshots[relative])
+        for relative in VALIDATOR_PATHS
+    }
+    data_paths = tuple(
+        relative for relative in snapshots if relative not in VALIDATOR_PATHS)
     identity = {
         "head_commit": head,
         "head_tree": tree,
         "validator_sha256": validators,
         "input_sha256": {
-            relative: digest_bytes(raw) for relative, raw in inputs.items()
+            relative: digest_bytes(snapshots[relative])
+            for relative in data_paths
         },
     }
-    return identity, inputs
+    return identity, inputs, snapshots
 
 
 def reconciler_identity(root):
     """Return the identity of the clean, committed candidate reconciler."""
-    identity, _inputs = _reconciler_context(root)
+    identity, _inputs, _snapshots = _reconciler_context(root)
     return identity
 
 
@@ -394,6 +467,60 @@ def _producer_identity(root, source_commit, reconciler_inputs):
         "head_tree": tree,
         "input_sha256": inputs,
     }
+
+
+def _materialize_snapshot(root, snapshots):
+    """Materialize captured Git blobs below one private temporary root."""
+    for relative, raw in snapshots.items():
+        path = PurePosixPath(relative)
+        require(not path.is_absolute() and path.parts
+                and all(part not in ("", ".", "..") for part in path.parts)
+                and path.as_posix() == relative and isinstance(raw, bytes)
+                and 0 < len(raw) <= MAX_API_BYTES,
+                "reconciler snapshot input is malformed")
+        destination = root / relative
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor = os.open(
+            destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | os.O_CLOEXEC | os.O_NOFOLLOW, 0o400)
+        try:
+            view = memoryview(raw)
+            while view:
+                count = os.write(descriptor, view)
+                require(count > 0, "reconciler snapshot write stalled")
+                view = view[count:]
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        require(_read_direct_file(
+                    destination, MAX_API_BYTES, "reconciler snapshot input")
+                == raw,
+                "reconciler snapshot input changed while materializing")
+
+
+def _verify_materialized_snapshot(root, snapshots):
+    """Require every materialized input to remain the captured Git blob."""
+    for relative, raw in snapshots.items():
+        require(_read_direct_file(
+                    root / relative, MAX_API_BYTES,
+                    "reconciler materialized snapshot input") == raw,
+                "reconciler materialized snapshot input changed: " + relative)
+
+
+def _validate_snapshot_candidate(snapshots, lock, pins, readiness, selected,
+                                 manifest, candidate_bytes):
+    """Run every checkout-backed verifier against the captured Git snapshot."""
+    with tempfile.TemporaryDirectory(
+            prefix="symbi-preflight-reconciler-") as temporary:
+        snapshot_root = Path(temporary).resolve(strict=True)
+        _materialize_snapshot(snapshot_root, snapshots)
+        _verify_materialized_snapshot(snapshot_root, snapshots)
+        expected = expected_inputs(snapshot_root, lock, pins, "generic")
+        validated = validate_retained_preflight(
+            snapshot_root, readiness, selected, manifest, expected,
+            candidate_bytes)
+        _verify_materialized_snapshot(snapshot_root, snapshots)
+        return expected, validated
 
 
 def _events(final):
@@ -466,7 +593,7 @@ def _api_response(response, description):
 def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
                     source_ref, now=None):
     root = Path(root).resolve(strict=True)
-    reconciler, inputs = _reconciler_context(root)
+    reconciler, inputs, snapshots = _reconciler_context(root)
     producer = _producer_identity(root, source_commit, inputs)
     run_response = _api_response(run, "workflow run response")
     jobs_response = _api_response(jobs, "workflow jobs response")
@@ -489,7 +616,6 @@ def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
     pins = unique_json(inputs["image/base-images.json"])
     selected = lock["images"]["generic"]
     manifest = require_desktop_image(lock, pins, "generic")
-    expected = expected_inputs(root, lock, pins, "generic")
     image_expires = _utc(selected.get("expires_at"), "development image expiry")
     current = datetime.now(timezone.utc) if now is None else now
     require(image_expires > current.astimezone(timezone.utc),
@@ -518,8 +644,8 @@ def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
     independent_raw = (json.dumps(independent, indent=2) + "\n").encode()
     readiness["independent_check_sha256"] = digest_bytes(independent_raw)
     candidate_bytes = {**report_raw, "independent_check": independent_raw}
-    validated = validate_retained_preflight(
-        root, readiness, selected, manifest, expected, candidate_bytes)
+    _expected, validated = _validate_snapshot_candidate(
+        snapshots, lock, pins, readiness, selected, manifest, candidate_bytes)
     reconciliation = {
         "schema": 1,
         "candidate_staged": True,
@@ -585,6 +711,8 @@ def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
                         "hosted preflight. It is not selected until its staged "
                         "files are reviewed and committed."),
     }
+    _recheck_reconciler_context(
+        root, reconciler["head_commit"], snapshots)
     return {
         "readiness": readiness,
         "report_bytes": candidate_bytes,
@@ -631,19 +759,89 @@ def _mkdirs_at(directory, parts):
         raise
 
 
-def _remove_tree_at(parent, name):
+def _safe_leaf(name):
+    return (isinstance(name, str) and name and "/" not in name
+            and "\\" not in name and "\x00" not in name
+            and name not in (".", ".."))
+
+
+def _directory_identity(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
+
+
+def _named_directory_is_held(parent, name, descriptor, identity):
+    try:
+        named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        held = os.fstat(descriptor)
+    except OSError:
+        return False
+    return (stat.S_ISDIR(named.st_mode)
+            and _directory_identity(named) == identity
+            and _directory_identity(held) == identity)
+
+
+def _rename_noreplace_at(source_parent, source_name, destination_parent,
+                         destination_name):
+    """Atomically publish one directory name without replacing another."""
+    require(type(source_parent) is int and type(destination_parent) is int
+            and _safe_leaf(source_name) and _safe_leaf(destination_name),
+            "candidate publication names or descriptors are invalid")
+    try:
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError as error:
+        raise ValueError(
+            "atomic no-replace candidate publication is unavailable") from error
+    renameat2.argtypes = (
+        ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p,
+        ctypes.c_uint,
+    )
+    renameat2.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    result = renameat2(
+        source_parent, os.fsencode(source_name),
+        destination_parent, os.fsencode(destination_name),
+        _RENAME_NOREPLACE,
+    )
+    if result != 0:
+        number = ctypes.get_errno()
+        if number == errno.EEXIST:
+            raise FileExistsError(
+                number, "candidate destination already exists",
+                destination_name)
+        raise OSError(
+            number, "atomic no-replace candidate publication failed",
+            destination_name)
+
+
+def _remove_tree_at(parent, name, identity):
+    """Remove only the directory still bound to the reviewed name and inode."""
+    require(_safe_leaf(name), "candidate cleanup name is not direct")
     directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
                         | os.O_NOFOLLOW, dir_fd=parent)
     try:
+        require(_named_directory_is_held(parent, name, directory, identity),
+                "candidate cleanup name changed")
         for child in os.listdir(directory):
+            require(_safe_leaf(child), "candidate cleanup member is not direct")
             info = os.stat(child, dir_fd=directory, follow_symlinks=False)
             if stat.S_ISDIR(info.st_mode):
-                _remove_tree_at(directory, child)
+                _remove_tree_at(directory, child, _directory_identity(info))
             else:
+                current = os.stat(
+                    child, dir_fd=directory, follow_symlinks=False)
+                require((current.st_dev, current.st_ino, current.st_mode)
+                        == (info.st_dev, info.st_ino, info.st_mode),
+                        "candidate cleanup member changed")
                 os.unlink(child, dir_fd=directory)
         os.fsync(directory)
+        require(_named_directory_is_held(parent, name, directory, identity),
+                "candidate cleanup name changed")
     finally:
         os.close(directory)
+    named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    require(stat.S_ISDIR(named.st_mode)
+            and _directory_identity(named) == identity,
+            "candidate cleanup name changed")
     os.rmdir(name, dir_fd=parent)
     os.fsync(parent)
 
@@ -662,6 +860,7 @@ def write_candidate(destination, candidate):
     destination = Path(destination)
     require(destination.is_absolute()
             and destination.resolve(strict=False) == destination
+            and _safe_leaf(destination.name)
             and not destination.exists() and not destination.is_symlink()
             and destination.parent.is_dir()
             and destination.parent.resolve() == destination.parent,
@@ -678,63 +877,79 @@ def write_candidate(destination, candidate):
             == (parent_info.st_dev, parent_info.st_ino, parent_info.st_mode),
             "candidate parent changed while opening")
     staging_name = "." + destination.name + ".staging-" + secrets.token_hex(12)
+    require(_safe_leaf(staging_name),
+            "candidate staging name is not direct")
     created = False
     published = False
+    stage = None
+    stage_identity = None
     try:
         os.mkdir(staging_name, mode=0o700, dir_fd=parent)
         created = True
         os.fsync(parent)
         stage = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY
                         | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=parent)
+        stage_identity = _directory_identity(os.fstat(stage))
+        require(_named_directory_is_held(
+                    parent, staging_name, stage, stage_identity),
+                "candidate staging identity changed while opening")
+        reports = _mkdirs_at(
+            stage, ("docs", "security", "reports",
+                    "P0-03-atomic-preflight"))
         try:
-            reports = _mkdirs_at(
-                stage, ("docs", "security", "reports",
-                        "P0-03-atomic-preflight"))
+            evidence = _mkdirs_at(reports, (str(run_id),))
             try:
-                evidence = _mkdirs_at(reports, (str(run_id),))
-                try:
-                    for name in ("prepare", "inspect", "independent_check"):
-                        _write_new_at(
-                            evidence, name.replace("_", "-") + ".json",
-                            candidate["report_bytes"][name])
-                finally:
-                    os.close(evidence)
-                _write_new_at(
-                    reports, str(run_id) + "-reconciled.json",
-                    (json.dumps(candidate["reconciliation"], indent=2)
-                     + "\n").encode())
+                for name in ("prepare", "inspect", "independent_check"):
+                    _write_new_at(
+                        evidence, name.replace("_", "-") + ".json",
+                        candidate["report_bytes"][name])
             finally:
-                os.close(reports)
-            atomic = _mkdirs_at(stage, ("image", "atomic"))
-            try:
-                _write_new_at(
-                    atomic, "preflight.lock.json",
-                    (json.dumps(candidate["readiness"], indent=2)
-                     + "\n").encode())
-            finally:
-                os.close(atomic)
-            os.fsync(stage)
+                os.close(evidence)
+            _write_new_at(
+                reports, str(run_id) + "-reconciled.json",
+                (json.dumps(candidate["reconciliation"], indent=2)
+                 + "\n").encode())
         finally:
-            os.close(stage)
+            os.close(reports)
+        atomic = _mkdirs_at(stage, ("image", "atomic"))
+        try:
+            _write_new_at(
+                atomic, "preflight.lock.json",
+                (json.dumps(candidate["readiness"], indent=2)
+                 + "\n").encode())
+        finally:
+            os.close(atomic)
+        os.fsync(stage)
         require(_same_directory(parent_path, parent_info),
                 "candidate parent changed before publication")
-        os.rename(staging_name, destination.name,
-                  src_dir_fd=parent, dst_dir_fd=parent)
+        require(_named_directory_is_held(
+                    parent, staging_name, stage, stage_identity),
+                "candidate staging identity changed before publication")
+        _rename_noreplace_at(
+            parent, staging_name, parent, destination.name)
         created = False
         published = True
+        require(_named_directory_is_held(
+                    parent, destination.name, stage, stage_identity),
+                "candidate destination changed during publication")
         os.fsync(parent)
         require(_same_directory(parent_path, parent_info),
                 "candidate parent changed during publication")
+        require(_named_directory_is_held(
+                    parent, destination.name, stage, stage_identity),
+                "candidate destination changed after publication")
         return destination
     except BaseException:
         name = destination.name if published else staging_name
-        if published or created:
+        if (published or created) and stage_identity is not None:
             try:
-                _remove_tree_at(parent, name)
-            except OSError:
+                _remove_tree_at(parent, name, stage_identity)
+            except (OSError, ValueError):
                 pass
         raise
     finally:
+        if stage is not None:
+            os.close(stage)
         os.close(parent)
 
 

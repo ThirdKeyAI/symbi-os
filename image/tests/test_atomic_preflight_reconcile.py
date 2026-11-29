@@ -14,11 +14,13 @@ from unittest.mock import patch
 import warnings
 import zipfile
 
+from image.atomic import preflight_reconcile as reconcile
 from image.atomic.preflight_reconcile import (
     ApiResponse,
     ARTIFACT_NAME,
     REPOSITORY,
     RECONCILIATION_INPUT_PATHS,
+    RECONCILER_DATA_PATHS,
     REQUIRED_STEPS,
     VALIDATOR_PATHS,
     WORKFLOW,
@@ -208,8 +210,17 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         self.assertFalse(candidate["reconciliation"]["claims"]["os_qualified"])
         identity = candidate["reconciliation"]["reconciler"]
         self.assertEqual(set(identity["validator_sha256"]), set(VALIDATOR_PATHS))
+        release = json.loads((ROOT / RECONCILER_DATA_PATHS[0]).read_text())
+        data_inputs = {
+            *RECONCILIATION_INPUT_PATHS,
+            *RECONCILER_DATA_PATHS,
+            release["public_key"],
+            *(row["public_key"] for row in self.pins["variants"].values()),
+            ("docs/security/reports/P0-03-desktop/"
+             + str(self.selected["run_id"]) + "/controller-inputs.json"),
+        }
         self.assertEqual(
-            set(identity["input_sha256"]), set(RECONCILIATION_INPUT_PATHS))
+            set(identity["input_sha256"]), data_inputs)
         self.assertEqual(identity["head_commit"], self.reconciler)
         producer = candidate["reconciliation"]["producer"]
         self.assertEqual(producer["head_commit"], self.source)
@@ -219,7 +230,10 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
              identity["head_commit"] + "^"], check=True, capture_output=True,
             text=True, timeout=5).stdout.strip()
         self.assertEqual(producer["head_commit"], reconciler_parent)
-        self.assertEqual(producer["input_sha256"], identity["input_sha256"])
+        self.assertEqual(
+            producer["input_sha256"],
+            {relative: identity["input_sha256"][relative]
+             for relative in RECONCILIATION_INPUT_PATHS})
         self.assertEqual(
             candidate["reconciliation"]["api_responses"]["run"]["sha256"],
             self.run.sha256)
@@ -360,7 +374,19 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
 
         repository = self.stage / "identity-repo"
         repository.mkdir()
-        for relative in VALIDATOR_PATHS + RECONCILIATION_INPUT_PATHS:
+        lock = json.loads((ROOT / RECONCILIATION_INPUT_PATHS[0]).read_text())
+        pins = json.loads((ROOT / RECONCILIATION_INPUT_PATHS[1]).read_text())
+        release = json.loads((ROOT / RECONCILER_DATA_PATHS[0]).read_text())
+        dynamic_inputs = {
+            release["public_key"],
+            *(row["public_key"] for row in pins["variants"].values()),
+            ("docs/security/reports/P0-03-desktop/"
+             + str(lock["images"]["generic"]["run_id"])
+             + "/controller-inputs.json"),
+        }
+        copied = set(VALIDATOR_PATHS + RECONCILIATION_INPUT_PATHS
+                     + RECONCILER_DATA_PATHS) | dynamic_inputs
+        for relative in sorted(copied):
             target = repository / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
@@ -385,8 +411,89 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         self.assertFalse(fsmonitor_marker.exists())
         self.assertEqual(set(identity["validator_sha256"]), set(VALIDATOR_PATHS))
         self.assertEqual(
-            set(identity["input_sha256"]), set(RECONCILIATION_INPUT_PATHS))
+            set(identity["input_sha256"]),
+            set(RECONCILIATION_INPUT_PATHS + RECONCILER_DATA_PATHS)
+            | dynamic_inputs)
         source = identity["head_commit"]
+        source_tree = subprocess.run(
+            [git, "-C", str(repository), "rev-parse", source + "^{tree}"],
+            check=True, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(identity["head_tree"], source_tree)
+
+        unrelated = repository / "unrelated.txt"
+        unrelated.write_text("second commit\n")
+        subprocess.run(
+            [git, "-C", str(repository), "add", "--", "unrelated.txt"],
+            check=True)
+        subprocess.run([
+            git, "-C", str(repository), "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", "commit", "-qm",
+            "unrelated second commit",
+        ], check=True)
+        alternate = subprocess.run(
+            [git, "-C", str(repository), "rev-parse", "HEAD"], check=True,
+            capture_output=True, text=True).stdout.strip()
+        subprocess.run(
+            [git, "-C", str(repository), "checkout", "-q", "--detach", source],
+            check=True)
+        real_git = reconcile._git
+        switched = False
+
+        def switch_after_head(root, *arguments, **kwargs):
+            nonlocal switched
+            result = real_git(root, *arguments, **kwargs)
+            if (not switched
+                    and arguments
+                    == ("rev-parse", "--verify", "HEAD^{commit}")):
+                switched = True
+                subprocess.run(
+                    [git, "-C", str(repository), "checkout", "-q", "--detach",
+                     alternate], check=True)
+            return result
+
+        with patch.object(reconcile, "_git", side_effect=switch_after_head), \
+                self.assertRaisesRegex(
+                    ValueError, "HEAD or worktree changed while validating"):
+            reconciler_identity(repository)
+        subprocess.run(
+            [git, "-C", str(repository), "checkout", "-q", "--detach", source],
+            check=True)
+
+        mutable = repository / RECONCILIATION_INPUT_PATHS[1]
+        original = mutable.read_bytes()
+        real_blob = reconcile._git_blob
+        mutated = False
+
+        def mutate_after_input(root, commit, relative):
+            nonlocal mutated
+            raw = real_blob(root, commit, relative)
+            if not mutated and relative == RECONCILIATION_INPUT_PATHS[1]:
+                mutated = True
+                mutable.write_bytes(original + b"\n")
+            return raw
+
+        with patch.object(reconcile, "_git_blob", side_effect=mutate_after_input), \
+                self.assertRaisesRegex(
+                    ValueError, "HEAD or worktree changed while validating"):
+            reconciler_identity(repository)
+        mutable.write_bytes(original)
+
+        real_blob = reconcile._git_blob
+        mixed = False
+
+        def mix_one_blob(root, commit, relative):
+            nonlocal mixed
+            raw = real_blob(root, commit, relative)
+            if not mixed and relative == WORKFLOW_PATH:
+                mixed = True
+                return raw + b"\n"
+            return raw
+
+        with patch.object(reconcile, "_git_blob", side_effect=mix_one_blob), \
+                self.assertRaisesRegex(
+                    ValueError, "committed input changed while validating"):
+            reconciler_identity(repository)
+
         with (repository / RECONCILIATION_INPUT_PATHS[1]).open("a") as stream:
             stream.write("\n")
         subprocess.run(
@@ -406,6 +513,23 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         with (repository / VALIDATOR_PATHS[0]).open("a") as stream:
             stream.write("# dirty\n")
         with self.assertRaisesRegex(ValueError, "worktree is not clean"):
+            reconciler_identity(repository)
+        subprocess.run(
+            [git, "-C", str(repository), "checkout", "--",
+             VALIDATOR_PATHS[0]], check=True)
+        validator = repository / VALIDATOR_PATHS[0]
+        validator.unlink()
+        validator.symlink_to("hosted.py")
+        subprocess.run(
+            [git, "-C", str(repository), "add", "--", VALIDATOR_PATHS[0]],
+            check=True)
+        subprocess.run([
+            git, "-C", str(repository), "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", "commit", "-qm",
+            "symlink validator",
+        ], check=True)
+        with self.assertRaisesRegex(
+                ValueError, "committed input is not a direct regular file"):
             reconciler_identity(repository)
 
     def test_fresh_destination_and_expiry_are_mandatory(self):
@@ -428,23 +552,80 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         moved = self.stage / "publish-parent-moved"
         parent.mkdir()
         output = parent / "candidate"
-        real_rename = os.rename
+        real_publish = reconcile._rename_noreplace_at
         raced = False
 
-        def race_parent(source, destination, *args, **kwargs):
+        def race_parent(source_parent, source_name,
+                        destination_parent, destination_name):
             nonlocal raced
             if not raced:
                 raced = True
-                real_rename(parent, moved)
+                os.rename(parent, moved)
                 parent.mkdir()
-            return real_rename(source, destination, *args, **kwargs)
+            return real_publish(
+                source_parent, source_name,
+                destination_parent, destination_name)
 
-        with patch("image.atomic.preflight_reconcile.os.rename",
-                   side_effect=race_parent), self.assertRaisesRegex(
+        with patch.object(reconcile, "_rename_noreplace_at",
+                          side_effect=race_parent), self.assertRaisesRegex(
                        ValueError, "parent changed during publication"):
             write_candidate(output, candidate)
         self.assertFalse((parent / "candidate").exists())
         self.assertFalse((moved / "candidate").exists())
+
+    def test_candidate_publication_never_replaces_a_racing_destination(self):
+        candidate = self.candidate()
+        parent = self.stage / "destination-race"
+        parent.mkdir()
+        output = parent / "candidate"
+        marker = output / "marker"
+        real_publish = reconcile._rename_noreplace_at
+
+        def race_destination(source_parent, source_name,
+                             destination_parent, destination_name):
+            os.mkdir(destination_name, mode=0o700, dir_fd=destination_parent)
+            marker.write_text("racing destination\n")
+            return real_publish(
+                source_parent, source_name,
+                destination_parent, destination_name)
+
+        with patch.object(reconcile, "_rename_noreplace_at",
+                          side_effect=race_destination), \
+                self.assertRaises(FileExistsError):
+            write_candidate(output, candidate)
+        self.assertEqual(marker.read_text(), "racing destination\n")
+        self.assertEqual(
+            list(parent.glob(".candidate.staging-*")), [])
+
+    def test_post_publication_name_swap_is_rejected_without_deleting_it(self):
+        candidate = self.candidate()
+        parent = self.stage / "post-publication-race"
+        parent.mkdir()
+        output = parent / "candidate"
+        displaced = parent / "published-candidate"
+        marker = output / "marker"
+        real_publish = reconcile._rename_noreplace_at
+
+        def swap_after_publish(source_parent, source_name,
+                               destination_parent, destination_name):
+            result = real_publish(
+                source_parent, source_name,
+                destination_parent, destination_name)
+            os.rename(
+                destination_name, displaced.name,
+                src_dir_fd=destination_parent, dst_dir_fd=destination_parent)
+            os.mkdir(destination_name, mode=0o700, dir_fd=destination_parent)
+            marker.write_text("unrelated replacement\n")
+            return result
+
+        with patch.object(reconcile, "_rename_noreplace_at",
+                          side_effect=swap_after_publish), \
+                self.assertRaisesRegex(
+                    ValueError, "destination changed during publication"):
+            write_candidate(output, candidate)
+        self.assertEqual(marker.read_text(), "unrelated replacement\n")
+        self.assertTrue(
+            (displaced / "image/atomic/preflight.lock.json").is_file())
 
 
 if __name__ == "__main__":

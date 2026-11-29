@@ -21,20 +21,29 @@ workflow job and required steps, validates the complete report bundle through
 the downstream retained-preflight contract, and writes a review tree without
 changing this repository.
 
-The staged reconciliation binds the producer commit and tree separately from
-the clean committed reconciler HEAD and tree. It also records the committed
-SHA-256 of every validator source used. The desktop image lock, base-image pins
-and hosted workflow must be identical committed blobs in both the producer and
-reconciler commits; their hashes are retained for both identities. The raw API
-responses are not copied into the candidate: their byte counts and SHA-256
-hashes are retained alongside the validated run, artifact and check summary,
-and the downloaded ZIP is bound by its API digest. The ZIP reader accepts at
-most 128 regular members,
+The staged reconciliation captures one clean reconciler HEAD commit and derives
+its tree from that exact commit. Validator sources and every checkout-backed
+input used during validation come from direct regular-file blobs under the
+captured commit, through a private snapshot root. A final clean-status, HEAD
+and blob-identity recheck rejects a commit, tree or input change during the
+complete candidate build. The reconciliation records the committed SHA-256 of
+every validator source and
+input used. The desktop image lock, base-image pins and hosted workflow must be
+identical committed blobs in both the producer and reconciler commits; their
+hashes are retained for both identities. The raw API responses are not copied
+into the candidate: their byte counts and SHA-256 hashes are retained alongside
+the validated run, artifact and check summary, and the downloaded ZIP is bound
+by its API digest. The ZIP reader accepts at most 128 regular members,
 1 MiB per member and 4 MiB expanded in total, so bounded logs and systemd
 results remain covered by the artifact digest even though only the two report
 files are retained. Output is assembled under an opened parent directory with
-descriptor-relative creation, directory synchronization and one final rename.
-A result is not selected until a reviewer compares that tree with the
+descriptor-relative creation and directory synchronization. Linux
+`renameat2(RENAME_NOREPLACE)` publishes the staged directory without replacing
+a racing destination. The parent, staged inode and published name are checked
+before and after publication; failure cleanup removes only the same bound inode
+and leaves a changed name untouched. This staging command therefore requires a
+Linux kernel and C library that expose `renameat2` with `RENAME_NOREPLACE`. A
+result is not selected until a reviewer compares that tree with the
 authenticated inputs and commits the retained reports and
 `preflight.lock.json`. Never copy a partial staging directory or invent a
 selector from a run URL.
