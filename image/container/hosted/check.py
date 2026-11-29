@@ -26,6 +26,7 @@ from image.container.hosted.inputs import (
 CONTAINERD_SNAPSHOTTER_DRIVER = 'io.containerd.snapshotter.v1'
 FIXTURE_RUNNER_FILES = ('inputs.py', 'run_fixtures.py')
 MAX_FIXTURE_RUNNER_BYTES = 1024 * 1024
+FIXTURE_WORK_PREFIX = '.symbi-container-fixture-work-'
 
 
 def docker_namespaces(environment):
@@ -341,6 +342,54 @@ def remove_fixture_runner(staging, bindings, account):
         raise ValueError('fixture runner cleanup was incomplete')
 
 
+def create_fixture_work(environment):
+    """Create one root-owned, traversable work tree outside the checkout."""
+    docker_namespaces(environment)
+    prefix = (
+        FIXTURE_WORK_PREFIX + environment['GITHUB_RUN_ID'] + '-'
+        + environment['GITHUB_RUN_ATTEMPT'] + '-')
+    work = Path(tempfile.mkdtemp(prefix=prefix, dir='/tmp'))
+    owner = os.geteuid()
+    try:
+        initial = work.lstat()
+        if (work.parent != Path('/tmp') or work.is_symlink()
+                or not stat.S_ISDIR(initial.st_mode)
+                or stat.S_IMODE(initial.st_mode) != 0o700
+                or initial.st_uid != owner):
+            raise ValueError('fixture work staging directory is unsafe')
+        work.chmod(0o711)
+        final = work.lstat()
+        if (final.st_dev != initial.st_dev or final.st_ino != initial.st_ino
+                or final.st_uid != owner
+                or stat.S_IMODE(final.st_mode) != 0o711):
+            raise ValueError('fixture work staging permissions changed')
+        return work, (final.st_dev, final.st_ino)
+    except BaseException:
+        work.chmod(0o700)
+        shutil.rmtree(work)
+        raise
+
+
+def remove_fixture_work(work, identity, environment):
+    """Remove only the unchanged attempt-bound root work tree."""
+    docker_namespaces(environment)
+    work = Path(work)
+    prefix = (
+        FIXTURE_WORK_PREFIX + environment['GITHUB_RUN_ID'] + '-'
+        + environment['GITHUB_RUN_ATTEMPT'] + '-')
+    metadata = work.lstat()
+    if (work.parent != Path('/tmp') or not work.name.startswith(prefix)
+            or work.is_symlink() or not stat.S_ISDIR(metadata.st_mode)
+            or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) != 0o711
+            or identity != (metadata.st_dev, metadata.st_ino)):
+        raise ValueError('fixture work cleanup authority changed')
+    work.chmod(0o700)
+    shutil.rmtree(work)
+    if work.exists() or work.is_symlink():
+        raise ValueError('fixture work cleanup was incomplete')
+
+
 def save_native_fixture_image(run, root, work, initial_target_digest,
                               docker_env, available_bytes=None):
     """Gate free space immediately before saving the tested Docker target."""
@@ -369,9 +418,7 @@ def main():
     configuration = root / 'image/container/hosted'
     lock = json.loads((configuration / 'inputs.lock.json').read_text())
     package_input = root / '.cache/container-ubuntu-fixture-inputs/candidate'
-    work = root / '.cache/container-fixture-work'
-    work.mkdir()
-    (root / '.cache').chmod(0o711)
+    work, work_identity = create_fixture_work(os.environ)
     public = work / 'public'
     public.mkdir()
     authority = snapshot_authority(root, work)
@@ -688,9 +735,12 @@ def main():
                     remove_fixture_runner(
                         fixture_runner, fixture_runner_bindings, account)
             finally:
-                subprocess.run(
-                    ['/usr/sbin/userdel', account.pw_name],
-                    check=False, timeout=30)
+                try:
+                    subprocess.run(
+                        ['/usr/sbin/userdel', account.pw_name],
+                        check=False, timeout=30)
+                finally:
+                    remove_fixture_work(work, work_identity, os.environ)
 
 
 if __name__ == '__main__':

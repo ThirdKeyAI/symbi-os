@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import shlex
+import stat
 import subprocess
 import sys
 import tarfile
@@ -815,6 +816,37 @@ class NativeFixtureBuild(unittest.TestCase):
                 set(hosted.FIXTURE_RUNNER_FILES))
         finally:
             hosted.remove_fixture_runner(staging, bindings, account)
+
+    def test_fixture_work_is_attempt_bound_outside_checkout_and_removed(self):
+        work, identity = hosted.create_fixture_work(self.environment)
+        try:
+            self.assertEqual(work.parent, Path('/tmp'))
+            self.assertFalse(work.is_relative_to(ROOT))
+            self.assertTrue(work.name.startswith(
+                hosted.FIXTURE_WORK_PREFIX
+                + self.environment['GITHUB_RUN_ID'] + '-'
+                + self.environment['GITHUB_RUN_ATTEMPT'] + '-'))
+            metadata = work.lstat()
+            self.assertEqual(identity, (metadata.st_dev, metadata.st_ino))
+            self.assertEqual(stat.S_IMODE(metadata.st_mode), 0o711)
+            self.assertEqual(metadata.st_uid, os.geteuid())
+            (work / 'root-owned-input').write_text('fixture\n')
+            (work / 'root-owned-input').chmod(0o644)
+            self.assertEqual(
+                (work / 'root-owned-input').stat().st_mode & 0o777, 0o644)
+        finally:
+            hosted.remove_fixture_work(
+                work, identity, self.environment)
+        self.assertFalse(work.exists())
+
+    def test_fixture_work_cleanup_rejects_changed_authority(self):
+        work, identity = hosted.create_fixture_work(self.environment)
+        work.chmod(0o700)
+        with self.assertRaisesRegex(
+                ValueError, 'fixture work cleanup authority changed'):
+            hosted.remove_fixture_work(work, identity, self.environment)
+        work.chmod(0o711)
+        hosted.remove_fixture_work(work, identity, self.environment)
 
 
 if __name__ == "__main__":
