@@ -176,7 +176,7 @@ trap cleanup_on_exit EXIT
 
 wait_for_terminal_unit() {
   local active deadline grace key load observed snapshot sub value
-  deadline=$((SECONDS + 7020))
+  deadline=$((SECONDS + 12120))
   grace=$((SECONDS + 10))
   observed=0
   while (( SECONDS < deadline )); do
@@ -218,8 +218,8 @@ sudo systemd-run --unit="$unit" --no-block --working-directory="$root" \
   --property=Type=oneshot --property=RemainAfterExit=yes \
   --property=OOMPolicy=stop \
   --property=MemoryMax=5G --property=MemorySwapMax=0 --property=CPUQuota=200% \
-  --property=TasksMax=256 --property=TimeoutStartSec=115min \
-  --property=TimeoutStopSec=30s --property=RuntimeMaxSec=115min --property=Nice=10 \
+  --property=TasksMax=256 --property=TimeoutStartSec=200min \
+  --property=TimeoutStopSec=30s --property=RuntimeMaxSec=200min --property=Nice=10 \
   --property=Delegate=yes --property=DelegateSubgroup=supervisor --property=KillMode=control-group \
   /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted "GITHUB_SHA=$GITHUB_SHA" \

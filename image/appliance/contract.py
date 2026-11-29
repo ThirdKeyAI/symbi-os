@@ -12,6 +12,28 @@ ARTIFACT_NAME = "symbi-os-highly-experimental-generic.qcow2"
 VIRTUAL_DISK_BYTES = 24 * 1024**3
 RETENTION_DAYS = 2
 FIRST_BOOT_TIMEOUT_SECONDS = 20 * 60
+PRODUCER_INTERNAL_TIMEOUT_SECONDS = (
+    15                    # qemu-system version
+    + 20 * 60             # raw-to-qcow2 conversion
+    + FIRST_BOOT_TIMEOUT_SECONDS
+    + 20 * 60             # compressed qcow2 conversion
+    + 5 * 60              # qemu-img check
+    + 30                  # qemu-img info
+    + 20                  # bounded QEMU cleanup
+)
+PRODUCER_COMMAND_TIMEOUT_SECONDS = 70 * 60
+REBOOT_INTERNAL_TIMEOUT_SECONDS = (
+    30                    # writable overlay creation
+    + 10 * 60             # QMP/display deadline
+    + 30                  # bounded QMP socket operation
+    + 2 * 60              # clean ACPI shutdown
+    + 20                  # bounded QEMU cleanup
+)
+REBOOT_COMMAND_TIMEOUT_SECONDS = 20 * 60
+if PRODUCER_INTERNAL_TIMEOUT_SECONDS >= PRODUCER_COMMAND_TIMEOUT_SECONDS:
+    raise RuntimeError("Appliance producer outer timeout has no cleanup margin")
+if REBOOT_INTERNAL_TIMEOUT_SECONDS >= REBOOT_COMMAND_TIMEOUT_SECONDS:
+    raise RuntimeError("Appliance reboot outer timeout has no cleanup margin")
 APPLIANCE_CONTAINER_MEMORY_BYTES = 4 * 1024**3
 APPLIANCE_FAILURE_MEMORY_PEAK_TOLERANCE_BYTES = 4096
 APPLIANCE_CONTROLLER_MEMORY_BYTES = 5 * 1024**3
@@ -639,7 +661,7 @@ def validate_reboot_report(report, source_binding, artifact):
     screenshot = report.get("screenshot") if isinstance(report, dict) else None
     if (not isinstance(report, dict) or report.get("schema") != 1
             or report.get("passed") is not True or report.get("guest_booted") is not True
-            or report.get("graphical_desktop_observed") is not True
+            or report.get("nonblank_display_observed") is not True
             or report.get("artifact_retained") is not True
             or report.get("independent_reboot_passed") is not True
             or report.get("os_qualified") is not False
@@ -703,6 +725,7 @@ def build_manifest(source_binding, artifact, producer, reboot, now=None):
         "network": "none", "retention_days": RETENTION_DAYS,
         "expires_at": expires.isoformat().replace("+00:00", "Z"),
         "reboot": {
+            "nonblank_display_observed": True,
             "artifact_sha256_before": reboot["artifact_before"]["sha256"],
             "artifact_sha256_after": reboot["artifact_after"]["sha256"],
             "screenshot": reboot["screenshot"],

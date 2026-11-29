@@ -8,6 +8,8 @@ import shutil
 import re
 import stat
 
+from image.appliance.contract import (PRODUCER_COMMAND_TIMEOUT_SECONDS,
+                                      REBOOT_COMMAND_TIMEOUT_SECONDS)
 from image.atomic.contract import (create_disk,require_disk,sha256,unique_json,
                                    unpack_oci,validate_report,installer_mounts,
                                    directory_source,installer_policy)
@@ -29,6 +31,19 @@ CONTAINER_PARENT_LIMITS = {'memory.high':'max','memory.max':'4294967296',
 DEFAULT_PARENT_LIMITS = {'memory.high':'max','memory.max':'5368709120',
                          'memory.swap.max':'0','cpu.max':'200000 100000','pids.max':'256'}
 MINIMUM_DISK_FREE_BYTES = 60 * 1024**3
+LOAD_IMAGE_TIMEOUT_SECONDS = 30 * 60
+SIGN_SOURCE_TIMEOUT_SECONDS = 8 * 60
+INSTALL_TIMEOUT_SECONDS = 40 * 60
+APPLIANCE_UNIT_TIMEOUT_SECONDS = 200 * 60
+APPLIANCE_NESTED_COMMAND_BUDGET_SECONDS = (
+    LOAD_IMAGE_TIMEOUT_SECONDS
+    + SIGN_SOURCE_TIMEOUT_SECONDS
+    + INSTALL_TIMEOUT_SECONDS
+    + PRODUCER_COMMAND_TIMEOUT_SECONDS
+    + REBOOT_COMMAND_TIMEOUT_SECONDS
+)
+if APPLIANCE_NESTED_COMMAND_BUDGET_SECONDS >= APPLIANCE_UNIT_TIMEOUT_SECONDS:
+    raise RuntimeError("Atomic appliance unit has no controller/cleanup margin")
 
 
 def run_hosted_command(qualification,name,command,stdout_path,stderr_path,timeout,
@@ -695,7 +710,8 @@ def main():
         podman=['podman','--cgroup-manager=cgroupfs','--root',str(storage/'root'),'--runroot',str(runroot)]
         image_id=record['image_id']
         print('Atomic install: loading the exact saved image into private CI storage',flush=True)
-        run('load-image',podman+['load','--input',str(archive)],1800)
+        run('load-image',podman+['load','--input',str(archive)],
+            LOAD_IMAGE_TIMEOUT_SECONDS)
         loaded=validate_loaded_image(unique_json(run('inspect-image',podman+['image','inspect',image_id]).stdout),image_id)
         if loaded['Digest']!=manifest_digest: raise ValueError('Loaded OCI manifest changed')
         record['loaded_image']={k:loaded[k] for k in ('Id','Digest','Architecture','Os')}
@@ -718,7 +734,8 @@ def main():
             '--cap-drop=ALL','--security-opt=no-new-privileges','--memory=1g','--memory-swap=1g','--cpus=1','--pids-limit=64',
             '--mount',f'type=bind,src={signer_input},dst=/inputs,ro',
             '--mount',f'type=bind,src={signing_output},dst=/output',
-            '--env=HOME=/output','--entrypoint=/usr/bin/python3',image_id,'/inputs/sign.py'],480)
+            '--env=HOME=/output','--entrypoint=/usr/bin/python3',image_id,'/inputs/sign.py'],
+            SIGN_SOURCE_TIMEOUT_SECONDS)
         signed=unique_json((signing_output/'evidence/result.json').read_bytes())
         if (signed.get('passed') is not True or signed.get('release_qualified') is not False
                 or signed.get('source_manifest_digest')!=manifest_digest
@@ -775,7 +792,7 @@ def main():
                        '--entrypoint=/usr/bin/python3',image_id,'/inputs/install.py']
         require_disk(disk,identity);record['installation_attempted']=True;save()
         print('Atomic install: bootc is writing only the new private 24 GiB regular file',flush=True)
-        run('install',command,2400)
+        run('install',command,INSTALL_TIMEOUT_SECONDS)
         require_disk(disk,identity)
         loops=unique_json(run('disk-loops-after-install',['losetup','--json','--list','--output','NAME,BACK-FILE','--associated',str(disk)]).stdout)
         if loops.get('loopdevices') not in (None,[]): raise ValueError('Installer left attached loop devices')

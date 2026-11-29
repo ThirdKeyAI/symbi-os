@@ -18,8 +18,10 @@ from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                                       FAILURE_ERROR_CLASSES, FAILURE_LOG_BOUNDS,
                                       FAILURE_REJECTION_REASONS, FAILURE_STATUS_SENTINELS,
                                       PRODUCER_CONTAINER_NAME,
+                                      PRODUCER_COMMAND_TIMEOUT_SECONDS,
                                       PRODUCER_INITIALIZATION_FAILURE_TYPES,
                                       PRODUCER_INITIALIZATION_PHASES,
+                                      REBOOT_COMMAND_TIMEOUT_SECONDS,
                                       RETENTION_DAYS, SDDM_CONFIGURATION, SCOPE,
                                       build_manifest,
                                       classify_failure_resource_receipt,
@@ -68,7 +70,7 @@ GUEST_REPORT_KEYS = frozenset({
     "autologin_sha256", "scope",
 })
 REBOOT_RESULT_KEYS = frozenset({
-    "schema", "passed", "guest_booted", "graphical_desktop_observed",
+    "schema", "passed", "guest_booted", "nonblank_display_observed",
     "artifact_retained", "independent_reboot_passed", "os_qualified",
     "release_qualified", "signature_qualified", "source_binding", "artifact_before",
     "artifact_after", "screenshot", "command", "limits", "scope", "cgroup_final",
@@ -994,12 +996,14 @@ def _validate_producer_result(producer, source, artifact, guest_hash):
     _validate_resource_evidence(producer)
 
 
-def _validate_guest_result(root, guest, source):
+def _validate_guest_result(root, guest, source, expected_nonce, expected_hash):
     if set(guest) != GUEST_REPORT_KEYS or not _schema_one(guest):
         raise ValueError("Appliance guest report schema changed")
-    expected = _expected_guest_contract(root, source, guest.get("nonce"))
-    expected_hash = hashlib.sha256(
+    expected = _expected_guest_contract(root, source, expected_nonce)
+    rebuilt_hash = hashlib.sha256(
         (json.dumps(expected, sort_keys=True) + "\n").encode()).hexdigest()
+    if rebuilt_hash != expected_hash:
+        raise ValueError("Appliance expected guest contract changed")
     probe_hash = sha256(root / "image/appliance/verify.py")
     validate_guest_report(guest, expected, probe_hash, expected_hash)
     if guest.get("autologin_sha256") != expected["sddm_config_sha256"]:
@@ -1117,7 +1121,8 @@ def validate_retained_evidence(root, expected_expiry=None):
         "schema", "passed", "guest_booted", "graphical_desktop_observed",
         "artifact_retained", "independent_reboot_passed", "os_qualified",
         "release_qualified", "signature_qualified", "source_binding", "artifact",
-        "producer_result_sha256", "guest_report_sha256", "reboot_result_sha256",
+        "guest_nonce", "guest_expected_sha256", "producer_result_sha256",
+        "guest_report_sha256", "reboot_result_sha256",
         "manifest_sha256", "screenshot_sha256", "scope",
     }
     if (set(result) != success_keys
@@ -1141,7 +1146,10 @@ def validate_retained_evidence(root, expected_expiry=None):
     }
     if any(result.get(name) != value for name, value in hashes.items()):
         raise ValueError("Appliance controller evidence hash changed")
-    _validate_guest_result(root, guest, source)
+    _validate_guest_result(
+        root, guest, source, result.get("guest_nonce"),
+        result.get("guest_expected_sha256"),
+    )
     _validate_producer_result(producer, source, artifact, hashes["guest_report_sha256"])
     _validate_reboot_result(reboot, source, artifact)
     manifest = unique_json(entries["manifest.json"].read_bytes())
@@ -1163,20 +1171,14 @@ def validate_retained_evidence(root, expected_expiry=None):
 
 
 def _hash_public_file(path):
-    """Hash one public file while refusing credential markers across chunk boundaries."""
+    """Hash one bounded public file; content claims come from parsed evidence."""
     digest = hashlib.sha256()
-    tail = b""
-    tail_size = max(map(len, CREDENTIAL_TOKENS)) - 1
     with path.open("rb") as stream:
         while True:
             chunk = stream.read(1024 * 1024)
             if not chunk:
                 break
-            combined = tail + chunk
-            if any(token in combined for token in CREDENTIAL_TOKENS):
-                raise ValueError("Credential-like material refused from public appliance artifact")
             digest.update(chunk)
-            tail = combined[-tail_size:]
     return digest.hexdigest()
 
 
@@ -1443,7 +1445,8 @@ def _produce_appliance(root, group, podman, image_id, disk, source, containers, 
         "--entrypoint=/usr/bin/python3", image_id, "/inputs/producer.py"]
     progress["stage"] = "producer"
     try:
-        run("interactive-appliance-producer", producer_command, 3000)
+        run("interactive-appliance-producer", producer_command,
+            PRODUCER_COMMAND_TIMEOUT_SECONDS)
         progress["stage"] = "artifact-validation"
         producer = unique_json((output / "result.json").read_bytes())
         artifact_path = output / "public" / ARTIFACT_NAME
@@ -1475,7 +1478,8 @@ def _produce_appliance(root, group, podman, image_id, disk, source, containers, 
             "--entrypoint=/usr/bin/python3", image_id, "/program/reboot.py"]
         artifact_before = _retained_artifact(artifact_path, artifact)
         progress["stage"] = "reboot"
-        run("interactive-appliance-reboot", reboot_command, 1200)
+        run("interactive-appliance-reboot", reboot_command,
+            REBOOT_COMMAND_TIMEOUT_SECONDS)
         artifact_after = _retained_artifact(artifact_path, artifact)
         if artifact_before != artifact_after:
             raise ValueError("Retained appliance bytes changed across the read-only reboot")
@@ -1507,6 +1511,12 @@ def _produce_appliance(root, group, podman, image_id, disk, source, containers, 
         if sha256(output / "public/display.ppm") != reboot["screenshot"]["sha256"]:
             raise ValueError("Retained display artifact differs from its source-bound report")
         shutil.copyfile(output / "result.json", evidence / "producer-result.json")
+        guest = unique_json((evidence / "guest-report.json").read_bytes())
+        expected_sha256 = hashlib.sha256(
+            (json.dumps(expected, sort_keys=True) + "\n").encode()).hexdigest()
+        _validate_guest_result(
+            root, guest, source, expected["nonce"], expected_sha256,
+        )
         if artifact_output.exists() or artifact_output.is_symlink():
             raise ValueError("Final appliance artifact directory must be new")
         os.replace(output / "public", artifact_output)
@@ -1516,6 +1526,8 @@ def _produce_appliance(root, group, podman, image_id, disk, source, containers, 
             "independent_reboot_passed": True, "os_qualified": False,
             "release_qualified": False, "signature_qualified": False,
             "source_binding": source, "artifact": artifact,
+            "guest_nonce": expected["nonce"],
+            "guest_expected_sha256": expected_sha256,
             "producer_result_sha256": sha256(evidence / "producer-result.json"),
             "guest_report_sha256": sha256(evidence / "guest-report.json"),
             "reboot_result_sha256": sha256(evidence / "reboot-result.json"),

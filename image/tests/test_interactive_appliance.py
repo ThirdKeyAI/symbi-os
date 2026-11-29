@@ -23,7 +23,10 @@ import yaml
 from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS,
     APPLIANCE_CONTAINER_MEMORY_BYTES, APPLIANCE_CONTROLLER_MARGIN_BYTES,
     APPLIANCE_CONTROLLER_MEMORY_BYTES, ARTIFACT_NAME, FAILURE_STATUS_SENTINELS,
-    PRODUCER_CONTAINER_NAME, PROVISION_STATUS_PHASES, SCOPE, SDDM_CONFIGURATION,
+    PRODUCER_COMMAND_TIMEOUT_SECONDS, PRODUCER_CONTAINER_NAME,
+    PRODUCER_INTERNAL_TIMEOUT_SECONDS, PROVISION_STATUS_PHASES,
+    REBOOT_COMMAND_TIMEOUT_SECONDS, REBOOT_INTERNAL_TIMEOUT_SECONDS,
+    SCOPE, SDDM_CONFIGURATION,
     TRANSIENT_BOOT_CREDENTIAL,
     TRANSIENT_BOOT_DROPIN,
     VIRTUAL_DISK_BYTES, build_manifest, controller_failure_record, failure_record,
@@ -58,7 +61,10 @@ from image.appliance.verify import (bound_regular, observe_bounded_walker,
                                     persistent_fixture_boot_references_absent,
                                     reviewed_launcher,
                                     transient_boot_dropin_is_exact)
-from image.atomic.hosted import (MINIMUM_DISK_FREE_BYTES, enforce_appliance_final_status,
+from image.atomic.hosted import (APPLIANCE_NESTED_COMMAND_BUDGET_SECONDS,
+                                 APPLIANCE_UNIT_TIMEOUT_SECONDS,
+                                 MINIMUM_DISK_FREE_BYTES,
+                                 enforce_appliance_final_status,
                                  write_appliance_cleanup_receipt)
 
 
@@ -209,7 +215,7 @@ def reboot(source=None, bound_artifact=None):
     bound_artifact = bound_artifact or artifact()
     return {
         "schema": 1, "passed": True, "guest_booted": True,
-        "graphical_desktop_observed": True, "artifact_retained": True,
+        "nonblank_display_observed": True, "artifact_retained": True,
         "independent_reboot_passed": True, "os_qualified": False,
         "release_qualified": False, "signature_qualified": False,
         "source_binding": source, "artifact_before": bound_artifact,
@@ -257,6 +263,7 @@ def retained_success_evidence(root):
     guest_result["probe_sha256"] = hashlib.sha256(verifier.read_bytes()).hexdigest()
     guest_result["expected_sha256"] = hashlib.sha256(
         (json.dumps(expected, sort_keys=True) + "\n").encode()).hexdigest()
+    expected_sha256 = guest_result["expected_sha256"]
     (evidence / "guest-report.json").write_text(json.dumps(guest_result, indent=2) + "\n")
     producer = {
         "schema": 1,
@@ -288,6 +295,8 @@ def retained_success_evidence(root):
         "independent_reboot_passed": True, "os_qualified": False,
         "release_qualified": False, "signature_qualified": False,
         "source_binding": source, "artifact": disk,
+        "guest_nonce": expected["nonce"],
+        "guest_expected_sha256": expected_sha256,
         "producer_result_sha256": hashlib.sha256(
             (evidence / "producer-result.json").read_bytes()).hexdigest(),
         "guest_report_sha256": hashlib.sha256(
@@ -317,7 +326,10 @@ def validate_fixture(root, expected, checkout=None, expiry=EXPECTED_EXPIRY):
     checkout = checkout or {
         "source_commit": source["source_commit"], "source_tree": source["source_tree"],
     }
-    with mock.patch("image.appliance.hosted._expected_guest_contract", return_value=expected), \
+    def expected_contract(_root, _source, nonce):
+        return {**expected, "nonce": nonce}
+    with mock.patch("image.appliance.hosted._expected_guest_contract",
+                    side_effect=expected_contract), \
             mock.patch("image.appliance.hosted._checkout_binding", return_value=checkout):
         return validate_retained_evidence(root, expiry)
 
@@ -327,7 +339,10 @@ def validate_public_fixture(root, expected, checkout=None, expiry=EXPECTED_EXPIR
     checkout = checkout or {
         "source_commit": source["source_commit"], "source_tree": source["source_tree"],
     }
-    with mock.patch("image.appliance.hosted._expected_guest_contract", return_value=expected), \
+    def expected_contract(_root, _source, nonce):
+        return {**expected, "nonce": nonce}
+    with mock.patch("image.appliance.hosted._expected_guest_contract",
+                    side_effect=expected_contract), \
             mock.patch("image.appliance.hosted._checkout_binding", return_value=checkout):
         return validate_public_artifact(root, expiry)
 
@@ -403,7 +418,34 @@ class InteractiveApplianceContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unsafe appliance evidence file"):
                 validate_fixture(root, expected)
 
-    def test_public_artifact_is_exact_secret_free_and_cross_bound(self):
+    def test_guest_cannot_replace_the_host_selected_nonce(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence, expected = retained_success_evidence(root)
+            guest_report = json.loads((evidence / "guest-report.json").read_text())
+            guest_report["nonce"] = "1" * 32
+            changed_expected = {**expected, "nonce": guest_report["nonce"]}
+            guest_report["expected_sha256"] = hashlib.sha256(
+                (json.dumps(changed_expected, sort_keys=True) + "\n").encode()
+            ).hexdigest()
+            rewrite_json(evidence / "guest-report.json", guest_report)
+            guest_hash = hashlib.sha256(
+                (evidence / "guest-report.json").read_bytes()
+            ).hexdigest()
+            producer = json.loads((evidence / "producer-result.json").read_text())
+            producer["guest_report_sha256"] = guest_hash
+            rewrite_json(evidence / "producer-result.json", producer)
+            controller = json.loads((evidence / "result.json").read_text())
+            controller["guest_report_sha256"] = guest_hash
+            controller["producer_result_sha256"] = hashlib.sha256(
+                (evidence / "producer-result.json").read_bytes()
+            ).hexdigest()
+            rewrite_json(evidence / "result.json", controller)
+            with self.assertRaisesRegex(
+                    ValueError, "Guest graphical appliance report is incomplete or unbound"):
+                validate_fixture(root, expected)
+
+    def test_public_artifact_is_exact_and_cross_bound(self):
         self.assertEqual(PUBLIC_ARTIFACT_FILES, {
             ARTIFACT_NAME, "manifest.json", "display.ppm",
         })
@@ -417,7 +459,6 @@ class InteractiveApplianceContract(unittest.TestCase):
         for mutation, message in (
             ("extra", "inventory changed"),
             ("link", "Unsafe public appliance artifact file"),
-            ("credential", "Credential-like material"),
             ("qcow", "Public qcow2 differs"),
             ("manifest", "Public manifest differs"),
             ("screenshot", "Public screenshot differs"),
@@ -431,8 +472,6 @@ class InteractiveApplianceContract(unittest.TestCase):
                 elif mutation == "link":
                     (public / "manifest.json").unlink()
                     (public / "manifest.json").symlink_to(evidence / "manifest.json")
-                elif mutation == "credential":
-                    (public / ARTIFACT_NAME).write_bytes(b"PRIVATE KEY-----")
                 elif mutation == "qcow":
                     with (public / ARTIFACT_NAME).open("ab") as stream:
                         stream.write(b"changed")
@@ -1553,6 +1592,18 @@ class InteractiveApplianceContract(unittest.TestCase):
             provision.FIRST_BOOT_TIMEOUT_SECONDS,
             contract.FIRST_BOOT_TIMEOUT_SECONDS,
         )
+        self.assertEqual(PRODUCER_INTERNAL_TIMEOUT_SECONDS, 3965)
+        self.assertEqual(PRODUCER_COMMAND_TIMEOUT_SECONDS, 4200)
+        self.assertGreater(PRODUCER_COMMAND_TIMEOUT_SECONDS,
+                           PRODUCER_INTERNAL_TIMEOUT_SECONDS)
+        self.assertEqual(REBOOT_INTERNAL_TIMEOUT_SECONDS, 800)
+        self.assertEqual(REBOOT_COMMAND_TIMEOUT_SECONDS, 1200)
+        self.assertGreater(REBOOT_COMMAND_TIMEOUT_SECONDS,
+                           REBOOT_INTERNAL_TIMEOUT_SECONDS)
+        self.assertEqual(APPLIANCE_NESTED_COMMAND_BUDGET_SECONDS, 10080)
+        self.assertEqual(APPLIANCE_UNIT_TIMEOUT_SECONDS, 12000)
+        self.assertGreater(APPLIANCE_UNIT_TIMEOUT_SECONDS,
+                           APPLIANCE_NESTED_COMMAND_BUDGET_SECONDS)
 
         def unit_timeout(name, field="TimeoutStartSec"):
             unit = (ROOT / "image/appliance" / name).read_text()
@@ -3828,22 +3879,22 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertNotIn("pull_request:", workflow)
         self.assertNotIn("push:", workflow)
         steps = document["jobs"]["produce"]["steps"]
-        self.assertEqual(document["jobs"]["produce"]["timeout-minutes"], 240)
+        self.assertEqual(document["jobs"]["produce"]["timeout-minutes"], 360)
         expected_timeouts = {
             "Check out the explicitly selected producer revision": 5,
             "Bind appliance expiry to the hosted workflow clock": 1,
             "Require reviewed preflight and runner capacity before download": 2,
             "Download the exact retained generic development OCI": 20,
             "Verify metadata and stream the exact retained OCI": 20,
-            "Install and independently reboot the offline graphical appliance": 130,
+            "Install and independently reboot the offline graphical appliance": 215,
             "Retain bounded appliance evidence including failures": 10,
             "Revalidate the exact public appliance artifact before upload": 10,
             "Retain the compressed HIGHLY EXPERIMENTAL qcow2 for two days": 30,
         }
         self.assertEqual({step["name"]: step["timeout-minutes"] for step in steps},
                          expected_timeouts)
-        self.assertEqual(sum(expected_timeouts.values()), 228)
-        self.assertEqual(240 - sum(expected_timeouts.values()), 12)
+        self.assertEqual(sum(expected_timeouts.values()), 313)
+        self.assertEqual(360 - sum(expected_timeouts.values()), 47)
         gate = workflow.index("python3 -m image.appliance.prerequisite")
         download = workflow.index("Download the exact retained generic development OCI")
         self.assertLess(gate, download)
@@ -3886,12 +3937,12 @@ class InteractiveApplianceContract(unittest.TestCase):
             script.index('[[ "${GITHUB_ACTIONS:-}" == true'),
         )
         self.assertIn("> 4096", script)
-        self.assertIn("RuntimeMaxSec=115min", script)
+        self.assertIn("RuntimeMaxSec=200min", script)
         self.assertIn('--unit="$unit" --no-block', script)
         self.assertIn("--property=Type=oneshot --property=RemainAfterExit=yes", script)
         self.assertNotIn("--wait --pipe", script)
-        self.assertIn("deadline=$((SECONDS + 7020))", script)
-        self.assertIn("--property=TimeoutStartSec=115min", script)
+        self.assertIn("deadline=$((SECONDS + 12120))", script)
+        self.assertIn("--property=TimeoutStartSec=200min", script)
         self.assertIn("--property=TimeoutStopSec=30s", script)
         self.assertIn("--property=ActiveState --property=SubState", script)
         self.assertIn("--property=Result --property=OOMPolicy", script)

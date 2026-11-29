@@ -58,12 +58,14 @@ Before any download, the workflow invokes the same retained-preflight validator 
 the controller and requires a preflight selected by the current strict lock. It also
 requires the 60 GiB controller floor plus the exact 4,187,338,962-byte retained ZIP and a 1 GiB
 preparation margin. The nine workflow steps have hard limits of 5, 1, 2, 20, 20,
-130, 10, 10, and 30 minutes: 228 minutes total inside a 240-minute job, leaving 12
+215, 10, 10, and 30 minutes: 313 minutes total inside a 360-minute job, leaving 47
 minutes of outer margin. The download's 30-second metadata and 900-second archive caps leave
 4.5 minutes in its 20-minute step for hashing and wrapper work. The 20-minute
 prepare step contains a 15-minute unit, and the
-130-minute controller step contains a 115-minute unit, leaving bounded cleanup and
-evidence time before the evidence upload, final public validation, and download upload.
+215-minute controller step contains a 200-minute unit. Its nested command maxima
+total 168 minutes, leaving 32 minutes for controller work and cleanup. The wrapper
+waits at most 202 minutes, leaving 13 minutes in the step before the evidence upload,
+final public validation, and download upload.
 
 The fixture creates `symbi-test` only on the appliance disk. The account is locked,
 has no password, SSH key, or `wheel` membership, and enters `symbi.desktop` through a
@@ -110,7 +112,9 @@ successful shutdown are counted once in the 180-second orchestration allocation.
 The producer compresses the provisioned disk with qcow2 compressed clusters. A
 second isolated container mounts those exact bytes read-only, creates a fresh
 overlay, boots with a virtio display, keyboard, and pointer, and requires a nonblank
-QMP screenshot. Hashes before and after that boot must match. Both hosted boots use
+QMP screenshot. That screenshot proves display output during an independent boot;
+the first-boot guest report separately proves the graphical desktop components and
+session. Hashes before and after that boot must match. Both hosted boots use
 TCG multi-thread execution with an explicit two-CPU, one-socket, two-core topology
 and have no NIC. Each container has an exact 4 GiB memory limit, zero swap, two CPUs,
 and 64 tasks. The exact 5 GiB outer transient unit leaves 1 GiB for
@@ -158,8 +162,11 @@ explicitly mismatched control-group path is not eligible for this fallback becau
 absence of the expected path would not prove that the observed path is gone.
 Immediately before the successful download upload,
 a separate validator accepts only the qcow2, manifest, and screenshot, rehashes all
-three, scans them for credential markers, and cross-checks them against the
-seven-day evidence. The manifest expiry comes from the hosted workflow clock rather
+three, and cross-checks them against the seven-day evidence. The retained evidence
+inventory is separately bounded and scanned for credential-like markers. Guest
+checks prove that the fixture credentials and provisioning files are absent from
+their enumerated persistent paths; compressed qcow2 bytes are not treated as a
+searchable filesystem. The manifest expiry comes from the hosted workflow clock rather
 than its own contents. A mismatch at this later check blocks the download. The
 bounded evidence may already have uploaded and remains a record of the earlier
 controller result; it is not proof that the rejected public bytes were delivered.
