@@ -169,17 +169,18 @@ class DesktopImageInput(unittest.TestCase):
                          next_gate["current_preflight_lock_run"])
         self.assertEqual(preflight["source_commit"],
                          next_gate["current_preflight_lock_source_commit"])
-        self.assertEqual(preflight["preflight_run"], 46199320974)
+        self.assertEqual(preflight["preflight_run"], 46267437261)
         self.assertEqual(preflight["source_commit"],
-                         "efce753d2f0e5e487d81970a581b71334c44cec1")
-        self.assertNotEqual(preflight["source_commit"],
-                            selected["tested_commit"])
+                         "eec20a2fb400908af085eb3129b8897329477600")
+        self.assertEqual(next_gate["preflight_evidence"],
+                         "docs/security/reports/P0-03-atomic-preflight/"
+                         "46267437261-reconciled.json")
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
-                      False)
+                      True)
         self.assertIs(next_gate["current_preflight_lock_matches_this_image"],
-                      False)
-        self.assertIs(next_gate["landlock_ready"], False)
+                      True)
+        self.assertIs(next_gate["landlock_ready"], True)
 
 
 

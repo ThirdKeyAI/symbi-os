@@ -21,9 +21,9 @@ zero swap. The 4.19/5.17 GB archives stay hosted; only bounded public logs and
 reports are retained. Existing live preflights are never cancelled by another run.
 Six acceptance tests refuse policy/package/kernel drift, missing observations,
 unsafe isolation, false qualification claims, wrong loaded images and local use.
-The current strict selector retains successful preflight run `46199320974` for
+The current strict selector retains successful preflight run `46267437261` for
 the selected generic image manifest
-`sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d`.
+`sha256:9ef66e8dc92ba86e2656db503ce1974e9302e3370592f1081993db27a90c4421`.
 It binds the exact evidence artifact and bytes, source commit, complete desktop
 image lock, kernel observation and current verifier inputs. Any selected image
 or verifier-input change requires another retained preflight and lock review.

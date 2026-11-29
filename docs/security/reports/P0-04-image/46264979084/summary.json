@@ -150,12 +150,13 @@
   },
   "next_gate": {
     "atomic_preflight_required": true,
-    "atomic_preflight_requirement_satisfied": false,
-    "current_preflight_lock_run": 46199320974,
-    "current_preflight_lock_source_commit": "efce753d2f0e5e487d81970a581b71334c44cec1",
-    "current_preflight_lock_manifest_digest": "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d",
-    "current_preflight_lock_matches_this_image": false,
-    "landlock_ready": false
+    "atomic_preflight_requirement_satisfied": true,
+    "current_preflight_lock_run": 46267437261,
+    "current_preflight_lock_source_commit": "eec20a2fb400908af085eb3129b8897329477600",
+    "current_preflight_lock_manifest_digest": "sha256:9ef66e8dc92ba86e2656db503ce1974e9302e3370592f1081993db27a90c4421",
+    "current_preflight_lock_matches_this_image": true,
+    "preflight_evidence": "docs/security/reports/P0-03-atomic-preflight/46267437261-reconciled.json",
+    "landlock_ready": true
   },
-  "limitations": "The small evidence ZIP was fully downloaded and safely audited. The large image artifact remains hosted and has not yet been streamed independently. A fresh atomic preflight must reproduce the outer artifact and inner OCI digests and inspect the selected image before native Landlock qualification. No installation, VM boot, containment, OS, signature or release claim follows from this build."
+  "limitations": "The small image-build evidence ZIP was fully downloaded and safely audited. Atomic preflight run 46267437261 subsequently streamed the hosted image artifact, reproduced its outer and inner digests, and inspected the selected image. Native Landlock qualification remains required. No installation, VM boot, containment, OS, signature or release claim follows from this image build or its read-only preflight."
 }

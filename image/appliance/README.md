@@ -8,11 +8,11 @@ The selected generic target is image run `46264979084` at
 `9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
 lock also preserves the newer NVIDIA entry. Atomic preflight run
-`46199320974` passed at exact controller head
-`efce753d2f0e5e487d81970a581b71334c44cec1`. It authenticated the complete
-retained OCI, compact controller inputs, and verifier for the preceding image.
-It does not match the current selector. Appliance production remains blocked
-until a fresh full-stream preflight is retained for the current image.
+`46267437261` passed at exact controller head
+`eec20a2fb400908af085eb3129b8897329477600`. It authenticated the complete
+retained OCI, compact controller inputs, and verifier and matches the current
+selector. The strict pre-download prerequisite is present; the hosted appliance
+workflow remains manual and still has to produce runtime evidence.
 
 The producer consumes the exact retained generic OCI selected by
 `image/desktop-images.lock.json`; the OCI bytes remain read-only and unchanged. The
@@ -256,10 +256,9 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-Do not run the `HIGHLY EXPERIMENTAL interactive appliance` workflow while the
-current lock leaves preflight run `46199320974` stale. Run it manually only after a
-reviewed commit retains a fresh matching preflight. Ordinary pushes and pull
-requests never schedule it. A controller failure before the evidence
+The current lock selects matching preflight run `46267437261`; the
+`HIGHLY EXPERIMENTAL interactive appliance` workflow may now be run manually.
+Ordinary pushes and pull requests never schedule it. A controller failure before the evidence
 upload can retain only the bounded controller and systemd files with all success and
 qualification claims false after the wrapper validates both records. The controller
 record contains a fixed stage, source commit/tree, local cleanup, exact cgroup

@@ -2138,12 +2138,20 @@ class InteractiveApplianceContract(unittest.TestCase):
         prepare = (ROOT / "scripts/check-atomic-image.sh").read_text()
         self.assertIn("RuntimeMaxSec=15min", prepare)
 
-    def test_pre_download_gate_rejects_stale_preflight_before_capacity(self):
+    def test_pre_download_gate_accepts_current_preflight_before_capacity(self):
         available = 10**15
-        with self.assertRaisesRegex(
-                ValueError, "Exact saved-image preflight has not passed"):
-            validate_appliance_prerequisites(
-                ROOT, available_bytes=available)
+        result = validate_appliance_prerequisites(
+            ROOT, available_bytes=available)
+        self.assertEqual(result["schema"], 1)
+        self.assertEqual(result["variant"], "generic")
+        self.assertEqual(result["preflight_run"], 46267437261)
+        self.assertEqual(result["desktop_images_lock_sha256"],
+                         "bf78d55c49a0a628e976c3d5ee427f8554b9f1552d9fd146ba844e2b2dabed72")
+        self.assertEqual(result["artifact_bytes"], 4178137911)
+        self.assertEqual(result["available_bytes"], available)
+        self.assertEqual(result["required_bytes"], 69676389175)
+        self.assertIs(result["os_qualified"], False)
+        self.assertIs(result["release_qualified"], False)
 
     def test_pre_download_capacity_has_controller_floor_and_working_margin(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
@@ -2184,9 +2192,9 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("Immediately before the successful download upload", readme)
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)
-        self.assertIn("Atomic preflight run `46199320974`", readme_flat)
-        self.assertIn("It does not match the current selector", readme)
-        self.assertIn("Appliance production remains blocked", readme)
+        self.assertIn("Atomic preflight run `46267437261`", readme_flat)
+        self.assertIn("matches the current selector", readme_flat)
+        self.assertIn("pre-download prerequisite is present", readme_flat)
 
     def test_documented_verifier_rejects_tampering_when_optimized(self):
         readme = (ROOT / "image/appliance/README.md").read_text()

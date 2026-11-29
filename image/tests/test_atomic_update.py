@@ -2538,7 +2538,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_current_image_leaves_the_previous_preflight_stale(self):
+    def test_current_image_has_an_exact_retained_preflight(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2561,25 +2561,27 @@ class AtomicUpdateTests(unittest.TestCase):
             "prepare_sha256", "independent_check_sha256",
             "kernel_observation_sha256", "manifest_digest",
         })
-        self.assertEqual(readiness["preflight_run"], 46199320974)
+        self.assertEqual(readiness["preflight_run"], 46267437261)
         self.assertEqual(readiness["source_commit"],
-                         "efce753d2f0e5e487d81970a581b71334c44cec1")
+                         "eec20a2fb400908af085eb3129b8897329477600")
         self.assertEqual((readiness["evidence_artifact_id"],
                           readiness["evidence_artifact_bytes"],
                           readiness["evidence_artifact_sha256"]),
-                         (15285226406, 64430,
-                          "cf32d1eb17b795e323910aa80a9d6a11cb3d96d852b9dc572ae1e74fddd1f1fe"))
+                         (15312489696, 64508,
+                          "80735e1ec582d23ce956fdfc959a220d9bebdc3ecbad41b350bfbb7b61a595eb"))
         self.assertEqual(readiness["manifest_digest"],
-                         "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d")
+                         "sha256:9ef66e8dc92ba86e2656db503ce1974e9302e3370592f1081993db27a90c4421")
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
-        with self.assertRaisesRegex(
-                ValueError, "Exact saved-image preflight has not passed"):
-            validate_retained_preflight(
-                root, readiness, selected, manifest, expected)
+        reports = validate_retained_preflight(
+            root, readiness, selected, manifest, expected)
+        self.assertEqual(reports["inspect"]["installed_files"]
+                         ["installed_files_checked"], 217)
+        self.assertEqual(reports["inspect"]["installed_files"]
+                         ["installed_package_count"], 2184)
 
-    def test_previous_preflight_alias_remains_historical(self):
+    def test_current_preflight_alias_matches_the_canonical_check(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock_raw = lock_path.read_bytes()
@@ -2590,15 +2592,12 @@ class AtomicUpdateTests(unittest.TestCase):
         canonical = (root / "docs/security/reports/P0-03-atomic-preflight"
                      / str(readiness["preflight_run"])
                      / "independent-check.json")
-        alias = (root / "docs/security/reports/P0-03-desktop/46194690974"
+        alias = (root / "docs/security/reports/P0-03-desktop"
+                 / str(selected["run_id"])
                  / "independent-check.json")
-        selected_alias = (root / "docs/security/reports/P0-03-desktop"
-                          / str(selected["run_id"])
-                          / "independent-check.json")
         canonical_raw = canonical.read_bytes()
         alias_raw = alias.read_bytes()
         self.assertEqual(alias_raw, canonical_raw)
-        self.assertFalse(selected_alias.exists())
         self.assertEqual(hashlib.sha256(alias_raw).hexdigest(),
                          readiness["independent_check_sha256"])
 
@@ -2607,15 +2606,15 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(check["workflow_run"], readiness["preflight_run"])
         self.assertEqual(check["manifest_digest"],
                          readiness["manifest_digest"])
-        self.assertNotEqual(check["desktop_images_lock_sha256"],
-                            hashlib.sha256(lock_raw).hexdigest())
+        self.assertEqual(check["desktop_images_lock_sha256"],
+                         hashlib.sha256(lock_raw).hexdigest())
         self.assertEqual(summary["run"]["id"], selected["run_id"])
-        self.assertNotEqual(check["image_source_commit"],
-                            selected["tested_commit"])
-        self.assertNotEqual(check["development_image_artifact"],
-                            selected["artifact"])
+        self.assertEqual(check["image_source_commit"],
+                         selected["tested_commit"])
+        self.assertEqual(check["development_image_artifact"],
+                         selected["artifact"])
         self.assertIs(summary["next_gate"]
-                      ["current_preflight_lock_matches_this_image"], False)
+                      ["current_preflight_lock_matches_this_image"], True)
 
     def test_synthetic_retained_preflight_matches_complete_image_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
