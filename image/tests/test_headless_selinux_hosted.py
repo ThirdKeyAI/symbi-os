@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -120,6 +121,41 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
         self.assertNotEqual(base["backing"], artifact["backing"])
         self.assertNotEqual(base["mount_prefix"], artifact["mount_prefix"])
         self.assertNotEqual(base["label"], artifact["label"])
+
+    def test_offline_engine_uses_exact_verified_storage_mount(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mountpoint = Path(directory).absolute()
+            mountpoint.chmod(0o755)
+            class Filesystem:
+                f_frsize = 4096
+                f_blocks = (8 * 1024**3) // f_frsize
+                f_bavail = (7 * 1024**3) // f_frsize
+
+            with mock.patch.object(
+                    build.os.path, "ismount", return_value=True), \
+                    mock.patch.object(
+                        build.os, "fstatvfs", return_value=Filesystem()):
+                selected, result = hosted._private_storage_root(
+                    {"mountpoint": mountpoint},
+                    build._private_storage_observation)
+            self.assertEqual(selected, mountpoint)
+            self.assertEqual(result["path"], str(mountpoint))
+            self.assertEqual(result["capacity_bytes"], 8 * 1024**3)
+            self.assertEqual(result["free_bytes"], 7 * 1024**3)
+            self.assertEqual(mountpoint.stat().st_mode & 0o777, 0o700)
+
+            with self.assertRaisesRegex(
+                    ValueError, "storage observation changed"):
+                hosted._private_storage_root(
+                    {"mountpoint": mountpoint},
+                    lambda _path: {
+                        "path": str(mountpoint / "artifact-store")})
+
+        for storage in ({}, {"mountpoint": Path("relative")},
+                        {"mountpoint": str(Path("/run/store"))}):
+            with self.subTest(storage=storage), self.assertRaisesRegex(
+                    ValueError, "storage mountpoint is malformed"):
+                hosted._private_storage_root(storage, self.fail)
 
     def test_candidate_publication_keeps_both_passes_and_false_claims(self):
         with tempfile.TemporaryDirectory() as directory:

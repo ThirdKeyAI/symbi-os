@@ -54,6 +54,27 @@ def _require(condition, message):
         raise ValueError(message)
 
 
+def _private_storage_root(storage,
+                          observer=build._private_storage_observation):
+    """Bind the offline engine to the exact verified storage mount."""
+    _require(isinstance(storage, dict),
+             "hosted SELinux storage result is malformed")
+    mountpoint = storage.get("mountpoint")
+    _require(isinstance(mountpoint, Path) and mountpoint.is_absolute(),
+             "hosted SELinux storage mountpoint is malformed")
+    descriptor = build._open_directory(mountpoint)
+    try:
+        os.fchmod(descriptor, 0o700)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    observation = observer(mountpoint)
+    _require(isinstance(observation, dict)
+             and observation.get("path") == str(mountpoint),
+             "hosted SELinux storage observation changed")
+    return mountpoint, observation
+
+
 def _direct_directory(path, *, empty=False):
     path = Path(path)
     info = path.lstat()
@@ -468,13 +489,11 @@ def run_hosted(root):
             "ceiling_bytes": verify_base.STORAGE_BYTES,
             "records": storage["records"],
         }
-        private_storage = storage["mountpoint"] / "artifact-store"
-        private_storage.mkdir(mode=0o700)
+        private_storage, storage_observation = _private_storage_root(storage)
         workspace = private_storage / "workspace"
         workspace.mkdir(mode=0o700)
         setup = build._prepare_private_engine(
-            private_storage,
-            build._private_storage_observation(private_storage), workspace)
+            private_storage, storage_observation, workspace)
         engine = build._private_engine_args(
             private_storage, ["/usr/bin/podman"])
         environment = build._host_environment(private_storage)
