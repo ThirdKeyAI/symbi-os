@@ -185,13 +185,36 @@ A thin desktop launcher: it generates a Symbiont control project per principal (
 | Pi | No adapter | Yes | New adapter; confirm Pi can use the MCP tool bridge (open question) |
 | Cursor | Not possible: its requests go through Cursor's backend, so inference cannot be brokered | Remote-only, with the `symbi-claude-code` Cursor `preToolUse` hooks; egress only to Cursor hosts | Profile only; refused in confidential sessions |
 
-- **Credentials.** Governed mode keeps provider keys in the runtime and gives the child a placeholder, as Symbiont does today. Subscription logins (Claude Pro/Max, ChatGPT plans) work only in workspace mode, where the harness's own token sits in its per-principal `HOME` and egress is limited to that vendor's hosts. This is a documented exception to INV-6, marked in the UI; check each vendor's terms first (open question).
+- **Credentials.** Governed mode keeps provider keys in the runtime and gives the child a placeholder, as Symbiont does today. Subscription login is unresolved: putting a provider token in a workspace `HOME` conflicts with INV-6. A generic `CONNECT` tunnel cannot inject it into end-to-end TLS without terminating TLS, and Symbi OS does not silently intercept TLS. Ship subscription access only after a protocol-aware broker or virtual-credential design keeps the provider secret outside the worker; otherwise refuse it.
 - **Project config only narrows** (INV-13). Symbiont already refuses to expose control paths through source mounts.
+
+### Signed session profiles and boundary outcomes
+
+P1-14 defines four signed, readable task profiles: Air-Gapped Code Audit,
+Workspace Coding, Scoped Recon and Disposable Triage. In Phase 1, resolving a
+profile can only intersect its template with authority already installed through
+authenticated system provisioning. A launcher selection cannot create a grant.
+Calls inside that fence still receive Gate decisions and durable journal records
+but create no approval prompt; every crossing is a fixed denial until P2-11
+qualifies trusted activation and exact-delta escalation. Project and agent
+content can only narrow the signed instance.
+
+The runtime exposes the current instance through a runtime-owned, read-only
+manifest directory with actual class, isolation, model route, filesystem,
+egress, budget, expiry and output scope. Generation changes use an atomic file
+replacement plus broker acknowledgement before dispatch resumes. Typed
+`denied_fixed`, `expired` and `revoked` results let the agent stop retrying
+immediately. Desktop state is presented by P3-01; headless nodes expose the same
+state as text and strict JSON without adding a local approval route. See
+[P1-14](cards/P1-14.md) and [P2-11](cards/P2-11.md).
 
 ### symbi-egressd
 
 - **Service APIs:** use Symbiont's outbound capabilities unchanged: named operations per ToolClad HTTP tool, credentials injected by the runtime from Vault/OpenBao or an encrypted file store, SSRF and path checks, per-run revocable authority, signed effect records.
 - **New, workspace mode only:** a small allowlisted CONNECT proxy for package registries and vendor hosts. One listener per principal on a Unix socket; it journals host, bytes and decision, and closes connections on revoke (INV-3) or freeze (INV-10).
+- The generic proxy transports approved connections; it does not terminate TLS
+  or inject secrets. Credential injection belongs only in protocol-aware named
+  operations and model routes.
 - Governed workers keep no network beyond Symbiont's private tool and inference channels.
 
 ### symbi-modeld (model gateway)
@@ -200,6 +223,14 @@ A thin desktop launcher: it generates a Symbiont control project per principal (
 - **Add:** a standalone OS service; Chat Completions and Responses fronts beside Messages, so Codex and Pi can be brokered; session-class routing in the Cedar context (INV-8); virtual keys per principal; per-day spend quotas, because Symbiont's budgets cover one run family, not an account.
 - **Policy:** action `model.invoke` on a `Model` resource with attributes `location`, `provider`, `jurisdiction`, `cost`. Example: `forbid(principal, action == Action::"model.invoke", resource) when { resource.location == "remote" && context.session_class == "client-confidential" };`
 - **Local models:** Symbiont's `LocalGgufRunner` (llama.cpp) and SLM-first routing module for small utility models; vLLM and Ollama as OpenAI-compatible backends. Weights GGUF or safetensors only, pinned by sha256 (INV-12).
+- **Model intake:** download or import weights into a trusted quarantine outside
+  every worker. Check authenticated origin and signature, exact digest,
+  provenance, licence, allowed serialization format, declared architecture and
+  bounded metadata before activation. `Authenticated` means the bytes and
+  publisher identity were verified but scans remain; `Scanned` means all required
+  intake checks passed and policy may activate the digest; `Flagged` remains
+  quarantined for review; `Blocked` cannot load. None claims that a model's
+  outputs or behavior are safe. Workers never download or activate weights.
 - **GPU scheduler:** one queue (interactive, then voice, then background) with load and unload inside a VRAM budget; agents never get GPU devices.
 - **No LiteLLM:** this keeps Python out of the trusted core.
 - **Registry:** `/etc/symbi/models.toml` (system), `~/.config/symbi/models.toml` (user; a new remote provider needs trusted-path confirmation); project files only narrow.
@@ -228,6 +259,11 @@ widen grants, change session class or become executable instructions.
 - [ ] Cursor refuses to start in a confidential session.
 - [ ] A governed agent can read a selected Tolaria vault without direct filesystem
   access; a write changes only an isolated branch until the human approves the diff.
+- [ ] All four P1-14 templates produce a signed exact instance no broader than
+  existing authority and a read-only session manifest; allowed work creates no
+  prompt, while Phase 1 crossings are fixed denials.
+- [ ] Model status distinguishes authenticated bytes, completed scans, review
+  flags and blocked inputs without presenting any state as behavioral safety.
 
 ## Phase 2: symbi-trustd and the grant broker
 
@@ -256,6 +292,17 @@ Phase 2 makes the human the only source of authority: a trusted approval surface
 - **CLI:** `symbi grants list | show | revoke`.
 - **Screen and tab sharing** always asks per session and is never remembered.
 
+### Trusted profile activation and exact-delta escalation
+
+P2-11 lets the human approve one complete P1-14 fence on the trusted surface.
+The receipt binds the template, exact resolved instance, principal, session and
+expiry; grantd installs only those grants before a worker starts. Work inside the
+active fence then runs without repeated prompts. A crossing can open trustd only
+for a dimension explicitly marked approvable, and the card shows one canonical
+minimal delta bound to a single-use receipt. Fixed prohibitions return
+`denied_fixed` immediately and never create a card. SSH, serial, BMC, worker and
+ordinary headless channels cannot activate or widen a profile.
+
 ### Acceptance criteria
 
 - [ ] An agent with computer-use control cannot approve its own request by any synthetic input path (fuzzed).
@@ -263,6 +310,9 @@ Phase 2 makes the human the only source of authority: a trusted approval surface
 - [ ] Picking a file grants that file only; sibling files stay denied.
 - [ ] Revoke, then attempt: denied in 100% of 10,000 randomized race runs.
 - [ ] Freeze stops a running harness, an in-flight model stream and an open egress connection within 500 ms.
+- [ ] One physical approval activates one exact profile; representative work
+  inside it creates no further prompt, while a crossing has no effect before its
+  exact single-use receipt.
 - [ ] TLA+ models pass, and their fault checks fail when a guard is removed.
 
 ## Phase 3: agent bar, Flight Recorder, Control Center
@@ -274,8 +324,15 @@ Phase 3 makes agents visible. All three apps are outside the TCB: they can narro
 ### Agent bar and window identity
 
 - A Waybar module backed by a small Rust helper subscribed to `land.symbiont.*` D-Bus signals.
-- Per agent: colour, name, ORGA phase, sandbox tier, model badge (local or remote), budget left, and the egress light that turns on while session content is going to a remote model or service.
+- Per agent: colour, name and ORGA phase, plus separate text-and-colour labels for
+  data class, actual isolation tier, actual model route/destination and current
+  egress state. Show model-intake state and budget separately; never collapse
+  these axes into one trust colour.
 - **Borders come from the compositor, not the client.** The compositor maps each client's PID to its cgroup and principal and draws that principal's colour, so an agent cannot paint itself as another agent or as the human.
+- Labels come from authenticated runtime and compositor state, not client claims.
+  Missing, stale or inconsistent state displays `UNKNOWN` visibly and cannot
+  retain a previous safe colour. Text remains present for colour-blind users and
+  fullscreen clients cannot hide the compositor-owned indicator.
 - Optional workspace per agent. Freeze is one click; resume always goes through trustd.
 
 ### Flight Recorder
@@ -284,7 +341,13 @@ Phase 3 makes agents visible. All three apps are outside the TCB: they can narro
 - Timeline per agent and per task: decisions, tool calls, egress, model calls, file changes, and screenshots of browser actions.
 - Filters by principal, service, decision and session class.
 - Daily summaries from the `flight-recorder-review` skill, run on a local model by default.
-- Exports a signed bundle of a time range for incident review.
+- One audited export action creates a redacted signed bundle for a selected time
+  range and writes it only to a human-selected or pre-authorized output. The
+  purpose-domain-separated `symbi-report-export-v1` signature binds the journal
+  range and chain head, profile instance, OS subject, artifact hashes,
+  model-route provenance and redaction manifest. It is distinct from journal and
+  profile signatures and proves origin and integrity, not that the report's
+  conclusions are correct.
 - Rollback buttons arrive with snapshots in Phase 5.
 
 ### Control Center
@@ -296,9 +359,14 @@ Phase 3 makes agents visible. All three apps are outside the TCB: they can narro
 ### Acceptance criteria
 
 - [ ] An agent cannot change its own border colour or title prefix.
+- [ ] Data class, actual isolation, model route and egress state always have text
+  labels; stale or inconsistent sources replace the prior state with `UNKNOWN`.
 - [ ] Driving the Control Center with synthetic input can revoke or freeze but never grant.
 - [ ] Flight Recorder flags a single modified journal byte.
 - [ ] Egress light turns on within 200 ms of a remote model call starting.
+- [ ] One export action emits a redacted, signed, independently verifiable bundle
+  to only its selected output; changing its journal range, profile, provenance,
+  artifact list or redaction manifest invalidates the signature.
 
 ## Phase 4: service broker and browser broker
 
@@ -682,16 +750,18 @@ Open questions raised: <links, or none>
 | P1-08 | Pi adapter for governed and workspace modes | P1-02, P1-04 | INV-6, 13 |  | Not started |
 | P1-09 | Cursor: workspace mode only, remote-only, symbi-claude-code Cursor hooks | P1-02, P1-03 | INV-8 |  | Not started |
 | P1-10 | Escape suite v1, extending Symbiont's containment and Landlock test drivers | P1-02 | INV-1, 7 |  | Not started |
-| P1-11 | Phase 1 release: services shipped in the signed Fedora Atomic image | P1-05 to P1-10, P1-12, P1-13, P0-03 | INV-12 |  | Not started |
+| P1-11 | Phase 1 release: services shipped in the signed Fedora Atomic image | P1-05 to P1-10, P1-12 to P1-14, P0-03 | INV-12 |  | Not started |
 | P1-12 | Workspace mode: writable project snapshot, diff applied only after approval (terminal relay until trustd) | P1-02, P1-03 | INV-1, 2, 7 |  | Not started |
 | P1-13 | Tolaria governed second-brain route: selected-vault reads, isolated Git writes and reviewed diff application | P1-02, P1-12, P0-03 | INV-1, 2, 5, 7, 13 |  | Not started |
+| P1-14 | Signed session-profile definitions and boundary contract: four defaults, authority intersection, exact instance, agent manifest, typed denials and headless status | P1-02, P1-03, P1-05, P1-12 | INV-1, 2, 5, 6, 7, 8, 12, 13 | `card/P1-14-session-profiles` | Plan in review; implementation not started |
 | P2-02 | Wayland protocols and Hyprland patch: trusted surface, input provenance | P0-02 | INV-4 |  | Not started |
 | P2-03 | symbi-trustd: escalation-queue surface, cards, secure attention key, freeze, credential entry | P2-02 | INV-2, 4, 10 |  | Not started |
 | P2-04 | symbi-grantd: portal backend writing Symbiont root ceilings and file grants; revocation path | P2-03 | INV-2, 3, 8 |  | Not started |
 | P2-05 | symbi\_agent\_input\_v1 and ghost cursor | P2-02 | INV-4 |  | Not started |
 | P2-06 | Lock runtime approval routes on the desktop profile: HTTP approve/deny and chat approvals off or trustd-receipt-only | P2-03 | INV-2, 4 |  | Not started |
-| P3-01 | symbi-bar and compositor-drawn borders | P2-02 | INV-4 |  | Not started |
-| P3-02 | Flight Recorder on A2UI's Run Inspector, plus live timeline | P1-01 | INV-5 |  | Not started |
+| P2-11 | Trusted session-profile activation and exact-delta escalation | P1-14, P2-03, P2-04, P2-06 | INV-1, 2, 3, 4, 5, 6, 7, 8, 10, 13 |  | Not started |
+| P3-01 | symbi-bar and compositor-drawn borders with text-labelled ambient trust state | P2-02, P1-14, P2-11 | INV-4 |  | Not started |
+| P3-02 | Flight Recorder on A2UI's Run Inspector, plus live timeline and signed export | P1-01, P1-14 | INV-5 |  | Not started |
 | P3-03 | Control Center: extend A2UI in a desktop webview shell | P2-04 | INV-2 |  | Not started |
 | P4-01 | Service manifests and symbi-servicesd routing | P2-04 | INV-9 |  | Not started |
 | P4-02 | symbi-browserd: agent profiles and shared-tab extension | P4-01, P2-05 | INV-4, 9 |  | Not started |
@@ -704,7 +774,7 @@ Open questions raised: <links, or none>
 | P5-05 | Trace monitor | P0-02, P3-02 | INV-5 |  | Not started |
 | P5-06 | Unified kernel images, dm-verity, measured boot | P0-03 | INV-12 |  | Not started |
 | P5-07 | OS-shipped skills: symbi-doctor, symbi-policy-author, flight-recorder-review, os-agent-guide | P5-01 | INV-11, 12 |  | Not started |
-| P5-08 | Optional headless microVM worker tier on Symbiont's supported Firecracker route | P0-07, P1-03, P1-10, P1-11 | INV-1, 3, 5, 6, 7, 10, 12 |  | Not started; outside the first headless release |
+| P5-08 | Optional headless microVM worker tier on Symbiont's managed Firecracker host service | P0-07, P1-03, P1-10, P1-11, P1-14, P2-11 | INV-1, 3, 5, 6, 7, 10, 12, 13 |  | Not started; outside the first headless release |
 | V-01 | symbi-voiced: Rust wake-word pipeline and VAD, no network | P2-03 | INV-12, 14 |  | Not started |
 | V-02 | Voice pipeline: capture, whisper.cpp, Piper, mic indicator | V-01, P1-05 | INV-8, 14 |  | Not started |
 | V-03 | Voice provider modes: API key, subscription CLI, vendor app | V-02 | INV-6, 8 |  | Not started |
