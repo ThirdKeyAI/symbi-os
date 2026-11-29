@@ -73,6 +73,58 @@ def requires_offline_closure(requirements):
     return requirements.get('profile') == 'container-runtime'
 
 
+def is_headless_selinux(requirements):
+    return requirements.get('profile') == 'headless-selinux-build-requirements'
+
+
+def rpm_row_nevra(row):
+    """Convert the canonical five-field inventory row to RPM's NEVRA form."""
+    fields = row.split('\t')
+    if len(fields) != 5 or any(not field for field in fields):
+        raise ValueError('Malformed base RPM inventory row')
+    name, epoch, version, release, architecture = fields
+    if not epoch.isdigit():
+        raise ValueError('Malformed base RPM epoch')
+    version_part = version if epoch == '0' else epoch + ':' + version
+    return name, f'{name}-{version_part}-{release}.{architecture}'
+
+
+def canonical_rpm_inventory(rows):
+    """Return the exact bounded digest used by the headless base inventory."""
+    if (not isinstance(rows, list) or not 0 < len(rows) <= 10000
+            or rows != sorted(set(rows))):
+        raise ValueError('Base RPM inventory is not canonical')
+    for row in rows:
+        rpm_row_nevra(row)
+    canonical = ('\n'.join(rows) + '\n').encode()
+    if len(canonical) > 4 * 1024**2:
+        raise ValueError('Base RPM inventory is too large')
+    return {'count': len(rows),
+            'sha256': hashlib.sha256(canonical).hexdigest()}
+
+
+def validate_headless_base(requirements, rows):
+    """Bind GCC discovery to the retained child inventory and build tools."""
+    if not is_headless_selinux(requirements):
+        return None
+    base = requirements.get('base')
+    required = requirements.get('inherited_removal_nevras')
+    if (not isinstance(base, dict)
+            or canonical_rpm_inventory(rows) != base.get('rpm_inventory')
+            or not isinstance(required, list) or not required):
+        raise ValueError('Headless base RPM inventory differs from requirements')
+    inherited = {}
+    for row in rows:
+        name, nevra = rpm_row_nevra(row)
+        if name == 'gcc':
+            raise ValueError('Headless base unexpectedly contains GCC')
+        if nevra in required:
+            inherited[name] = nevra
+    if sorted(inherited.values()) != sorted(required):
+        raise ValueError('Headless inherited build packages changed')
+    return inherited
+
+
 def resolve_command(requirements, installed_roots=None):
     """Return the fixed no-transaction command for one reviewed package profile."""
     packages = package_specs(requirements)
@@ -130,17 +182,30 @@ def main():
     inputs, output = Path('/inputs'), Path('/output')
     trust = json.loads((inputs / 'fedora-package-trust.json').read_text())
     requirements = json.loads((inputs / 'build-requirements.json').read_text())
+    headless = is_headless_selinux(requirements)
     assert trust['release'] == platform.freedesktop_os_release()['VERSION_ID'] == '45'
     assert trust['architecture'] == platform.machine() == 'x86_64'
     key = inputs / 'fedora-45-primary.asc'
     assert digest(key) == trust['key']['sha256']
+    if headless:
+        if (trust.get('source', {}).get('index') != requirements['base']['index']
+                or trust['source'].get('child') != requirements['base']['child']
+                or trust['source'].get('rpm_inventory') !=
+                    requirements['base']['rpm_inventory']
+                or trust.get('os_qualified') is not False):
+            raise ValueError('Headless trust does not select the exact base')
+        image_key = Path(trust['source']['path'])
+        if (image_key.is_symlink() or not image_key.is_file()
+                or digest(image_key) != digest(key)):
+            raise ValueError('Image-owned Fedora key differs from reviewed bytes')
     fingerprint = trust['key']['fingerprint']
     evidence = output / 'evidence'
     evidence.mkdir()
     rpms = output / 'rpms'
     rpms.mkdir()
     record = {'schema': 1, 'scope': 'Candidate RPM download and signature verification; no package install or build',
-              'base': trust['source']['image'], 'key': trust['key'], 'requirements': requirements,
+              'base': requirements['base'] if headless else trust['source']['image'],
+              'key': trust['key'], 'requirements': requirements,
               'limits': limits, 'commands': [], 'packages': [], 'passed': False, 'os_qualified': False}
 
     def save():
@@ -160,6 +225,11 @@ def main():
 
     rpm_query = ['rpm', '-qa', '--qf', '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n']
     before = sorted(run('installed-before', rpm_query).stdout.splitlines())
+    if headless:
+        record['inherited_base_nevras'] = validate_headless_base(
+            requirements, before)
+        record['base_inventory_verified'] = True
+        save()
     for name in ('keyring', 'empty-keyring', 'rpmdb', 'gnupg'):
         (output / name).mkdir(mode=0o700)
     gpg = run('public-key', ['gpg', '--homedir', str(output / 'gnupg'), '--batch', '--no-options',
@@ -196,15 +266,32 @@ def main():
             assert package.is_file() and not package.is_symlink()
             verified = run(f'rpm-{index:03}-signature', rpmkeys + ['--checksig', '--verbose', str(package)], check=False)
             require_verified_rpm(verified.returncode, verified.stdout, fingerprint)
-            query = run(f'rpm-{index:03}-identity', ['rpm', '-qp', '--qf', '%{NEVRA}\t%{VENDOR}\t%{LICENSE}\n', str(package)])
-            nevra, vendor, license_name = query.stdout.strip().split('\t')
+            query_format = ('%{NAME}\t%{NEVRA}\t%{VENDOR}\t%{LICENSE}\n'
+                            if headless else
+                            '%{NEVRA}\t%{VENDOR}\t%{LICENSE}\n')
+            query = run(f'rpm-{index:03}-identity',
+                        ['rpm', '-qp', '--qf', query_format, str(package)])
+            fields = query.stdout.strip().split('\t')
+            if headless:
+                name, nevra, vendor, license_name = fields
+            else:
+                nevra, vendor, license_name = fields
             if nevra in downloaded_nevras:
                 raise ValueError('Candidate closure contains a duplicate NEVRA')
             downloaded_nevras.append(nevra)
-            record['packages'].append({'filename': package.name, 'bytes': package.stat().st_size,
-                                       'sha256': digest(package), 'nevra': nevra, 'vendor': vendor,
-                                       'license': license_name, 'signature_verified': True,
-                                       'key_fingerprint': fingerprint})
+            row = {'filename': package.name, 'bytes': package.stat().st_size,
+                   'sha256': digest(package), 'nevra': nevra, 'vendor': vendor,
+                   'license': license_name, 'signature_verified': True,
+                   'key_fingerprint': fingerprint}
+            if headless:
+                row['name'] = name
+            record['packages'].append(row)
+            save()
+        if headless:
+            gcc = [row for row in record['packages'] if row['name'] == 'gcc']
+            if len(gcc) != 1:
+                raise ValueError('Candidate delta needs exactly one GCC root RPM')
+            record['requested_root_nevras'] = {'gcc': gcc[0]['nevra']}
             save()
         if container_runtime:
             record['downloaded_root_nevras'] = require_downloaded_roots(
@@ -243,6 +330,12 @@ def main():
         tampered.unlink()
         after = sorted(run('installed-after', rpm_query).stdout.splitlines())
         assert before == after, 'Discovery must not change installed packages'
+        if headless:
+            if (canonical_rpm_inventory(after) !=
+                    requirements['base']['rpm_inventory']
+                    or validate_headless_base(requirements, after) !=
+                    record['inherited_base_nevras']):
+                raise ValueError('Headless base changed during package discovery')
         record['installed_packages_unchanged'] = True
         record['negative_controls'] = {'missing_key_rejected': True, 'tampered_package_rejected': True}
         record['passed'] = True

@@ -132,6 +132,20 @@ semantics from each produced module. Final assembly still starts from the
 pristine authenticated base and must prove the exact package equation and
 absence of every build input.
 
+The shared Fedora package-discovery workflow now exposes a manual
+`headless-selinux` profile. It verifies the signed index, selects and inspects
+the retained AMD64 child, recomputes the canonical 692-package inventory, checks
+the image-owned Fedora key against the reviewed bytes and authenticates the GCC
+delta without installing it. It runs only when explicitly dispatched; ordinary
+P0-07 pushes do not start another hosted build. Its output remains an unselected
+candidate until the retained run and complete RPM manifest are reviewed and
+bound by a separate lock.
+Persistent OCI storage writes are confined to a verified 8 GiB private
+filesystem; retained RPMs are capped at 512 files and 2 GiB with a further 4 GiB
+host reserve. Success is published only after normal restoration of the bound
+persistent-storage path, backing removal, unchanged resource limits, zero swap
+and zero OOM events.
+
 ## Administration and grants
 
 Each machine is provisioned with a strict, per-machine Butane configuration that

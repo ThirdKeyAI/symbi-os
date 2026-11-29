@@ -5,9 +5,26 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import sys
+
+
+FEDORA_45_FINGERPRINT = '4F50A6114CD5C6976A7F1179655A4B02F577861E'
+FEDORA_45_KEY_SHA256 = (
+    '846912c73a910dab32da8ef0c0d68cb89d11ff514f598d2d1dd96d04d58b2425')
+HEADLESS_INHERITED_NAMES = {
+    'checkpolicy', 'm4', 'make', 'policycoreutils-devel',
+    'selinux-policy-devel'}
+MAX_CANDIDATE_RPMS = 512
+MAX_CANDIDATE_BYTES = 2 * 1024**3
+HOST_COPY_RESERVE_BYTES = 4 * 1024**3
+MAX_EVIDENCE_DIRECTORIES = 1024
+MAX_EVIDENCE_FILES = 4096
+MAX_EVIDENCE_BYTES = 64 * 1024**2
+MAX_EVIDENCE_DEPTH = 64
 
 
 def digest(path):
@@ -22,7 +39,9 @@ def requirements_input(root, profile):
                 'elephant-build': 'image/launcher/elephant-build-requirements.json',
                 'walker-build': 'image/launcher/walker-build-requirements.json',
                 'tolaria-build': 'image/tolaria/build-requirements.json',
-                'container-runtime': 'image/container/runtime-requirements.json'}
+                'container-runtime': 'image/container/runtime-requirements.json',
+                'headless-selinux':
+                    'image/headless/selinux-build-requirements.json'}
     if profile not in profiles:
         raise ValueError('Unknown package discovery profile')
     relative = profiles[profile]
@@ -36,6 +55,26 @@ CONTAINER_CLOSURE_FIELDS = {
     'installed_root_nevras', 'downloaded_root_nevras',
     'offline_closure_verified', 'closure_package_count',
 }
+LEGACY_SUMMARY_FIELDS = {
+    'passed', 'base', 'source_commit', 'profile', 'requirements_sha256',
+    'repository_configuration_sha256', 'input_bindings_sha256', 'packages',
+    'rpm_manifest_sha256', 'os_qualified', 'scope',
+}
+CONTAINER_SUMMARY_FIELDS = LEGACY_SUMMARY_FIELDS | {
+    'installed_root_nevras', 'downloaded_root_nevras',
+    'offline_closure_verified',
+}
+HEADLESS_RESULT_FIELDS = {
+    'schema', 'scope', 'base', 'key', 'requirements', 'limits', 'commands',
+    'packages', 'passed', 'os_qualified', 'inherited_base_nevras',
+    'base_inventory_verified', 'requested_root_nevras',
+    'installed_packages_unchanged', 'negative_controls',
+}
+HEADLESS_PACKAGE_FIELDS = {
+    'filename', 'bytes', 'sha256', 'nevra', 'vendor', 'license',
+    'signature_verified', 'key_fingerprint', 'name',
+}
+HEADLESS_COMMAND_FIELDS = {'name', 'command', 'exit_code'}
 
 
 def validate_discovery_result(profile, result):
@@ -58,22 +97,537 @@ def validate_discovery_result(profile, result):
             raise ValueError('Container runtime closure evidence is incomplete')
     elif any(field in result for field in CONTAINER_CLOSURE_FIELDS):
         raise ValueError('Non-container discovery must not claim container closure checks')
+    if profile == 'headless-selinux':
+        requirements = result['requirements']
+        base = requirements.get('base')
+        packages = result['packages']
+        commands = result.get('commands')
+        inherited = result.get('inherited_base_nevras')
+        requested = result.get('requested_root_nevras')
+        gcc = [row for row in packages
+               if isinstance(row, dict) and row.get('name') == 'gcc']
+        key = result.get('key')
+        if (set(result) != HEADLESS_RESULT_FIELDS
+                or type(result.get('schema')) is not int
+                or result['schema'] != 1
+                or result.get('limits') != {
+                    'memory.max': '2147483648',
+                    'memory.swap.max': '0',
+                    'cpu.max': '100000 100000',
+                    'pids.max': '128'}
+                or not isinstance(commands, list) or not commands
+                or len(commands) > 2048
+                or any(not isinstance(row, dict)
+                       or set(row) != HEADLESS_COMMAND_FIELDS
+                       or not isinstance(row.get('name'), str)
+                       or not row['name']
+                       or not isinstance(row.get('command'), list)
+                       or not row['command']
+                       or any(not isinstance(value, str) or not value
+                              for value in row['command'])
+                       or type(row.get('exit_code')) is not int
+                       for row in commands)
+                or requirements.get('profile') !=
+                'headless-selinux-build-requirements'
+                or requirements.get('packages') != ['gcc']
+                or not isinstance(base, dict)
+                or result.get('base') != base
+                or result.get('base_inventory_verified') is not True
+                or not isinstance(inherited, dict)
+                or set(inherited) != HEADLESS_INHERITED_NAMES
+                or sorted(inherited.values()) !=
+                    sorted(requirements.get('inherited_removal_nevras', []))
+                or len(gcc) != 1
+                or requested != {'gcc': gcc[0].get('nevra')}
+                or not isinstance(key, dict)
+                or key.get('fingerprint') != FEDORA_45_FINGERPRINT
+                or any(not isinstance(row, dict)
+                       or set(row) != HEADLESS_PACKAGE_FIELDS
+                       or row.get('signature_verified') is not True
+                       or row.get('key_fingerprint') != FEDORA_45_FINGERPRINT
+                       or not isinstance(row.get('name'), str)
+                       or not row['name']
+                       or not isinstance(row.get('filename'), str)
+                       or re.fullmatch(
+                           r'[A-Za-z0-9][A-Za-z0-9+_.~-]*\.rpm',
+                           row['filename']) is None
+                       or type(row.get('bytes')) is not int
+                       or not 0 < row['bytes'] <= MAX_CANDIDATE_BYTES
+                       or not isinstance(row.get('sha256'), str)
+                       or re.fullmatch(r'[a-f0-9]{64}', row['sha256']) is None
+                       or any(not isinstance(row.get(field), str)
+                              or not row[field]
+                              for field in ('nevra', 'vendor', 'license'))
+                       for row in packages)
+                or len({row['filename'] for row in packages}) != len(packages)
+                or len({row['nevra'] for row in packages}) != len(packages)
+                or result.get('negative_controls') != {
+                    'missing_key_rejected': True,
+                    'tampered_package_rejected': True}
+                or result.get('scope') !=
+                    'Candidate RPM download and signature verification; '
+                    'no package install or build'
+                or any(result.get(field) is True for field in (
+                    'offline_install_verified', 'build_executed',
+                    'artifacts_produced', 'qualified'))):
+            raise ValueError('Headless SELinux package result is not base-bound')
     return result
+
+
+def validate_headless_host_bindings(result, requirements, trust):
+    """Require guest evidence to repeat the canonical reviewed host inputs."""
+    if (not isinstance(result, dict) or not isinstance(requirements, dict)
+            or not isinstance(trust, dict)
+            or result.get('requirements') != requirements
+            or result.get('key') != trust.get('key')):
+        raise ValueError('Headless guest evidence changed reviewed host inputs')
+    return result
+
+
+def finalize_legacy_summary(profile, summary, passed):
+    """Set only the delayed verdict on an established discovery schema."""
+    expected = (CONTAINER_SUMMARY_FIELDS if profile == 'container-runtime'
+                else LEGACY_SUMMARY_FIELDS)
+    if (not isinstance(summary, dict) or set(summary) != expected
+            or type(passed) is not bool):
+        raise ValueError('Legacy package summary schema changed')
+    result = dict(summary)
+    result['passed'] = passed
+    return result
+
+
+def _direct_directory(path):
+    """Open one absolute directory without following a linked path component."""
+    path = Path(path)
+    info = path.lstat()
+    if (not path.is_absolute() or not stat.S_ISDIR(info.st_mode)
+            or path.is_symlink() or path.resolve(strict=True) != path):
+        raise ValueError('Candidate directory is not direct')
+    identity = (info.st_dev, info.st_ino, info.st_mode, info.st_uid,
+                info.st_gid)
+    descriptor = os.open(
+        path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    opened = os.fstat(descriptor)
+    if ((opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid,
+         opened.st_gid) != identity):
+        os.close(descriptor)
+        raise ValueError('Candidate directory changed while opening')
+    return descriptor
+
+
+def _file_identity(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+            info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _hash_descriptor(descriptor):
+    value = hashlib.sha256()
+    total = 0
+    while True:
+        chunk = os.read(descriptor, 1024 * 1024)
+        if not chunk:
+            break
+        value.update(chunk)
+        total += len(chunk)
+    return value.hexdigest(), total
+
+
+def _read_bounded_regular(path, maximum):
+    path = Path(path)
+    if (not isinstance(maximum, int) or maximum <= 0
+            or path.name in ('', '.', '..')):
+        raise ValueError('Bounded evidence input is malformed')
+    parent_fd = _direct_directory(path.parent)
+    descriptor = None
+    try:
+        descriptor = os.open(
+            path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+            | os.O_NOFOLLOW, dir_fd=parent_fd)
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or not 0 < before.st_size <= maximum):
+            raise ValueError('Evidence input is not one bounded regular file')
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(descriptor, min(1024 * 1024, maximum + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > maximum:
+                raise ValueError('Evidence input exceeds its byte ceiling')
+        if total != before.st_size or _file_identity(os.fstat(descriptor)) != _file_identity(before):
+            raise ValueError('Evidence input changed while reading')
+        return b''.join(chunks)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(parent_fd)
+
+
+def _write_exclusive_regular(path, content):
+    path = Path(path)
+    if not isinstance(content, bytes) or not content:
+        raise ValueError('Retained evidence must contain bytes')
+    parent_fd = _direct_directory(path.parent)
+    descriptor = None
+    try:
+        descriptor = os.open(
+            path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+            | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
+        view = memoryview(content)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise OSError('Retained evidence write made no progress')
+            view = view[written:]
+        os.fsync(descriptor)
+        info = os.fstat(descriptor)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_size != len(content)):
+            raise ValueError('Retained evidence changed while writing')
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(parent_fd)
+    return {'bytes': len(content),
+            'sha256': hashlib.sha256(content).hexdigest()}
+
+
+def _candidate_rows(packages):
+    if (not isinstance(packages, list) or not packages
+            or len(packages) > MAX_CANDIDATE_RPMS):
+        raise ValueError('Candidate RPM count exceeds its ceiling')
+    rows = {}
+    total = 0
+    for row in packages:
+        if not isinstance(row, dict):
+            raise ValueError('Candidate RPM manifest is malformed')
+        name = row.get('filename')
+        size = row.get('bytes')
+        expected = row.get('sha256')
+        if (not isinstance(name, str)
+                or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9+_.~-]*\.rpm', name)
+                is None
+                or name in rows
+                or not isinstance(size, int) or isinstance(size, bool)
+                or not 0 < size <= MAX_CANDIDATE_BYTES
+                or not isinstance(expected, str)
+                or re.fullmatch(r'[a-f0-9]{64}', expected) is None):
+            raise ValueError('Candidate RPM manifest is malformed')
+        rows[name] = {'bytes': size, 'sha256': expected}
+        total += size
+        if total > MAX_CANDIDATE_BYTES:
+            raise ValueError('Candidate RPM bytes exceed their ceiling')
+    return rows, total
+
+
+def copy_exact_candidate_rpms(source, destination, packages):
+    """Validate and copy exactly the regular, single-link RPM manifest."""
+    source = Path(source)
+    destination = Path(destination)
+    rows, manifest_total = _candidate_rows(packages)
+    source_fd = _direct_directory(source)
+    destination_fd = None
+    try:
+        entries = os.listdir(source_fd)
+        if len(entries) != len(rows) or set(entries) != set(rows):
+            raise ValueError('Candidate RPM directory differs from its manifest')
+        identities = {}
+        actual_total = 0
+        for name, row in rows.items():
+            info = os.stat(name, dir_fd=source_fd, follow_symlinks=False)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_size != row['bytes']):
+                raise ValueError('Candidate RPM is not one exact regular file')
+            identities[name] = _file_identity(info)
+            actual_total += info.st_size
+        if actual_total != manifest_total or actual_total > MAX_CANDIDATE_BYTES:
+            raise ValueError('Candidate RPM byte total changed')
+        if destination.exists() or destination.is_symlink():
+            raise ValueError('Candidate RPM destination must start absent')
+        parent_fd = _direct_directory(destination.parent)
+        try:
+            available = (os.fstatvfs(parent_fd).f_bavail
+                         * os.fstatvfs(parent_fd).f_frsize)
+            if available < actual_total + HOST_COPY_RESERVE_BYTES:
+                raise ValueError('Host lacks candidate copy space plus reserve')
+            os.mkdir(destination.name, mode=0o700, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+        finally:
+            os.close(parent_fd)
+        destination_fd = _direct_directory(destination)
+        for name, row in rows.items():
+            source_file = os.open(
+                name, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+                | os.O_NOFOLLOW, dir_fd=source_fd)
+            target_file = None
+            try:
+                opened = os.fstat(source_file)
+                if (_file_identity(opened) != identities[name]
+                        or not stat.S_ISREG(opened.st_mode)
+                        or opened.st_nlink != 1):
+                    raise ValueError('Candidate RPM changed before copying')
+                target_file = os.open(
+                    name, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                    | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600,
+                    dir_fd=destination_fd)
+                value = hashlib.sha256()
+                copied = 0
+                while True:
+                    remaining = row['bytes'] - copied
+                    chunk = os.read(
+                        source_file, min(1024 * 1024, remaining + 1))
+                    if not chunk:
+                        break
+                    copied += len(chunk)
+                    if copied > row['bytes']:
+                        raise ValueError('Candidate RPM grew while copying')
+                    value.update(chunk)
+                    view = memoryview(chunk)
+                    while view:
+                        written = os.write(target_file, view)
+                        if written <= 0:
+                            raise OSError('Candidate RPM copy made no progress')
+                        view = view[written:]
+                os.fsync(target_file)
+                if (copied != row['bytes'] or value.hexdigest() != row['sha256']
+                        or _file_identity(os.fstat(source_file)) !=
+                        identities[name]):
+                    raise ValueError('Candidate RPM changed while copying')
+            finally:
+                if target_file is not None:
+                    os.close(target_file)
+                os.close(source_file)
+            retained = os.open(
+                name, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+                | os.O_NOFOLLOW, dir_fd=destination_fd)
+            try:
+                retained_info = os.fstat(retained)
+                retained_hash, retained_bytes = _hash_descriptor(retained)
+                if (not stat.S_ISREG(retained_info.st_mode)
+                        or retained_info.st_nlink != 1
+                        or retained_info.st_size != row['bytes']
+                        or retained_bytes != row['bytes']
+                        or retained_hash != row['sha256']):
+                    raise ValueError('Retained RPM changed after copying')
+            finally:
+                os.close(retained)
+        os.fsync(destination_fd)
+        if set(os.listdir(destination_fd)) != set(rows):
+            raise ValueError('Retained RPM directory differs from its manifest')
+    finally:
+        if destination_fd is not None:
+            os.close(destination_fd)
+        os.close(source_fd)
+    return {'files': len(rows), 'bytes': manifest_total}
+
+
+def headless_final_gate(candidate_passed, final, limits, cleanup_confirmed,
+                        host_state_restored, host_state_normal_unmount,
+                        storage_teardown_confirmed, backing_absent,
+                        evidence_retained):
+    """Return the final hosted result and explicit failed gate names."""
+    failures = []
+    if candidate_passed is not True:
+        failures.append('candidate')
+    if evidence_retained is not True:
+        failures.append('evidence')
+    if cleanup_confirmed is not True:
+        failures.append('private-store-cleanup')
+    if host_state_restored is not True:
+        failures.append('host-state-restored')
+    if host_state_normal_unmount is not True:
+        failures.append('host-state-normal-unmount')
+    if storage_teardown_confirmed is not True:
+        failures.append('storage-teardown')
+    if backing_absent is not True:
+        failures.append('storage-backing')
+    if (not isinstance(final, dict) or not isinstance(limits, dict)
+            or any(final.get(name) != value
+                   for name, value in limits.items())):
+        failures.append('resource-limits')
+    if not isinstance(final, dict) or final.get('memory.swap.current') != '0':
+        failures.append('swap')
+    try:
+        events = dict(line.split() for line in final['memory.events'].splitlines())
+        if any(events.get(name) != '0'
+               for name in ('oom', 'oom_kill', 'oom_group_kill')):
+            failures.append('oom')
+    except (AttributeError, KeyError, TypeError, ValueError):
+        failures.append('oom')
+    return not failures, failures
+
+
+def copy_bounded_evidence(source, target):
+    """Copy one bounded tree through verified, no-follow descriptors."""
+    source = Path(source)
+    target = Path(target)
+    if target.exists() or target.is_symlink():
+        raise ValueError('Guest evidence destination must start absent')
+    if target.name in ('', '.', '..'):
+        raise ValueError('Guest evidence destination is malformed')
+    source_fd = _direct_directory(source)
+    parent_fd = _direct_directory(target.parent)
+    target_fd = None
+    counts = {'directories': 1, 'files': 0, 'bytes': 0}
+    source_device = os.fstat(source_fd).st_dev
+
+    def names(descriptor, maximum):
+        observed = []
+        with os.scandir(descriptor) as entries:
+            for entry in entries:
+                if entry.name in ('', '.', '..') or '/' in entry.name:
+                    raise ValueError('Guest evidence contains an unsafe name')
+                observed.append(entry.name)
+                if len(observed) > maximum:
+                    raise ValueError('Guest evidence directory is excessive')
+        if len(set(observed)) != len(observed):
+            raise ValueError('Guest evidence contains duplicate names')
+        return sorted(observed)
+
+    def copy_directory(source_directory, target_directory, depth):
+        if depth > MAX_EVIDENCE_DEPTH:
+            raise ValueError('Guest evidence exceeds its depth ceiling')
+        before_directory = os.fstat(source_directory)
+        if (not stat.S_ISDIR(before_directory.st_mode)
+                or before_directory.st_dev != source_device):
+            raise ValueError('Guest evidence directory changed')
+        entries = names(
+            source_directory,
+            MAX_EVIDENCE_DIRECTORIES + MAX_EVIDENCE_FILES)
+        for name in entries:
+            observed = os.stat(
+                name, dir_fd=source_directory, follow_symlinks=False)
+            if observed.st_dev != source_device:
+                raise ValueError('Guest evidence crossed its filesystem')
+            if stat.S_ISDIR(observed.st_mode):
+                counts['directories'] += 1
+                if counts['directories'] > MAX_EVIDENCE_DIRECTORIES:
+                    raise ValueError(
+                        'Guest evidence exceeds its directory ceiling')
+                source_child = os.open(
+                    name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                    | os.O_NOFOLLOW, dir_fd=source_directory)
+                target_child = None
+                try:
+                    if _file_identity(os.fstat(source_child)) != _file_identity(observed):
+                        raise ValueError(
+                            'Guest evidence directory changed while opening')
+                    os.mkdir(name, mode=0o700, dir_fd=target_directory)
+                    target_child = os.open(
+                        name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                        | os.O_NOFOLLOW, dir_fd=target_directory)
+                    copy_directory(source_child, target_child, depth + 1)
+                    os.fsync(target_child)
+                finally:
+                    if target_child is not None:
+                        os.close(target_child)
+                    os.close(source_child)
+                continue
+            if not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1:
+                raise ValueError('Guest evidence contains a link or special file')
+            counts['files'] += 1
+            counts['bytes'] += observed.st_size
+            if (counts['files'] > MAX_EVIDENCE_FILES
+                    or counts['bytes'] > MAX_EVIDENCE_BYTES):
+                raise ValueError('Guest evidence exceeds its retention ceiling')
+            source_file = os.open(
+                name, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+                | os.O_NOFOLLOW, dir_fd=source_directory)
+            target_file = None
+            try:
+                before_file = os.fstat(source_file)
+                if (_file_identity(before_file) != _file_identity(observed)
+                        or not stat.S_ISREG(before_file.st_mode)
+                        or before_file.st_nlink != 1):
+                    raise ValueError(
+                        'Guest evidence file changed while opening')
+                target_file = os.open(
+                    name, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                    | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600,
+                    dir_fd=target_directory)
+                source_hash = hashlib.sha256()
+                copied = 0
+                while True:
+                    remaining = observed.st_size - copied
+                    chunk = os.read(
+                        source_file, min(1024 * 1024, remaining + 1))
+                    if not chunk:
+                        break
+                    source_hash.update(chunk)
+                    copied += len(chunk)
+                    if (copied > observed.st_size
+                            or copied > MAX_EVIDENCE_BYTES):
+                        raise ValueError(
+                            'Guest evidence grew while copying')
+                    view = memoryview(chunk)
+                    while view:
+                        written = os.write(target_file, view)
+                        if written <= 0:
+                            raise OSError(
+                                'Guest evidence copy made no progress')
+                        view = view[written:]
+                os.fsync(target_file)
+                if (copied != observed.st_size
+                        or _file_identity(os.fstat(source_file)) !=
+                        _file_identity(observed)):
+                    raise ValueError('Guest evidence changed while copying')
+            finally:
+                if target_file is not None:
+                    os.close(target_file)
+                os.close(source_file)
+            retained = os.open(
+                name, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+                | os.O_NOFOLLOW, dir_fd=target_directory)
+            try:
+                retained_info = os.fstat(retained)
+                retained_hash, retained_bytes = _hash_descriptor(retained)
+                if (not stat.S_ISREG(retained_info.st_mode)
+                        or retained_info.st_nlink != 1
+                        or retained_info.st_size != observed.st_size
+                        or retained_bytes != observed.st_size
+                        or retained_hash != source_hash.hexdigest()):
+                    raise ValueError('Retained guest evidence changed')
+            finally:
+                os.close(retained)
+        if (_file_identity(os.fstat(source_directory)) !=
+                _file_identity(before_directory)
+                or names(source_directory, len(entries) + 1) != entries):
+            raise ValueError('Guest evidence directory changed while copying')
+        if names(target_directory, len(entries) + 1) != entries:
+            raise ValueError('Retained guest evidence directory changed')
+
+    try:
+        os.mkdir(target.name, mode=0o700, dir_fd=parent_fd)
+        target_fd = os.open(
+            target.name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+            | os.O_NOFOLLOW, dir_fd=parent_fd)
+        copy_directory(source_fd, target_fd, 1)
+        os.fsync(target_fd)
+        os.fsync(parent_fd)
+    finally:
+        if target_fd is not None:
+            os.close(target_fd)
+        os.close(parent_fd)
+        os.close(source_fd)
+    return counts
 
 
 def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted' or os.geteuid() != 0:
         raise SystemExit('Package discovery requires the disposable hosted resource unit')
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--profile', choices=('hyprland', 'hyprland-runtime', 'launcher', 'elephant-build', 'walker-build', 'tolaria-build', 'container-runtime'), default='hyprland')
+    parser.add_argument('--profile', choices=(
+        'hyprland', 'hyprland-runtime', 'launcher', 'elephant-build',
+        'walker-build', 'tolaria-build', 'container-runtime',
+        'headless-selinux'), default='hyprland')
     args = parser.parse_args()
     root = Path.cwd()
     selected_requirements = requirements_input(root, args.profile)
     sys.path.insert(0, str(root / 'image/toolchain'))
     from bootstrap_cosign import bootstrap
-    sys.path.insert(0, str(root / 'image'))
-    from recipe import render
-    from inventory import require_subject
     evidence = root / '.cache/fedora-package-evidence'
     evidence.mkdir(parents=True, exist_ok=True)
     process_group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
@@ -86,16 +640,91 @@ def main():
     (evidence / 'cgroup-limits.json').write_text(json.dumps(limits, indent=2) + '\n')
     assert limits == {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}
     output = root / '.cache/fedora-package-output'
+    run_output = output
+    headless = args.profile == 'headless-selinux'
+    private_storage = None
+    podman = None
+    podman_env = None
+    container = 'symbi-fedora-packages-discovery'
+    private_cleanup = None
+    private_release = None
+    private_teardown = None
+    cleanup_marker = None
+    candidate_passed = False
+    evidence_retained = False
+    cleanup_confirmed = False
+    host_state_restored = False
+    host_state_normal_unmount = False
+    storage_teardown_confirmed = False
+    recovery_authorized = False
+    summary = None
+    failure = None
+    finalization_failures = []
     try:
-        pins = json.loads((root / 'image/base-images.json').read_text())
-        render(pins, 'generic', root)
-        pin = pins['variants']['generic']
-        trust = json.loads((root / 'image/hyprland/fedora-package-trust.json').read_text())
-        assert trust['source']['image'] == pin['image']
+        if headless:
+            sys.path.insert(0, str(root))
+            from image.atomic.selinux.artifact import (
+                canonical_bytes, unique_json, validate_requirements)
+            from image.headless.verify_base import (
+                AUTHENTICATED, VERIFIED, load_candidate,
+                bind_private_host_state, bounded_run, cleanup_private_store,
+                create_storage,
+                podman_environment, privatize_mount_namespace,
+                release_private_host_state,
+                revalidate_private_host_state,
+                revalidate_storage_filesystem,
+                require_candidate_state, require_signatures,
+                select_child_manifest, unique_json_output,
+                validate_image_inspect, validate_podman_store,
+                teardown_storage, write_cleanup_marker)
+            pins, pin, verification_key = load_candidate(root)
+            if require_candidate_state(pins) not in (AUTHENTICATED, VERIFIED):
+                raise ValueError(
+                    'Headless package discovery requires an authenticated base')
+            trust_source = 'image/headless/fedora-package-trust.json'
+            requirements_path = root / selected_requirements
+            requirements_bytes = requirements_path.read_bytes()
+            requirements = unique_json(requirements_bytes)
+            if requirements_bytes != canonical_bytes(requirements):
+                raise ValueError('Headless SELinux requirements are not canonical')
+            validate_requirements(requirements, root=root)
+            if requirements['base']['index'] != pin['image']:
+                raise ValueError('Headless package requirements select another base')
+        else:
+            sys.path.insert(0, str(root / 'image'))
+            from recipe import render
+            from inventory import require_subject
+            pins = json.loads((root / 'image/base-images.json').read_text())
+            render(pins, 'generic', root)
+            pin = pins['variants']['generic']
+            verification_key = root / pin['public_key']
+            trust_source = 'image/hyprland/fedora-package-trust.json'
+        trust = json.loads((root / trust_source).read_text())
+        if headless:
+            if (trust.get('key', {}).get('path') !=
+                    'image/hyprland/keys/fedora-45-primary.asc'
+                    or trust['key'].get('sha256') != FEDORA_45_KEY_SHA256
+                    or trust['key'].get('fingerprint') !=
+                        FEDORA_45_FINGERPRINT
+                    or trust['source'].get('path') !=
+                        '/usr/share/distribution-gpg-keys/fedora/'
+                        'RPM-GPG-KEY-fedora-45-primary'
+                    or trust['source'].get('index') != pin['image']
+                    or trust['source'].get('child') !=
+                        requirements['base']['child']
+                    or trust['source'].get('rpm_inventory') !=
+                        requirements['base']['rpm_inventory']
+                    or trust.get('os_qualified') is not False):
+                raise ValueError('Headless Fedora trust is not base-bound')
+        else:
+            assert trust['source']['image'] == pin['image']
         cosign = bootstrap(root, evidence)
-        verified = subprocess.check_output([str(cosign), 'verify', '--key', str(root / pin['public_key']),
+        verified = subprocess.check_output([str(cosign), 'verify', '--key', str(verification_key),
                                             '--output', 'json', pin['image']], text=True, timeout=180)
-        require_subject(json.loads(verified), pin['image'])
+        if headless:
+            require_signatures(unique_json_output(verified), pin['image'])
+        else:
+            require_subject(json.loads(verified), pin['image'])
         (evidence / 'base-signature.json').write_text(verified)
         inputs = root / '.cache/fedora-package-inputs'
         inputs.mkdir()
@@ -103,7 +732,7 @@ def main():
             'resolve_packages.py': 'image/hyprland/resolve_packages.py',
             'guest_inventory.py': 'image/hyprland/guest_inventory.py',
             'build-requirements.json': selected_requirements,
-            'fedora-package-trust.json': 'image/hyprland/fedora-package-trust.json',
+            'fedora-package-trust.json': trust_source,
             'fedora-45-primary.asc': trust['key']['path'],
             'dnf.conf': 'image/hyprland/package-dnf.conf',
             'repos/fedora-build.repo': 'image/hyprland/fedora-build.repo',
@@ -111,7 +740,9 @@ def main():
         bindings = {}
         for name, path in paths.items():
             source = (root / path).resolve(strict=True)
-            if name == 'build-requirements.json' and args.profile in ('launcher', 'elephant-build', 'walker-build'):
+            if path in (selected_requirements, trust_source):
+                allowed_root = root / Path(path).parent
+            elif name == 'build-requirements.json' and args.profile in ('launcher', 'elephant-build', 'walker-build'):
                 allowed_root = root / 'image/launcher'
             elif name == 'build-requirements.json' and args.profile == 'tolaria-build':
                 allowed_root = root / 'image/tolaria'
@@ -130,37 +761,164 @@ def main():
         bindings_path = evidence / 'input-bindings.json'
         bindings_path.write_text(json.dumps({'source_commit': os.environ['GITHUB_SHA'], 'profile': args.profile,
                                              'requirements_source': selected_requirements, 'files': bindings}, indent=2) + '\n')
-        output.mkdir()
-        storage = root / '.cache/fedora-package-storage'
-        storage.mkdir()
-        auth = storage / 'auth.json'
-        auth.write_text('{"auths": {}}\n')
-        podman = ['podman', '--cgroup-manager=cgroupfs', '--root', str(storage / 'root'), '--runroot', str(storage / 'run')]
-        with (evidence / 'pull.log').open('w') as log:
-            subprocess.run(podman + ['pull', '--authfile', str(auth), pin['image']], stdout=log, stderr=subprocess.STDOUT, check=True, timeout=1200)
-        command = podman + ['run', '--rm', '--pull=never', '--user=0', '--read-only', '--network=bridge',
+        if headless:
+            mount_namespace = privatize_mount_namespace(evidence)
+            private_storage = create_storage(
+                root, evidence, os.environ['GITHUB_RUN_ID'],
+                os.environ['GITHUB_RUN_ATTEMPT'])
+            host_write_confinement = bind_private_host_state(
+                private_storage, evidence)
+            filesystem_after_bind = revalidate_storage_filesystem(
+                private_storage, evidence, 'after-host-bind')
+            run_output = private_storage['mountpoint'] / 'package-output'
+            run_output.mkdir(mode=0o700)
+            podman_env = podman_environment(private_storage)
+            podman = [
+                '/usr/bin/podman', '--cgroup-manager=cgroupfs',
+                '--events-backend=none',
+                '--root', str(private_storage['graph_root']),
+                '--runroot', str(private_storage['run_root']),
+                '--tmpdir', str(private_storage['libpod_tmp']),
+                '--volumepath', str(private_storage['volume_path']),
+                '--hooks-dir', str(private_storage['hooks'])]
+            auth = private_storage['auth']
+            info_result = bounded_run(
+                podman + ['info', '--format=json'], 30, evidence,
+                'headless-podman-info', env=podman_env)
+            info_result.check_returncode()
+            private_store = validate_podman_store(
+                unique_json_output(info_result.stdout), private_storage)
+            host_state_after_info = revalidate_private_host_state(
+                private_storage, evidence, 'after-host-info')
+            (evidence / 'headless-private-storage.json').write_text(
+                json.dumps({
+                    'capacity_bytes': private_storage['capacity_bytes'],
+                    'mount_namespace': mount_namespace,
+                    'host_write_confinement': host_write_confinement,
+                    'filesystem_after_bind': filesystem_after_bind,
+                    'store': private_store,
+                    'host_state_after_info': host_state_after_info,
+                }, indent=2) + '\n')
+        else:
+            output.mkdir()
+            storage_root = root / '.cache/fedora-package-storage'
+            storage_root.mkdir()
+            auth = storage_root / 'auth.json'
+            auth.write_text('{"auths": {}}\n')
+            podman = [
+                'podman', '--cgroup-manager=cgroupfs',
+                '--root', str(storage_root / 'root'),
+                '--runroot', str(storage_root / 'run')]
+        resolver_image = pin['image']
+        selected = None
+        rows_before = None
+        if headless:
+            manifest_result = bounded_run(
+                podman + ['manifest', 'inspect', '--authfile', str(auth),
+                          '--tls-verify=true', pin['image']],
+                180, evidence, 'exact-manifest', env=podman_env)
+            manifest_result.check_returncode()
+            manifest = unique_json_output(manifest_result.stdout)
+            selected = select_child_manifest(
+                manifest, pin['image'],
+                {'os': 'linux', 'architecture': 'amd64'})
+            repository = pin['image'].split('@', 1)[0]
+            resolver_image = repository + '@' + selected['child_digest']
+            if resolver_image != requirements['base']['child']:
+                raise ValueError('Signed base selected another AMD64 child')
+        pull = podman + ['pull', '--authfile', str(auth),
+                         '--tls-verify=true']
+        if headless:
+            pull.append('--platform=linux/amd64')
+            pull_result = bounded_run(
+                pull + [resolver_image], 1200, evidence, 'pull',
+                8 * 1024**2, env=podman_env)
+            pull_result.check_returncode()
+        else:
+            with (evidence / 'pull.log').open('w') as log:
+                subprocess.run(
+                    pull + [resolver_image], stdout=log,
+                    stderr=subprocess.STDOUT, check=True, timeout=1200)
+        if headless:
+            inspect_before = bounded_run(
+                podman + ['image', 'inspect', resolver_image],
+                30, evidence, 'image-inspect-before', env=podman_env)
+            inspect_before.check_returncode()
+            rows_before = unique_json_output(inspect_before.stdout)
+            resolver_image = validate_image_inspect(
+                rows_before, requirements['base']['child'],
+                selected['child_digest'])
+        command = podman + ['run', '--rm', '--pull=never']
+        if headless:
+            command.append('--name=' + container)
+        command += ['--user=0', '--read-only', '--network=bridge',
                             '--cgroup-parent=/' + str(group.relative_to('/sys/fs/cgroup')),
                             '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128',
                             '--memory=2g', '--memory-swap=2g', '--cpus=1',
                             '--mount', f'type=bind,src={inputs},dst=/inputs,ro',
-                            '--mount', f'type=bind,src={output},dst=/output',
+                            '--mount', f'type=bind,src={run_output},dst=/output',
                             '--env=PYTHONDONTWRITEBYTECODE=1', '--env=LANG=C.UTF-8',
-                            '--entrypoint=/usr/bin/python3', pin['image'], '/inputs/resolve_packages.py']
-        subprocess.run(command, check=True, timeout=1500)
-        result = json.loads((output / 'evidence/result.json').read_text())
+                            '--entrypoint=/usr/bin/python3', resolver_image, '/inputs/resolve_packages.py']
+        if headless:
+            resolver_result = bounded_run(
+                command, 1500, evidence, 'resolver-container',
+                8 * 1024**2, env=podman_env)
+            resolver_result.check_returncode()
+        else:
+            subprocess.run(command, check=True, timeout=1500)
+        if headless:
+            inspect_after = bounded_run(
+                podman + ['image', 'inspect', resolver_image],
+                30, evidence, 'image-inspect-after', env=podman_env)
+            inspect_after.check_returncode()
+            rows_after = unique_json_output(inspect_after.stdout)
+            validate_image_inspect(
+                rows_after, requirements['base']['child'],
+                selected['child_digest'])
+            if rows_after != rows_before:
+                raise ValueError('Exact headless child changed during discovery')
+            revalidate_storage_filesystem(
+                private_storage, evidence, 'after-discovery')
+            revalidate_private_host_state(
+                private_storage, evidence, 'after-discovery')
+        result_path = run_output / 'evidence/result.json'
+        if headless:
+            result_bytes = _read_bounded_regular(
+                result_path, MAX_EVIDENCE_BYTES)
+            result = unique_json_output(result_bytes)
+            validate_headless_host_bindings(result, requirements, trust)
+        else:
+            result_bytes = result_path.read_bytes()
+            result = json.loads(result_bytes)
         validate_discovery_result(args.profile, result)
-        for row in result['packages']:
-            name = row['filename']
-            assert Path(name).name == name and name.endswith('.rpm')
-            package = output / 'rpms' / name
-            assert not package.is_symlink() and digest(package) == row['sha256']
+        if headless:
+            output.mkdir(mode=0o700)
+            retained_packages = copy_exact_candidate_rpms(
+                run_output / 'rpms', output / 'rpms', result['packages'])
+            (output / 'evidence').mkdir(mode=0o700)
+            retained_manifest = _write_exclusive_regular(
+                output / 'evidence/result.json', result_bytes)
+            if (retained_packages != {
+                    'files': len(result['packages']),
+                    'bytes': sum(row['bytes'] for row in result['packages'])}
+                    or retained_manifest['sha256'] !=
+                    hashlib.sha256(result_bytes).hexdigest()):
+                raise ValueError('Retained candidate inventory changed')
+        else:
+            for row in result['packages']:
+                name = row['filename']
+                assert Path(name).name == name and name.endswith('.rpm')
+                package = run_output / 'rpms' / name
+                assert not package.is_symlink() and digest(package) == row['sha256']
         summary = {
-            'passed': True, 'base': pin['image'], 'source_commit': os.environ['GITHUB_SHA'],
+            'passed': False,
+            'base': result['base'] if headless else pin['image'],
+            'source_commit': os.environ['GITHUB_SHA'],
             'profile': args.profile, 'requirements_sha256': bindings['build-requirements.json'],
             'repository_configuration_sha256': bindings['repos/fedora-build.repo'],
             'input_bindings_sha256': digest(bindings_path),
             'packages': len(result['packages']),
-            'rpm_manifest_sha256': digest(output / 'evidence/result.json'),
+            'rpm_manifest_sha256': hashlib.sha256(result_bytes).hexdigest(),
             'os_qualified': False,
             'scope': 'Candidate signed build inputs, not installed or compiled',
         }
@@ -171,14 +929,215 @@ def main():
                 'offline_closure_verified': True,
                 'scope': 'Candidate signed package closure; not installed, compiled or qualified',
             })
-        (evidence / 'result.json').write_text(json.dumps(summary, indent=2) + '\n')
+        elif headless:
+            summary.update({
+                'base_inventory_verified': True,
+                'inherited_base_nevras': result['inherited_base_nevras'],
+                'requested_root_nevras': result['requested_root_nevras'],
+                'scope': ('Candidate signed GCC delta for the exact headless '
+                          'child; not installed, compiled or qualified'),
+            })
+        candidate_passed = True
+    except Exception as error:
+        failure = error
     finally:
-        if (output / 'evidence').is_dir():
-            shutil.copytree(output / 'evidence', evidence / 'guest')
-        final = {name: (group / name).read_text().strip() for name in (*names, 'memory.peak', 'memory.events', 'cpu.stat')}
-        (evidence / 'cgroup-final.json').write_text(json.dumps(final, indent=2) + '\n')
-        assert all(final[name] == value for name, value in limits.items())
+        guest_evidence = run_output / 'evidence'
+        guest_copy = None
+        if private_storage is not None:
+            try:
+                if podman is None or podman_env is None:
+                    raise ValueError('Private Podman cleanup is unavailable')
+                private_cleanup = cleanup_private_store(
+                    podman, podman_env, container, evidence)
+                cleanup_confirmed = True
+            except Exception as error:
+                finalization_failures.append(
+                    'private-store-cleanup: ' + type(error).__name__ + ': '
+                    + str(error))
+        try:
+            if (headless and private_storage is not None
+                    and cleanup_confirmed is not True):
+                raise ValueError(
+                    'Guest evidence retention requires confirmed container '
+                    'and image absence')
+            if guest_evidence.is_dir() or guest_evidence.is_symlink():
+                guest_copy = copy_bounded_evidence(
+                    guest_evidence, evidence / 'guest')
+                evidence_retained = True
+            elif headless:
+                raise ValueError('Guest evidence directory was not produced')
+        except Exception as error:
+            finalization_failures.append(
+                'guest-evidence: ' + type(error).__name__ + ': ' + str(error))
+        if private_storage is not None:
+            try:
+                binding = private_storage.get('host_containers_bind')
+                if not isinstance(binding, dict):
+                    raise ValueError('Private host-state bind was not established')
+                private_release = release_private_host_state(
+                    private_storage, evidence)
+                host_state_restored = private_release.get('restored') is True
+                host_state_normal_unmount = (
+                    private_release.get('normal_unmount') is True)
+            except Exception as error:
+                finalization_failures.append(
+                    'host-state-release: ' + type(error).__name__ + ': '
+                    + str(error))
+            try:
+                if (cleanup_confirmed is not True
+                        or host_state_restored is not True
+                        or host_state_normal_unmount is not True):
+                    raise ValueError(
+                        'Cleanup marker requires an empty store and normal '
+                        'host-state restoration')
+                cleanup_marker = write_cleanup_marker(
+                    root, evidence, private_storage,
+                    os.environ['GITHUB_RUN_ID'],
+                    os.environ['GITHUB_RUN_ATTEMPT'],
+                    os.environ['GITHUB_SHA'])
+                recovery_authorized = True
+            except Exception as error:
+                finalization_failures.append(
+                    'cleanup-marker: ' + type(error).__name__ + ': '
+                    + str(error))
+            try:
+                private_teardown = teardown_storage(
+                    private_storage, evidence, recovery_authorized)
+                storage_teardown_confirmed = (
+                    private_teardown.get('teardown_confirmed') is True
+                    and private_teardown.get('normal_unmount') is True
+                    and host_state_restored is True
+                    and host_state_normal_unmount is True)
+            except Exception as error:
+                finalization_failures.append(
+                    'storage-teardown: ' + type(error).__name__ + ': '
+                    + str(error))
+        final = {}
+        for name in (*names, 'memory.peak', 'memory.current',
+                     'memory.swap.current', 'memory.events', 'cpu.stat'):
+            try:
+                final[name] = (group / name).read_text().strip()
+            except Exception as error:
+                finalization_failures.append(
+                    'resource-' + name + ': ' + type(error).__name__ + ': '
+                    + str(error))
+        try:
+            (evidence / 'cgroup-final.json').write_text(
+                json.dumps(final, indent=2) + '\n')
+        except Exception as error:
+            finalization_failures.append(
+                'resource-evidence: ' + type(error).__name__ + ': '
+                + str(error))
+        if headless:
+            backing = (private_storage['backing'] if private_storage is not None
+                       else root / '.cache/headless-base-storage.ext4')
+            backing_absent = not backing.exists() and not backing.is_symlink()
+            passed, gate_failures = headless_final_gate(
+                candidate_passed, final, limits,
+                cleanup_confirmed and recovery_authorized,
+                host_state_restored, host_state_normal_unmount,
+                storage_teardown_confirmed, backing_absent,
+                evidence_retained)
+            if finalization_failures:
+                passed = False
+                gate_failures.append('finalization')
+            if summary is None:
+                summary = {
+                    'passed': False,
+                    'source_commit': os.environ.get('GITHUB_SHA'),
+                    'profile': args.profile,
+                    'os_qualified': False,
+                    'scope': ('Candidate signed GCC delta discovery; no '
+                              'installation, compilation or qualification'),
+                }
+            summary.update({
+                'passed': passed,
+                'candidate_completed': candidate_passed,
+                'guest_evidence': guest_copy,
+                'private_store_cleanup_confirmed': cleanup_confirmed,
+                'host_state_restored': host_state_restored,
+                'host_state_normal_unmount': host_state_normal_unmount,
+                'cleanup_marker_written': recovery_authorized,
+                'storage_teardown_confirmed': storage_teardown_confirmed,
+                'private_storage_removed': backing_absent,
+                'resource_final': final,
+                'final_gate_failures': gate_failures,
+                'finalization_failures': finalization_failures,
+            })
+            if failure is not None:
+                summary['failure'] = (type(failure).__name__ + ': '
+                                      + str(failure))
+            try:
+                (evidence / 'headless-private-storage-cleanup.json').write_text(
+                    json.dumps({
+                        'podman': private_cleanup,
+                        'host_state': private_release,
+                        'marker': cleanup_marker,
+                        'storage': private_teardown,
+                        'backing_absent': backing_absent,
+                    }, indent=2) + '\n')
+                (evidence / 'result.json').write_text(
+                    json.dumps(summary, indent=2) + '\n')
+            except Exception as error:
+                finalization_failures.append(
+                    'final-evidence: ' + type(error).__name__ + ': '
+                    + str(error))
+        else:
+            passed, resource_failures = headless_final_gate(
+                candidate_passed, final, limits, True, True, True,
+                True, True, evidence_retained)
+            if finalization_failures:
+                passed = False
+                resource_failures.append('finalization')
+            diagnostics = {
+                'candidate_completed': candidate_passed,
+                'guest_evidence': guest_copy,
+                'resource_final': final,
+                'final_gate_failures': resource_failures,
+                'finalization_failures': finalization_failures,
+            }
+            if failure is not None:
+                diagnostics['failure'] = (type(failure).__name__ + ': '
+                                          + str(failure))
+            try:
+                (evidence / 'finalization.json').write_text(
+                    json.dumps(diagnostics, indent=2) + '\n')
+            except Exception as error:
+                finalization_failures.append(
+                    'final-evidence: ' + type(error).__name__ + ': '
+                    + str(error))
+                passed = False
+                if 'finalization' not in resource_failures:
+                    resource_failures.append('finalization')
+            if summary is not None:
+                try:
+                    summary = finalize_legacy_summary(
+                        args.profile, summary, passed)
+                    (evidence / 'result.json').write_text(
+                        json.dumps(summary, indent=2) + '\n')
+                except Exception as error:
+                    finalization_failures.append(
+                        'result-evidence: ' + type(error).__name__ + ': '
+                        + str(error))
+                    passed = False
+            if not passed:
+                finalization_failures.extend(resource_failures)
+    if failure is not None:
+        raise failure
+    if finalization_failures:
+        raise ValueError('Fedora package discovery finalization failed: '
+                         + '; '.join(finalization_failures))
+    if headless and (summary is None or summary.get('passed') is not True):
+        raise ValueError(
+            'Headless package discovery did not pass its final resource gate')
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--post-unit-cleanup']:
+        sys.path.insert(0, str(Path.cwd()))
+        from image.headless.verify_base import post_unit_cleanup
+        post_unit_cleanup(Path('.cache/fedora-package-evidence'))
+    elif not sys.argv[1:]:
+        main()
+    else:
+        main()

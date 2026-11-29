@@ -191,7 +191,9 @@ class ContainerRuntimeInputs(unittest.TestCase):
         profile = triggers["workflow_dispatch"]["inputs"]["profile"]
         self.assertEqual(profile["type"], "choice")
         self.assertEqual(profile["default"], "hyprland")
-        self.assertEqual(profile["options"], ["hyprland", "container-runtime"])
+        self.assertEqual(
+            profile["options"],
+            ["hyprland", "container-runtime", "headless-selinux"])
         self.assertEqual(
             triggers["push"]["branches"],
             ["main", "card/P0-05-native-prep"],
@@ -212,6 +214,8 @@ class ContainerRuntimeInputs(unittest.TestCase):
         artifact_names = [step["with"]["name"] for step in job["steps"]
                           if step.get("uses", "").startswith("actions/upload-artifact@")]
         self.assertTrue(all("env.SYMBI_FEDORA_PACKAGE_PROFILE == 'container-runtime'" in name
+                            for name in artifact_names))
+        self.assertTrue(all("env.SYMBI_FEDORA_PACKAGE_PROFILE == 'headless-selinux'" in name
                             for name in artifact_names))
         self.assertEqual(document["permissions"], {"contents": "read"})
 

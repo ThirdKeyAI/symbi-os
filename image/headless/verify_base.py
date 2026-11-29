@@ -1210,7 +1210,7 @@ def _revalidate_recovery_backing(cache, cache_fd, backing, backing_fd, marker):
     _same_identity(backing, marker["backing_identity"])
 
 
-def post_unit_cleanup():
+def post_unit_cleanup(evidence_relative=Path(".cache/headless-base-evidence")):
     """Audit only the exact backing after its private mount namespace exits."""
     global _COMMAND_DEADLINE
     if (os.geteuid() != 0 or os.environ.get("GITHUB_ACTIONS") != "true"
@@ -1222,7 +1222,16 @@ def post_unit_cleanup():
     _COMMAND_DEADLINE = time.monotonic() + POST_UNIT_RUNTIME_SECONDS - REPORT_RESERVE_SECONDS
     cache = root / ".cache"
     _directory_identity(cache)
-    evidence = root / ".cache/headless-base-evidence"
+    evidence_relative = Path(evidence_relative)
+    scopes = {
+        Path(".cache/headless-base-evidence"):
+            "Exact headless-base backing-file cleanup audit",
+        Path(".cache/fedora-package-evidence"):
+            "Exact Fedora package backing-file cleanup audit",
+    }
+    if evidence_relative not in scopes:
+        raise ValueError("post-unit evidence destination is not approved")
+    evidence = root / evidence_relative
     _directory_identity(evidence)
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
@@ -1234,7 +1243,7 @@ def post_unit_cleanup():
     mountpoint = Path("/run") / ("symbi-headless-base-" + run_id + "-" + attempt)
     report = {"schema": 1, "passed": False, "detached": [],
               "recovered_mount": False, "recovered_mountpoint": False,
-              "scope": "Exact headless-base backing-file cleanup audit"}
+              "scope": scopes[evidence_relative]}
     backing = cache / "headless-base-storage.ext4"
     cache_fd = None
     backing_fd = None
