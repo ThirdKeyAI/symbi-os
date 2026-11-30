@@ -1,0 +1,62 @@
+{
+  "artifact": {
+    "bytes": 4532076544,
+    "format": "qcow2",
+    "name": "symbi-os-highly-experimental-desktop-preview.qcow2",
+    "sha256": "85a649164452c0cc901fa05b884491dc3d25ba8f1fd258ea170a2dec94ab32a7",
+    "virtual_bytes": 25769803776
+  },
+  "guest_booted": true,
+  "guest_diagnostic": {
+    "code": null,
+    "reporter": null,
+    "state": "validated-success"
+  },
+  "guest_report_sha256": "886f169445a3af8178068b1a234be70f91c14e4a4f9ab823eb517798dfd320a0",
+  "highly_experimental": true,
+  "hyprland_uid_1000": true,
+  "installation": {
+    "installed_raw_sha256": "e96349ca6a20758bc97c8e67d33d781ce39ae874282d0431ee33ea2fe5473683",
+    "oci_manifest_digest": "sha256:0284640c665dafa900c68caa5753d77acec8e526d8799db2691c1ecd19a6b578"
+  },
+  "preview_passed": true,
+  "qcow2_retained": true,
+  "qualification": {
+    "container_qualified": false,
+    "containment_qualified": false,
+    "landlock_qualified": false,
+    "os_qualified": false,
+    "release_qualified": false,
+    "rollback_qualified": false,
+    "security_qualified": false,
+    "signature_qualified": false,
+    "update_qualified": false
+  },
+  "schema": 1,
+  "scope": "HIGHLY EXPERIMENTAL offline desktop preview; no release, signature, security, containment, update, rollback, Landlock or container qualification",
+  "sddm_active": true,
+  "shutdown": {
+    "event": "SHUTDOWN",
+    "guest": true,
+    "reason": "guest-shutdown"
+  },
+  "source_binding": {
+    "image_artifact_bytes": 4178128877,
+    "image_artifact_id": 15325470968,
+    "image_artifact_sha256": "f38ad2fcf6f06603497c56bda2ce0e1ce36604bc89e6ee5e42106233626a40a4",
+    "image_manifest_sha256": "e5f0e083868ebc413b8287af119f4ad1d2b6cd9fd74a27866c70c677173242a1",
+    "image_run_id": 46297906894,
+    "image_source_commit": "eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c",
+    "oci_archive_bytes": 4178127859,
+    "oci_archive_name": "symbiont-os-generic.oci.tar.gz",
+    "oci_archive_sha256": "7bd126f709c660189b21468bac8be582b028a1640f7eaae3832e2b774af3d312",
+    "oci_image_id": "sha256:01223d38fe1ca39f2b40d63357bb356431b19d206afd87dc8a11cb032df4c8a8",
+    "repository": "ThirdKeyAI/symbi-os",
+    "source_commit": "ecdce0d948210c089a4c909b3acca603539369cf",
+    "source_tree": "8d633d48e2e67c233c99cf99a1167520b6b83a17"
+  },
+  "workflow": {
+    "run_attempt": 1,
+    "run_id": 46523705138
+  }
+}

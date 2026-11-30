@@ -4,6 +4,15 @@ This is the shortest hosted path from the selected generic development OCI to a
 downloadable graphical qcow2. It exists for hands-on desktop feedback while the
 full appliance and OS qualification work continues.
 
+Hosted run `46523705138` passed this path at commit
+`ecdce0d948210c089a4c909b3acca603539369cf` and tree
+`8d633d48e2e67c233c99cf99a1167520b6b83a17`. The no-NIC guest booted once,
+the workflow accepted its bound report for active SDDM and Hyprland as UID 1000,
+and the guest shut down cleanly before the source-bound qcow2 was retained. The
+compact evidence is [retained here](../../docs/security/reports/P0-06-preview/46523705138/README.md).
+This one hosted boot makes no qualification claim; every qualification flag
+remains false.
+
 The manual `HIGHLY EXPERIMENTAL desktop preview` workflow verifies the selected
 artifact's exact ID, API-reported size, SHA-256, producer run/source commit,
 embedded manifest and OCI archive. It does not consume
