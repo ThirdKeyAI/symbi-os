@@ -619,6 +619,20 @@ def _retain_public_evidence(
         return None
 
 
+def _landlock_promotion_ready(record,stopped,candidate_validated,finalized):
+    """Do not let the pending Landlock state erase any aggregate failure."""
+    return (
+        stopped is True
+        and candidate_validated is True
+        and isinstance(finalized,dict)
+        and finalized.get('candidate_validated') is True
+        and finalized.get('passed') is True
+        and finalized.get('qualified') is True
+        and not record.get('failure')
+        and not record.get('evidence_retention_errors')
+    )
+
+
 def main():
     qualification=os.environ.get('SYMBI_QUALIFICATION','')
     if (os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted'
@@ -983,14 +997,15 @@ def main():
                 record['landlock_outer_retention']=retain_deferred_landlock_output(
                     storage/'landlock-output',landlock_evidence,record['cleanup'])
                 finalized=record['landlock_outer_retention']
-                if (landlock_candidate_validated
-                        and finalized.get('candidate_validated') is True
-                        and finalized.get('passed') is True
-                        and finalized.get('qualified') is True):
+                if _landlock_promotion_ready(
+                        record,stopped,landlock_candidate_validated,finalized):
                     record['landlock']=unique_json(
                         (landlock_evidence/'result.json').read_bytes())
                     record['landlock_qualified']=True
                     record['passed']=True
+                else:
+                    record['landlock_qualified']=False
+                    record['passed']=False
             except (OSError,ValueError) as error:
                 record['landlock_outer_retention_error']=type(error).__name__+': '+str(error)
                 record['passed']=False

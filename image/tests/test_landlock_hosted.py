@@ -22,7 +22,10 @@ import unittest
 from unittest import mock
 import zlib
 
-from image.atomic.hosted import LANDLOCK_PARENT_LIMITS, run_hosted_command
+from image.atomic.hosted import (LANDLOCK_PARENT_LIMITS,
+                                 _landlock_promotion_ready,
+                                 _retain_public_evidence,
+                                 run_hosted_command)
 from image import evidence_retention as retention
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification import landlock as landlock_driver
@@ -2586,6 +2589,34 @@ class HostedLandlock(unittest.TestCase):
             self.assertTrue(observed["passed"])
             self.assertTrue(observed["qualified"])
             self.assertTrue(observed["outer_container_absence_proven"])
+
+    def test_required_outer_evidence_failure_blocks_landlock_promotion(self):
+        finalized = {"candidate_validated": True, "passed": True,
+                     "qualified": True}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record = {"passed": False}
+            with mock.patch(
+                    "image.atomic.hosted.retain_bounded_path",
+                    side_effect=ValueError("retention failed")):
+                retained = _retain_public_evidence(
+                    record, "guest-result", root / "source",
+                    root / "retained", required=True,
+                    max_files=1, max_directories=1, max_depth=1,
+                    max_file_bytes=1024, max_total_bytes=1024)
+            self.assertIsNone(retained)
+            self.assertEqual(record["evidence_retention_errors"], [{
+                "name": "guest-result", "error": "ValueError"}])
+            self.assertFalse(_landlock_promotion_ready(
+                record, True, True, finalized))
+
+        self.assertTrue(_landlock_promotion_ready(
+            {"passed": False}, True, True, finalized))
+        self.assertFalse(_landlock_promotion_ready(
+            {"passed": False}, False, True, finalized))
+        self.assertFalse(_landlock_promotion_ready(
+            {"passed": False, "failure": "earlier failure"},
+            True, True, finalized))
 
     def test_progress_evidence_is_bounded(self):
 
