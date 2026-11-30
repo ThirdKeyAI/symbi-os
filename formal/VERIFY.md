@@ -178,4 +178,4 @@ covered:
   - scripts/formal-java.sh f3d1483501e0
   - scripts/bootstrap-formal.sh 44016df21782
   - .gitea/workflows/ci.yml c9bf9c618d8d
-  - .github/workflows/ci.yml a34e0b2476e5
+  - .github/workflows/ci.yml 400eca0c0e40
