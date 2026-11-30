@@ -9,33 +9,100 @@ The ordinary Atomic workflow now extends that harness through an exact retained
 predecessor, signed switch and booted rollback. Passing it does not establish
 desktop, sandbox, release or NVIDIA qualification.
 
-The current generic image target is retained run
-[`46194690974`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46194690974)
-at `0dd0e60b2003bbca0f2133f22ddeb551127066be`, with 217 installed files and
-2,184 packages in its reviewed evidence. The combined desktop-image lock preserves
-the newer NVIDIA entry and has SHA-256
-`83f078acc9c319e795b285a366a008fa2349d0e48bddf47966197b32110e506d`.
+## Staging a new preflight result
 
-Atomic preflight
-[`46199320974`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46199320974)
+After a successful hosted preflight, download the authenticated run JSON, jobs
+JSON, artifact JSON and evidence ZIP into `.cache/`. Stage them with
+`python3 -B -m image.atomic.preflight_reconcile`, supplying the exact numeric
+run, full source commit and dispatched branch or tag plus a fresh absolute
+output directory. The command has no network client. Its original process
+transports each raw API response through one bounded `O_NOFOLLOW` descriptor. A
+captured-source worker then parses and authenticates those bytes, reads the ZIP
+through a bounded `O_NOFOLLOW` descriptor, checks the exact workflow run,
+successful job and required steps, validates the ZIP and complete report bundle
+through the downstream retained-preflight contract, and constructs the
+candidate. The original process writes the resulting review tree without
+changing this repository.
+
+The staged reconciliation captures one clean reconciler HEAD commit and derives
+its tree from that exact commit. Validator sources and every checkout-backed
+input used during validation come from direct regular-file blobs under the
+captured commit. A fresh isolated interpreter compiles the complete recorded
+`image.*` import closure used by API, run, job, artifact, ZIP and retained-report
+validation from those captured source bytes. It rejects any other repository
+module, bypasses repository bytecode, and disables bytecode writes. Candidate
+construction also runs in that worker. A final clean-status, HEAD and
+blob-identity recheck rejects a commit, tree or input change during the complete
+candidate build. The reconciliation records the committed SHA-256 of every
+validator source and input used. The worker trusts the resolved running Python
+interpreter and its standard library as host components outside the Git
+snapshot; the interpreter and every path ancestor must not be group- or
+world-writable. It also trusts the root-controlled `/usr/bin/git` executable and
+the live repository and object store used to resolve exact commit, tree and blob
+identities. `-I -S -B` excludes caller paths, environment-selected Python code,
+user and system site packages, and bytecode writes, while the private source
+loader supplies the recorded repository modules. The desktop image lock,
+base-image pins and hosted workflow must be
+identical committed blobs in both the producer and reconciler commits; their
+hashes are retained for both identities. The raw API responses are not copied
+into the candidate: their byte counts and SHA-256 hashes are retained alongside
+the validated run, artifact and check summary, and the downloaded ZIP is bound
+by its API digest. The ZIP reader accepts at most 128 regular members,
+1 MiB per member and 4 MiB expanded in total, so bounded logs and systemd
+results remain covered by the artifact digest even though only the two report
+files are retained. Output is assembled under an opened parent directory with
+descriptor-relative creation and directory synchronization. The output parent
+must be owned by the caller and not writable by its group or other users. Linux
+`renameat2(RENAME_NOREPLACE)` publishes the staged directory without replacing
+a racing destination. The parent, staged inode and published name are checked
+before and after publication. Before publication, failure cleanup first moves
+the random staging name to a second no-replace private name and verifies the
+held inode. It rechecks that private alias immediately before each unlink or
+directory removal, and an initial staging-open failure claims and removes only
+the still-empty staged inode without reopening it. On a mismatch cleanup refuses
+deletion and makes a best-effort restore of the claimed name. The owner-only
+parent and unpredictable private names exclude other UIDs; a hostile process
+with the same effective UID remains inside this command's trust boundary and
+can already inspect or alter the process. A failure detected
+after publication leaves the destination untouched for explicit review. This
+staging command therefore requires a Linux kernel and C library that expose
+`renameat2`, plus destination-filesystem support for `RENAME_NOREPLACE`. A
+result is not selected until a reviewer compares that tree with the
+authenticated inputs and commits the retained reports and
+`preflight.lock.json`. Never copy a partial staging directory or invent a
+selector from a run URL.
+
+The selected current generic image is retained run
+[`46297906894`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46297906894)
+at `eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c`, with 217 installed files and
+2,184 packages in its independently reviewed evidence. It is retained as
+artifact `15325470968`. The preceding generic image, run
+[`46296722813`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46296722813)
+at `4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d`, is retained separately as the
+exact update predecessor and artifact `15324711615`. The combined desktop-image
+lock preserves the NVIDIA entry.
+
+The retained predecessor preflight
+[`46329031662`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46329031662)
 passed at the exact controller head
-`efce753d2f0e5e487d81970a581b71334c44cec1`. It authenticated and fully
-streamed the selected generic image, reproduced the outer and inner archive
+`ee42457a705d7bfcf0307d3a33efc7e75cf0635d`. It authenticated and fully
+streamed predecessor run `46296722813`, reproduced the outer and inner archive
 digests, and inspected the 217 installed files, all 2,184 package identities,
 protected kernel inputs, bootc options, enforcing SELinux configuration and
-trust files. The repository retains the exact prepare and inspect reports plus
-an independent reconciliation. `preflight.lock.json` binds those report bytes,
-the complete desktop-image lock, the evidence artifact and the observed OCI
-manifest with an exact 13-key selector. The preflight did not install or boot an
-image; Landlock, containment, OS, signature and release qualification remain
-false.
+trust files. Schema 2 of `update-base.lock.json` binds the canonical independent
+review, the exact prepare and inspect bytes, and the complete installed
+controller identity without creating a second evidence alias. The preflight did
+not install or boot an image; Landlock, containment, OS, signature and release
+qualification remain false.
 
-The same independent-reconciliation bytes, SHA-256
-`71c8a3b3b5e1bac75a5cdac0d263154b0b5526f0e431b9a47ed475a9e4395473`,
-are retained under the selected [desktop run](../../docs/security/reports/P0-03-desktop/46194690974/independent-check.json)
-as its predecessor-evidence alias. This is not a second review: the check binds
-the complete desktop-image lock containing run `46194690974` and exact artifact
-`15282949200`; its canonical location remains under preflight run `46199320974`.
+The independent reconciliation, SHA-256
+`08b1ddf183b4b9094ef6855ecbedd9120aaff235f4e668d0d94c8dd3dc1ce8a9`,
+is retained only at its canonical location under preflight run `46329031662`.
+Desktop run `46296722813` intentionally has no preflight-evidence alias;
+predecessor consumers resolve and authenticate the canonical report through
+`update-base.lock.json`. `preflight.lock.json` still names that older image, so
+it is deliberately stale for selected current run `46297906894`. Current-image
+preparation fails closed until a new exact preflight is reviewed and selected.
 
 Historical prerequisite `45910498271` remains an archived regression fixture for
 the earlier `d436c6ee8a7ed159afa59db9bd82377ae8ea2389` generic image; it is not a
@@ -487,8 +554,8 @@ boot result. Its evidence and qualification claim remain separate under
 
 ## Signed update and booted rollback gate
 
-`update-base.lock.json` binds an older retained generic image, its hosted
-artifact and the exact preflight evidence that previously inspected it. The
+`update-base.lock.json` binds retained generic image run `46296722813`, hosted
+artifact `15324711615`, and exact preflight run `46329031662`. The
 Atomic workflow downloads both that predecessor and the current image by
 artifact ID, then validates workflow commit, name, size, digest and expiry. It
 uses the already-loaded current image only as the bounded installer and tooling
@@ -793,18 +860,30 @@ It then sets `FD_CLOEXEC`; the controller accepts the receipt only after the
 pipe reaches EOF at exec. Switches bind the selected new manifest digest and
 rollback binds the exact predecessor digest.
 
-If the fixed probe fails, the existing failure-only service now binds its
-source-context observation and AVC query to this compiled launcher entrypoint,
-then retains only the existing bounded, redacted diagnostic. It does not run an
-alternate transition or authorize a bootc operation.
+If the launcher's fixed controller `execve` fails, the launcher reports only a
+fixed execution-failure class. The failure-only service binds its AVC query to
+the exact absolute launcher, controller or Python path, the expected source
+domain, and the main process PID and time window. It retains only the existing
+bounded, redacted diagnostic. It does not run an alternate transition or
+authorize a bootc operation.
 
 The installed-image inspection, retained preflight, guest expectation and host
-validator all require the same launcher, bridge, controller, manifest, source
-hashes, SELinux labels and expanded-policy result. The predecessor and current
-images must carry byte-identical controller identities before any update test
-can start. The checked-in predecessor predates this boundary and intentionally
-fails that gate; a newly built and independently retained preflight must replace
-it before production-mode update testing.
+validator each require a complete launcher, bridge, controller, manifest,
+source-hash, SELinux-label and expanded-policy identity. Predecessor run
+`46296722813` has that complete retained identity. Selected current run
+`46297906894` has independently reviewed build evidence with matching
+controller and policy source hashes, but its installed complete identity has
+not yet passed an exact current-image preflight. The production host validator
+requires that fresh evidence and compares both complete identities before any
+predecessor artifact validation, unpacking, installation or guest update
+effect. The hosted signed update and rollback gate is therefore blocked. The
+older preflight establishes no update, rollback, OS or release claim.
+
+The recovery sequence now requires a new exact-head preflight for selected
+generic image run `46297906894`, followed by review and rotation of
+`preflight.lock.json`. Only then may the hosted update gate consume predecessor
+run `46296722813` and its canonical preflight `46329031662` for the signed
+switch, refusal, reboot and rollback attempt.
 
 The module adds no generic `unconfined_service_t` to `install_t` transition. A
 bounded complete query inventories every process `type_transition` from
@@ -816,7 +895,7 @@ to `install_t` fails closed. It grants the controller neither policy-load nor
 enforcement-changing authority. Both desktop workflow event filters include the
 controller and policy sources. It does not enable a fallback, load policy at
 runtime, execute a local privileged test, or claim update, rollback, release or
-OS qualification. The 108 focused policy and update fixtures and the bounded C
+OS qualification. The 118 focused policy and update fixtures and the bounded C
 and Python static checks pass with zero process swap. Static checks and fixture
 tests cannot prove the native domain transition. After the boundary receives
 human approval, disposable hosted image build and preflight must establish the

@@ -26,9 +26,18 @@ static int refuse(const char *message) {
     return 126;
 }
 
+static const char *execution_failure(int error) {
+    if (error == EACCES || error == EPERM)
+        return "Atomic update controller execution denied\n";
+    if (error == ENOENT)
+        return "Atomic update controller executable missing\n";
+    return "Atomic update controller execution failed\n";
+}
+
 int main(int argc, char **argv) {
     char resolved[sizeof(entrypoint)];
     ssize_t length;
+    int execution_error;
     char *probe_argv[] = {
         "/usr/bin/python3", (char *)controller, "--probe", NULL};
     char *update_argv[] = {
@@ -42,12 +51,15 @@ int main(int argc, char **argv) {
     if (length != (ssize_t)(sizeof(entrypoint) - 1) ||
             memcmp(resolved, entrypoint, sizeof(entrypoint) - 1) != 0)
         return refuse("Atomic update launcher path differs\n");
-    if (argc == 2 && strcmp(argv[1], "--probe") == 0)
+    if (argc == 2 && strcmp(argv[1], "--probe") == 0) {
         execve("/usr/bin/python3", probe_argv, environment);
-    else if (argc == 4 && strcmp(argv[1], "--advance") == 0 &&
-             strcmp(argv[2], expected) == 0 && strcmp(argv[3], policy) == 0)
+        execution_error = errno;
+    } else if (argc == 4 && strcmp(argv[1], "--advance") == 0 &&
+               strcmp(argv[2], expected) == 0 && strcmp(argv[3], policy) == 0) {
         execve("/usr/bin/python3", update_argv, environment);
-    else
+        execution_error = errno;
+    } else {
         return refuse("Atomic update launcher arguments differ\n");
-    return refuse("Atomic update controller execution failed\n");
+    }
+    return refuse(execution_failure(execution_error));
 }

@@ -12,6 +12,7 @@ from image.desktop.controller_inputs import (
     load_controller_inputs,
     parse_controller_inputs,
     render_controller_inputs,
+    validate_current_context,
     validate_installed_package_inventory,
 )
 
@@ -61,6 +62,19 @@ class ControllerInputs(unittest.TestCase):
         inventory_raw = ("\n".join(rows) + "\n").encode()
         return preparation, preparation_raw, rows, inventory_raw
 
+    def current_context_fixture(self, root):
+        _, preparation_raw, _, inventory_raw = self.sources(context=False)
+        value = derive_controller_inputs(preparation_raw, inventory_raw)
+        context = {}
+        for index, relative in enumerate(CONTEXT_PATHS):
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            raw = (f"source-{index}\n").encode()
+            path.write_bytes(raw)
+            context[relative] = {"sha256": sha(raw)}
+        value["context"] = context
+        return value
+
     def test_derivation_keeps_file_context_font_and_complete_package_commitments(self):
         preparation, preparation_raw, rows, inventory_raw = self.sources()
         value = derive_controller_inputs(preparation_raw, inventory_raw)
@@ -81,6 +95,61 @@ class ControllerInputs(unittest.TestCase):
         value["context"]["image/atomic/selinux/unreviewed.te"] = {"sha256": "f" * 64}
         with self.assertRaises(ValueError):
             render_controller_inputs(value)
+
+    def test_current_context_requires_exact_direct_source_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            value = self.current_context_fixture(root)
+            self.assertEqual(validate_current_context(root, value), value)
+
+            changed = root / CONTEXT_PATHS[0]
+            changed.write_bytes(b"changed\n")
+            with self.assertRaisesRegex(
+                    ValueError, "Current controller source differs"):
+                validate_current_context(root, value)
+
+    def test_current_context_rejects_missing_linked_and_incomplete_sources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            value = self.current_context_fixture(root)
+            missing = root / CONTEXT_PATHS[0]
+            missing.unlink()
+            with self.assertRaisesRegex(
+                    ValueError, "Current controller source is unavailable"):
+                validate_current_context(root, value)
+
+        for link_kind in ("symbolic", "hard"):
+            with self.subTest(link_kind=link_kind), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                value = self.current_context_fixture(root)
+                linked = root / CONTEXT_PATHS[0]
+                target = root / "linked-source"
+                target.write_bytes(linked.read_bytes())
+                linked.unlink()
+                if link_kind == "symbolic":
+                    linked.symlink_to(target)
+                else:
+                    linked.hardlink_to(target)
+                with self.assertRaisesRegex(
+                        ValueError, "Current controller source is unavailable"):
+                    validate_current_context(root, value)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            value = self.current_context_fixture(root)
+            value["context"].pop(CONTEXT_PATHS[0])
+            with self.assertRaisesRegex(
+                    ValueError, "Current controller source context is incomplete"):
+                validate_current_context(root, value)
+
+    def test_atomic_workflow_checks_current_context_before_artifact_downloads(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/atomic-boot.yml").read_text()
+        guard = "Reject stale selected Atomic controller context"
+        download = "Download the exact retained development artifact"
+        self.assertIn(guard, workflow)
+        self.assertIn("validate_current_context", workflow)
+        self.assertLess(workflow.index(guard), workflow.index(download))
 
     def test_complete_package_set_digest_is_order_independent_and_fail_closed(self):
         _, preparation_raw, rows, inventory_raw = self.sources()

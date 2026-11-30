@@ -23,10 +23,13 @@ from image.atomic.update_contract import (NEGATIVE_UPDATE_SOURCE, POSITIVE_OVERL
                                           negative_signature_payloads,
                                           validate_report, require_update_base,
                                           validate_artifact_metadata,
-                                          validate_controller_identity)
+                                          validate_controller_identity,
+                                          load_retained_preflight_evidence,
+                                          validate_retained_preflight_evidence)
 from image.atomic.update_boot import (DISPOSABLE_PHASE_TIMEOUT_SECONDS,
                                       TRANSITION_COLLECTOR_STAGES,
                                       TRANSITION_COLLECTOR_STAGE_OPERATION_SHA256,
+                                      TRANSITION_AVC_JOURNAL_COMMAND,
                                       _SENSITIVE_ASSIGNMENT as VALIDATOR_SENSITIVE,
                                       _validate_controller_identity as
                                       validate_boot_controller_identity,
@@ -47,6 +50,8 @@ from image.atomic.update_boot_failure import (JOURNAL_MAX_BYTES,
                                               SOURCE_CAPTURE_COMMAND,
                                               SOURCE_JOURNAL_COMMAND,
                                               COLLECTOR_STAGES,
+                                              COLLECTOR_COMMAND_LIMITS,
+                                              REPORT_CHANNEL_TIMEOUT_SECONDS,
                                               COLLECTOR_STAGE_OPERATION_SHA256,
                                               SERVICE_PROPERTIES_COMMAND,
                                               AVC_COMMAND_SHA256,
@@ -79,6 +84,7 @@ from image.atomic.update_boot_failure import (JOURNAL_MAX_BYTES,
 from image.atomic import update_boot_failure as failure_collector
 from image.atomic.update_process import TIMEOUT_SECONDS, validate_update_controller_command
 from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
+                                       BOOTC_PROBE_TIMEOUT_SECONDS,
                                        BOOTC_LABEL_REFERENCE, BOOTC_SOURCE,
                                        BOOTC_TRANSITION_BRIDGE,
                                        BOOTC_TRANSITION_BRIDGE_CONTEXT,
@@ -92,6 +98,7 @@ from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
                                        MOUNTINFO_MAX_BYTES,
                                        SOURCE, STATE, SOURCE_SERIAL,
                                        SOURCE_DEVICE_TIMEOUT_SECONDS,
+                                       SELINUX_ENFORCEMENT_TIMEOUT_SECONDS,
                                        phase_status, deployment_snapshot,
                                        staged_deployment_snapshot,
                                        validate_source_identity,
@@ -113,6 +120,7 @@ from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
                                        fixed_bootc_status,
                                        write_channel)
 from image.atomic.update_hosted import (_lifecycle_observation,
+                                        require_matching_update_controllers,
                                         retain_controller_output, run_update)
 from image.atomic.hosted import (RETAINED_REPORT_MAX_BYTES,
                                  validate_retained_preflight)
@@ -969,6 +977,73 @@ class AtomicUpdateTests(unittest.TestCase):
             "command_result": observation,
         })
         self.assertNotIn("malformed", bytes(writer.raw).decode())
+
+    def test_failure_collector_main_completes_every_stage_and_primary_report(self):
+        writer = self.ShortWriter(4096)
+        runner_hash = "a" * 64
+        properties = {
+            "InvocationID": "b" * 32,
+            "Result": "exit-code",
+            "ExecMainStatus": "1",
+            "ExecMainStartTimestampMonotonic": "1000",
+        }
+        source = {
+            "invocation_id": properties["InvocationID"],
+            "receipt_monotonic_usec": 1000,
+        }
+        monitor = {
+            "invocation_id": properties["InvocationID"],
+            "service_result": properties["Result"],
+            "exit_status": properties["ExecMainStatus"],
+        }
+        command_results = [
+            ("service properties", self.stage_command_observation(
+                "service-properties")),
+            ("source journal", self.stage_command_observation(
+                "source-journal")),
+            ("bounded journal", self.stage_command_observation(
+                "bounded-journal")),
+        ]
+        avc = {
+            "command_observation": self.avc_command_observation(
+                stdout=b"record"),
+        }
+        report_observation = {"bytes": 321, "sha256": "c" * 64}
+        with patch.object(Path, "read_text",
+                          return_value="Symbi-Hosted-Update-Probe"), \
+                patch.object(Path, "exists", return_value=False), \
+                patch.object(sys, "argv", ["symbi-update-failure.py"]), \
+                patch("image.atomic.update_boot_failure.os.geteuid",
+                      return_value=0), \
+                patch("image.atomic.update_boot_failure.sha256",
+                      return_value=runner_hash), \
+                patch("image.atomic.update_boot_failure.open_collector_channel",
+                      return_value=writer), \
+                patch("image.atomic.update_boot_failure.persist_collector_state"), \
+                patch("image.atomic.update_boot_failure.collector_stage_command",
+                      side_effect=command_results), \
+                patch("image.atomic.update_boot_failure.service_properties",
+                      return_value=properties), \
+                patch("image.atomic.update_boot_failure.parse_source_capture",
+                      return_value=source), \
+                patch("image.atomic.update_boot_failure.monitor_properties",
+                      return_value=monitor), \
+                patch("image.atomic.update_boot_failure.bounded_avc_evidence",
+                      return_value=avc), \
+                patch("image.atomic.update_boot_failure.bounded_journal_excerpt",
+                      return_value={"lines": []}), \
+                patch("image.atomic.update_boot_failure.write_report",
+                      return_value=report_observation) as report_writer:
+            failure_collector.main()
+
+        completed = validate_collector_diagnostic(bytes(writer.raw), runner_hash)
+        self.assertEqual(completed["completed_stages"], list(COLLECTOR_STAGES))
+        self.assertEqual(completed["terminal"], {
+            "event": "collector-completed",
+            "stage": "primary-report-write",
+            "report": report_observation,
+        })
+        report_writer.assert_called_once()
 
     def test_avc_journal_malformed_types_nesting_and_surrogates_are_normalized(self):
         source = {
@@ -2538,7 +2613,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_current_preflight_is_bound_to_the_dedicated_controller(self):
+    def test_new_image_requires_fresh_exact_preflight(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2547,8 +2622,8 @@ class AtomicUpdateTests(unittest.TestCase):
         selected = lock["images"]["generic"]
         self.assertEqual((selected["tested_commit"], selected["run_id"],
                           selected["artifact"]["id"]),
-                         ("0dd0e60b2003bbca0f2133f22ddeb551127066be",
-                          46194690974, 15282949200))
+                         ("eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c",
+                          46297906894, 15325470968))
         nvidia = lock["images"]["nvidia"]
         self.assertEqual((nvidia["tested_commit"], nvidia["run_id"],
                           nvidia["artifact"]["id"]),
@@ -2561,31 +2636,27 @@ class AtomicUpdateTests(unittest.TestCase):
             "prepare_sha256", "independent_check_sha256",
             "kernel_observation_sha256", "manifest_digest",
         })
-        self.assertEqual(readiness["preflight_run"], 46199320974)
+        self.assertEqual(readiness["preflight_run"], 46329031662)
         self.assertEqual(readiness["source_commit"],
-                         "efce753d2f0e5e487d81970a581b71334c44cec1")
+                         "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
         self.assertEqual((readiness["evidence_artifact_id"],
                           readiness["evidence_artifact_bytes"],
                           readiness["evidence_artifact_sha256"]),
-                         (15285226406, 64430,
-                          "cf32d1eb17b795e323910aa80a9d6a11cb3d96d852b9dc572ae1e74fddd1f1fe"))
+                         (15336887811, 64477,
+                          "50122c0959e035af2993343115aaff1fc353541613377d68271a65666e1dcc5a"))
         self.assertEqual(readiness["manifest_digest"],
-                         "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d")
+                         "sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221")
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
-        reports = validate_retained_preflight(
-            root, readiness, selected, manifest, expected)
-        self.assertEqual(reports["inspect"]["installed_files"]
-                         ["installed_files_checked"], 217)
-        self.assertEqual(reports["inspect"]["installed_files"]
-                         ["installed_package_count"], 2184)
+        with self.assertRaisesRegex(
+                ValueError, "Exact saved-image preflight has not passed"):
+            validate_retained_preflight(
+                root, readiness, selected, manifest, expected)
 
-    def test_predecessor_evidence_alias_is_exact_preflight_check(self):
+    def test_new_image_has_no_preflight_alias_before_exact_gate(self):
         root = Path(__file__).resolve().parents[2]
-        lock_path = root / "image/desktop-images.lock.json"
-        lock_raw = lock_path.read_bytes()
-        lock = json.loads(lock_raw)
+        lock = json.loads((root / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
         readiness = json.loads(
             (root / "image/atomic/preflight.lock.json").read_text())
@@ -2593,25 +2664,30 @@ class AtomicUpdateTests(unittest.TestCase):
                      / str(readiness["preflight_run"])
                      / "independent-check.json")
         alias = (root / "docs/security/reports/P0-03-desktop"
-                 / str(selected["run_id"]) / "independent-check.json")
+                 / str(selected["run_id"])
+                 / "independent-check.json")
         canonical_raw = canonical.read_bytes()
-        alias_raw = alias.read_bytes()
-        self.assertEqual(alias_raw, canonical_raw)
-        self.assertEqual(hashlib.sha256(alias_raw).hexdigest(),
+        self.assertEqual(hashlib.sha256(canonical_raw).hexdigest(),
                          readiness["independent_check_sha256"])
+        self.assertFalse(alias.exists())
 
-        check = json.loads(alias_raw)
+        check = json.loads(canonical_raw)
         summary = json.loads((root / selected["evidence"]).read_text())
         self.assertEqual(check["workflow_run"], readiness["preflight_run"])
         self.assertEqual(check["manifest_digest"],
                          readiness["manifest_digest"])
-        self.assertEqual(check["desktop_images_lock_sha256"],
-                         hashlib.sha256(lock_raw).hexdigest())
         self.assertEqual(summary["run"]["id"], selected["run_id"])
-        self.assertEqual(check["image_source_commit"],
-                         selected["tested_commit"])
-        self.assertEqual(check["development_image_artifact"],
-                         selected["artifact"])
+        self.assertNotEqual(check["image_source_commit"],
+                            selected["tested_commit"])
+        self.assertNotEqual(check["development_image_artifact"],
+                            selected["artifact"])
+        self.assertEqual(summary["next_gate"]["current_preflight_lock_run"],
+                         46329031662)
+        self.assertEqual(
+            summary["next_gate"]["current_preflight_lock_source_commit"],
+            "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
+        self.assertIs(summary["next_gate"]
+                      ["current_preflight_lock_matches_this_image"], False)
 
     def test_synthetic_retained_preflight_matches_complete_image_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2928,16 +3004,81 @@ class AtomicUpdateTests(unittest.TestCase):
         config = json.loads((root / "image/atomic/update-base.lock.json").read_text())
         pins = json.loads((root / "image/base-images.json").read_text())
         current = json.loads((root / "image/desktop-images.lock.json").read_text())
-        with self.assertRaisesRegex(
-                ValueError, "invalid retained predecessor preflight identity"):
-            require_update_base(config, pins, current)
-        config = copy.deepcopy(config)
-        config["preflight"]["controller"] = self.controller_identity()
         selected = require_update_base(config, pins, current)
-        self.assertEqual(selected["run_id"], 45792057599)
+        self.assertEqual(config["schema"], 2)
+        self.assertEqual(selected["run_id"], 46296722813)
         self.assertEqual(config["manifest_digest"],
-                         "sha256:9b6e8fdd9f6f98631895ccdfaaed6ffd88febd3ea6238d543935a524b572faf3")
+                         "sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221")
         self.assertLess(selected["run_id"], current["images"]["generic"]["run_id"])
+
+        predecessor_summary = json.loads((root / selected["evidence"]).read_text())
+        self.assertEqual(predecessor_summary["run"]["id"], selected["run_id"])
+        self.assertEqual(predecessor_summary["run"]["head_sha"],
+                         selected["tested_commit"])
+        self.assertEqual(predecessor_summary["image_artifact"]["id"],
+                         selected["artifact"]["id"])
+
+        predecessor_review_path = root / config["preflight"]["evidence"]
+        predecessor_review_raw = predecessor_review_path.read_bytes()
+        self.assertEqual(hashlib.sha256(predecessor_review_raw).hexdigest(),
+                         config["preflight"]["evidence_sha256"])
+        predecessor_check = validate_retained_preflight_evidence(
+            config, selected, predecessor_review_raw)
+        self.assertEqual(load_retained_preflight_evidence(
+            root, config, selected), predecessor_check)
+        self.assertEqual(predecessor_check["workflow_run"],
+                         config["preflight"]["run_id"])
+        self.assertEqual(predecessor_check["image_source_commit"],
+                         selected["tested_commit"])
+        self.assertEqual(predecessor_check["manifest_digest"],
+                         config["manifest_digest"])
+        self.assertEqual(predecessor_check["development_image_artifact"]["id"],
+                         selected["artifact"]["id"])
+
+        predecessor_evidence = (root
+            / "docs/security/reports/P0-03-atomic-preflight"
+            / str(config["preflight"]["run_id"]))
+        predecessor_inspect_path = predecessor_evidence / "inspect.json"
+        predecessor_prepare_path = predecessor_evidence / "prepare.json"
+        self.assertEqual(hashlib.sha256(
+            predecessor_inspect_path.read_bytes()).hexdigest(),
+            config["preflight"]["inspect_sha256"])
+        self.assertEqual(hashlib.sha256(
+            predecessor_prepare_path.read_bytes()).hexdigest(),
+            config["preflight"]["prepare_sha256"])
+        self.assertEqual(predecessor_check["retained_reports"]["inspect.json"],
+                         config["preflight"]["inspect_sha256"])
+        self.assertEqual(predecessor_check["retained_reports"]["prepare.json"],
+                         config["preflight"]["prepare_sha256"])
+        predecessor_inspect = json.loads(predecessor_inspect_path.read_text())
+        predecessor_controller = \
+            predecessor_inspect["installed_files"]["atomic_update_controller"]
+        self.assertEqual(config["preflight"]["controller"],
+                         predecessor_controller)
+
+        current_preflight = json.loads(
+            (root / "image/atomic/preflight.lock.json").read_text())
+        self.assertEqual(current_preflight["preflight_run"],
+                         config["preflight"]["run_id"])
+        self.assertNotEqual(predecessor_check["image_source_commit"],
+                            current["images"]["generic"]["tested_commit"])
+        current_controller_inputs = json.loads((
+            root / current["images"]["generic"]["evidence"]
+        ).with_name("controller-inputs.json").read_text())
+        current_sources = current_controller_inputs["context"]
+        self.assertEqual(predecessor_controller["controller_sha256"],
+                         current_sources["image/atomic/update_guest.py"]["sha256"])
+        for source, field in (
+                ("image/atomic/selinux/symbi_atomic_update.te", "te_sha256"),
+                ("image/atomic/selinux/symbi_atomic_update.fc", "fc_sha256"),
+                ("image/atomic/selinux/symbi-atomic-update.c", "launcher_sha256"),
+                ("image/atomic/selinux/symbi-bootc-transition.c", "bridge_sha256")):
+            self.assertEqual(predecessor_controller["policy_sources"][field],
+                             current_sources[source]["sha256"])
+        self.assertEqual(require_matching_update_controllers(
+            predecessor_controller, predecessor_controller),
+            predecessor_controller)
+
         evidence_path = root / current["images"]["generic"]["evidence"]
         evidence = json.loads(evidence_path.read_text())
         self.assertEqual(evidence["run"]["head_sha"],
@@ -2963,6 +3104,69 @@ class AtomicUpdateTests(unittest.TestCase):
             changed["preflight"]["controller"][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 require_update_base(changed, pins, current)
+
+        for case in ("old schema", "review alias"):
+            changed = copy.deepcopy(config)
+            if case == "old schema":
+                changed["schema"] = 1
+            else:
+                changed["preflight"]["evidence"] = selected["evidence"]
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                require_update_base(changed, pins, current)
+
+        for case in ("workflow run", "image source", "artifact",
+                     "qualification", "extra claim"):
+            changed_review = json.loads(predecessor_review_raw)
+            if case == "workflow run":
+                changed_review["workflow_run"] += 1
+            elif case == "image source":
+                changed_review["image_source_commit"] = "0" * 40
+            elif case == "artifact":
+                changed_review["development_image_artifact"]["id"] += 1
+            elif case == "qualification":
+                changed_review["os_qualified"] = True
+            else:
+                changed_review["update_qualified"] = True
+            changed_raw = (json.dumps(changed_review, sort_keys=True)
+                           + "\n").encode()
+            changed = copy.deepcopy(config)
+            changed["preflight"]["evidence_sha256"] = hashlib.sha256(
+                changed_raw).hexdigest()
+            with self.subTest(case=case), self.assertRaisesRegex(
+                    ValueError, "retained predecessor review differs"):
+                validate_retained_preflight_evidence(
+                    changed, selected, changed_raw)
+
+    def test_retained_predecessor_review_refuses_links(self):
+        repository = Path(__file__).resolve().parents[2]
+        config = json.loads((
+            repository / "image/atomic/update-base.lock.json").read_text())
+        selected = config["image"]
+        raw = (repository / config["preflight"]["evidence"]).read_bytes()
+        run_id = str(config["preflight"]["run_id"])
+        for case in ("file symlink", "hardlink", "directory symlink"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                parent = (root / "docs/security/reports"
+                          / "P0-03-atomic-preflight")
+                parent.mkdir(parents=True)
+                source = root / "source.json"
+                source.write_bytes(raw)
+                if case == "directory symlink":
+                    actual = root / "actual"
+                    actual.mkdir()
+                    (actual / "independent-check.json").write_bytes(raw)
+                    (parent / run_id).symlink_to(actual, target_is_directory=True)
+                else:
+                    directory = parent / run_id
+                    directory.mkdir()
+                    review = directory / "independent-check.json"
+                    if case == "file symlink":
+                        review.symlink_to(source)
+                    else:
+                        os.link(source, review)
+                with self.assertRaises(ValueError):
+                    load_retained_preflight_evidence(root, config, selected)
 
     def test_hosted_artifact_metadata_must_match_predecessor_lock(self):
         root = Path(__file__).resolve().parents[2]
@@ -3491,14 +3695,134 @@ class AtomicUpdateTests(unittest.TestCase):
             self.avc_command_observation(exit_code=0, stdout=raw.encode()))
         self.assertNotIn(cursor, json.dumps(bounded, sort_keys=True))
 
-        entrypoint = raw.replace(
+        self.assertEqual(AVC_JOURNAL_COMMAND, TRANSITION_AVC_JOURNAL_COMMAND)
+        self.assertEqual(
+            AVC_JOURNAL_COMMAND[7],
+            '--grep=avc:[[:space:]]+denied.*[[:space:]]path="'
+            '(?:/usr/libexec/symbi-atomic-update(?:-controller\\.py)?|'
+            '/usr/bin/python3(?:\\.[0-9]+)?)"',
+        )
+        executable_targets = (
+            ("/usr/libexec/symbi-atomic-update", source_context),
+            ("/usr/libexec/symbi-atomic-update-controller.py",
+             CONTROLLER_CONTEXT),
+            ("/usr/bin/python3", CONTROLLER_CONTEXT),
+            ("/usr/bin/python3.15", CONTROLLER_CONTEXT),
+        )
+        for target, target_source in executable_targets:
+            changed = raw.replace(
+                'path=\\"/usr/libexec/symbi-atomic-update\\"',
+                f'path=\\"{target}\\"').replace(
+                    "scontext=" + source_context,
+                    "scontext=" + target_source)
+            with self.subTest(target=target, source=target_source):
+                parsed = parse_avc_evidence(changed, source, service)
+                self.assertEqual(parsed["records"][0]["path_field"], "path")
+                self.assertEqual(parsed["records"][0]["path"], target)
+                self.assertEqual(
+                    parsed["records"][0]["source_context"], target_source)
+                report = self.transition_failure_report()
+                report["avc"]["records"][0]["path"] = target
+                report["avc"]["records"][0]["source_context"] = target_source
+                self.assertEqual(
+                    validate_transition_failure_report(report, "a" * 64),
+                    report)
+
+        for field, target in (
+                ("name", "symbi-atomic-update"),
+                ("name", "symbi-atomic-update-controller.py"),
+                ("name", "python3"),
+                ("name", "python3.15"),
+                ("name", "/usr/libexec/symbi-atomic-update"),
+                ("name", "/usr/bin/python3"),
+                ("path", "/usr/bin/python"),
+                ("path", "/usr/bin/python3.latest"),
+                ("path", "/usr/bin/python3.15.1"),
+                ("path", "/usr/libexec/unrelated"),
+                ("path", "/tmp/symbi-atomic-update"),
+                ("path", "/tmp/python3"),
+                ("name", "python"),
+                ("name", "python3.latest"),
+                ("name", "python3.15.1"),
+                ("name", "unrelated")):
+            changed = raw.replace(
+                'path=\\"/usr/libexec/symbi-atomic-update\\"',
+                f'{field}=\\"{target}\\"')
+            with self.subTest(field=field, target=target), \
+                    self.assertRaisesRegex(ValueError, "enforcing probe"):
+                parse_avc_evidence(changed, source, service)
+            report = self.transition_failure_report()
+            report["avc"]["records"][0]["path_field"] = field
+            report["avc"]["records"][0]["path"] = target
+            with self.subTest(validator_field=field, validator_target=target), \
+                    self.assertRaisesRegex(ValueError, "AVC record"):
+                validate_transition_failure_report(report, "a" * 64)
+
+        for target, wrong_source in (
+                ("/usr/libexec/symbi-atomic-update", CONTROLLER_CONTEXT),
+                ("/usr/libexec/symbi-atomic-update-controller.py",
+                 source_context),
+                ("/usr/bin/python3", source_context)):
+            changed = raw.replace(
+                'path=\\"/usr/libexec/symbi-atomic-update\\"',
+                f'path=\\"{target}\\"').replace(
+                    "scontext=" + source_context,
+                    "scontext=" + wrong_source)
+            with self.subTest(target=target, wrong_source=wrong_source), \
+                    self.assertRaisesRegex(ValueError, "source does not bind"):
+                parse_avc_evidence(changed, source, service)
+            report = self.transition_failure_report()
+            report["avc"]["records"][0]["path"] = target
+            report["avc"]["records"][0]["source_context"] = wrong_source
+            with self.subTest(validator_target=target,
+                              validator_source=wrong_source), \
+                    self.assertRaisesRegex(ValueError, "source does not bind"):
+                validate_transition_failure_report(report, "a" * 64)
+
+        collision = raw.replace(
+            'comm=\\"(sd-exec)\\"', 'comm=\\"unrelated\\"').replace(
+                'path=\\"/usr/libexec/symbi-atomic-update\\" dev=\\"vda3\\"',
+                'name=\\"python3\\" dev=\\"tmpfs\\"').replace(
+                    "scontext=" + source_context,
+                    "scontext=" + CONTROLLER_CONTEXT).replace(
+                        "tcontext=" + CONTROLLER_CONTEXT + " tclass=process",
+                        "tcontext=system_u:object_r:tmp_t:s0 tclass=file"
+                    ).replace("{ transition }", "{ read }")
+        self.assertIn('pid=654 comm=\\"unrelated\\"', collision)
+        self.assertIn('"__MONOTONIC_TIMESTAMP": "1002"', collision)
+        with self.assertRaisesRegex(ValueError, "enforcing probe"):
+            parse_avc_evidence(collision, source, service)
+        collision_report = self.transition_failure_report()
+        collision_record = collision_report["avc"]["records"][0]
+        collision_record.update({
+            "comm": "unrelated",
+            "path_field": "name",
+            "path": "python3",
+            "source_context": CONTROLLER_CONTEXT,
+            "target_context": "system_u:object_r:tmp_t:s0",
+            "class": "file",
+            "permissions": ["read"],
+        })
+        self.assertEqual(collision_record["pid"],
+                         int(collision_report["service"]["ExecMainPID"]))
+        self.assertEqual(collision_record["receipt_monotonic_usec"], 1002)
+        with self.assertRaisesRegex(ValueError, "AVC record"):
+            validate_transition_failure_report(collision_report, "a" * 64)
+
+        controller_file = raw.replace(
+            'path=\\"/usr/libexec/symbi-atomic-update\\"',
+            'path=\\"/usr/libexec/symbi-atomic-update-controller.py\\"'
+        ).replace(
             "scontext=" + source_context,
             "scontext=" + CONTROLLER_CONTEXT).replace(
                 "tcontext=" + CONTROLLER_CONTEXT + " tclass=process",
                 "tcontext=system_u:object_r:symbi_atomic_update_exec_t:s0 "
-                "tclass=file")
+                "tclass=file").replace(
+                    'comm=\\"(sd-exec)\\"', 'comm=\\"unrelated\\"'
+                ).replace("{ transition }", "{ read }")
         self.assertEqual(
-            parse_avc_evidence(entrypoint, source, service)["records"][0]["class"],
+            parse_avc_evidence(controller_file, source, service)["records"][0]
+            ["class"],
             "file",
         )
         reordered = raw.replace('"1002"', '"999"')
@@ -4249,6 +4573,12 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(transition["CapabilityBoundingSet"], "")
         self.assertEqual(transition["MemorySwapMax"], "0")
         self.assertEqual(transition["TasksMax"], "16")
+        transition_start_timeout = int(transition["TimeoutStartSec"])
+        self.assertEqual(transition_start_timeout, 60)
+        self.assertGreater(
+            transition_start_timeout,
+            SELINUX_ENFORCEMENT_TIMEOUT_SECONDS + BOOTC_PROBE_TIMEOUT_SECONDS)
+        self.assertEqual(transition["TimeoutStopSec"], "15")
         self.assertEqual(transition["OnFailure"], "f.service")
         self.assertEqual(transition["PrivateTmp"], "yes")
         self.assertEqual(transition["ProtectSystem"], "strict")
@@ -4306,7 +4636,13 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(failure["PrivateMounts"], "yes")
         self.assertEqual(failure["MemorySwapMax"], "0")
         self.assertEqual(failure["TasksMax"], "16")
-        self.assertEqual(failure["TimeoutStartSec"], "30")
+        failure_start_timeout = int(failure["TimeoutStartSec"])
+        self.assertEqual(failure_start_timeout, 90)
+        self.assertGreater(
+            failure_start_timeout,
+            sum(limit[0] for limit in COLLECTOR_COMMAND_LIMITS.values())
+            + REPORT_CHANNEL_TIMEOUT_SECONDS)
+        self.assertEqual(failure["TimeoutStopSec"], "15")
         self.assertNotIn("SELinuxContext", failure)
         failure_text = (root / "image/atomic/update-f.service").read_text()
         self.assertNotIn("[Install]", failure_text)
@@ -4998,6 +5334,8 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertIn("atomic-update-artifact.json", workflow)
         self.assertIn("atomic-update-image.zip", workflow)
         self.assertIn("require_update_base(lock,pins,current)", workflow)
+        self.assertIn("load_retained_preflight_evidence(Path('.'),lock,selected)",
+                      workflow)
         self.assertIn(".cache/atomic-update-evidence", workflow)
         self.assertIn("SYMBI_QUALIFICATION=update", script)
         self.assertIn("--property=MemoryMax=5G", script)

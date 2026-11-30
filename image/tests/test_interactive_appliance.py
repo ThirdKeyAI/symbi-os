@@ -4345,28 +4345,26 @@ class InteractiveApplianceContract(unittest.TestCase):
         prepare = (ROOT / "scripts/check-atomic-image.sh").read_text()
         self.assertIn("RuntimeMaxSec=15min", prepare)
 
-    def test_pre_download_gate_accepts_current_preflight_before_capacity(self):
-        available = 10**15
-        result = validate_appliance_prerequisites(
-            ROOT, available_bytes=available)
-        self.assertEqual(result["schema"], 1)
-        self.assertEqual(result["variant"], "generic")
-        self.assertEqual(result["preflight_run"], 46199320974)
-        self.assertEqual(result["desktop_images_lock_sha256"],
-                         "83f078acc9c319e795b285a366a008fa2349d0e48bddf47966197b32110e506d")
-        self.assertEqual(result["artifact_bytes"], 4187338962)
-        self.assertEqual(result["available_bytes"], available)
-        self.assertEqual(result["required_bytes"], 69685590226)
-        self.assertIs(result["os_qualified"], False)
-        self.assertIs(result["release_qualified"], False)
+    def test_pre_download_gate_rejects_stale_preflight_before_capacity(self):
+        lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
+        readiness = json.loads((ROOT / "image/atomic/preflight.lock.json").read_text())
+        self.assertEqual(lock["images"]["generic"]["run_id"], 46297906894)
+        self.assertEqual(readiness["preflight_run"], 46329031662)
+
+        with mock.patch(
+                "image.appliance.prerequisite.require_download_capacity") as capacity:
+            with self.assertRaisesRegex(
+                    ValueError, "Exact saved-image preflight has not passed"):
+                validate_appliance_prerequisites(ROOT, available_bytes=10**15)
+        capacity.assert_not_called()
 
     def test_pre_download_capacity_has_controller_floor_and_working_margin(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
-        self.assertEqual(selected["artifact"]["bytes"], 4187338962)
+        self.assertEqual(selected["artifact"]["bytes"], 4178128877)
         expected = (MINIMUM_DISK_FREE_BYTES + selected["artifact"]["bytes"]
                     + DOWNLOAD_WORKING_MARGIN_BYTES)
-        self.assertEqual(expected, 69685590226)
+        self.assertEqual(expected, 69676380141)
         self.assertEqual(required_free_before_download(selected), expected)
         self.assertEqual(require_download_capacity(selected, expected), expected)
         with self.assertRaisesRegex(ValueError, "before downloading"):
@@ -4393,6 +4391,7 @@ class InteractiveApplianceContract(unittest.TestCase):
         readme = (ROOT / "image/appliance/README.md").read_text()
         card = (ROOT / "docs/cards/P0-06.md").read_text()
         readme_flat = " ".join(readme.split())
+        documentation_flat = " ".join((readme_flat, " ".join(card.split())))
         for text in (readme, card):
             self.assertIn("HIGHLY EXPERIMENTAL", text)
             self.assertIn("no NIC", text)
@@ -4424,8 +4423,12 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("Immediately before the successful download upload", readme)
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)
-        self.assertIn("Atomic preflight run `46199320974`", readme_flat)
-        self.assertIn("strict pre-download prerequisite is therefore present", readme)
+        self.assertIn("Atomic preflight run `46329031662`", readme_flat)
+        self.assertIn("does not match selected current image run `46297906894`",
+                      documentation_flat)
+        self.assertIn("pre-download gate fails closed", documentation_flat)
+        self.assertNotIn("matches the current selector", documentation_flat)
+        self.assertNotIn("workflow may now be run manually", documentation_flat)
 
     def test_documented_verifier_rejects_tampering_when_optimized(self):
         readme = (ROOT / "image/appliance/README.md").read_text()
