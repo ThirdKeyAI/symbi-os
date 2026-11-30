@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "image/atomic/**"
+      - "image/evidence_retention.py"
       - "image/boot/inputs.py"
       - "image/boot/preflight.py"
       - "image/boot/hosted.py"

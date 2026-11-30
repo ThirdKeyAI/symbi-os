@@ -6,6 +6,8 @@ import re
 import shutil
 import sys
 
+from image.evidence_retention import retain_bounded_path
+
 
 def require_observed_inputs(requirements, observed, loader_output, runtime_lock, base):
     missing = set(re.findall(r'^\s*(\S+) => not found\s*$', loader_output, re.MULTILINE))
@@ -138,10 +140,25 @@ def main():
         record['failure'] = type(error).__name__+': '+str(error)
         raise
     finally:
-        if (output/'evidence').is_dir():shutil.copytree(output/'evidence', evidence/'guest')
+        primary_failure = sys.exc_info()[0] is not None
+        retention_failed = False
+        try:
+            retain_bounded_path(
+                output/'evidence', evidence/'guest', max_files=4096,
+                max_directories=1024, max_depth=64,
+                max_file_bytes=64*1024**2,
+                max_total_bytes=64*1024**2, file_mode=0o600,
+                directory_mode=0o700, missing_ok=not record.get('passed'))
+        except Exception as error:
+            record.setdefault('evidence_retention_errors', []).append({
+                'name': 'guest', 'error': type(error).__name__})
+            record['passed'] = False
+            retention_failed = True
         record['cgroup_final'] = {name: (group/name).read_text().strip()
                                   for name in (*limits, 'memory.peak', 'memory.events', 'cpu.stat')}
         (evidence/'result.json').write_text(json.dumps(record, indent=2)+'\n')
+        if retention_failed and not primary_failure:
+            raise RuntimeError('Bounded public evidence retention failed')
 
 
 if __name__ == '__main__':

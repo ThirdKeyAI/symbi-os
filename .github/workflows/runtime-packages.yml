@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "image/runtime_packages/**"
+      - "image/evidence_retention.py"
       - "image/assembly/runtime-development.lock.json"
       - "image/assembly/runtime-build-result.json"
       - "image/assembly/inputs.py"
@@ -31,6 +32,7 @@ on:
   pull_request:
     paths:
       - "image/runtime_packages/**"
+      - "image/evidence_retention.py"
       - "image/assembly/runtime-development.lock.json"
       - "image/assembly/runtime-build-result.json"
       - "image/assembly/inputs.py"
