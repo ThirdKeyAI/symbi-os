@@ -1,4 +1,5 @@
 """Inert acceptance tests for the offline hosted Landlock qualification boot."""
+import ast
 import base64
 import copy
 from contextlib import redirect_stdout
@@ -2547,6 +2548,22 @@ class HostedLandlock(unittest.TestCase):
         self.assertIn("branches: [main, card/P0-04-hosted-fix]", workflow)
         self.assertIn("cancel-in-progress: true", workflow)
         self.assertIn("include-hidden-files: true", workflow)
+
+    def test_container_probe_security_gates_survive_optimized_python(self):
+        source = (ROOT / "image/qualification/containers.py").read_text()
+        module = ast.parse(source, filename="image/qualification/containers.py")
+        payload = None
+        for node in module.body:
+            if (isinstance(node, ast.Assign)
+                    and any(isinstance(target, ast.Name)
+                            and target.id == "PAYLOAD"
+                            for target in node.targets)):
+                payload = ast.literal_eval(node.value)
+                break
+        self.assertIsInstance(payload, str)
+        tree = ast.parse(payload, filename="container-smoke-payload.py")
+        self.assertFalse(any(isinstance(node, ast.Assert) for node in ast.walk(tree)))
+        compile(payload, "container-smoke-payload.py", "exec", optimize=2)
 
 
 if __name__ == "__main__":
