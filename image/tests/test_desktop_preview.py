@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import stat
 import subprocess
@@ -113,11 +114,17 @@ class DesktopPreviewContractTests(unittest.TestCase):
             "5" * 64,
             {"event": "SHUTDOWN", "guest": True, "reason": "guest-shutdown"},
             run_id=7, run_attempt=2,
+            diagnostic={
+                "state": "validated-success", "reporter": None, "code": None,
+            },
         )
         self.assertEqual(validate_receipt(receipt), receipt)
         self.assertTrue(receipt["preview_passed"])
         self.assertTrue(receipt["sddm_active"])
         self.assertTrue(receipt["hyprland_uid_1000"])
+        self.assertEqual(receipt["guest_diagnostic"], {
+            "state": "validated-success", "reporter": None, "code": None,
+        })
         self.assertEqual(receipt["shutdown"], {
             "event": "SHUTDOWN", "guest": True, "reason": "guest-shutdown",
         })
@@ -131,15 +138,19 @@ class DesktopPreviewContractTests(unittest.TestCase):
             root = Path(raw)
             expected_path = root / "expected.json"
             probe_path = root / "verify.py"
+            writer_path = root / "guest_report.py"
             expected = {"nonce": "0" * 32, "source_binding": self.source()}
             expected_path.write_text(json.dumps(expected, sort_keys=True) + "\n")
             probe_path.write_bytes(b"preview verifier bytes\n")
+            writer_path.write_bytes(b"preview report writer bytes\n")
             probe_sha256 = hashlib.sha256(probe_path.read_bytes()).hexdigest()
+            writer_sha256 = hashlib.sha256(writer_path.read_bytes()).hexdigest()
             expected_sha256 = hashlib.sha256(expected_path.read_bytes()).hexdigest()
             report = {
-                "schema": 1, "nonce": expected["nonce"],
+                "schema": 1, "kind": "success", "nonce": expected["nonce"],
                 "source_binding": expected["source_binding"],
-                "probe_sha256": probe_sha256,
+                "reporter": "verifier", "reporter_sha256": probe_sha256,
+                "writer_sha256": writer_sha256,
                 "expected_sha256": expected_sha256,
                 "preview_passed": True, "guest_booted": True,
                 "sddm_active": True, "hyprland_uid_1000": True,
@@ -157,9 +168,193 @@ class DesktopPreviewContractTests(unittest.TestCase):
             self.assertEqual(
                 validate_guest_report(
                     unique_json(encoded), expected, probe_sha256, expected_sha256,
+                    writer_sha256,
                 ),
                 report,
             )
+
+    def test_guest_failure_frames_are_closed_bound_and_normalized(self):
+        from image.preview.contract import (GUEST_FAILURE_CODES,
+                                            classify_guest_report)
+        expected = {"nonce": "0" * 32, "source_binding": self.source()}
+        reporters = {"provisioner": "1" * 64, "verifier": "2" * 64}
+        expected_sha256 = "3" * 64
+        writer_sha256 = "4" * 64
+
+        def classify(value):
+            raw = (json.dumps(value, sort_keys=True, separators=(",", ":"))
+                   + "\n").encode()
+            return classify_guest_report(
+                raw, expected, reporters, expected_sha256, writer_sha256)
+
+        for reporter, codes in GUEST_FAILURE_CODES.items():
+            for code in codes:
+                with self.subTest(reporter=reporter, code=code):
+                    frame = {
+                        "schema": 1, "kind": "failure",
+                        "nonce": expected["nonce"],
+                        "source_binding": expected["source_binding"],
+                        "expected_sha256": expected_sha256,
+                        "reporter": reporter,
+                        "reporter_sha256": reporters[reporter],
+                        "writer_sha256": writer_sha256, "code": code,
+                    }
+                    self.assertEqual(classify(frame), {
+                        "state": "validated-failure", "reporter": reporter,
+                        "code": code,
+                    })
+
+        cross_reporter = {
+            "schema": 1, "kind": "failure", "nonce": expected["nonce"],
+            "source_binding": expected["source_binding"],
+            "expected_sha256": expected_sha256, "reporter": "provisioner",
+            "reporter_sha256": reporters["provisioner"],
+            "writer_sha256": writer_sha256, "code": "desktop-not-ready",
+        }
+        self.assertEqual(classify(cross_reporter)["state"], "malformed")
+        self.assertEqual(classify({**cross_reporter, "extra": True})["state"],
+                         "malformed")
+
+        bound = {**cross_reporter, "code": "provision-input"}
+        for field, value in (
+            ("nonce", "f" * 32), ("source_binding", self.source() | {"source_commit": "f" * 40}),
+            ("expected_sha256", "f" * 64), ("reporter_sha256", "f" * 64),
+            ("writer_sha256", "f" * 64),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(classify({**bound, field: value})["state"], "unbound")
+
+        self.assertEqual(classify_guest_report(
+            None, expected, reporters, expected_sha256, writer_sha256), {
+                "state": "absent", "reporter": None, "code": None,
+            })
+        self.assertEqual(classify_guest_report(
+            b"", expected, reporters, expected_sha256, writer_sha256)["state"],
+            "empty")
+        self.assertEqual(classify_guest_report(
+            b'{"schema":1,"schema":1}\n', expected, reporters,
+            expected_sha256, writer_sha256)["state"], "malformed")
+
+    def test_malformed_success_frames_never_escape_normalization(self):
+        from image.preview.contract import (SCOPE, classify_guest_report,
+                                            qualification_claims)
+        expected = {"nonce": "0" * 32, "source_binding": self.source()}
+        reporters = {"provisioner": "1" * 64, "verifier": "2" * 64}
+        expected_sha256 = "3" * 64
+        writer_sha256 = "4" * 64
+        success = {
+            "schema": 1, "kind": "success", "nonce": expected["nonce"],
+            "source_binding": expected["source_binding"],
+            "expected_sha256": expected_sha256, "reporter": "verifier",
+            "reporter_sha256": reporters["verifier"],
+            "writer_sha256": writer_sha256,
+            "preview_passed": True, "guest_booted": True,
+            "sddm_active": True, "hyprland_uid_1000": True,
+            "network_interfaces": ["lo"],
+            "fixture_user": {
+                "name": "symbi-preview", "uid": 1000,
+                "password_locked": True, "non_admin": True,
+                "authorized_keys_absent": True,
+            },
+            "hyprland_pids": [1000],
+            "qualification": qualification_claims(), "scope": SCOPE,
+        }
+
+        def classify(value):
+            raw = (json.dumps(value, sort_keys=True, separators=(",", ":"))
+                   + "\n").encode()
+            return classify_guest_report(
+                raw, expected, reporters, expected_sha256, writer_sha256)
+
+        self.assertEqual(classify(success)["state"], "validated-success")
+        mutations = (
+            {"hyprland_pids": [[]]},
+            {"hyprland_pids": [2, "3"]},
+            {"hyprland_pids": [2, {}]},
+            {"hyprland_pids": [True]},
+            {"hyprland_pids": [2, 2]},
+            {"fixture_user": {**success["fixture_user"], "uid": 1000.0}},
+            {"fixture_user": {
+                **success["fixture_user"], "password_locked": 1,
+            }},
+            {"qualification": {
+                **success["qualification"], "os_qualified": 0,
+            }},
+            {"qualification": {"os_qualified": []}},
+            {"network_interfaces": [["lo"]]},
+            {"reporter": ["verifier"]},
+            {"kind": {"success": True}},
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                self.assertEqual(
+                    classify({**success, **mutation}),
+                    {"state": "malformed", "reporter": None, "code": None},
+                )
+
+    def test_guest_writer_attempts_one_bounded_write(self):
+        from image.preview import guest_report
+        binding = {
+            "nonce": "0" * 32, "source_binding": self.source(),
+            "expected_sha256": "1" * 64, "reporter": "verifier",
+            "reporter_sha256": "2" * 64, "writer_sha256": "3" * 64,
+        }
+        value = guest_report.frame(
+            binding, "failure", {"code": "desktop-not-ready"})
+        raw = guest_report.canonical(value)
+        self.assertLessEqual(len(raw), guest_report.MAX_FRAME_BYTES)
+        character = os.stat_result((stat.S_IFCHR | 0o600,) + (0,) * 9)
+        poller = mock.Mock()
+        poller.poll.return_value = [(7, select.POLLOUT)]
+        with mock.patch.object(guest_report.os, "lstat", return_value=character), \
+                mock.patch.object(guest_report.os, "open", return_value=7), \
+                mock.patch.object(guest_report.os, "fstat", return_value=character), \
+                mock.patch.object(guest_report.os, "write", return_value=len(raw)) as write, \
+                mock.patch.object(guest_report.os, "close"), \
+                mock.patch.object(guest_report.select, "poll", return_value=poller):
+            guest_report.write_frame(value, 10**20)
+        write.assert_called_once_with(7, raw)
+
+    def test_guest_report_file_read_is_capped_and_race_bound(self):
+        from image.preview import producer
+        expected = {"nonce": "0" * 32, "source_binding": self.source()}
+        reporters = {"provisioner": "1" * 64, "verifier": "2" * 64}
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "guest-report.json"
+            path.write_bytes(b"x")
+            path.chmod(0o600)
+            with mock.patch.object(
+                    producer.os, "read",
+                    return_value=b"x" * (producer.GUEST_REPORT_MAX_BYTES + 1),
+            ) as read:
+                diagnostic = producer.classify_guest_report_path(
+                    path, expected, reporters, "3" * 64, "4" * 64)
+            self.assertEqual(diagnostic["state"], "malformed")
+            read.assert_called_once_with(
+                mock.ANY, producer.GUEST_REPORT_MAX_BYTES + 1)
+
+            identity = producer.report_file_identity(path.stat())
+            changed = (*identity[:-3], identity[-3] + 1, *identity[-2:])
+            with mock.patch.object(
+                    producer, "report_file_identity",
+                    side_effect=(identity, identity, changed, identity),
+            ):
+                diagnostic = producer.classify_guest_report_path(
+                    path, expected, reporters, "3" * 64, "4" * 64)
+            self.assertEqual(diagnostic["state"], "malformed")
+
+            path.write_bytes(b"x" * (producer.GUEST_REPORT_MAX_BYTES + 1))
+            path.chmod(0o600)
+            with mock.patch.object(producer.os, "open") as opened:
+                diagnostic = producer.classify_guest_report_path(
+                    path, expected, reporters, "3" * 64, "4" * 64)
+            self.assertEqual(diagnostic["state"], "malformed")
+            opened.assert_not_called()
+
+            path.unlink()
+            self.assertEqual(producer.classify_guest_report_path(
+                path, expected, reporters, "3" * 64, "4" * 64)["state"],
+                "absent")
 
     def test_qmp_accepts_only_one_guest_poweroff(self):
         from image.preview.producer import terminal_shutdown_evidence
@@ -244,12 +439,14 @@ class DesktopPreviewContractTests(unittest.TestCase):
         self.assertNotIn("traceback", encoded.lower())
 
     def test_producer_failure_classes_are_canonical(self):
-        from image.preview.producer import canonical_failure_class
+        from image.preview.producer import (GuestReportedFailure,
+                                            canonical_failure_class)
 
         cases = (
             (EOFError("QMP closed"), "RuntimeError"),
             (BrokenPipeError("QMP write closed"), "OSError"),
             (subprocess.TimeoutExpired(["fixed"], 1), "TimeoutExpired"),
+            (GuestReportedFailure("closed diagnostic"), "RuntimeError"),
             (TypeError("private detail"), "UnknownFailure"),
         )
         for error, expected in cases:
@@ -264,8 +461,13 @@ class DesktopPreviewContractTests(unittest.TestCase):
 
         nonce = "2" * 32
         expected_sha256 = "3" * 64
+        diagnostic = {
+            "state": "validated-failure", "reporter": "verifier",
+            "code": "desktop-not-ready",
+        }
         checkpoint = build_failure_checkpoint(
             self.source(), nonce, expected_sha256, "guest-boot", "RuntimeError",
+            diagnostic,
         )
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -284,7 +486,7 @@ class DesktopPreviewContractTests(unittest.TestCase):
             retained = json.loads((root / hosted.SAFE_FAILURE).read_text())
             self.assertEqual(retained, build_failure_receipt(
                 self.source(), "guest-boot", "RuntimeError",
-                run_id=7, run_attempt=2,
+                run_id=7, run_attempt=2, diagnostic=diagnostic,
             ))
             info = (root / hosted.SAFE_FAILURE).stat()
             self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
@@ -307,6 +509,10 @@ class DesktopPreviewContractTests(unittest.TestCase):
             {**valid, "expected_sha256": "5" * 64},
             {**valid, "source_binding": {
                 **valid["source_binding"], "source_commit": "6" * 40,
+            }},
+            {**valid, "guest_diagnostic": {
+                "state": "validated-failure", "reporter": "provisioner",
+                "code": "desktop-not-ready",
             }},
         )
         for index, checkpoint in enumerate(mutations):
@@ -361,6 +567,9 @@ class DesktopPreviewContractTests(unittest.TestCase):
                 "failure": "TimeoutExpired: private detail",
             }, self.source(), 7, 2), {
                 "stage": "guest-boot", "error_class": "TimeoutExpired",
+                "guest_diagnostic": {
+                    "state": "not-applicable", "reporter": None, "code": None,
+                },
             })
             self.assertEqual(hosted._failure_from_atomic(root, {
                 "commands": [{
@@ -369,6 +578,9 @@ class DesktopPreviewContractTests(unittest.TestCase):
                 "failure": "CalledProcessError: private detail",
             }, self.source(), 7, 2), {
                 "stage": "guest-boot", "error_class": "CalledProcessError",
+                "guest_diagnostic": {
+                    "state": "not-applicable", "reporter": None, "code": None,
+                },
             })
 
     def test_safe_failure_rejects_symlink_without_changing_target(self):
@@ -414,7 +626,12 @@ class DesktopPreviewContractTests(unittest.TestCase):
                     self.assertEqual(hosted._failure_from_atomic(
                         root, {"failure": "TimeoutExpired: private"},
                         self.source(), 7, 2,
-                    ), {"stage": "initialization", "error_class": "TimeoutExpired"})
+                    ), {
+                        "stage": "initialization", "error_class": "TimeoutExpired",
+                        "guest_diagnostic": {
+                            "state": "not-applicable", "reporter": None, "code": None,
+                        },
+                    })
 
     def test_safe_failure_accepts_only_the_bound_root_authored_receipt(self):
         from image.preview import hosted
@@ -423,13 +640,20 @@ class DesktopPreviewContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             (root / ".cache").mkdir()
+            diagnostic = {
+                "state": "validated-failure", "reporter": "verifier",
+                "code": "desktop-not-ready",
+            }
             hosted._write_safe_failure_receipt(root, build_failure_receipt(
                 self.source(), "guest-report", "ValueError",
-                run_id=7, run_attempt=2,
+                run_id=7, run_attempt=2, diagnostic=diagnostic,
             ))
             self.assertEqual(hosted._failure_from_atomic(
                 root, {}, self.source(), 7, 2,
-            ), {"stage": "guest-report", "error_class": "ValueError"})
+            ), {
+                "stage": "guest-report", "error_class": "ValueError",
+                "guest_diagnostic": diagnostic,
+            })
 
 
 class DesktopPreviewCommandLogTests(unittest.TestCase):

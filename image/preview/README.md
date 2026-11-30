@@ -38,8 +38,15 @@ the source-bound receipt. Its surrounding boot phase keeps a ten-minute cleanup
 margin. After that proven guest poweroff, the producer compresses the disk as
 qcow2, runs `qemu-img check`, records the exact byte length and SHA-256, and
 retains it for two days. Success and failure both produce one compact source-bound
-receipt. Failure diagnostics are limited to a fixed stage and exception class;
-raw guest and controller logs are not uploaded.
+receipt. The provisioner and observer can emit one canonical, 4 KiB maximum
+failure frame containing only a fixed reporter and reporter-specific code. The
+host binds it to the run nonce, selected source, expected input, reporter and
+shared-writer hashes, then retains only `state`, `reporter` and `code` from a
+closed vocabulary. Missing, empty, malformed and unbound reports remain distinct
+fixed states. These frames are debugging hints from the disposable guest, not an
+independent trust boundary: a compromised guest can forge them, while the binding
+only prevents stale or cross-run attribution. Raw guest and controller logs,
+exception text, commands, paths and environment values are not uploaded.
 
 Every OS, release, signature, security, containment, update, rollback, Landlock
 and container qualification flag is false. This path does not check the complete

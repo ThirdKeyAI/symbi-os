@@ -9,8 +9,9 @@ OnFailure=poweroff.target
 Type=oneshot
 RemainAfterExit=yes
 ImportCredential=symbi-preview-provision.py
+ImportCredential=symbi-report.py
 ImportCredential=symbi-preview-expected.json
-ExecStart=/usr/bin/python3 %d/symbi-preview-provision.py %d/symbi-preview-expected.json
+ExecStart=/usr/bin/python3 %d/symbi-preview-provision.py %d/symbi-preview-expected.json %d/symbi-report.py
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LANG=C.UTF-8
 UMask=0077

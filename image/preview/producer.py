@@ -14,16 +14,18 @@ import time
 try:
     from .contract import (
         ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, GUEST_BOOT_TIMEOUT_SECONDS,
-        HOST_BOOT_BUDGET_SECONDS, SCOPE, VIRTUAL_DISK_BYTES,
-        build_failure_checkpoint, exact_hex, qemu_arguments,
+        GUEST_REPORT_MAX_BYTES, HOST_BOOT_BUDGET_SECONDS, SCOPE,
+        VIRTUAL_DISK_BYTES, build_failure_checkpoint, classify_guest_report,
+        exact_hex, guest_diagnostic, qemu_arguments,
         qualification_claims, unique_json, validate_guest_report,
         validate_shutdown_evidence, validate_source_binding,
     )
 except ImportError:
     from contract import (
         ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, GUEST_BOOT_TIMEOUT_SECONDS,
-        HOST_BOOT_BUDGET_SECONDS, SCOPE, VIRTUAL_DISK_BYTES,
-        build_failure_checkpoint, exact_hex, qemu_arguments,
+        GUEST_REPORT_MAX_BYTES, HOST_BOOT_BUDGET_SECONDS, SCOPE,
+        VIRTUAL_DISK_BYTES, build_failure_checkpoint, classify_guest_report,
+        exact_hex, guest_diagnostic, qemu_arguments,
         qualification_claims, unique_json, validate_guest_report,
         validate_shutdown_evidence, validate_source_binding,
     )
@@ -44,8 +46,14 @@ FATAL_QMP_EVENTS = {"GUEST_PANICKED", "RESET", "STOP", "WATCHDOG"}
 MAX_COMMAND_LOG_BYTES = 4 * 1024**2
 
 
+class GuestReportedFailure(RuntimeError):
+    """The bound guest frame reported a closed failure code."""
+
+
 def canonical_failure_class(error):
     """Reduce private exception detail to the reviewed public-safe classes."""
+    if isinstance(error, GuestReportedFailure):
+        return "RuntimeError"
     if isinstance(error, subprocess.TimeoutExpired):
         return "TimeoutExpired"
     if isinstance(error, subprocess.CalledProcessError):
@@ -138,9 +146,69 @@ def bounded_regular(path, maximum):
     return info
 
 
+def classify_guest_report_path(path, expected, reporter_hashes,
+                               expected_sha256, writer_sha256):
+    """Read one private QEMU output without retaining any guest-controlled text."""
+    path = Path(path)
+    try:
+        before = path.lstat()
+    except FileNotFoundError:
+        return guest_diagnostic("absent")
+    except OSError:
+        return guest_diagnostic("malformed")
+    if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+            or before.st_uid != os.geteuid() or before.st_gid != os.getegid()
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_size > GUEST_REPORT_MAX_BYTES):
+        return guest_diagnostic("malformed")
+    before_identity = report_file_identity(before)
+    descriptor = None
+    close_failed = False
+    try:
+        descriptor = os.open(
+            path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+        opened = os.fstat(descriptor)
+        if (not stat.S_ISREG(opened.st_mode)
+                or report_file_identity(opened) != before_identity):
+            raise ValueError("Desktop-preview report descriptor changed")
+        raw = b""
+        while len(raw) <= GUEST_REPORT_MAX_BYTES:
+            block = os.read(
+                descriptor, GUEST_REPORT_MAX_BYTES + 1 - len(raw))
+            if not block:
+                break
+            raw += block
+        after_descriptor = os.fstat(descriptor)
+        after_path = path.lstat()
+    except (OSError, ValueError):
+        return guest_diagnostic("malformed")
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                close_failed = True
+    if (close_failed or len(raw) > GUEST_REPORT_MAX_BYTES
+            or report_file_identity(after_descriptor) != before_identity
+            or report_file_identity(after_path) != before_identity
+            or len(raw) != after_descriptor.st_size):
+        return guest_diagnostic("malformed")
+    return classify_guest_report(
+        raw, expected, reporter_hashes, expected_sha256, writer_sha256)
+
+
 def path_identity(info):
     return (info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode),
             stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid, info.st_nlink)
+
+
+def report_file_identity(info):
+    """Bind report reads to one unchanged regular-file snapshot."""
+    return (
+        info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode),
+        stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid, info.st_nlink,
+        info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
 
 
 def _exact_keys(value, keys, description):
@@ -502,17 +570,27 @@ def main():
     stage = "source-intake"
     child = None
     qmp_socket_identity = None
+    reporter_hashes = None
+    writer_sha256 = None
     result = {
         "schema": 1, "preview_passed": False, "source_binding": source,
         "qualification": qualification_claims(), "scope": SCOPE,
+        "guest_diagnostic": guest_diagnostic("not-applicable"),
     }
     try:
         bounded_regular(raw, VIRTUAL_DISK_BYTES)
         if (raw.stat().st_size != VIRTUAL_DISK_BYTES
                 or digest(raw) != expected["installed_raw_sha256"]):
             raise ValueError("Installed preview disk changed")
-        for name in ("contract.py", "p.service", "v.service", "provision.py", "verify.py"):
+        for name in (
+                "contract.py", "p.service", "v.service", "provision.py", "verify.py",
+                "guest_report.py"):
             bounded_regular(inputs / name, 256 * 1024)
+        reporter_hashes = {
+            "provisioner": digest(inputs / "provision.py"),
+            "verifier": digest(inputs / "verify.py"),
+        }
+        writer_sha256 = digest(inputs / "guest_report.py")
         for path in (work, private, public):
             path.mkdir(mode=0o700)
         private_identity = path_identity(private.lstat())
@@ -526,14 +604,21 @@ def main():
         stage = "guest-boot"
         boot_started = time.monotonic()
         boot_deadline = boot_started + GUEST_BOOT_TIMEOUT_SECONDS
+        result["guest_diagnostic"] = guest_diagnostic("absent")
 
         def check_guest_outputs():
             for path, maximum in (
                     (private / "qemu.log", 2 * 1024**2),
                     (private / "guest-serial.log", 4 * 1024**2),
-                    (private / "guest-report.json", 64 * 1024)):
+                    (private / "guest-report.json", GUEST_REPORT_MAX_BYTES)):
                 if path.exists() and path.stat().st_size > maximum:
                     raise ValueError("Desktop-preview guest output exceeded its bound")
+            diagnostic = classify_guest_report_path(
+                private / "guest-report.json", expected, reporter_hashes,
+                expected_sha256, writer_sha256)
+            result["guest_diagnostic"] = diagnostic
+            if diagnostic["state"] == "validated-failure":
+                raise GuestReportedFailure("Desktop-preview guest reported failure")
 
         with (private / "qemu.log").open("x") as log:
             previous_umask = os.umask(0o077)
@@ -559,10 +644,18 @@ def main():
         )
         stage = "guest-report"
         report_path = private / "guest-report.json"
-        bounded_regular(report_path, 64 * 1024)
+        bounded_regular(report_path, GUEST_REPORT_MAX_BYTES)
+        diagnostic = classify_guest_report_path(
+            report_path, expected, reporter_hashes, expected_sha256, writer_sha256)
+        result["guest_diagnostic"] = diagnostic
+        if diagnostic["state"] == "validated-failure":
+            raise GuestReportedFailure("Desktop-preview guest reported failure")
+        if diagnostic["state"] != "validated-success":
+            raise ValueError("Desktop-preview guest report was not validated success")
         report = unique_json(report_path.read_bytes())
         validate_guest_report(
-            report, expected, digest(inputs / "verify.py"), digest(inputs / "expected.json"),
+            report, expected, reporter_hashes["verifier"], expected_sha256,
+            writer_sha256,
         )
         stage = "artifact-compression"
         artifact_path = public / ARTIFACT_NAME
@@ -598,9 +691,18 @@ def main():
             "installed_raw_sha256": expected["installed_raw_sha256"],
             "oci_manifest_digest": expected["oci_manifest_digest"],
             "shutdown": shutdown, "scope": SCOPE,
+            "guest_diagnostic": diagnostic,
         }
     except Exception as error:
         failure_class = canonical_failure_class(error)
+        if (stage in {"guest-boot", "guest-report"}
+                and reporter_hashes is not None and writer_sha256 is not None):
+            try:
+                result["guest_diagnostic"] = classify_guest_report_path(
+                    private / "guest-report.json", expected, reporter_hashes,
+                    expected_sha256, writer_sha256)
+            except Exception:
+                result["guest_diagnostic"] = guest_diagnostic("malformed")
         result.update({
             "failure_stage": stage,
             "failure_class": failure_class,
@@ -608,6 +710,7 @@ def main():
         try:
             write_failure_checkpoint(output, build_failure_checkpoint(
                 source, expected["nonce"], expected_sha256, stage, failure_class,
+                result["guest_diagnostic"],
             ))
         except Exception:
             # A diagnostic must never replace the primary production failure.

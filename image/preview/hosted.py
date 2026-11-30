@@ -14,10 +14,9 @@ from image.preview.contract import (
     ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, FAILURE_CLASSES, FAILURE_STAGES,
     GUEST_BOOT_TIMEOUT_SECONDS, HOST_BOOT_BUDGET_SECONDS,
     PRODUCER_TIMEOUT_SECONDS, SCOPE, SDDM_CONFIGURATION, VIRTUAL_DISK_BYTES,
-    build_failure_receipt,
-    build_success_receipt,
-    qualification_claims, unique_json, validate_artifact, validate_receipt,
-    validate_failure_checkpoint, validate_shutdown_evidence,
+    build_failure_receipt, build_success_receipt, guest_diagnostic,
+    qualification_claims, unique_json, validate_artifact,
+    validate_receipt, validate_failure_checkpoint, validate_shutdown_evidence,
     validate_source_binding,
 )
 from image.preview.producer import LIMITS
@@ -197,7 +196,7 @@ def _validate_producer_success(result, source, installed_raw_sha256, manifest_di
         "hyprland_uid_1000", "source_binding", "qualification", "artifact",
         "guest_report_sha256", "boot_elapsed_seconds", "guest_boot_timeout_seconds",
         "host_boot_budget_seconds", "installed_raw_sha256", "oci_manifest_digest",
-        "shutdown", "scope", "limits", "cgroup_final",
+        "shutdown", "scope", "limits", "cgroup_final", "guest_diagnostic",
     }
     if (not isinstance(result, dict) or set(result) != expected_keys
             or result.get("schema") != 1 or result.get("preview_passed") is not True
@@ -215,6 +214,8 @@ def _validate_producer_success(result, source, installed_raw_sha256, manifest_di
             or not re.fullmatch(r"[0-9a-f]{64}", result.get("guest_report_sha256", ""))
             or result.get("scope") != SCOPE):
         raise ValueError("Desktop-preview producer result is incomplete")
+    if result.get("guest_diagnostic") != guest_diagnostic("validated-success"):
+        raise ValueError("Desktop-preview producer success lacks guest validation")
     validate_artifact(result.get("artifact"))
     validate_shutdown_evidence(result.get("shutdown"))
     _validate_resources(result)
@@ -237,6 +238,7 @@ def _retain_safe_failure(root, output, source, nonce, expected_sha256,
     receipt = build_failure_receipt(
         source, checkpoint["failure_stage"], checkpoint["failure_class"],
         run_id=run_id, run_attempt=run_attempt,
+        diagnostic=checkpoint["guest_diagnostic"],
     )
     _write_safe_failure_receipt(root, receipt)
     return True
@@ -251,6 +253,7 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
     inputs = storage / "preview-input"
     inputs.mkdir(mode=0o755)
     for name in ("contract.py", "producer.py", "provision.py", "verify.py",
+                 "guest_report.py",
                  "p.service", "v.service"):
         shutil.copyfile(root / "image/preview" / name, inputs / name)
         (inputs / name).chmod(0o644)
@@ -319,6 +322,7 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
         "preview_passed": True, "guest_booted": True, "sddm_active": True,
         "hyprland_uid_1000": True, "source_binding": source, "artifact": artifact,
         "guest_report_sha256": result["guest_report_sha256"],
+        "guest_diagnostic": result["guest_diagnostic"],
         "shutdown": result["shutdown"],
         "oci_manifest_digest": manifest_digest,
         "installed_raw_sha256": installed_raw_sha256,
@@ -337,7 +341,10 @@ def _failure_from_atomic(root, record, source, run_id, run_attempt):
                 and receipt.get("workflow") == {
                     "run_id": run_id, "run_attempt": run_attempt,
                 }):
-            return receipt["failure"]
+            return {
+                **receipt["failure"],
+                "guest_diagnostic": receipt["guest_diagnostic"],
+            }
     except (OSError, ValueError, TypeError):
         pass
     stage = "initialization"
@@ -362,7 +369,10 @@ def _failure_from_atomic(root, record, source, run_id, run_attempt):
     candidate = failure.split(":", 1)[0] if isinstance(failure, str) else None
     if candidate in FAILURE_CLASSES:
         error_class = candidate
-    return {"stage": stage, "error_class": error_class}
+    return {
+        "stage": stage, "error_class": error_class,
+        "guest_diagnostic": guest_diagnostic("not-applicable"),
+    }
 
 
 def _remove_artifact(path):
@@ -415,6 +425,7 @@ def finalize(root):
             preview["oci_manifest_digest"], preview["installed_raw_sha256"],
             preview["shutdown"],
             run_id=run_id, run_attempt=run_attempt,
+            diagnostic=preview["guest_diagnostic"],
         )
     else:
         _remove_artifact(artifact_directory)
@@ -422,6 +433,7 @@ def finalize(root):
         receipt = build_failure_receipt(
             source, failure["stage"], failure["error_class"],
             run_id=run_id, run_attempt=run_attempt,
+            diagnostic=failure["guest_diagnostic"],
         )
     evidence = root / EVIDENCE_DIRECTORY
     evidence.mkdir(mode=0o755)

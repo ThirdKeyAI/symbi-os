@@ -38,6 +38,22 @@ FAILURE_CLASSES = {
     "OSError", "RuntimeError", "TimeoutError", "TimeoutExpired", "ValueError",
     "UnknownFailure",
 }
+GUEST_REPORT_MAX_BYTES = 4096
+GUEST_REPORTERS = {"provisioner", "verifier"}
+GUEST_FAILURE_CODES = {
+    "provisioner": {
+        "provision-input", "provision-account", "sddm-policy",
+        "network-policy", "unexpected",
+    },
+    "verifier": {
+        "provision-input", "desktop-not-ready", "account-policy",
+        "sddm-policy", "network-policy", "unexpected",
+    },
+}
+GUEST_DIAGNOSTIC_STATES = {
+    "not-applicable", "absent", "empty", "malformed", "unbound",
+    "validated-failure", "validated-success",
+}
 FAILURE_CHECKPOINT_NAME = "failure.json"
 SDDM_CONFIGURATION = """# HIGHLY EXPERIMENTAL disposable desktop preview only.
 # The locked account has no password, key, or administrative group.
@@ -73,8 +89,9 @@ def qualification_claims():
     return {name: False for name in QUALIFICATION_FLAGS}
 
 
-def build_failure_checkpoint(source, nonce, expected_sha256, stage, error_class):
-    """Build one source-bound, content-free producer failure checkpoint."""
+def build_failure_checkpoint(source, nonce, expected_sha256, stage, error_class,
+                             diagnostic=None):
+    """Build one source-bound producer checkpoint with a closed diagnostic."""
     if (not exact_hex(nonce, 32) or not exact_hex(expected_sha256, 64)
             or stage not in FAILURE_STAGES or error_class not in FAILURE_CLASSES):
         raise ValueError("Invalid desktop-preview failure checkpoint")
@@ -85,6 +102,8 @@ def build_failure_checkpoint(source, nonce, expected_sha256, stage, error_class)
         "expected_sha256": expected_sha256,
         "failure_stage": stage,
         "failure_class": error_class,
+        "guest_diagnostic": validate_guest_diagnostic(
+            guest_diagnostic("not-applicable") if diagnostic is None else diagnostic),
     }
 
 
@@ -92,12 +111,13 @@ def validate_failure_checkpoint(value, source, nonce, expected_sha256):
     """Accept only the exact checkpoint for this producer invocation."""
     if (not isinstance(value, dict) or set(value) != {
             "schema", "source_binding", "nonce", "expected_sha256",
-            "failure_stage", "failure_class",
+            "failure_stage", "failure_class", "guest_diagnostic",
     } or type(value.get("schema")) is not int):
         raise ValueError("Malformed desktop-preview failure checkpoint")
     expected = build_failure_checkpoint(
         source, nonce, expected_sha256,
         value.get("failure_stage"), value.get("failure_class"),
+        value.get("guest_diagnostic"),
     )
     if value != expected:
         raise ValueError("Unbound desktop-preview failure checkpoint")
@@ -160,6 +180,7 @@ def _firmware_arguments():
         ("systemd.extra-unit.v.service", "v.service"),
         ("symbi-preview-provision.py", "provision.py"),
         ("symbi-preview-verify.py", "verify.py"),
+        ("symbi-report.py", "guest_report.py"),
         ("symbi-preview-expected.json", "expected.json"),
     )
     result = []
@@ -219,14 +240,34 @@ def validate_artifact(value):
     return value
 
 
+def guest_diagnostic(state, reporter=None, code=None):
+    if (not isinstance(state, str) or state not in GUEST_DIAGNOSTIC_STATES
+            or (state == "validated-failure" and (
+                not isinstance(reporter, str) or reporter not in GUEST_REPORTERS
+                or not isinstance(code, str)
+                or code not in GUEST_FAILURE_CODES[reporter]))
+            or (state != "validated-failure" and (reporter is not None or code is not None))):
+        raise ValueError("Invalid desktop-preview guest diagnostic")
+    return {"state": state, "reporter": reporter, "code": code}
+
+
+def validate_guest_diagnostic(value):
+    if not isinstance(value, dict) or set(value) != {"state", "reporter", "code"}:
+        raise ValueError("Invalid desktop-preview guest diagnostic schema")
+    return guest_diagnostic(value["state"], value["reporter"], value["code"])
+
+
 def build_success_receipt(source, artifact, guest_report_sha256,
                           oci_manifest_digest, installed_raw_sha256, shutdown, *,
-                          run_id, run_attempt):
+                          run_id, run_attempt, diagnostic):
     if (not isinstance(oci_manifest_digest, str)
             or not oci_manifest_digest.startswith("sha256:")
             or not exact_hex(oci_manifest_digest[7:], 64)
             or not exact_hex(installed_raw_sha256, 64)):
         raise ValueError("Incomplete desktop-preview installation binding")
+    diagnostic = validate_guest_diagnostic(diagnostic)
+    if diagnostic != guest_diagnostic("validated-success"):
+        raise ValueError("Desktop-preview success requires validated guest success")
     return {
         "schema": 1, "highly_experimental": True, "preview_passed": True,
         "guest_booted": True, "sddm_active": True, "hyprland_uid_1000": True,
@@ -238,11 +279,13 @@ def build_success_receipt(source, artifact, guest_report_sha256,
             "installed_raw_sha256": installed_raw_sha256,
         },
         "guest_report_sha256": guest_report_sha256,
+        "guest_diagnostic": diagnostic,
         "shutdown": validate_shutdown_evidence(shutdown), "scope": SCOPE,
     }
 
 
-def build_failure_receipt(source, stage, error_class, *, run_id, run_attempt):
+def build_failure_receipt(source, stage, error_class, *, run_id, run_attempt,
+                          diagnostic=None):
     if stage not in FAILURE_STAGES or error_class not in FAILURE_CLASSES:
         raise ValueError("Unreviewed desktop-preview failure diagnostic")
     return {
@@ -251,6 +294,8 @@ def build_failure_receipt(source, stage, error_class, *, run_id, run_attempt):
         "qcow2_retained": False, "qualification": qualification_claims(),
         "source_binding": validate_source_binding(source),
         "workflow": _workflow(run_id, run_attempt),
+        "guest_diagnostic": validate_guest_diagnostic(
+            guest_diagnostic("not-applicable") if diagnostic is None else diagnostic),
         "failure": {"stage": stage, "error_class": error_class}, "scope": SCOPE,
     }
 
@@ -263,6 +308,7 @@ def validate_receipt(value):
         "schema", "highly_experimental", "preview_passed", "guest_booted",
         "sddm_active", "hyprland_uid_1000", "qcow2_retained", "qualification",
         "source_binding", "workflow", "scope",
+        "guest_diagnostic",
     }
     expected = common | ({"artifact", "installation", "guest_report_sha256", "shutdown"}
                          if success else {"failure"})
@@ -272,11 +318,14 @@ def validate_receipt(value):
             or value.get("scope") != SCOPE):
         raise ValueError("Invalid desktop-preview receipt")
     validate_source_binding(value.get("source_binding"))
+    validate_guest_diagnostic(value.get("guest_diagnostic"))
     _workflow(**value.get("workflow", {}))
     if success:
         if (value.get("guest_booted") is not True or value.get("sddm_active") is not True
                 or value.get("hyprland_uid_1000") is not True
                 or value.get("qcow2_retained") is not True
+                or value.get("guest_diagnostic") != guest_diagnostic(
+                    "validated-success")
                 or not exact_hex(value.get("guest_report_sha256"), 64)):
             raise ValueError("Incomplete desktop-preview success receipt")
         validate_artifact(value.get("artifact"))
@@ -302,34 +351,141 @@ def validate_receipt(value):
     return value
 
 
-def validate_guest_report(report, expected, probe_sha256, expected_sha256):
-    keys = {
-        "schema", "nonce", "source_binding", "probe_sha256", "expected_sha256",
+def classify_guest_report(raw, expected, reporter_hashes, expected_sha256,
+                          writer_sha256):
+    """Return only a closed diagnostic for an untrusted guest frame."""
+    if raw is None:
+        return guest_diagnostic("absent")
+    if raw == b"":
+        return guest_diagnostic("empty")
+    if (not isinstance(raw, bytes) or len(raw) > GUEST_REPORT_MAX_BYTES
+            or not raw.endswith(b"\n")):
+        return guest_diagnostic("malformed")
+    try:
+        report = unique_json(raw)
+    except (RecursionError, UnicodeDecodeError, ValueError):
+        return guest_diagnostic("malformed")
+    common = {
+        "schema", "kind", "nonce", "source_binding", "expected_sha256",
+        "reporter", "reporter_sha256", "writer_sha256",
+    }
+    kind = report.get("kind")
+    reporter = report.get("reporter")
+    success_keys = common | {
         "preview_passed", "guest_booted", "sddm_active", "hyprland_uid_1000",
         "network_interfaces", "fixture_user", "hyprland_pids", "qualification",
         "scope",
     }
+    failure_keys = common | {"code"}
+    if (type(report.get("schema")) is not int or report.get("schema") != 1
+            or not isinstance(kind, str) or kind not in {"failure", "success"}
+            or set(report) != (failure_keys if kind == "failure" else success_keys)
+            or not isinstance(reporter, str) or reporter not in GUEST_REPORTERS):
+        return guest_diagnostic("malformed")
+    if (kind == "failure"
+            and (not isinstance(report.get("code"), str)
+                 or report["code"] not in GUEST_FAILURE_CODES[reporter])):
+        return guest_diagnostic("malformed")
+    if kind == "success" and reporter != "verifier":
+        return guest_diagnostic("malformed")
+    try:
+        canonical = (json.dumps(
+            report, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ) + "\n").encode()
+    except (RecursionError, TypeError, ValueError):
+        return guest_diagnostic("malformed")
+    if raw != canonical:
+        return guest_diagnostic("malformed")
+    try:
+        unbound = (
+            not isinstance(reporter_hashes, dict)
+            or set(reporter_hashes) != GUEST_REPORTERS
+            or report.get("nonce") != expected.get("nonce")
+            or report.get("source_binding") != expected.get("source_binding")
+            or report.get("expected_sha256") != expected_sha256
+            or report.get("reporter_sha256") != reporter_hashes[reporter]
+            or report.get("writer_sha256") != writer_sha256
+        )
+    except (RecursionError, TypeError):
+        unbound = True
+    if unbound:
+        return guest_diagnostic("unbound")
+    if kind == "failure":
+        return guest_diagnostic("validated-failure", reporter, report["code"])
+    fixture = report.get("fixture_user")
+    qualification = report.get("qualification")
+    pids = report.get("hyprland_pids")
+    if (report.get("preview_passed") is not True
+            or report.get("guest_booted") is not True
+            or report.get("sddm_active") is not True
+            or report.get("hyprland_uid_1000") is not True
+            or report.get("network_interfaces") != ["lo"]
+            or not isinstance(fixture, dict)
+            or set(fixture) != {
+                "name", "uid", "password_locked", "non_admin",
+                "authorized_keys_absent",
+            }
+            or fixture.get("name") != USERNAME
+            or type(fixture.get("uid")) is not int or fixture["uid"] != 1000
+            or fixture.get("password_locked") is not True
+            or fixture.get("non_admin") is not True
+            or fixture.get("authorized_keys_absent") is not True
+            or not isinstance(pids, list) or not pids
+            or any(type(pid) is not int or pid <= 1 for pid in pids)
+            or pids != sorted(set(pids))
+            or not isinstance(qualification, dict)
+            or set(qualification) != set(QUALIFICATION_FLAGS)
+            or any(qualification.get(name) is not False
+                   for name in QUALIFICATION_FLAGS)
+            or report.get("scope") != SCOPE):
+        return guest_diagnostic("malformed")
+    return guest_diagnostic("validated-success")
+
+
+def validate_guest_report(report, expected, reporter_sha256, expected_sha256,
+                          writer_sha256):
+    keys = {
+        "schema", "kind", "nonce", "source_binding", "reporter",
+        "reporter_sha256", "writer_sha256", "expected_sha256",
+        "preview_passed", "guest_booted", "sddm_active", "hyprland_uid_1000",
+        "network_interfaces", "fixture_user", "hyprland_pids", "qualification",
+        "scope",
+    }
+    fixture = report.get("fixture_user") if isinstance(report, dict) else None
+    qualification = report.get("qualification") if isinstance(report, dict) else None
+    pids = report.get("hyprland_pids") if isinstance(report, dict) else None
     if (not isinstance(report, dict) or set(report) != keys
             or type(report.get("schema")) is not int or report["schema"] != 1
+            or report.get("kind") != "success"
             or report.get("nonce") != expected.get("nonce")
             or report.get("source_binding") != validate_source_binding(
                 expected.get("source_binding"))
-            or report.get("probe_sha256") != probe_sha256
+            or report.get("reporter") != "verifier"
+            or report.get("reporter_sha256") != reporter_sha256
+            or report.get("writer_sha256") != writer_sha256
             or report.get("expected_sha256") != expected_sha256
             or report.get("preview_passed") is not True
             or report.get("guest_booted") is not True
             or report.get("sddm_active") is not True
             or report.get("hyprland_uid_1000") is not True
             or report.get("network_interfaces") != ["lo"]
-            or report.get("fixture_user") != {
-                "name": USERNAME, "uid": 1000, "password_locked": True,
-                "non_admin": True, "authorized_keys_absent": True,
+            or not isinstance(fixture, dict)
+            or set(fixture) != {
+                "name", "uid", "password_locked", "non_admin",
+                "authorized_keys_absent",
             }
-            or not isinstance(report.get("hyprland_pids"), list)
-            or not report["hyprland_pids"]
-            or report["hyprland_pids"] != sorted(set(report["hyprland_pids"]))
-            or any(type(pid) is not int or pid <= 1 for pid in report["hyprland_pids"])
-            or report.get("qualification") != qualification_claims()
+            or fixture.get("name") != USERNAME
+            or type(fixture.get("uid")) is not int or fixture["uid"] != 1000
+            or fixture.get("password_locked") is not True
+            or fixture.get("non_admin") is not True
+            or fixture.get("authorized_keys_absent") is not True
+            or not isinstance(pids, list) or not pids
+            or any(type(pid) is not int or pid <= 1 for pid in pids)
+            or pids != sorted(set(pids))
+            or not isinstance(qualification, dict)
+            or set(qualification) != set(QUALIFICATION_FLAGS)
+            or any(qualification.get(name) is not False
+                   for name in QUALIFICATION_FLAGS)
             or report.get("scope") != SCOPE):
         raise ValueError("Desktop-preview guest report is incomplete or unbound")
     return report
