@@ -4,7 +4,6 @@ ConditionPathExists=!/etc/initrd-release
 Wants=sddm.service
 Requires=p.service
 After=p.service sddm.service
-OnFailure=poweroff.target
 SuccessAction=poweroff
 
 [Service]

@@ -18,6 +18,15 @@ User=symbi-preview
 Session=symbi.desktop
 Relogin=true
 """
+SYSTEMCTL_OFFLINE = (
+    "/usr/bin/systemctl", "--root=/", "--no-reload", "--quiet",
+)
+SELECT_GRAPHICAL_TARGET_COMMAND = (
+    *SYSTEMCTL_OFFLINE, "set-default", "graphical.target",
+)
+ENABLE_DISPLAY_MANAGER_COMMAND = (
+    *SYSTEMCTL_OFFLINE, "enable", "--force", "sddm.service",
+)
 
 
 def digest(path):
@@ -93,8 +102,8 @@ def main():
     with autologin.open("x") as stream:
         stream.write(SDDM_CONFIGURATION)
     autologin.chmod(0o644)
-    run(["/usr/bin/systemctl", "set-default", "graphical.target"])
-    run(["/usr/bin/systemctl", "enable", "sddm.service"])
+    run(SELECT_GRAPHICAL_TARGET_COMMAND)
+    run(ENABLE_DISPLAY_MANAGER_COMMAND)
     state = {
         "schema": 1, "nonce": expected["nonce"],
         "source_binding": expected["source_binding"],

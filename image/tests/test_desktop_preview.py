@@ -123,6 +123,44 @@ class DesktopPreviewContractTests(unittest.TestCase):
         })
         self.assertTrue(all(value is False for value in receipt["qualification"].values()))
 
+    def test_intended_guest_report_shape_matches_validator_contract(self):
+        from image.preview import verify
+        from image.preview.contract import unique_json, validate_guest_report
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            expected_path = root / "expected.json"
+            probe_path = root / "verify.py"
+            expected = {"nonce": "0" * 32, "source_binding": self.source()}
+            expected_path.write_text(json.dumps(expected, sort_keys=True) + "\n")
+            probe_path.write_bytes(b"preview verifier bytes\n")
+            probe_sha256 = hashlib.sha256(probe_path.read_bytes()).hexdigest()
+            expected_sha256 = hashlib.sha256(expected_path.read_bytes()).hexdigest()
+            report = {
+                "schema": 1, "nonce": expected["nonce"],
+                "source_binding": expected["source_binding"],
+                "probe_sha256": probe_sha256,
+                "expected_sha256": expected_sha256,
+                "preview_passed": True, "guest_booted": True,
+                "sddm_active": True, "hyprland_uid_1000": True,
+                "network_interfaces": ["lo"],
+                "fixture_user": {
+                    "name": verify.USERNAME, "uid": 1000,
+                    "password_locked": True, "non_admin": True,
+                    "authorized_keys_absent": True,
+                },
+                "hyprland_pids": [1000],
+                "qualification": verify.QUALIFICATION,
+                "scope": verify.SCOPE,
+            }
+            encoded = (json.dumps(report, sort_keys=True) + "\n").encode()
+            self.assertEqual(
+                validate_guest_report(
+                    unique_json(encoded), expected, probe_sha256, expected_sha256,
+                ),
+                report,
+            )
+
     def test_qmp_accepts_only_one_guest_poweroff(self):
         from image.preview.producer import terminal_shutdown_evidence
         poweroff = qmp_event(
@@ -381,6 +419,42 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
         from image.preview.contract import SDDM_CONFIGURATION as host_configuration
         from image.preview.provision import SDDM_CONFIGURATION as guest_configuration
         self.assertEqual(guest_configuration, host_configuration)
+
+    def test_provision_uses_exact_offline_systemctl_commands(self):
+        from image.preview import provision
+
+        self.assertEqual(provision.SYSTEMCTL_OFFLINE, (
+            "/usr/bin/systemctl", "--root=/", "--no-reload", "--quiet",
+        ))
+        self.assertEqual(provision.SELECT_GRAPHICAL_TARGET_COMMAND, (
+            *provision.SYSTEMCTL_OFFLINE, "set-default", "graphical.target",
+        ))
+        self.assertEqual(provision.ENABLE_DISPLAY_MANAGER_COMMAND, (
+            *provision.SYSTEMCTL_OFFLINE, "enable", "--force", "sddm.service",
+        ))
+        source = Path(provision.__file__).read_text()
+        self.assertIn("run(SELECT_GRAPHICAL_TARGET_COMMAND)", source)
+        self.assertIn("run(ENABLE_DISPLAY_MANAGER_COMMAND)", source)
+        self.assertNotIn(
+            'run(["/usr/bin/systemctl", "set-default", "graphical.target"])',
+            source,
+        )
+        self.assertNotIn(
+            'run(["/usr/bin/systemctl", "enable", "sddm.service"])', source,
+        )
+
+    def test_only_successful_verification_powers_off_the_guest(self):
+        provisioner = [
+            line.strip()
+            for line in (ROOT / "image/preview/p.service").read_text().splitlines()
+        ]
+        verifier = [
+            line.strip()
+            for line in (ROOT / "image/preview/v.service").read_text().splitlines()
+        ]
+        self.assertIn("OnFailure=poweroff.target", provisioner)
+        self.assertIn("SuccessAction=poweroff", verifier)
+        self.assertFalse(any(line.startswith("OnFailure=") for line in verifier))
 
     def test_fixture_account_is_locked_and_non_admin(self):
         provision = (ROOT / "image/preview/provision.py").read_text()
