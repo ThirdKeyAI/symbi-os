@@ -12,11 +12,47 @@ import importlib.util
 
 from image.atomic.contract import (create_disk, require_disk, unpack_oci,
                                    installer_arguments, firmware_arguments,
-                                   qemu_arguments, validate_report)
+                                   qemu_arguments, validate_report,
+                                   publish_controller_inputs)
 from image.atomic.hosted import stop_after_container_candidate_boot
 
 
 class AtomicBoot(unittest.TestCase):
+    def test_controller_inputs_publish_explicit_modes_under_private_umask(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            previous=os.umask(0o077)
+            try:
+                inputs=root/'inputs';inputs.mkdir(mode=0o755)
+                (inputs/'one').write_text('one')
+                (inputs/'two').write_text('two')
+            finally:
+                os.umask(previous)
+            self.assertEqual(inputs.stat().st_mode & 0o777,0o700)
+            self.assertEqual((inputs/'one').stat().st_mode & 0o777,0o600)
+            publish_controller_inputs(inputs,('one','two'))
+            self.assertEqual(inputs.stat().st_mode & 0o777,0o755)
+            self.assertEqual((inputs/'one').stat().st_mode & 0o777,0o644)
+            self.assertEqual((inputs/'two').stat().st_mode & 0o777,0o644)
+
+    def test_controller_input_inventory_rejects_links_and_extra_files(self):
+        cases=('hardlink','symlink','extra','world-writable-directory')
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                inputs=Path(tmp)/'inputs';inputs.mkdir(mode=0o700)
+                item=inputs/'one';item.write_text('one');item.chmod(0o600)
+                names=('one',)
+                if case=='hardlink':
+                    os.link(item,inputs/'two');names=('one','two')
+                elif case=='symlink':
+                    (inputs/'two').symlink_to(item);names=('one','two')
+                else:
+                    (inputs/'two').write_text('two')
+                    if case=='world-writable-directory':
+                        names=('one','two');inputs.chmod(0o777)
+                with self.assertRaises(ValueError):
+                    publish_controller_inputs(inputs,names)
+
     def fixture(self):
         config = json.dumps({'architecture':'amd64', 'os':'linux'}).encode()
         layer = b'opaque layer bytes; never an extracted root filesystem'

@@ -13,15 +13,19 @@ import time
 
 try:
     from .contract import (
-        ARTIFACT_NAME, GUEST_BOOT_TIMEOUT_SECONDS, HOST_BOOT_BUDGET_SECONDS,
-        SCOPE, VIRTUAL_DISK_BYTES, exact_hex, qemu_arguments,
+        ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, GUEST_BOOT_TIMEOUT_SECONDS,
+        GUEST_REPORT_MAX_BYTES, HOST_BOOT_BUDGET_SECONDS, SCOPE,
+        VIRTUAL_DISK_BYTES, build_failure_checkpoint, classify_guest_report,
+        exact_hex, guest_diagnostic, qemu_arguments,
         qualification_claims, unique_json, validate_guest_report,
         validate_shutdown_evidence, validate_source_binding,
     )
 except ImportError:
     from contract import (
-        ARTIFACT_NAME, GUEST_BOOT_TIMEOUT_SECONDS, HOST_BOOT_BUDGET_SECONDS,
-        SCOPE, VIRTUAL_DISK_BYTES, exact_hex, qemu_arguments,
+        ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, GUEST_BOOT_TIMEOUT_SECONDS,
+        GUEST_REPORT_MAX_BYTES, HOST_BOOT_BUDGET_SECONDS, SCOPE,
+        VIRTUAL_DISK_BYTES, build_failure_checkpoint, classify_guest_report,
+        exact_hex, guest_diagnostic, qemu_arguments,
         qualification_claims, unique_json, validate_guest_report,
         validate_shutdown_evidence, validate_source_binding,
     )
@@ -39,11 +43,113 @@ QMP_EXIT_GRACE_SECONDS = 30
 QMP_SOCKET_MODE = 0o700
 QMP_CREDENTIALS = struct.Struct("=iII")
 FATAL_QMP_EVENTS = {"GUEST_PANICKED", "RESET", "STOP", "WATCHDOG"}
+MAX_COMMAND_LOG_BYTES = 4 * 1024**2
+
+
+class GuestReportedFailure(RuntimeError):
+    """The bound guest frame reported a closed failure code."""
+
+
+def canonical_failure_class(error):
+    """Reduce private exception detail to the reviewed public-safe classes."""
+    if isinstance(error, GuestReportedFailure):
+        return "RuntimeError"
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "TimeoutExpired"
+    if isinstance(error, subprocess.CalledProcessError):
+        return "CalledProcessError"
+    if isinstance(error, json.JSONDecodeError):
+        return "JSONDecodeError"
+    if isinstance(error, FileNotFoundError):
+        return "FileNotFoundError"
+    if isinstance(error, TimeoutError):
+        return "TimeoutError"
+    if isinstance(error, MemoryError):
+        return "MemoryError"
+    if isinstance(error, OSError):
+        return "OSError"
+    if isinstance(error, (EOFError, RuntimeError)):
+        return "RuntimeError"
+    if isinstance(error, ValueError):
+        return "ValueError"
+    return "UnknownFailure"
+
+
+def write_failure_checkpoint(output, checkpoint):
+    """Durably create one compact checkpoint before fallible cleanup begins."""
+    output = Path(output)
+    raw = (json.dumps(checkpoint, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    if not 0 < len(raw) <= 64 * 1024:
+        raise ValueError("Desktop-preview failure checkpoint exceeded its bound")
+    parent = output.lstat()
+    if (output.is_symlink() or not stat.S_ISDIR(parent.st_mode)
+            or stat.S_IMODE(parent.st_mode) != 0o700
+            or parent.st_uid != os.geteuid() or parent.st_gid != os.getegid()):
+        raise ValueError("Unsafe desktop-preview checkpoint directory")
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(output, flags)
+    descriptor = None
+    try:
+        opened = os.fstat(directory)
+        current = output.lstat()
+        if (path_identity(opened) != path_identity(parent)
+                or path_identity(current) != path_identity(parent)):
+            raise ValueError("Desktop-preview checkpoint directory changed")
+        descriptor = os.open(
+            FAILURE_CHECKPOINT_NAME,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o600, dir_fd=directory,
+        )
+        os.fchmod(descriptor, 0o600)
+        created = os.fstat(descriptor)
+        checkpoint_identity = path_identity(created)
+        if (not stat.S_ISREG(created.st_mode) or created.st_nlink != 1
+                or created.st_size != 0 or stat.S_IMODE(created.st_mode) != 0o600
+                or created.st_uid != os.geteuid()
+                or created.st_gid != os.getegid()):
+            raise ValueError("Unsafe desktop-preview failure checkpoint")
+        written = 0
+        while written < len(raw):
+            count = os.write(descriptor, raw[written:])
+            if count <= 0:
+                raise OSError("Desktop-preview checkpoint write made no progress")
+            written += count
+        os.fsync(descriptor)
+        info = os.fstat(descriptor)
+        named = os.stat(
+            FAILURE_CHECKPOINT_NAME, dir_fd=directory, follow_symlinks=False,
+        )
+        if (path_identity(info) != checkpoint_identity
+                or path_identity(named) != checkpoint_identity
+                or not stat.S_ISREG(info.st_mode)
+                or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_uid != os.geteuid() or info.st_gid != os.getegid()
+                or info.st_nlink != 1 or info.st_size != len(raw)):
+            raise ValueError("Desktop-preview failure checkpoint changed")
+        os.fsync(directory)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(directory)
 
 
 def digest(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def qemu_environment(display):
+    """Return the fixed software-GL environment for the hosted Xvfb display."""
+    if not isinstance(display, str) or re.fullmatch(r":[0-9]{1,5}", display) is None:
+        raise ValueError("Desktop-preview Xvfb display is invalid")
+    return {
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
+        "HOME": "/output", "XDG_RUNTIME_DIR": "/output/private/runtime",
+        "DISPLAY": display, "XAUTHORITY": "/inputs/xauthority",
+        "SDL_VIDEODRIVER": "x11", "LIBGL_ALWAYS_SOFTWARE": "1",
+        "GALLIUM_DRIVER": "llvmpipe", "LP_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+    }
 
 
 def bounded_regular(path, maximum):
@@ -54,9 +160,69 @@ def bounded_regular(path, maximum):
     return info
 
 
+def classify_guest_report_path(path, expected, reporter_hashes,
+                               expected_sha256, writer_sha256):
+    """Read one private QEMU output without retaining any guest-controlled text."""
+    path = Path(path)
+    try:
+        before = path.lstat()
+    except FileNotFoundError:
+        return guest_diagnostic("absent")
+    except OSError:
+        return guest_diagnostic("malformed")
+    if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+            or before.st_uid != os.geteuid() or before.st_gid != os.getegid()
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_size > GUEST_REPORT_MAX_BYTES):
+        return guest_diagnostic("malformed")
+    before_identity = report_file_identity(before)
+    descriptor = None
+    close_failed = False
+    try:
+        descriptor = os.open(
+            path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+        opened = os.fstat(descriptor)
+        if (not stat.S_ISREG(opened.st_mode)
+                or report_file_identity(opened) != before_identity):
+            raise ValueError("Desktop-preview report descriptor changed")
+        raw = b""
+        while len(raw) <= GUEST_REPORT_MAX_BYTES:
+            block = os.read(
+                descriptor, GUEST_REPORT_MAX_BYTES + 1 - len(raw))
+            if not block:
+                break
+            raw += block
+        after_descriptor = os.fstat(descriptor)
+        after_path = path.lstat()
+    except (OSError, ValueError):
+        return guest_diagnostic("malformed")
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                close_failed = True
+    if (close_failed or len(raw) > GUEST_REPORT_MAX_BYTES
+            or report_file_identity(after_descriptor) != before_identity
+            or report_file_identity(after_path) != before_identity
+            or len(raw) != after_descriptor.st_size):
+        return guest_diagnostic("malformed")
+    return classify_guest_report(
+        raw, expected, reporter_hashes, expected_sha256, writer_sha256)
+
+
 def path_identity(info):
     return (info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode),
             stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid, info.st_nlink)
+
+
+def report_file_identity(info):
+    """Bind report reads to one unchanged regular-file snapshot."""
+    return (
+        info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode),
+        stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid, info.st_nlink,
+        info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
 
 
 def _exact_keys(value, keys, description):
@@ -303,14 +469,76 @@ def observe_guest_shutdown(child, qmp_path, directory_identity, deadline,
 
 
 def run(command, log, timeout):
-    with log.open("x") as stream:
-        subprocess.run(
-            command, stdin=subprocess.DEVNULL, stdout=stream,
-            stderr=subprocess.STDOUT, check=True, timeout=timeout,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
-                 "HOME": "/output"},
-        )
-    bounded_regular(log, 4 * 1024**2)
+    """Run one fixed command with a new, identity-bound bounded log."""
+    log = Path(log)
+    try:
+        parent = log.parent.lstat()
+    except OSError as error:
+        raise ValueError("Desktop-preview command log parent is unavailable") from error
+    if not stat.S_ISDIR(parent.st_mode):
+        raise ValueError("Desktop-preview command log parent is unsafe")
+    parent_identity = path_identity(parent)
+    directory_flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        directory = os.open(log.parent, directory_flags)
+    except OSError as error:
+        raise ValueError("Desktop-preview command log parent is unsafe") from error
+    try:
+        try:
+            opened_parent = os.fstat(directory)
+            current_parent = log.parent.lstat()
+        except OSError as error:
+            raise ValueError("Desktop-preview command log parent changed") from error
+        if (path_identity(opened_parent) != parent_identity
+                or path_identity(current_parent) != parent_identity):
+            raise ValueError("Desktop-preview command log parent changed")
+        flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                 | os.O_NOFOLLOW)
+        descriptor = os.open(log.name, flags, 0o600, dir_fd=directory)
+        try:
+            os.fchmod(descriptor, 0o600)
+            created = os.fstat(descriptor)
+            if (not stat.S_ISREG(created.st_mode) or created.st_nlink != 1
+                    or created.st_size != 0 or stat.S_IMODE(created.st_mode) != 0o600
+                    or created.st_uid != os.geteuid()
+                    or created.st_gid != os.getegid()):
+                raise ValueError("Desktop-preview command log was not created safely")
+            log_identity = path_identity(created)
+            with os.fdopen(descriptor, "wb", closefd=False) as stream:
+                try:
+                    subprocess.run(
+                        command, stdin=subprocess.DEVNULL, stdout=stream,
+                        stderr=subprocess.STDOUT, check=True, timeout=timeout,
+                        env={
+                            "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                            "LANG": "C.UTF-8", "HOME": "/output",
+                        },
+                    )
+                finally:
+                    stream.flush()
+                    try:
+                        before = os.fstat(descriptor)
+                        named = os.stat(
+                            log.name, dir_fd=directory, follow_symlinks=False)
+                        after = os.fstat(descriptor)
+                        final_parent = log.parent.lstat()
+                    except OSError as error:
+                        raise ValueError("Desktop-preview command log changed") from error
+                    if (path_identity(os.fstat(directory)) != parent_identity
+                            or path_identity(final_parent) != parent_identity):
+                        raise ValueError("Desktop-preview command log parent changed")
+                    if (path_identity(before) != log_identity
+                            or path_identity(named) != log_identity
+                            or path_identity(after) != log_identity
+                            or not stat.S_ISREG(after.st_mode) or after.st_nlink != 1
+                            or not 0 <= after.st_size <= MAX_COMMAND_LOG_BYTES
+                            or before.st_size != named.st_size
+                            or named.st_size != after.st_size):
+                        raise ValueError("Desktop-preview command log changed")
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory)
 
 
 def main():
@@ -348,27 +576,46 @@ def main():
             or not exact_hex(expected["oci_manifest_digest"][7:], 64)
             or not exact_hex(expected.get("sddm_config_sha256"), 64)):
         raise ValueError("Desktop-preview expected input is incomplete")
+    expected_sha256 = digest(inputs / "expected.json")
     raw = inputs / "atomic.raw"
-    bounded_regular(raw, VIRTUAL_DISK_BYTES)
-    if raw.stat().st_size != VIRTUAL_DISK_BYTES or digest(raw) != expected["installed_raw_sha256"]:
-        raise ValueError("Installed preview disk changed")
-    for name in ("contract.py", "p.service", "v.service", "provision.py", "verify.py"):
-        bounded_regular(inputs / name, 256 * 1024)
     work, private, public = output / "work", output / "private", output / "public"
-    for path in (work, private, public):
-        path.mkdir(mode=0o700)
-    private_identity = path_identity(private.lstat())
+    private_identity = None
     qmp_path = private / "qmp.sock"
-    if qmp_path.exists() or qmp_path.is_symlink():
-        raise ValueError("Desktop-preview QMP path already exists")
-    stage = "guest-preparation"
+    stage = "source-intake"
     child = None
     qmp_socket_identity = None
+    reporter_hashes = None
+    writer_sha256 = None
     result = {
         "schema": 1, "preview_passed": False, "source_binding": source,
         "qualification": qualification_claims(), "scope": SCOPE,
+        "guest_diagnostic": guest_diagnostic("not-applicable"),
     }
     try:
+        bounded_regular(raw, VIRTUAL_DISK_BYTES)
+        if (raw.stat().st_size != VIRTUAL_DISK_BYTES
+                or digest(raw) != expected["installed_raw_sha256"]):
+            raise ValueError("Installed preview disk changed")
+        for name in (
+                "contract.py", "p.service", "v.service", "provision.py", "verify.py",
+                "guest_report.py"):
+            bounded_regular(inputs / name, 256 * 1024)
+        authority = bounded_regular(inputs / "xauthority", 4096)
+        if (authority.st_uid != os.geteuid() or authority.st_gid != os.getegid()
+                or stat.S_IMODE(authority.st_mode) != 0o600):
+            raise ValueError("Desktop-preview Xauthority changed")
+        reporter_hashes = {
+            "provisioner": digest(inputs / "provision.py"),
+            "verifier": digest(inputs / "verify.py"),
+        }
+        writer_sha256 = digest(inputs / "guest_report.py")
+        for path in (work, private, public):
+            path.mkdir(mode=0o700)
+        (private / "runtime").mkdir(mode=0o700)
+        private_identity = path_identity(private.lstat())
+        if qmp_path.exists() or qmp_path.is_symlink():
+            raise ValueError("Desktop-preview QMP path already exists")
+        stage = "guest-preparation"
         run([
             "/usr/bin/qemu-img", "convert", "-f", "raw", "-O", "qcow2",
             str(raw), str(work / "preview.qcow2"),
@@ -376,14 +623,21 @@ def main():
         stage = "guest-boot"
         boot_started = time.monotonic()
         boot_deadline = boot_started + GUEST_BOOT_TIMEOUT_SECONDS
+        result["guest_diagnostic"] = guest_diagnostic("absent")
 
         def check_guest_outputs():
             for path, maximum in (
                     (private / "qemu.log", 2 * 1024**2),
                     (private / "guest-serial.log", 4 * 1024**2),
-                    (private / "guest-report.json", 64 * 1024)):
+                    (private / "guest-report.json", GUEST_REPORT_MAX_BYTES)):
                 if path.exists() and path.stat().st_size > maximum:
                     raise ValueError("Desktop-preview guest output exceeded its bound")
+            diagnostic = classify_guest_report_path(
+                private / "guest-report.json", expected, reporter_hashes,
+                expected_sha256, writer_sha256)
+            result["guest_diagnostic"] = diagnostic
+            if diagnostic["state"] == "validated-failure":
+                raise GuestReportedFailure("Desktop-preview guest reported failure")
 
         with (private / "qemu.log").open("x") as log:
             previous_umask = os.umask(0o077)
@@ -391,8 +645,7 @@ def main():
                 child = subprocess.Popen(
                     qemu_arguments(), stdin=subprocess.DEVNULL, stdout=log,
                     stderr=subprocess.STDOUT,
-                    env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
-                         "HOME": "/output"},
+                    env=qemu_environment(os.environ.get("DISPLAY")),
                 )
             finally:
                 os.umask(previous_umask)
@@ -409,10 +662,18 @@ def main():
         )
         stage = "guest-report"
         report_path = private / "guest-report.json"
-        bounded_regular(report_path, 64 * 1024)
+        bounded_regular(report_path, GUEST_REPORT_MAX_BYTES)
+        diagnostic = classify_guest_report_path(
+            report_path, expected, reporter_hashes, expected_sha256, writer_sha256)
+        result["guest_diagnostic"] = diagnostic
+        if diagnostic["state"] == "validated-failure":
+            raise GuestReportedFailure("Desktop-preview guest reported failure")
+        if diagnostic["state"] != "validated-success":
+            raise ValueError("Desktop-preview guest report was not validated success")
         report = unique_json(report_path.read_bytes())
         validate_guest_report(
-            report, expected, digest(inputs / "verify.py"), digest(inputs / "expected.json"),
+            report, expected, reporter_hashes["verifier"], expected_sha256,
+            writer_sha256,
         )
         stage = "artifact-compression"
         artifact_path = public / ARTIFACT_NAME
@@ -448,12 +709,30 @@ def main():
             "installed_raw_sha256": expected["installed_raw_sha256"],
             "oci_manifest_digest": expected["oci_manifest_digest"],
             "shutdown": shutdown, "scope": SCOPE,
+            "guest_diagnostic": diagnostic,
         }
     except Exception as error:
+        failure_class = canonical_failure_class(error)
+        if (stage in {"guest-boot", "guest-report"}
+                and reporter_hashes is not None and writer_sha256 is not None):
+            try:
+                result["guest_diagnostic"] = classify_guest_report_path(
+                    private / "guest-report.json", expected, reporter_hashes,
+                    expected_sha256, writer_sha256)
+            except Exception:
+                result["guest_diagnostic"] = guest_diagnostic("malformed")
         result.update({
             "failure_stage": stage,
-            "failure_class": type(error).__name__,
+            "failure_class": failure_class,
         })
+        try:
+            write_failure_checkpoint(output, build_failure_checkpoint(
+                source, expected["nonce"], expected_sha256, stage, failure_class,
+                result["guest_diagnostic"],
+            ))
+        except Exception:
+            # A diagnostic must never replace the primary production failure.
+            pass
         raise
     finally:
         if child is not None and child.poll() is None:
@@ -464,7 +743,8 @@ def main():
                 child.kill()
                 child.wait(timeout=10)
             result["preview_passed"] = False
-        if child is not None and child.poll() is not None:
+        if (child is not None and child.poll() is not None
+                and private_identity is not None):
             try:
                 unlink_exact_qmp(
                     qmp_path, private_identity, os.geteuid(), os.getegid(),

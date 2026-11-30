@@ -10,8 +10,9 @@ SuccessAction=poweroff
 [Service]
 Type=oneshot
 ImportCredential=symbi-preview-verify.py
+ImportCredential=symbi-report.py
 ImportCredential=symbi-preview-expected.json
-ExecStart=/usr/bin/python3 %d/symbi-preview-verify.py %d/symbi-preview-expected.json
+ExecStart=/usr/bin/python3 %d/symbi-preview-verify.py %d/symbi-preview-expected.json %d/symbi-report.py
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LANG=C.UTF-8
 UMask=0077
