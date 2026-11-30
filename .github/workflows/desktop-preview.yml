@@ -1,0 +1,91 @@
+name: HIGHLY EXPERIMENTAL desktop preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      SYMBI_IMAGE_VARIANT: generic
+      SYMBI_QUALIFICATION: preview
+    steps:
+      - name: Check out the exact preview controller revision
+        timeout-minutes: 5
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Download the exact selected development OCI artifact
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache
+          artifact_id=$(PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          from pathlib import Path
+          from image.boot.inputs import require_desktop_image
+          from image.toolchain.reuse import unique_json
+          lock = unique_json(Path('image/desktop-images.lock.json').read_bytes())
+          pins = unique_json(Path('image/base-images.json').read_bytes())
+          require_desktop_image(lock, pins, 'generic')
+          print(lock['images']['generic']['artifact']['id'])
+          PY
+          )
+          [[ $artifact_id =~ ^[0-9]+$ ]]
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact_id" \
+            > .cache/atomic-image-artifact.json
+          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact_id/zip" \
+            > .cache/atomic-development-image.zip
+      - name: Verify exact artifact ID, size, SHA-256, manifest, and source binding
+        timeout-minutes: 20
+        run: bash scripts/check-atomic-image.sh prepare
+      - name: Install and observe the narrow offline graphical preview
+        timeout-minutes: 90
+        run: bash scripts/check-desktop-preview.sh
+      - name: Ensure one compact source-bound receipt exists
+        if: ${{ always() }}
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f .cache/desktop-preview-evidence/receipt.json ]]; then
+            source_tree=$(git rev-parse 'HEAD^{tree}')
+            sudo /usr/bin/env -i \
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+              PYTHONPATH="$GITHUB_WORKSPACE" PYTHONDONTWRITEBYTECODE=1 \
+              "GITHUB_SHA=$GITHUB_SHA" "GITHUB_RUN_ID=$GITHUB_RUN_ID" \
+              "GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT" \
+              "SYMBI_PREVIEW_SOURCE_TREE=$source_tree" \
+              /usr/bin/python3 -m image.preview.hosted --finalize
+          fi
+          PYTHONDONTWRITEBYTECODE=1 python3 -m image.preview.hosted --validate
+      - name: Retain the compact source-bound preview receipt
+        if: ${{ always() }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: highly-experimental-desktop-preview-receipt
+          path: .cache/desktop-preview-evidence/receipt.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain the HIGHLY EXPERIMENTAL desktop-preview qcow2
+        if: ${{ success() }}
+        timeout-minutes: 20
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: highly-experimental-desktop-preview-generic
+          path: .cache/desktop-preview-artifact/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

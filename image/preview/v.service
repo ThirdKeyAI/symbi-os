@@ -1,0 +1,32 @@
+[Unit]
+Description=HIGHLY EXPERIMENTAL desktop-preview observer
+ConditionPathExists=!/etc/initrd-release
+Wants=sddm.service
+Requires=p.service
+After=p.service sddm.service
+OnFailure=poweroff.target
+SuccessAction=poweroff
+
+[Service]
+Type=oneshot
+ImportCredential=symbi-preview-verify.py
+ImportCredential=symbi-preview-expected.json
+ExecStart=/usr/bin/python3 %d/symbi-preview-verify.py %d/symbi-preview-expected.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=LANG=C.UTF-8
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SETUID
+AmbientCapabilities=
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=64
+TimeoutStartSec=420
+TimeoutStopSec=15
+StandardOutput=journal+console
+StandardError=journal+console
