@@ -1,15 +1,37 @@
 #!/usr/bin/env python3
 """Serve two fixed, bounded bootc status observations inside the test VM."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
+import sys
 
 SOCKET_PATH = Path("/run/symbi-qualification/status.sock")
 MAX_STATUS_BYTES = 128 * 1024
 MAX_ERROR_BYTES = 32 * 1024
+STATUS_COMMAND = ["/usr/bin/bootc", "status", "--json"]
+STATUS_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+DIAGNOSTIC_PREFIX = "SYMBI_BOOTC_STATUS_FAILURE="
+DIAGNOSTIC_EXCERPT_BYTES = 4096
+DIAGNOSTIC_SCOPE = "Fixed bootc status failure; no qualification claim"
+SENSITIVE_PATTERNS = (
+    re.compile(
+        r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?"
+        r"-----END [A-Z ]*PRIVATE KEY-----"
+    ),
+    re.compile(r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*"),
+    re.compile(r"(?im)\bauthorization\s*:\s*(?:bearer|basic)\s+[^\r\n]*"),
+    re.compile(
+        r"(?im)\b[A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY|"
+        r"PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\s*[:=][^\r\n]*"
+    ),
+    re.compile(r"(?i)\b(?:github_pat_|gh[pousr]_|glpat-)[A-Za-z0-9_-]+"),
+    re.compile(r"(?i)\bssh-(?:rsa|ed25519)\s+[A-Za-z0-9+/=]+(?:\s+[^\n]+)?"),
+)
 
 
 def require(condition, message):
@@ -32,13 +54,69 @@ def unique_json(raw):
     return result
 
 
+def bounded_diagnostic(raw, maximum):
+    """Return one hash-bound, printable, redacted tail under fixed limits."""
+    require(isinstance(raw, bytes) and len(raw) <= maximum,
+            "bootc status diagnostic output exceeded its bound")
+    text = raw.decode("utf-8", errors="replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    redacted = "\ufffd" in text
+    text = text.replace("\ufffd", "?")
+    for pattern in SENSITIVE_PATTERNS:
+        text, count = pattern.subn("<redacted>", text)
+        redacted = redacted or count > 0
+    printable = "".join(
+        character
+        if character in "\n\t" or (ord(character) >= 32 and not 127 <= ord(character) <= 159)
+        else "?"
+        for character in text
+    )
+    redacted = redacted or printable != text
+    encoded = printable.encode("utf-8")
+    truncated = len(encoded) > DIAGNOSTIC_EXCERPT_BYTES
+    if truncated:
+        excerpt = encoded[-DIAGNOSTIC_EXCERPT_BYTES:].decode("utf-8", errors="ignore")
+    else:
+        excerpt = printable
+    require(len(excerpt.encode("utf-8")) <= DIAGNOSTIC_EXCERPT_BYTES,
+            "bootc status diagnostic excerpt exceeded its bound")
+    return {
+        "bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "excerpt": excerpt,
+        "truncated": truncated,
+        "redacted": redacted,
+    }
+
+
+def emit_failure_diagnostic(result):
+    command_raw = json.dumps(STATUS_COMMAND, separators=(",", ":")).encode()
+    diagnostic = {
+        "schema": 1,
+        "scope": DIAGNOSTIC_SCOPE,
+        "command": STATUS_COMMAND,
+        "command_sha256": hashlib.sha256(command_raw).hexdigest(),
+        "exit_code": result.returncode,
+        "stdout": bounded_diagnostic(result.stdout, MAX_STATUS_BYTES),
+        "stderr": bounded_diagnostic(result.stderr, MAX_ERROR_BYTES),
+    }
+    print(DIAGNOSTIC_PREFIX + json.dumps(
+        diagnostic, sort_keys=True, separators=(",", ":")),
+        file=sys.stderr, flush=True)
+
+
 def collect_status():
-    result = subprocess.run(["/usr/bin/bootc", "status", "--json"],
+    result = subprocess.run(STATUS_COMMAND,
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=90,
-                            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+                            env=STATUS_ENV)
+    require(type(result.returncode) is int
+            and isinstance(result.stdout, bytes) and isinstance(result.stderr, bytes),
+            "fixed bootc status result differs")
     require(len(result.stdout) <= MAX_STATUS_BYTES and len(result.stderr) <= MAX_ERROR_BYTES,
             "bootc status output exceeded its bound")
-    require(result.returncode == 0, "fixed bootc status command failed")
+    if result.returncode != 0:
+        emit_failure_diagnostic(result)
+        raise ValueError("fixed bootc status command failed")
     unique_json(result.stdout)
     return result.stdout
 
