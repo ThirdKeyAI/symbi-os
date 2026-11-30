@@ -2611,7 +2611,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_current_image_preflight_matches_exact_reconciliation(self):
+    def test_new_image_requires_fresh_exact_preflight(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2620,8 +2620,8 @@ class AtomicUpdateTests(unittest.TestCase):
         selected = lock["images"]["generic"]
         self.assertEqual((selected["tested_commit"], selected["run_id"],
                           selected["artifact"]["id"]),
-                         ("4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d",
-                          46296722813, 15324711615))
+                         ("eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c",
+                          46297906894, 15325470968))
         nvidia = lock["images"]["nvidia"]
         self.assertEqual((nvidia["tested_commit"], nvidia["run_id"],
                           nvidia["artifact"]["id"]),
@@ -2647,15 +2647,12 @@ class AtomicUpdateTests(unittest.TestCase):
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
-        reports = validate_retained_preflight(
-            root, readiness, selected, manifest, expected)
-        self.assertIs(reports["prepare"]["passed"], True)
-        self.assertIs(reports["inspect"]["passed"], True)
-        self.assertIs(reports["independent_check"]["passed"], True)
-        self.assertIs(reports["independent_check"]["os_qualified"], False)
-        self.assertIs(reports["independent_check"]["release_qualified"], False)
+        with self.assertRaisesRegex(
+                ValueError, "Exact saved-image preflight has not passed"):
+            validate_retained_preflight(
+                root, readiness, selected, manifest, expected)
 
-    def test_current_image_uses_canonical_preflight_without_alias(self):
+    def test_new_image_has_no_preflight_alias_before_exact_gate(self):
         root = Path(__file__).resolve().parents[2]
         lock = json.loads((root / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
@@ -2678,15 +2675,15 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(check["manifest_digest"],
                          readiness["manifest_digest"])
         self.assertEqual(summary["run"]["id"], selected["run_id"])
-        self.assertEqual(check["image_source_commit"],
-                         selected["tested_commit"])
-        self.assertEqual(check["development_image_artifact"],
-                         selected["artifact"])
+        self.assertNotEqual(check["image_source_commit"],
+                            selected["tested_commit"])
+        self.assertNotEqual(check["development_image_artifact"],
+                            selected["artifact"])
         self.assertEqual(summary["next_gate"]["current_preflight_lock_run"],
-                         46267437261)
+                         46329031662)
         self.assertEqual(
             summary["next_gate"]["current_preflight_lock_source_commit"],
-            "eec20a2fb400908af085eb3129b8897329477600")
+            "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
         self.assertIs(summary["next_gate"]
                       ["current_preflight_lock_matches_this_image"], False)
 

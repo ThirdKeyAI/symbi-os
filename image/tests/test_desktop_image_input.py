@@ -171,17 +171,17 @@ class DesktopImageInput(unittest.TestCase):
         reconciliation = json.loads((
             root/"docs/security/reports/P0-03-atomic-preflight"
             /f'{preflight["preflight_run"]}-reconciled.json').read_text())
-        self.assertEqual(reconciliation["image_binding"]["image_source_run"],
-                         selected["run_id"])
-        self.assertEqual(reconciliation["image_binding"]["image_artifact"],
-                         selected["artifact"])
+        self.assertNotEqual(reconciliation["image_binding"]["image_source_run"],
+                            selected["run_id"])
+        self.assertNotEqual(reconciliation["image_binding"]["image_artifact"],
+                            selected["artifact"])
         self.assertEqual(next_gate["current_preflight_lock_run"],
-                         46267437261)
+                         46329031662)
         self.assertEqual(next_gate["current_preflight_lock_source_commit"],
-                         "eec20a2fb400908af085eb3129b8897329477600")
+                         "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
         self.assertEqual(next_gate["preflight_evidence"],
                          "docs/security/reports/P0-03-atomic-preflight/"
-                         "46267437261-reconciled.json")
+                         "46329031662-reconciled.json")
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
                       False)
