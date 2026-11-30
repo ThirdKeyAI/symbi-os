@@ -506,7 +506,8 @@ class DesktopPreviewContractTests(unittest.TestCase):
             )
 
     def test_qmp_socket_replacement_is_not_unlinked(self):
-        from image.preview.producer import path_identity, unlink_exact_qmp
+        from image.preview.producer import (_QmpSocketPin, path_identity,
+                                            unlink_exact_qmp)
         with tempfile.TemporaryDirectory() as raw:
             directory = Path(raw)
             directory.chmod(0o700)
@@ -515,21 +516,153 @@ class DesktopPreviewContractTests(unittest.TestCase):
             first = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             first.bind(str(path))
             path.chmod(0o700)
-            captured = path_identity(path.lstat())
+            pin = _QmpSocketPin()
+            pin.capture(path, identity, os.geteuid(), os.getegid())
             first.close()
             path.unlink()
             self.assertFalse(unlink_exact_qmp(
-                path, identity, os.geteuid(), os.getegid(), captured))
+                path, identity, os.geteuid(), os.getegid(), pin))
             replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
                 replacement.bind(str(path))
                 path.chmod(0o700)
                 with self.assertRaises(ValueError):
                     unlink_exact_qmp(
-                        path, identity, os.geteuid(), os.getegid(), captured)
+                        path, identity, os.geteuid(), os.getegid(), pin)
                 self.assertTrue(path.exists())
             finally:
                 replacement.close()
+                pin.close()
+
+    def test_qmp_socket_pin_cleans_exact_socket_and_closes(self):
+        from image.preview.producer import (_QmpSocketPin, path_identity,
+                                            unlink_exact_qmp)
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            directory.chmod(0o700)
+            identity = path_identity(directory.lstat())
+            path = directory / "qmp.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            path.chmod(0o700)
+            pin = _QmpSocketPin()
+            pin.capture(path, identity, os.geteuid(), os.getegid())
+            descriptor = pin.fileno()
+            self.assertTrue(unlink_exact_qmp(
+                path, identity, os.geteuid(), os.getegid(), pin))
+            self.assertFalse(path.exists())
+            self.assertFalse(unlink_exact_qmp(
+                path, identity, os.geteuid(), os.getegid(), pin))
+            self.assertTrue(pin.close())
+            with self.assertRaises(OSError):
+                os.fstat(descriptor)
+            with self.assertRaises(ValueError):
+                unlink_exact_qmp(
+                    path, identity, os.geteuid(), os.getegid(), pin)
+            server.close()
+
+    def test_qmp_socket_rename_is_not_treated_as_absent_cleanup(self):
+        from image.preview.producer import (_QmpSocketPin, path_identity,
+                                            unlink_exact_qmp)
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            directory.chmod(0o700)
+            identity = path_identity(directory.lstat())
+            path = directory / "qmp.sock"
+            renamed = directory / "renamed.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            path.chmod(0o700)
+            pin = _QmpSocketPin()
+            pin.capture(path, identity, os.geteuid(), os.getegid())
+            path.rename(renamed)
+            with self.assertRaisesRegex(ValueError, "link state"):
+                unlink_exact_qmp(
+                    path, identity, os.geteuid(), os.getegid(), pin)
+            self.assertTrue(renamed.exists())
+            renamed.unlink()
+            pin.close()
+            server.close()
+
+    def test_qmp_socket_cleanup_rechecks_absent_path_after_unlink(self):
+        from image.preview import producer
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            directory.chmod(0o700)
+            identity = producer.path_identity(directory.lstat())
+            path = directory / "qmp.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            path.chmod(0o700)
+            pin = producer._QmpSocketPin()
+            pin.capture(path, identity, os.geteuid(), os.getegid())
+            replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            path_type = type(path)
+            real_unlink = path_type.unlink
+
+            def replace_after_unlink(target, *args, **kwargs):
+                result = real_unlink(target, *args, **kwargs)
+                replacement.bind(str(target))
+                target.chmod(0o700)
+                return result
+
+            try:
+                with mock.patch.object(
+                        path_type, "unlink", autospec=True,
+                        side_effect=replace_after_unlink):
+                    with self.assertRaisesRegex(ValueError, "reappeared"):
+                        producer.unlink_exact_qmp(
+                            path, identity, os.geteuid(), os.getegid(), pin)
+                self.assertTrue(path.exists())
+            finally:
+                replacement.close()
+                pin.close()
+                server.close()
+
+    def test_qmp_socket_pin_fails_closed_and_capture_error_closes_fd(self):
+        from image.preview import producer
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            directory.chmod(0o700)
+            identity = producer.path_identity(directory.lstat())
+            path = directory / "qmp.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            path.chmod(0o700)
+            unopened = producer._QmpSocketPin()
+            with self.assertRaises(ValueError):
+                producer.unlink_exact_qmp(
+                    path, identity, os.geteuid(), os.getegid(), unopened)
+
+            captured = producer.path_identity(path.lstat())
+            opened = []
+            real_open = os.open
+
+            def capture_open(*args, **kwargs):
+                descriptor = real_open(*args, **kwargs)
+                opened.append(descriptor)
+                return descriptor
+
+            with (mock.patch.object(producer.os, "open", side_effect=capture_open),
+                  mock.patch.object(
+                      producer, "_socket_identity",
+                      side_effect=[captured, ValueError("changed")])):
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    producer._QmpSocketPin().capture(
+                        path, identity, os.geteuid(), os.getegid())
+            self.assertEqual(len(opened), 1)
+            with self.assertRaises(OSError):
+                os.fstat(opened[0])
+
+            pin = producer._QmpSocketPin()
+            pin.capture(path, identity, os.geteuid(), os.getegid())
+            os.close(pin.fileno())
+            with self.assertRaises(ValueError):
+                producer.unlink_exact_qmp(
+                    path, identity, os.geteuid(), os.getegid(), pin)
+            with self.assertRaises(ValueError):
+                pin.close()
+            server.close()
 
     def test_failure_receipt_has_only_fixed_diagnostics(self):
         from image.preview.contract import build_failure_receipt, validate_receipt

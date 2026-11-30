@@ -375,19 +375,108 @@ def _socket_identity(path, directory_identity, uid, gid, expected=None):
     return identity
 
 
-def unlink_exact_qmp(path, directory_identity, uid, gid, expected):
+class _QmpSocketPin:
+    """Keep the observed pathname socket inode live until exact cleanup."""
+
+    def __init__(self):
+        self._descriptor = None
+        self._identity = None
+
+    @property
+    def active(self):
+        return self._descriptor is not None
+
+    def capture(self, path, directory_identity, uid, gid):
+        if self._descriptor is not None or self._identity is not None:
+            raise ValueError("Desktop-preview QMP socket was already pinned")
+        expected = _socket_identity(path, directory_identity, uid, gid)
+        if not hasattr(os, "O_PATH"):
+            raise ValueError("Desktop-preview QMP path pinning is unavailable")
+        try:
+            descriptor = os.open(
+                path, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            raise
+        except OSError as error:
+            raise ValueError("Desktop-preview QMP socket could not be pinned") from error
+        try:
+            opened = path_identity(os.fstat(descriptor))
+            current = _socket_identity(
+                path, directory_identity, uid, gid, expected)
+            if opened != expected or current != expected:
+                raise ValueError("Desktop-preview QMP socket changed while pinning")
+        except Exception:
+            try:
+                os.close(descriptor)
+            except OSError as error:
+                raise ValueError("Desktop-preview QMP socket pin did not close") from error
+            raise
+        self._descriptor = descriptor
+        self._identity = expected
+        return expected
+
+    def identity(self, required_nlink=None):
+        if self._descriptor is None or self._identity is None:
+            raise ValueError("Desktop-preview QMP socket pin is unavailable")
+        try:
+            current = path_identity(os.fstat(self._descriptor))
+        except OSError as error:
+            raise ValueError("Desktop-preview QMP socket pin is invalid") from error
+        # The retained descriptor keeps the inode live after its one pathname is
+        # removed. That expected transition changes only st_nlink from one to zero.
+        if (current[:-1] != self._identity[:-1]
+                or current[-1] not in (0, 1)):
+            raise ValueError("Desktop-preview QMP socket pin changed")
+        if required_nlink is not None and current[-1] != required_nlink:
+            raise ValueError("Desktop-preview QMP socket link state is unsafe")
+        return self._identity
+
+    def fileno(self):
+        self.identity()
+        return self._descriptor
+
+    def close(self):
+        descriptor = self._descriptor
+        self._descriptor = None
+        self._identity = None
+        if descriptor is None:
+            return False
+        try:
+            os.close(descriptor)
+        except OSError as error:
+            raise ValueError("Desktop-preview QMP socket pin did not close") from error
+        return True
+
+
+def unlink_exact_qmp(path, directory_identity, uid, gid, pin):
     """Remove only the captured QEMU socket; absence after QEMU exit is valid."""
-    if expected is None:
-        return False
+    if not isinstance(pin, _QmpSocketPin):
+        raise ValueError("Desktop-preview QMP socket pin is invalid")
+    expected = pin.identity()
     try:
         _socket_identity(path, directory_identity, uid, gid, expected)
     except FileNotFoundError:
-        return False
+        pin.identity(required_nlink=0)
+        if path_identity(path.parent.lstat()) != directory_identity:
+            raise ValueError("Desktop-preview QMP private directory changed")
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return False
+        raise ValueError("Desktop-preview QMP path reappeared during cleanup")
+    pin.identity(required_nlink=1)
     path.unlink()
-    return True
+    pin.identity(required_nlink=0)
+    if path_identity(path.parent.lstat()) != directory_identity:
+        raise ValueError("Desktop-preview QMP private directory changed")
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    raise ValueError("Desktop-preview QMP path reappeared during cleanup")
 
 
-def observe_guest_shutdown(child, qmp_path, directory_identity, deadline,
+def observe_guest_shutdown(child, qmp_path, directory_identity, qmp_pin, deadline,
                            check_outputs=lambda: None):
     """Observe the direct QEMU peer through QMP without issuing power controls."""
     startup_deadline = min(deadline, time.monotonic() + QMP_STARTUP_SECONDS)
@@ -396,7 +485,7 @@ def observe_guest_shutdown(child, qmp_path, directory_identity, deadline,
         if child.poll() is not None:
             raise RuntimeError("QEMU exited before its QMP socket was ready")
         try:
-            socket_identity = _socket_identity(
+            socket_identity = qmp_pin.capture(
                 qmp_path, directory_identity, uid, gid)
             break
         except FileNotFoundError:
@@ -583,7 +672,7 @@ def main():
     qmp_path = private / "qmp.sock"
     stage = "source-intake"
     child = None
-    qmp_socket_identity = None
+    qmp_pin = _QmpSocketPin()
     reporter_hashes = None
     writer_sha256 = None
     result = {
@@ -649,8 +738,8 @@ def main():
                 )
             finally:
                 os.umask(previous_umask)
-            shutdown, qmp_socket_identity = observe_guest_shutdown(
-                child, qmp_path, private_identity, boot_deadline,
+            shutdown, _ = observe_guest_shutdown(
+                child, qmp_path, private_identity, qmp_pin, boot_deadline,
                 check_guest_outputs,
             )
         boot_elapsed = time.monotonic() - boot_started
@@ -658,8 +747,9 @@ def main():
             raise RuntimeError("Desktop-preview QEMU did not shut down cleanly")
         unlink_exact_qmp(
             qmp_path, private_identity, os.geteuid(), os.getegid(),
-            qmp_socket_identity,
+            qmp_pin,
         )
+        qmp_pin.close()
         stage = "guest-report"
         report_path = private / "guest-report.json"
         bounded_regular(report_path, GUEST_REPORT_MAX_BYTES)
@@ -744,13 +834,18 @@ def main():
                 child.wait(timeout=10)
             result["preview_passed"] = False
         if (child is not None and child.poll() is not None
-                and private_identity is not None):
+                and private_identity is not None and qmp_pin.active):
             try:
                 unlink_exact_qmp(
                     qmp_path, private_identity, os.geteuid(), os.getegid(),
-                    qmp_socket_identity,
+                    qmp_pin,
                 )
             except (OSError, ValueError):
+                result["preview_passed"] = False
+        if qmp_pin.active:
+            try:
+                qmp_pin.close()
+            except ValueError:
                 result["preview_passed"] = False
         if work.exists() and not work.is_symlink():
             shutil.rmtree(work)
