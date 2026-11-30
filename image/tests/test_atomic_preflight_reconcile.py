@@ -746,7 +746,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             descendant = None
             try:
                 with patch.object(
-                        reconcile, "SNAPSHOT_PROCESS_TIMEOUT_SECONDS", 0.5), \
+                        reconcile, "SNAPSHOT_PROCESS_TIMEOUT_SECONDS", 1.5), \
                         self.assertRaisesRegex(ValueError, "process timed out"):
                     reconcile._run_snapshot_process(
                         [sys.executable, "-c", worker], b"request",
@@ -764,6 +764,42 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
                     time.sleep(0.02)
                 else:
                     self.fail("snapshot worker descendant survived group termination")
+            finally:
+                if descendant is not None:
+                    try:
+                        os.kill(descendant, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_snapshot_worker_failure_stops_real_descendant(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_path = Path(temporary) / "descendant.pid"
+            worker = (
+                "import pathlib,subprocess,sys;"
+                "child=subprocess.Popen([sys.executable,'-c',"
+                "'import time;time.sleep(30)']);"
+                f"pathlib.Path({str(pid_path)!r}).write_text(str(child.pid));"
+                "sys.exit(7)"
+            )
+            descendant = None
+            try:
+                with self.assertRaisesRegex(ValueError, "process failed"):
+                    reconcile._run_snapshot_process(
+                        [sys.executable, "-c", worker], b"request",
+                        {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+                descendant = int(pid_path.read_text())
+                for _ in range(100):
+                    stat_path = Path(f"/proc/{descendant}/stat")
+                    try:
+                        raw_stat = stat_path.read_text()
+                    except (FileNotFoundError, ProcessLookupError):
+                        break
+                    state = raw_stat.partition(") ")[2].split()[0]
+                    if state == "Z":
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("failed snapshot worker descendant survived cleanup")
             finally:
                 if descendant is not None:
                     try:

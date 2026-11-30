@@ -333,8 +333,10 @@ def read_artifact(archive):
 def _git(root, *arguments, text=True):
     info = GIT.lstat()
     parents = (GIT.parent, GIT.parent.parent, GIT.parent.parent.parent)
-    require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o022
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0
+            and not info.st_mode & 0o022
             and all(stat.S_ISDIR(parent.lstat().st_mode)
+                    and parent.lstat().st_uid == 0
                     and not parent.lstat().st_mode & 0o022 for parent in parents),
             "trusted absolute Git executable is unavailable")
     environment = {
@@ -730,8 +732,9 @@ def _run_snapshot_process(command, payload, environment):
     except BaseException:
         _terminate_snapshot_process_group(process)
         raise
-    require(process.returncode == 0,
-            "captured snapshot validator process failed")
+    if process.returncode != 0:
+        _terminate_snapshot_process_group(process)
+        raise ValueError("captured snapshot validator process failed")
 
 
 def _run_snapshot_validator(root, snapshots, request):
