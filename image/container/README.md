@@ -253,12 +253,13 @@ hashes. A selected intake authenticates the producer run and artifact API
 records, expiry and repository IDs, exact ZIP bytes and members, the inner
 archive and the bounded manifest. It then verifies the manifest-derived image ID
 and repository digest against the OCI layout. The consumer run has its own exact
-identity and need not equal the earlier producer commit. The existing producer
-workflow has not emitted this OCI, so the gate remains closed.
+identity and need not equal the earlier producer commit. The producer has built,
+removed and cold-loaded an OCI, but has not retained it as a public artifact, so
+the consumer gate remains closed.
 
 A standard-library streaming exporter is wired behind the reviewed public
-package selection and the schema-3 `native-fixture-build.lock.json` run-ready
-gate. It
+package selection and the schema-3 `native-fixture-build.lock.json`
+`artifact-ready` gate. It
 converts one Docker-save image only after checking the ordered uncompressed
 layer `diff_id` values, Linux/amd64 configuration, current manual-run identity
 and output cleanup. It writes byte-stable gzip/tar output for identical
@@ -276,22 +277,27 @@ Docker inspect `Id` and `Descriptor.digest` to `G`, with the exact repository
 digest `localhost/symbi-ci/native-fixture@G`.
 
 The fixture Dockerfile consumes only the exact selected package archives and
-builds with `--network=none`. The run-ready prerequisite binds the selected
+builds with `--network=none`. The prerequisite binds the selected
 package lock at SHA-256
 `dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4`
 and the native contract's merge
 `cd4b34282ade880c8ac3d5136d31ff80cde92794`, exact tree and driver hashes.
 Preflight first validates the complete selected package lock and then requires
-those exact lock bytes. It authorizes one evidence-only run to install offline,
+those exact lock bytes. It authorizes one run to install offline,
 pass all six profiles, export deterministically, remove the tested image and
 cold-load the generated OCI by `G`. Cold-load success is required later in that
-same run; it is not pre-existing evidence. Native OCI upload is disabled for
-this run, and every build, verification and qualification claim remains false.
-The schema-3 lock also contains an exact pending evidence-review slot. It can
-advance to `artifact-ready` only with a reviewed successful workflow identity,
-evidence-artifact identity and result hash; that transition still does not make
-the generated image selected or qualified. It authorizes only a later successful
-run to retain its separately revalidated output. The dormant retention validator
+same run; it is not pre-existing evidence. Every selection, verification and
+qualification claim remains false.
+
+The schema-3 lock binds successful evidence-only run `46329760399`, workflow
+`430851146`, evidence artifact `15337068738` and the exact retained artifact and
+result digests. That reviewed run passed all six profiles, deterministic export,
+removal, absence proof and same-run cold load. Its receipt recorded a
+123,709,965-byte archive with SHA-256
+`309ff4c9979a33337c063098c2ec6dcfa92d926667519767d4f429b33f5dfa16`;
+the archive was not included in the evidence artifact. The `artifact-ready`
+transition authorizes only a subsequent successful run to retain its separately
+revalidated output. The retention validator
 accepts no manifest/hash-only substitute. After the real remove, absence proof,
 cold load and cold inspect, the root producer writes a private exact-schema
 receipt that independently binds the current run, source, fixture pin, `D0`,
@@ -300,16 +306,19 @@ that receipt, descriptor-copies the archive, performs the bounded OCI-layout
 validation, and requires the manifest and parsed target, config and source
 binding to match the receipt.
 
-If the separately reviewed `artifact-ready` state is activated, the validator
+With the separately reviewed `artifact-ready` state active, the validator
 copies those authenticated private bytes no-replace into a disk-backed,
 root-owned
 `/var/lib/symbi-native-fixture-artifacts/symbi-native-fixture-upload-RUN-ATTEMPT`
 directory. The directory and its
 two files are frozen read-only, and the result records their device, inode,
 owner, mode, size, modification time, change time and full digest. The hosted
-wrapper revalidates that record and exposes only this exact stable path. The
-current lock keeps this path dormant, and the workflow still has no OCI upload
-step.
+wrapper revalidates that record and exposes only this exact stable path. A
+conditional workflow step retains that directory for 14 days as
+`container-native-fixture-image` only when the current run produces the exact
+ready output. It contains only `manifest.json` and
+`symbi-native-fixture.oci.tar.gz`; any earlier failure or missing current-run
+receipt leaves the upload step disabled.
 
 The manual `containers` choice in the shared Fedora runtime workflow is a
 preflight skeleton. It verifies the retained signed gVisor Debian repository

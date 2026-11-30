@@ -132,6 +132,33 @@ PENDING_EVIDENCE_REVIEW = {
     },
     "result_sha256": None,
 }
+REVIEWED_EVIDENCE = {
+    "state": "reviewed",
+    "workflow": {
+        "id": 430851146,
+        "path": PRODUCER_WORKFLOW,
+    },
+    "producer": {
+        "run_id": 46329760399,
+        "run_attempt": 1,
+        "event": "workflow_dispatch",
+        "head_sha": "5b054aaa5eccc81705c34b8980ee08c6753ead8b",
+        "head_branch": "card/P0-05-native-fixture-artifact",
+        "status": "completed",
+        "conclusion": "success",
+    },
+    "artifact": {
+        "id": 15337068738,
+        "name": "container-fixture-evidence",
+        "bytes": 4400813,
+        "sha256": (
+            "57f8f41d830dbb4434de494126c65d9a58b887cda6ea6fbe"
+            "7360a43631191569"),
+    },
+    "result_sha256": (
+        "140d333bcddf1faae00b042e769bf23dc85ea86aa8a49dc82"
+        "d18642bcdc14dc9"),
+}
 PENDING_PREREQUISITE_SCOPE = (
     "Reviewed evidence-only native fixture run; exact offline packages, six "
     "profiles, deterministic export, removal and same-run cold load are "
@@ -837,37 +864,7 @@ def load_prerequisites(root, fixture_source):
                 and value.get("scope") == PENDING_PREREQUISITE_SCOPE,
                 "pending native fixture evidence review changed or enabled upload")
     else:
-        workflow = review.get("workflow") if isinstance(review, dict) else None
-        producer = review.get("producer") if isinstance(review, dict) else None
-        artifact = review.get("artifact") if isinstance(review, dict) else None
-        require(set(review) == set(PENDING_EVIDENCE_REVIEW)
-                and review.get("state") == "reviewed"
-                and isinstance(workflow, dict)
-                and set(workflow) == {"id", "path"}
-                and type(workflow.get("id")) is int and workflow["id"] > 0
-                and workflow.get("path") == PRODUCER_WORKFLOW
-                and isinstance(producer, dict)
-                and set(producer) == set(PENDING_EVIDENCE_REVIEW["producer"])
-                and type(producer.get("run_id")) is int
-                and producer["run_id"] > 0
-                and type(producer.get("run_attempt")) is int
-                and producer["run_attempt"] > 0
-                and producer.get("event") == "workflow_dispatch"
-                and exact_hash(producer.get("head_sha"), 40)
-                and isinstance(producer.get("head_branch"), str)
-                and producer["head_branch"]
-                and not any(character.isspace()
-                            for character in producer["head_branch"])
-                and producer.get("status") == "completed"
-                and producer.get("conclusion") == "success"
-                and isinstance(artifact, dict)
-                and set(artifact) == set(PENDING_EVIDENCE_REVIEW["artifact"])
-                and type(artifact.get("id")) is int and artifact["id"] > 0
-                and artifact.get("name") == "container-fixture-evidence"
-                and type(artifact.get("bytes")) is int
-                and 0 < artifact["bytes"] <= 64 * 1024**2
-                and exact_hash(artifact.get("sha256"))
-                and exact_hash(review.get("result_sha256"))
+        require(exact_record(review, REVIEWED_EVIDENCE)
                 and exact_record(
                     value["artifact_upload"], READY_ARTIFACT_UPLOAD_POLICY)
                 and value.get("scope") == READY_PREREQUISITE_SCOPE,
@@ -1662,7 +1659,7 @@ def artifact_upload_state(
             and prerequisite["evidence_review"].get("state") == "reviewed",
             "native fixture upload lacks a reviewed hosted success")
     require(producer_receipt is not None,
-            "native fixture upload lacks current cold-load authority")
+            "native fixture upload requires the current producer receipt")
     cache = root / ".cache"
     identity = validate_producer_identity(
         environment,

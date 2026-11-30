@@ -192,29 +192,8 @@ class NativeFixtureBuild(unittest.TestCase):
             state="artifact-ready",
             scope=build.READY_PREREQUISITE_SCOPE,
         )
-        prerequisite["evidence_review"] = {
-            "state": "reviewed",
-            "workflow": {
-                "id": 77,
-                "path": inputs.PRODUCER_WORKFLOW,
-            },
-            "producer": {
-                "run_id": 811,
-                "run_attempt": 1,
-                "event": "workflow_dispatch",
-                "head_sha": "3" * 40,
-                "head_branch": "card/P0-05-fixture-evidence",
-                "status": "completed",
-                "conclusion": "success",
-            },
-            "artifact": {
-                "id": 99,
-                "name": "container-fixture-evidence",
-                "bytes": 4096,
-                "sha256": "5" * 64,
-            },
-            "result_sha256": "6" * 64,
-        }
+        prerequisite["evidence_review"] = json.loads(json.dumps(
+            build.REVIEWED_EVIDENCE))
         prerequisite["artifact_upload"] = dict(
             build.READY_ARTIFACT_UPLOAD_POLICY)
         prerequisite_path.write_text(
@@ -655,7 +634,7 @@ class NativeFixtureBuild(unittest.TestCase):
                 build.write_oci_archive(archive, target, inspected)
             self.assertFalse(target.exists())
 
-    def test_committed_run_ready_preflight_binds_selected_packages(self):
+    def test_committed_artifact_ready_preflight_binds_reviewed_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, _ = self.root(directory)
             result = build.preflight_fixture_output(root)
@@ -676,15 +655,43 @@ class NativeFixtureBuild(unittest.TestCase):
                     "reference": "manifest-digest",
                     "repository": inputs.IMAGE_REPOSITORY,
                 },
-                "evidence_review": build.PENDING_EVIDENCE_REVIEW,
+                "evidence_review": {
+                    "state": "reviewed",
+                    "workflow": {
+                        "id": 430851146,
+                        "path": inputs.PRODUCER_WORKFLOW,
+                    },
+                    "producer": {
+                        "run_id": 46329760399,
+                        "run_attempt": 1,
+                        "event": "workflow_dispatch",
+                        "head_sha": (
+                            "5b054aaa5eccc81705c34b8980ee08c6753ead8b"),
+                        "head_branch": (
+                            "card/P0-05-native-fixture-artifact"),
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                    "artifact": {
+                        "id": 15337068738,
+                        "name": "container-fixture-evidence",
+                        "bytes": 4400813,
+                        "sha256": (
+                            "57f8f41d830dbb4434de494126c65d9a58b887cda6ea6fbe"
+                            "7360a43631191569"),
+                    },
+                    "result_sha256": (
+                        "140d333bcddf1faae00b042e769bf23dc85ea86aa8a49dc82"
+                        "d18642bcdc14dc9"),
+                },
                 "artifact_upload": {
-                    "enabled": False,
-                    "approval": "pending-evidence-review",
+                    "enabled": True,
+                    "approval": "reviewed-hosted-success",
                     "name": inputs.ARTIFACT_NAME,
                 },
             })
 
-    def test_run_ready_preflight_requires_the_exact_selected_package_lock(self):
+    def test_artifact_ready_preflight_requires_the_exact_selected_package_lock(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, _ = self.root(directory)
             package_lock = (
@@ -704,7 +711,7 @@ class NativeFixtureBuild(unittest.TestCase):
                     ValueError, "offline-ubuntu-package-selection"):
                 build.preflight_fixture_output(root)
 
-    def test_run_ready_prerequisite_rejects_claims_or_unreviewed_upload(self):
+    def test_artifact_ready_prerequisite_rejects_claims_or_changed_review(self):
         mutations = (
             (("selected",), True),
             (("built",), True),
@@ -713,11 +720,13 @@ class NativeFixtureBuild(unittest.TestCase):
             (("signature_qualified",), True),
             (("os_qualified",), True),
             (("release_qualified",), True),
-            (("artifact_upload", "enabled"), True),
+            (("artifact_upload", "enabled"), False),
             (("artifact_upload", "enabled"), 0),
             (("artifact_upload", "approval"), "approved"),
-            (("evidence_review", "state"), "reviewed"),
-            (("evidence_review", "producer", "run_id"), 812),
+            (("evidence_review", "state"), "pending"),
+            (("evidence_review", "producer", "run_id"), 46329760400),
+            (("evidence_review", "artifact", "sha256"), "0" * 64),
+            (("evidence_review", "result_sha256"), "0" * 64),
             (("cold_load", "required"), 1),
             (("cold_load", "timing"), "pre-existing"),
             (("execution", "authorized"), 1),
@@ -739,7 +748,8 @@ class NativeFixtureBuild(unittest.TestCase):
                 with self.assertRaisesRegex(
                         ValueError,
                         "prerequisite.*changed|made a claim|"
-                        "pending native fixture evidence review changed"):
+                        "reviewed native fixture evidence or upload authorization "
+                        "changed"):
                     build.preflight_fixture_output(root)
 
     def test_artifact_ready_requires_exact_review_and_validates_generated_output(self):
@@ -929,13 +939,16 @@ class NativeFixtureBuild(unittest.TestCase):
             self.assertEqual(build._file_identity(published_archive.stat()),
                              build._file_identity(before))
 
-    def test_current_prerequisite_keeps_artifact_upload_disabled(self):
+    def test_current_review_requires_current_receipt_before_upload(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _, _ = self.root(directory)
+            preflight = build.preflight_fixture_output(root)
             self.assertEqual(
-                build.artifact_upload_state(root, self.environment),
-                {"ready": False, "blocker": "pending-evidence-review"},
-            )
+                preflight["artifact_upload"],
+                build.READY_ARTIFACT_UPLOAD_POLICY)
+            with self.assertRaisesRegex(
+                    ValueError, "requires the current producer receipt"):
+                build.artifact_upload_state(root, self.environment)
 
             result = root / "result.json"
             result.write_text(json.dumps({
@@ -949,7 +962,7 @@ class NativeFixtureBuild(unittest.TestCase):
             self.assertIsNone(build.publication_handoff_path(
                 root, result, self.environment))
 
-    def test_hosted_producer_preflight_and_cold_load_are_wired_without_upload(self):
+    def test_hosted_producer_wires_reviewed_conditional_upload_after_evidence(self):
         check = (ROOT / "image/container/hosted/check.py").read_text()
         wrapper = (ROOT / "scripts/check-container-fixtures.sh").read_text()
         workflow = (ROOT / ".github/workflows/container-fixtures.yml").read_text()
@@ -966,7 +979,38 @@ class NativeFixtureBuild(unittest.TestCase):
         )
         self.assertNotIn("PRODUCE_NATIVE_FIXTURE=", wrapper)
         self.assertIn("native_fixture_build --root . preflight", workflow)
-        self.assertNotIn(inputs.ARTIFACT_NAME, workflow)
+        upload_action = (
+            "actions/upload-artifact@"
+            "ea165f8d65b6e75b540449e92b4886f43607fa02")
+        native_upload = """\
+      - name: Retain exact reviewed native fixture OCI
+        if: ${{ steps.fixture_run.outputs.native_fixture_upload_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: container-native-fixture-image
+          path: ${{ steps.fixture_run.outputs.native_fixture_upload_path }}
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+"""
+        self.assertEqual(workflow.count(upload_action), 2)
+        self.assertEqual(workflow.count(native_upload), 1)
+        self.assertEqual(workflow.count(inputs.ARTIFACT_NAME), 1)
+        self.assertEqual(
+            workflow.count(
+                "steps.fixture_run.outputs.native_fixture_upload_ready == "
+                "'true'"),
+            1)
+        self.assertEqual(
+            workflow.count(
+                "steps.fixture_run.outputs.native_fixture_upload_path"),
+            1)
+        self.assertLess(
+            workflow.index("id: fixture_run"),
+            workflow.index("Retain only public qualification evidence"))
+        self.assertLess(
+            workflow.index("Retain only public qualification evidence"),
+            workflow.index("Retain exact reviewed native fixture OCI"))
         self.assertIn("publication-handoff", wrapper)
         self.assertIn("native_fixture_upload_path", wrapper)
         self.assertNotIn("upload-artifact", wrapper)
