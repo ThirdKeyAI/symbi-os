@@ -47,7 +47,8 @@ REQUIRED_STEPS = (
 MAX_API_BYTES = 4 * 1024**2
 MAX_ARCHIVE_MEMBERS = 128
 MAX_EXPANDED_BYTES = 4 * 1024**2
-MAX_SNAPSHOT_REQUEST_BYTES = 8 * 1024**2
+MAX_SNAPSHOT_REQUEST_BYTES = 24 * 1024**2
+MAX_SNAPSHOT_RESPONSE_BYTES = 6 * 1024**2
 SHA40 = re.compile(r"[0-9a-f]{40}")
 GIT = Path("/usr/bin/git")
 _RENAME_NOREPLACE = 1
@@ -569,42 +570,104 @@ def _snapshot_module_hashes(root):
     return {expected[name]: loaded[name] for name in sorted(loaded)}
 
 
+def _snapshot_api_response(encoded, description):
+    """Rebuild one bounded API response from bytes supplied to the worker."""
+    require(isinstance(encoded, str),
+            description + " encoding is malformed")
+    raw = base64.b64decode(encoded, validate=True)
+    require(0 < len(raw) <= MAX_API_BYTES,
+            description + " is oversized")
+    value = unique_json(raw)
+    require(isinstance(value, dict), description + " is not an object")
+    return ApiResponse(value, raw, digest_bytes(raw))
+
+
+def _candidate_for_wire(candidate):
+    """Encode the exact candidate bytes for the parent process."""
+    return {
+        "readiness": candidate["readiness"],
+        "reconciliation": candidate["reconciliation"],
+        "report_bytes": {
+            name: base64.b64encode(raw).decode("ascii")
+            for name, raw in candidate["report_bytes"].items()
+        },
+    }
+
+
+def _candidate_from_wire(candidate):
+    """Decode and bound one captured-worker candidate response."""
+    require(isinstance(candidate, dict)
+            and set(candidate) == {
+                "readiness", "reconciliation", "report_bytes"}
+            and isinstance(candidate["readiness"], dict)
+            and isinstance(candidate["reconciliation"], dict)
+            and isinstance(candidate["report_bytes"], dict)
+            and set(candidate["report_bytes"])
+            == {"inspect", "prepare", "independent_check"},
+            "snapshot validator candidate response is malformed")
+    report_bytes = {}
+    for name, encoded in candidate["report_bytes"].items():
+        require(isinstance(encoded, str),
+                "snapshot validator report encoding is malformed")
+        raw = base64.b64decode(encoded, validate=True)
+        require(0 < len(raw) <= RETAINED_REPORT_MAX_BYTES,
+                "snapshot validator report is oversized")
+        report_bytes[name] = raw
+    return {
+        "readiness": candidate["readiness"],
+        "reconciliation": candidate["reconciliation"],
+        "report_bytes": report_bytes,
+    }
+
+
 def _snapshot_worker(root, request, response_path):
-    """Validate one request in the isolated captured-source interpreter."""
+    """Build one candidate entirely in the captured-source interpreter."""
     root = Path(root).resolve(strict=True)
     response_path = Path(response_path)
     require(response_path.parent == root and _safe_leaf(response_path.name),
             "snapshot validator response path is not direct")
     try:
         require(isinstance(request, dict)
-                and set(request) == {"candidate_bytes", "readiness"}
-                and isinstance(request["candidate_bytes"], dict)
-                and set(request["candidate_bytes"])
-                == {"inspect", "prepare", "independent_check"},
+                and set(request) == {
+                    "api_responses", "archive_path", "now",
+                    "repository_root", "run_id", "source_commit",
+                    "source_ref"}
+                and isinstance(request["api_responses"], dict)
+                and set(request["api_responses"])
+                == {"artifact", "jobs", "run"}
+                and isinstance(request["repository_root"], str)
+                and isinstance(request["archive_path"], str),
                 "snapshot validator request is malformed")
-        candidate_bytes = {}
-        for name, encoded in request["candidate_bytes"].items():
-            require(isinstance(encoded, str),
-                    "snapshot validator report encoding is malformed")
-            raw = base64.b64decode(encoded, validate=True)
-            require(0 < len(raw) <= RETAINED_REPORT_MAX_BYTES,
-                    "snapshot validator report is oversized")
-            candidate_bytes[name] = raw
-        lock = unique_json((root / RECONCILIATION_INPUT_PATHS[0]).read_bytes())
-        pins = unique_json((root / RECONCILIATION_INPUT_PATHS[1]).read_bytes())
-        selected = lock["images"]["generic"]
-        manifest = require_desktop_image(lock, pins, "generic")
-        expected = expected_inputs(root, lock, pins, "generic")
-        validated = validate_retained_preflight(
-            root, request["readiness"], selected, manifest, expected,
-            candidate_bytes)
+        repository_root = Path(request["repository_root"])
+        require(repository_root.is_absolute()
+                and repository_root.resolve(strict=True) == repository_root,
+                "snapshot validator repository root is not canonical")
+        archive_path = Path(request["archive_path"])
+        require(archive_path.is_absolute(),
+                "snapshot validator archive path is not absolute")
+        when = request["now"]
+        if when is not None:
+            require(isinstance(when, str),
+                    "snapshot validator time is malformed")
+            when = datetime.fromisoformat(when)
+            require(when.tzinfo is not None,
+                    "snapshot validator time has no timezone")
+        api = {
+            name: _snapshot_api_response(encoded, name + " API response")
+            for name, encoded in request["api_responses"].items()
+        }
+        reconciler, inputs, snapshots = _reconciler_context(repository_root)
+        _verify_materialized_snapshot(root, snapshots)
+        candidate = _build_candidate_from_context(
+            repository_root, root, reconciler, inputs, snapshots,
+            api["run"], api["jobs"], api["artifact"], archive_path,
+            request["run_id"], request["source_commit"],
+            request["source_ref"], when)
+        _verify_materialized_snapshot(root, snapshots)
         response = {
             "ok": True,
-            "expected": expected,
-            "manifest": manifest,
+            "candidate": _candidate_for_wire(candidate),
             "module_sha256": _snapshot_module_hashes(root),
-            "selected": selected,
-            "validated": validated,
         }
     except Exception as error:
         response = {
@@ -613,7 +676,7 @@ def _snapshot_worker(root, request, response_path):
         }
     raw = (json.dumps(response, sort_keys=True, separators=(",", ":"))
            + "\n").encode()
-    require(len(raw) <= MAX_API_BYTES,
+    require(len(raw) <= MAX_SNAPSHOT_RESPONSE_BYTES,
             "snapshot validator response is oversized")
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
                         | os.O_NOFOLLOW)
@@ -637,15 +700,28 @@ def _trusted_python():
     return executable
 
 
-def _run_snapshot_validator(root, snapshots, readiness, candidate_bytes):
-    """Run validators in a fresh interpreter rooted only at captured sources."""
-    request = {
-        "readiness": readiness,
-        "candidate_bytes": {
-            name: base64.b64encode(raw).decode("ascii")
-            for name, raw in candidate_bytes.items()
-        },
-    }
+def _run_snapshot_process(command, payload, environment):
+    """Run, time-bound and reap the isolated interpreter on every outcome."""
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, env=environment)
+    try:
+        process.communicate(input=payload, timeout=20)
+    except subprocess.TimeoutExpired as error:
+        process.kill()
+        process.wait()
+        raise ValueError("captured snapshot validator process timed out") from error
+    except BaseException:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        raise
+    require(process.returncode == 0,
+            "captured snapshot validator process failed")
+
+
+def _run_snapshot_validator(root, snapshots, request):
+    """Build a candidate in a fresh interpreter using captured sources."""
     sources = {
         name: {
             "path": relative,
@@ -699,22 +775,20 @@ def _run_snapshot_validator(root, snapshots, readiness, candidate_bytes):
         "PATH": "/usr/bin:/bin",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
-    process = subprocess.run(
+    _run_snapshot_process(
         [str(_trusted_python()), "-I", "-S", "-B", "-c", bootstrap,
          str(root), str(response_path)],
-        input=payload_raw, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, timeout=20, env=environment)
-    require(process.returncode == 0,
-            "captured snapshot validator process failed")
+        payload_raw, environment)
     _verify_materialized_snapshot(root, snapshots)
     response = unique_json(_read_direct_file(
-        response_path, MAX_API_BYTES, "snapshot validator response"))
+        response_path, MAX_SNAPSHOT_RESPONSE_BYTES,
+        "snapshot validator response"))
+    error = (response.get("error") if isinstance(response, dict)
+             and isinstance(response.get("error"), str)
+             else "malformed response")
     require(isinstance(response, dict) and response.get("ok") is True,
-            "captured snapshot validator rejected candidate: "
-            + (response.get("error", "unknown rejection")
-               if isinstance(response, dict) else "malformed response"))
-    require(set(response) == {"expected", "manifest", "module_sha256", "ok",
-                              "selected", "validated"},
+            "captured snapshot validator rejected candidate: " + error)
+    require(set(response) == {"candidate", "module_sha256", "ok"},
             "snapshot validator response is malformed")
     module_sha256 = {
         relative: digest_bytes(snapshots[relative])
@@ -722,24 +796,7 @@ def _run_snapshot_validator(root, snapshots, readiness, candidate_bytes):
     }
     require(response["module_sha256"] == module_sha256,
             "executed validator source identity differs from captured commit")
-    return response
-
-
-def _validate_snapshot_candidate(snapshots, lock, pins, readiness, selected,
-                                 manifest, candidate_bytes):
-    """Run every checkout-backed verifier against the captured Git snapshot."""
-    with tempfile.TemporaryDirectory(
-            prefix="symbi-preflight-reconciler-") as temporary:
-        snapshot_root = Path(temporary).resolve(strict=True)
-        _materialize_snapshot(snapshot_root, snapshots)
-        _verify_materialized_snapshot(snapshot_root, snapshots)
-        response = _run_snapshot_validator(
-            snapshot_root, snapshots, readiness, candidate_bytes)
-        require(response["selected"] == selected
-                and response["manifest"] == manifest,
-                "snapshot validator selected different committed inputs")
-        _verify_materialized_snapshot(snapshot_root, snapshots)
-        return response["expected"], response["validated"]
+    return _candidate_from_wire(response["candidate"])
 
 
 def _events(final):
@@ -809,23 +866,30 @@ def _api_response(response, description):
     return response.value
 
 
-def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
-                    source_ref, now=None):
-    root = Path(root).resolve(strict=True)
-    reconciler, inputs, snapshots = _reconciler_context(root)
-    producer = _producer_identity(root, source_commit, inputs)
-    run_response = _api_response(run, "workflow run response")
-    jobs_response = _api_response(jobs, "workflow jobs response")
-    artifact_response = _api_response(metadata, "artifact response")
+def _build_candidate_from_context(
+        repository_root, validation_root, reconciler, inputs, snapshots,
+        run_response, jobs_response, artifact_response, archive, run_id,
+        source_commit, source_ref, now=None):
+    """Validate every candidate input with the captured worker code."""
+    repository_root = Path(repository_root).resolve(strict=True)
+    validation_root = Path(validation_root).resolve(strict=True)
+    producer = _producer_identity(repository_root, source_commit, inputs)
     api_responses = {
-        "run": {"bytes": run.bytes, "sha256": run.sha256},
-        "jobs": {"bytes": jobs.bytes, "sha256": jobs.sha256},
-        "artifact": {"bytes": metadata.bytes, "sha256": metadata.sha256},
+        "run": {"bytes": run_response.bytes,
+                "sha256": run_response.sha256},
+        "jobs": {"bytes": jobs_response.bytes,
+                 "sha256": jobs_response.sha256},
+        "artifact": {"bytes": artifact_response.bytes,
+                     "sha256": artifact_response.sha256},
     }
+    run_value = _api_response(run_response, "workflow run response")
+    jobs_value = _api_response(jobs_response, "workflow jobs response")
+    artifact_value = _api_response(
+        artifact_response, "artifact response")
     run = validate_run(
-        run_response, run_id, source_commit, source_ref)
-    job = validate_jobs(jobs_response, run)
-    metadata = artifact_response
+        run_value, run_id, source_commit, source_ref)
+    job = validate_jobs(jobs_value, run)
+    metadata = artifact_value
     archive = validate_artifact(metadata, archive, run, now)
     report_raw, archive_audit = read_artifact(archive)
     reports = {name: unique_json(raw) for name, raw in report_raw.items()}
@@ -863,8 +927,10 @@ def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
     independent_raw = (json.dumps(independent, indent=2) + "\n").encode()
     readiness["independent_check_sha256"] = digest_bytes(independent_raw)
     candidate_bytes = {**report_raw, "independent_check": independent_raw}
-    _expected, validated = _validate_snapshot_candidate(
-        snapshots, lock, pins, readiness, selected, manifest, candidate_bytes)
+    expected = expected_inputs(validation_root, lock, pins, "generic")
+    validated = validate_retained_preflight(
+        validation_root, readiness, selected, manifest, expected,
+        candidate_bytes)
     reconciliation = {
         "schema": 1,
         "candidate_staged": True,
@@ -931,12 +997,58 @@ def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
                         "files are reviewed and committed."),
     }
     _recheck_reconciler_context(
-        root, reconciler["head_commit"], snapshots)
+        repository_root, reconciler["head_commit"], snapshots)
     return {
         "readiness": readiness,
         "report_bytes": candidate_bytes,
         "reconciliation": reconciliation,
     }
+
+
+def _api_bytes_for_snapshot(response, description):
+    """Transport bounded raw API bytes without trusting caller-side parsing."""
+    raw = response.raw if isinstance(response, ApiResponse) else response
+    require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_API_BYTES,
+            description + " is not bounded raw API input")
+    return base64.b64encode(raw).decode("ascii")
+
+
+def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
+                    source_ref, now=None):
+    """Build only through the clean target checkout's captured code snapshot."""
+    root = Path(root).resolve(strict=True)
+    reconciler, inputs, snapshots = _reconciler_context(root)
+    archive_path = Path(os.path.abspath(os.fspath(archive)))
+    when = None
+    if now is not None:
+        require(isinstance(now, datetime) and now.tzinfo is not None,
+                "candidate validation time has no timezone")
+        when = now.isoformat()
+    request = {
+        "api_responses": {
+            "run": _api_bytes_for_snapshot(run, "workflow run response"),
+            "jobs": _api_bytes_for_snapshot(jobs, "workflow jobs response"),
+            "artifact": _api_bytes_for_snapshot(
+                metadata, "artifact response"),
+        },
+        "archive_path": str(archive_path),
+        "now": when,
+        "repository_root": str(root),
+        "run_id": run_id,
+        "source_commit": source_commit,
+        "source_ref": source_ref,
+    }
+    with tempfile.TemporaryDirectory(
+            prefix="symbi-preflight-reconciler-") as temporary:
+        snapshot_root = Path(temporary).resolve(strict=True)
+        _materialize_snapshot(snapshot_root, snapshots)
+        _verify_materialized_snapshot(snapshot_root, snapshots)
+        candidate = _run_snapshot_validator(
+            snapshot_root, snapshots, request)
+        _verify_materialized_snapshot(snapshot_root, snapshots)
+    _recheck_reconciler_context(
+        root, reconciler["head_commit"], snapshots)
+    return candidate
 
 
 def _write_new_at(directory, name, raw):
@@ -1057,6 +1169,32 @@ def _claim_cleanup_name(parent, name, identity, descriptor=None):
     return claimed
 
 
+def _claimed_cleanup_identity(parent, name, identity, descriptor=None):
+    """Recheck a private cleanup alias at its deletion boundary."""
+    current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    held = os.fstat(descriptor) if descriptor is not None else current
+    require(_directory_identity(current) == identity
+            and _directory_identity(held) == identity,
+            "candidate cleanup alias changed before deletion")
+    return current
+
+
+def _unlink_claimed_at(parent, name, identity):
+    """Delete only the non-directory still bound to one private alias."""
+    current = _claimed_cleanup_identity(parent, name, identity)
+    require(not stat.S_ISDIR(current.st_mode),
+            "candidate cleanup alias changed before deletion")
+    os.unlink(name, dir_fd=parent)
+
+
+def _rmdir_claimed_at(parent, name, identity, descriptor=None):
+    """Delete only the directory still bound to one private alias."""
+    current = _claimed_cleanup_identity(parent, name, identity, descriptor)
+    require(stat.S_ISDIR(current.st_mode),
+            "candidate cleanup alias changed before deletion")
+    os.rmdir(name, dir_fd=parent)
+
+
 def _remove_tree_contents(directory):
     """Remove entries only after atomically claiming private random names."""
     for child in os.listdir(directory):
@@ -1073,12 +1211,12 @@ def _remove_tree_contents(directory):
                     directory, child, identity, held)
                 _remove_tree_contents(held)
                 os.fsync(held)
+                _rmdir_claimed_at(directory, claimed, identity, held)
             finally:
                 os.close(held)
-            os.rmdir(claimed, dir_fd=directory)
         else:
             claimed = _claim_cleanup_name(directory, child, identity)
-            os.unlink(claimed, dir_fd=directory)
+            _unlink_claimed_at(directory, claimed, identity)
 
 
 def _remove_tree_at(parent, name, identity, descriptor=None):
@@ -1094,10 +1232,17 @@ def _remove_tree_at(parent, name, identity, descriptor=None):
         claimed = _claim_cleanup_name(parent, name, identity, directory)
         _remove_tree_contents(directory)
         os.fsync(directory)
+        _rmdir_claimed_at(parent, claimed, identity, directory)
     finally:
         if owned:
             os.close(directory)
-    os.rmdir(claimed, dir_fd=parent)
+    os.fsync(parent)
+
+
+def _remove_empty_directory_at(parent, name, identity):
+    """Remove a just-created stage even when its descriptor cannot be opened."""
+    claimed = _claim_cleanup_name(parent, name, identity)
+    _rmdir_claimed_at(parent, claimed, identity)
     os.fsync(parent)
 
 
@@ -1203,8 +1348,12 @@ def write_candidate(destination, candidate):
     except BaseException:
         if created and not published and stage_identity is not None:
             try:
-                _remove_tree_at(
-                    parent, staging_name, stage_identity, descriptor=stage)
+                if stage is None:
+                    _remove_empty_directory_at(
+                        parent, staging_name, stage_identity)
+                else:
+                    _remove_tree_at(
+                        parent, staging_name, stage_identity, descriptor=stage)
             except (OSError, ValueError):
                 pass
         raise
@@ -1229,8 +1378,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         candidate = build_candidate(
-            args.root, load_api(args.run_metadata), load_api(args.jobs_metadata),
-            load_api(args.artifact_metadata), args.artifact_zip, args.run_id,
+            args.root,
+            _read_direct_file(
+                args.run_metadata, MAX_API_BYTES, "GitHub API response"),
+            _read_direct_file(
+                args.jobs_metadata, MAX_API_BYTES, "GitHub API response"),
+            _read_direct_file(
+                args.artifact_metadata, MAX_API_BYTES, "GitHub API response"),
+            args.artifact_zip, args.run_id,
             args.source_commit, args.source_ref)
         destination = write_candidate(args.output, candidate)
         print(json.dumps({

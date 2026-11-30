@@ -15,24 +15,32 @@ After a successful hosted preflight, download the authenticated run JSON, jobs
 JSON, artifact JSON and evidence ZIP into `.cache/`. Stage them with
 `python3 -B -m image.atomic.preflight_reconcile`, supplying the exact numeric
 run, full source commit and dispatched branch or tag plus a fresh absolute
-output directory. The command has no network client. It reads every API
-response and the ZIP through one bounded `O_NOFOLLOW` descriptor, checks the
-exact workflow run, successful job and required steps, validates the complete
-report bundle through
-the downstream retained-preflight contract, and writes a review tree without
+output directory. The command has no network client. Its original process
+transports each raw API response through one bounded `O_NOFOLLOW` descriptor. A
+captured-source worker then parses and authenticates those bytes, reads the ZIP
+through a bounded `O_NOFOLLOW` descriptor, checks the exact workflow run,
+successful job and required steps, validates the ZIP and complete report bundle
+through the downstream retained-preflight contract, and constructs the
+candidate. The original process writes the resulting review tree without
 changing this repository.
 
 The staged reconciliation captures one clean reconciler HEAD commit and derives
 its tree from that exact commit. Validator sources and every checkout-backed
 input used during validation come from direct regular-file blobs under the
 captured commit. A fresh isolated interpreter compiles the complete recorded
-`image.*` import closure used by the retained-report validation from those
-captured source bytes. It rejects any other repository module, bypasses repository
-bytecode, and disables bytecode writes. A final clean-status, HEAD
-and blob-identity recheck rejects a commit, tree or input change during the
-complete candidate build. The reconciliation records the committed SHA-256 of
-every validator source and
-input used. The desktop image lock, base-image pins and hosted workflow must be
+`image.*` import closure used by API, run, job, artifact, ZIP and retained-report
+validation from those captured source bytes. It rejects any other repository
+module, bypasses repository bytecode, and disables bytecode writes. Candidate
+construction also runs in that worker. A final clean-status, HEAD and
+blob-identity recheck rejects a commit, tree or input change during the complete
+candidate build. The reconciliation records the committed SHA-256 of every
+validator source and input used. The worker trusts the resolved running Python
+interpreter and its standard library as host components outside the Git
+snapshot; the interpreter and every path ancestor must not be group- or
+world-writable. `-I -S -B` excludes caller paths, environment-selected Python
+code, user and system site packages, and bytecode writes, while the private
+source loader supplies the recorded repository modules. The desktop image lock,
+base-image pins and hosted workflow must be
 identical committed blobs in both the producer and reconciler commits; their
 hashes are retained for both identities. The raw API responses are not copied
 into the candidate: their byte counts and SHA-256 hashes are retained alongside
@@ -47,8 +55,13 @@ must be owned by the caller and not writable by its group or other users. Linux
 a racing destination. The parent, staged inode and published name are checked
 before and after publication. Before publication, failure cleanup first moves
 the random staging name to a second no-replace private name and verifies the
-held inode. On a mismatch it refuses deletion and makes a best-effort restore
-of the claimed name. A failure detected
+held inode. It rechecks that private alias immediately before each unlink or
+directory removal, and an initial staging-open failure claims and removes only
+the still-empty staged inode without reopening it. On a mismatch cleanup refuses
+deletion and makes a best-effort restore of the claimed name. The owner-only
+parent and unpredictable private names exclude other UIDs; a hostile process
+with the same effective UID remains inside this command's trust boundary and
+can already inspect or alter the process. A failure detected
 after publication leaves the destination untouched for explicit review. This
 staging command therefore requires a Linux kernel and C library that expose
 `renameat2`, plus destination-filesystem support for `RENAME_NOREPLACE`. A

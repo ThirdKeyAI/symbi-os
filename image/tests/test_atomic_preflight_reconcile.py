@@ -276,17 +276,19 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
                     ROOT, run, jobs, metadata, self.archive, self.run_id,
                     source, self.source_ref, now=NOW)
 
+        caller_misparsed = ApiResponse(
+            {"caller": "must not validate"}, self.run.raw, "0" * 64)
+        candidate = build_candidate(
+            ROOT, caller_misparsed, self.jobs, self.metadata, self.archive,
+            self.run_id, self.source, self.source_ref, now=NOW)
+        self.assertEqual(
+            candidate["reconciliation"]["api_responses"]["run"]["sha256"],
+            hashlib.sha256(self.run.raw).hexdigest())
+
         with self.archive.open("ab") as stream:
             stream.write(b"tamper")
         with self.assertRaisesRegex(ValueError, "downloaded ZIP differ"):
             self.candidate()
-
-        bad_binding = ApiResponse(
-            self.run.value, self.run.raw, "0" * 64)
-        with self.assertRaisesRegex(ValueError, "authenticated bounded API"):
-            build_candidate(
-                ROOT, bad_binding, self.jobs, self.metadata, self.archive,
-                self.run_id, self.source, self.source_ref, now=NOW)
 
     def test_rejects_unsafe_duplicate_reserved_and_excessive_zip_members(self):
         base = {"prepare.json": self.prepare, "inspect.json": self.inspect}
@@ -583,25 +585,6 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             [git, "-C", str(repository), "rev-parse", "HEAD"], check=True,
             capture_output=True, text=True).stdout.strip()
 
-        validator = repository / "image/boot/preflight.py"
-        needle = "def expected_inputs(root, lock, pins, variant):\n"
-        raw = validator.read_text()
-        self.assertIn(needle, raw)
-        validator.write_text(raw.replace(
-            needle,
-            needle + "    raise ValueError("
-            "'captured cross-checkout validator executed')\n",
-            1))
-        subprocess.run([
-            git, "-C", str(repository), "add", "--",
-            "image/boot/preflight.py",
-        ], check=True)
-        subprocess.run([
-            git, "-C", str(repository), "-c", "user.name=Fixture",
-            "-c", "user.email=fixture@example.invalid", "commit", "-qm",
-            "reconciler validator change",
-        ], check=True)
-
         reports = []
         for original in (self.prepare, self.inspect):
             report = json.loads(original)
@@ -618,14 +601,71 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         jobs["jobs"][0]["head_sha"] = source
         metadata = self.artifact_metadata(archive)
         metadata["workflow_run"]["head_sha"] = source
-        with self.assertRaisesRegex(
-                ValueError, "captured cross-checkout validator executed"):
-            build_candidate(
+
+        def commit(paths, message):
+            subprocess.run(
+                [git, "-C", str(repository), "add", "--", *paths],
+                check=True)
+            subprocess.run([
+                git, "-C", str(repository), "-c", "user.name=Fixture",
+                "-c", "user.email=fixture@example.invalid", "commit", "-qm",
+                message,
+            ], check=True)
+
+        def candidate():
+            return build_candidate(
                 repository,
                 self.bind_api("cross-run", run),
                 self.bind_api("cross-jobs", jobs),
                 self.bind_api("cross-artifact", metadata),
                 archive, self.run_id, source, self.source_ref, now=NOW)
+
+        intake = repository / "image/atomic/preflight_reconcile.py"
+        intake_raw = intake.read_text()
+        intake_needle = (
+            "def validate_run(run, run_id, source_commit, source_ref):\n")
+        self.assertIn(intake_needle, intake_raw)
+        intake.write_text(intake_raw.replace(
+            intake_needle,
+            intake_needle + "    raise ValueError("
+            "'captured cross-checkout intake validator executed')\n",
+            1))
+        commit(["image/atomic/preflight_reconcile.py"],
+               "change intake validator")
+        with self.assertRaisesRegex(
+                ValueError,
+                "captured cross-checkout intake validator executed"):
+            candidate()
+
+        retained = repository / "image/boot/preflight.py"
+        retained_raw = retained.read_text()
+        retained_needle = "def expected_inputs(root, lock, pins, variant):\n"
+        self.assertIn(retained_needle, retained_raw)
+        intake.write_text(intake_raw)
+        retained.write_text(retained_raw.replace(
+            retained_needle,
+            retained_needle + "    raise ValueError("
+            "'captured cross-checkout retained validator executed')\n",
+            1))
+        commit(["image/atomic/preflight_reconcile.py",
+                "image/boot/preflight.py"], "change retained validator")
+        with self.assertRaisesRegex(
+                ValueError,
+                "captured cross-checkout retained validator executed"):
+            candidate()
+
+        retained.write_text(retained_raw)
+        intake.write_text(intake_raw.replace(
+            "import argparse\n",
+            "import argparse\nimport image.unrecorded_validator\n", 1))
+        unexpected = repository / "image/unrecorded_validator.py"
+        unexpected.write_text("UNRECORDED = True\n")
+        commit(["image/atomic/preflight_reconcile.py",
+                "image/boot/preflight.py", "image/unrecorded_validator.py"],
+               "add unexpected repository import")
+        with self.assertRaisesRegex(
+                ValueError, "captured snapshot validator process failed"):
+            candidate()
 
     def test_documented_isolated_invocation_writes_no_bytecode(self):
         root = self.stage / "isolated-invocation"
@@ -649,6 +689,63 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         self.assertIn(
             "python3 -B -m image.atomic.preflight_reconcile",
             (ROOT / "image/atomic/README.md").read_text())
+
+    def test_snapshot_worker_timeout_is_killed_and_reaped(self):
+        class TimedOutProcess:
+            def __init__(self):
+                self.returncode = None
+                self.killed = False
+                self.waited = False
+
+            def communicate(self, input=None, timeout=None):
+                self.input = input
+                self.timeout = timeout
+                raise subprocess.TimeoutExpired(["python"], timeout)
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self):
+                self.waited = True
+                self.returncode = -9
+
+        process = TimedOutProcess()
+        with patch.object(
+                reconcile.subprocess, "Popen", return_value=process), \
+                self.assertRaisesRegex(ValueError, "process timed out"):
+            reconcile._run_snapshot_process(
+                ["/trusted/python"], b"request", {"PATH": "/usr/bin"})
+        self.assertEqual(process.input, b"request")
+        self.assertEqual(process.timeout, 20)
+        self.assertTrue(process.killed)
+        self.assertTrue(process.waited)
+
+    def test_snapshot_worker_rejects_malformed_response_and_module_hashes(self):
+        snapshots = {
+            relative: (ROOT / relative).read_bytes()
+            for _name, relative in EXECUTED_VALIDATOR_MODULES
+        }
+        cases = (
+            ("malformed", [], "malformed response"),
+            ("module-hashes", {
+                "ok": True, "candidate": {}, "module_sha256": [],
+            }, "source identity differs"),
+        )
+        for name, response, message in cases:
+            with self.subTest(name=name):
+                root = self.stage / ("worker-response-" + name)
+                root.mkdir()
+                reconcile._materialize_snapshot(root, snapshots)
+
+                def respond(command, _payload, _environment):
+                    Path(command[-1]).write_text(
+                        json.dumps(response, separators=(",", ":")) + "\n")
+
+                with patch.object(
+                        reconcile, "_run_snapshot_process",
+                        side_effect=respond), self.assertRaisesRegex(
+                            ValueError, message):
+                    reconcile._run_snapshot_validator(root, snapshots, {})
 
     def test_parent_swap_after_publication_leaves_bound_candidate_for_review(self):
         candidate = self.candidate()
@@ -747,26 +844,66 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         self.assertEqual(
             replacements[0].read_text(), "unrelated staging replacement\n")
 
-    def test_stage_open_failure_cleans_the_just_created_directory(self):
+    def test_cleanup_rechecks_private_claim_immediately_before_deletion(self):
+        parent_path = self.stage / "post-claim-cleanup-race"
+        parent_path.mkdir(mode=0o700)
+        victim = parent_path / "victim"
+        victim.mkdir(mode=0o700)
+        identity = reconcile._directory_identity(victim.lstat())
+        displaced = parent_path / "displaced-exact-victim"
+        parent = os.open(
+            parent_path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        real_rmdir = reconcile._rmdir_claimed_at
+        swapped = False
+
+        def swap_claim(parent_fd, claimed, expected, descriptor=None):
+            nonlocal swapped
+            if not swapped:
+                swapped = True
+                os.rename(
+                    claimed, displaced.name,
+                    src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                os.mkdir(claimed, mode=0o700, dir_fd=parent_fd)
+                (parent_path / claimed / "marker").write_text(
+                    "unrelated replacement\n")
+            return real_rmdir(parent_fd, claimed, expected, descriptor)
+
+        try:
+            with patch.object(
+                    reconcile, "_rmdir_claimed_at", side_effect=swap_claim), \
+                    self.assertRaisesRegex(
+                        ValueError, "cleanup alias changed before deletion"):
+                reconcile._remove_empty_directory_at(
+                    parent, victim.name, identity)
+        finally:
+            os.close(parent)
+        self.assertTrue(swapped)
+        self.assertTrue(displaced.is_dir())
+        replacements = list(parent_path.glob(".candidate.cleanup-*/marker"))
+        self.assertEqual(len(replacements), 1)
+        self.assertEqual(
+            replacements[0].read_text(), "unrelated replacement\n")
+
+    def test_persistent_stage_open_failure_cleans_created_directory(self):
         candidate = self.candidate()
         parent = self.stage / "stage-open-failure"
         parent.mkdir(mode=0o700)
         output = parent / "candidate"
         real_open = os.open
-        failed = False
+        failures = 0
 
-        def fail_first_stage_open(path, flags, *args, **kwargs):
-            nonlocal failed
-            if (not failed and isinstance(path, str)
+        def fail_every_stage_open(path, flags, *args, **kwargs):
+            nonlocal failures
+            if (isinstance(path, str)
                     and path.startswith(".candidate.staging-")):
-                failed = True
+                failures += 1
                 raise OSError("forced stage open failure")
             return real_open(path, flags, *args, **kwargs)
 
-        with patch.object(reconcile.os, "open", side_effect=fail_first_stage_open), \
+        with patch.object(reconcile.os, "open", side_effect=fail_every_stage_open), \
                 self.assertRaisesRegex(OSError, "forced stage open failure"):
             write_candidate(output, candidate)
-        self.assertTrue(failed)
+        self.assertEqual(failures, 1)
         self.assertEqual(list(parent.iterdir()), [])
 
     def test_post_publication_name_swap_is_rejected_without_deleting_it(self):
