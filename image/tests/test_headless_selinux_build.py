@@ -34,6 +34,42 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def runtime_fixture(root):
+    root = Path(root)
+    root.mkdir(parents=True)
+    paths = []
+    for index, installed in enumerate(build.FINAL_IMAGE_REQUIRED_EXECUTABLES):
+        path = root / f"{index:02d}-{Path(installed).name}"
+        target = (path.with_name(path.name + ".target")
+                  if Path(installed).name == "python3" else path)
+        target.write_bytes(f"retained runtime {index}\n".encode("ascii"))
+        target.chmod(0o755)
+        if target != path:
+            path.symlink_to(target.name)
+        paths.append(str(path))
+    return tuple(paths)
+
+
+def runtime_contract(paths):
+    mapping = dict(zip(build.FINAL_IMAGE_REQUIRED_EXECUTABLES, paths,
+                       strict=True))
+    probes = tuple(
+        (mapping[command[0]], *command[1:])
+        for command in build.FINAL_IMAGE_RUNTIME_PROBES)
+    return mapping[build.FINAL_IMAGE_REMOVE_TOOL], \
+        mapping[build.FINAL_IMAGE_RPM_TOOL], probes
+
+
+def runtime_semantic_commands(paths, rpm_tool, probes):
+    commands = [list(command) for command in probes]
+    for path in paths:
+        for target in dict.fromkeys((path, str(Path(path).resolve()))):
+            commands.append([
+                rpm_tool, "-qf", "--qf", "%{NEVRA}\\n", target,
+            ])
+    return commands
+
+
 def storage_observation(path):
     info = Path(path).stat()
     return {
@@ -1048,6 +1084,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
         after = list(reversed(survivors))
         calls = []
         query_count = [0]
+        probe_outputs = {}
+        runtime_rpm_tool = [None]
 
         def encoded(rows):
             return ("".join(
@@ -1061,6 +1099,17 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 query_count[0] += 1
                 return subprocess.CompletedProcess(
                     command, 0, stdout=encoded(rows), stderr=b"")
+            if tuple(command) in probe_outputs:
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=probe_outputs[tuple(command)],
+                    stderr=b"")
+            if (runtime_rpm_tool[0] is not None
+                    and command[:4] == [runtime_rpm_tool[0], "-qf", "--qf",
+                                        "%{NEVRA}\\n"]):
+                return subprocess.CompletedProcess(
+                    command, 0,
+                    stdout=b"bash-5.3.0-2.fc45.x86_64\n",
+                    stderr=b"")
             return subprocess.CompletedProcess(
                 command, 0, stdout=b"", stderr=b"")
 
@@ -1085,32 +1134,192 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                      "PYTHONDONTWRITEBYTECODE": "1",
                      "PYTHONPATH": str(mounted)})
             self.assertEqual(imported.returncode, 0, imported.stderr)
-            result = build.remove_final_image_build_inputs(
-                mounted, runner=runner, path_exists=lambda _path: False,
-                runtime_usable=lambda _path: True)
-        expected_remove = [
-            build.FINAL_IMAGE_REMOVE_TOOL, "--assumeyes", "--cacheonly",
-            "--disable-plugin=*",
-            "--setopt=reposdir=" + build.FINAL_IMAGE_EMPTY_REPOS,
-            "remove", "--no-autoremove", "--", *inherited,
-        ]
-        self.assertEqual(calls, [list(build.FINAL_IMAGE_RPM_QUERY),
-                                 expected_remove,
-                                 list(build.FINAL_IMAGE_RPM_QUERY)])
-        self.assertEqual(result["removed_nevras"], inherited)
-        self.assertTrue(result["package_equation_verified"])
-        self.assertTrue(result["offline_transaction"])
-        self.assertRegex(result["before_inventory_sha256"], r"^[a-f0-9]{64}$")
-        self.assertRegex(result["after_inventory_sha256"], r"^[a-f0-9]{64}$")
+            runtime_paths = runtime_fixture(Path(directory) / "runtime")
+            remove_tool, rpm_tool, runtime_probes = runtime_contract(
+                runtime_paths)
+            runtime_rpm_tool[0] = rpm_tool
+            probe_outputs.update({
+                command: ("probe " + command[0] + "\n").encode("ascii")
+                for command in runtime_probes
+            })
+            semantic_commands = runtime_semantic_commands(
+                runtime_paths, rpm_tool, runtime_probes)
+            with (mock.patch.object(
+                    build, "FINAL_IMAGE_REQUIRED_EXECUTABLES", runtime_paths),
+                  mock.patch.object(
+                    build, "FINAL_IMAGE_REMOVE_TOOL", remove_tool),
+                  mock.patch.object(
+                    build, "FINAL_IMAGE_RPM_TOOL", rpm_tool),
+                  mock.patch.object(
+                    build, "FINAL_IMAGE_RUNTIME_PROBES", runtime_probes)):
+                result = build.remove_final_image_build_inputs(
+                    mounted, runner=runner,
+                    path_exists=lambda _path: False)
+                expected_remove = [
+                    remove_tool, "--assumeyes", "--cacheonly",
+                    "--disable-plugin=*",
+                    "--setopt=reposdir=" + build.FINAL_IMAGE_EMPTY_REPOS,
+                    "remove", "--no-autoremove", "--", *inherited,
+                ]
+                self.assertEqual(
+                    calls, [list(build.FINAL_IMAGE_RPM_QUERY),
+                            *semantic_commands, expected_remove,
+                            list(build.FINAL_IMAGE_RPM_QUERY),
+                            *semantic_commands])
+                self.assertEqual(result["removed_nevras"], inherited)
+                self.assertTrue(result["package_equation_verified"])
+                self.assertTrue(result["offline_transaction"])
+                self.assertTrue(result["required_runtime_preserved"])
+                self.assertTrue(
+                    result["required_runtime_semantics_preserved"])
+                self.assertRegex(
+                    result["required_runtime_semantics_sha256"],
+                    r"^[a-f0-9]{64}$")
+                self.assertEqual(
+                    set(result["required_runtime_sha256"]),
+                    set(runtime_paths))
+                self.assertTrue(all(
+                    re.fullmatch(r"[a-f0-9]{64}", value)
+                    for value in result["required_runtime_sha256"].values()))
+                self.assertRegex(
+                    result["before_inventory_sha256"], r"^[a-f0-9]{64}$")
+                self.assertRegex(
+                    result["after_inventory_sha256"], r"^[a-f0-9]{64}$")
 
-        query_count[0] = 0
-        calls.clear()
-        after.pop()
-        with self.assertRaisesRegex(ValueError, "before/after equation"):
-            build.remove_final_image_build_inputs(
-                self.repository, runner=runner,
-                path_exists=lambda _path: False,
-                runtime_usable=lambda _path: True)
+                query_count[0] = 0
+                calls.clear()
+                after.pop()
+                with self.assertRaisesRegex(
+                        ValueError, "before/after equation"):
+                    build.remove_final_image_build_inputs(
+                        mounted, runner=runner,
+                        path_exists=lambda _path: False)
+
+    def test_final_image_runtime_mutation_and_probe_drift_are_rejected(self):
+        requirements = json.loads(
+            (self.repository /
+             package_inputs.REQUIREMENTS_PATH).read_text())
+        inherited = requirements["inherited_removal_nevras"]
+        before = [
+            *({"name": nevra.rsplit("-", 2)[0], "nevra": nevra}
+              for nevra in inherited),
+            {"name": "bash", "nevra": "bash-5.3.0-2.fc45.x86_64"},
+            {"name": "gcc-libs",
+             "nevra": "gcc-libs-16.2.1-3.fc45.x86_64"},
+        ]
+        after = before[-2:]
+
+        def encoded(rows):
+            return ("".join(
+                row["name"] + "\t" + row["nevra"] + "\n" for row in rows)
+                    .encode("ascii"))
+
+        for mutation in (
+                "replace", "truncate", "probe", "owner-drift",
+                "uninstalled-owner"):
+            with self.subTest(mutation=mutation), \
+                    tempfile.TemporaryDirectory() as directory:
+                runtime_paths = runtime_fixture(Path(directory) / "runtime")
+                remove_tool, rpm_tool, runtime_probes = runtime_contract(
+                    runtime_paths)
+                target = Path(runtime_paths[0])
+                queries = [0]
+                removed = [False]
+                remove_calls = [0]
+                pre_probes = [0]
+                pre_owners = [0]
+                expected_remove = [
+                    remove_tool, "--assumeyes", "--cacheonly",
+                    "--disable-plugin=*",
+                    "--setopt=reposdir=" + build.FINAL_IMAGE_EMPTY_REPOS,
+                    "remove", "--no-autoremove", "--", *inherited,
+                ]
+                semantic_commands = runtime_semantic_commands(
+                    runtime_paths, rpm_tool, runtime_probes)
+                owner_count = len(semantic_commands) - len(runtime_probes)
+
+                def runner(command, **kwargs):
+                    if tuple(command) == build.FINAL_IMAGE_RPM_QUERY:
+                        rows = before if queries[0] == 0 else after
+                        queries[0] += 1
+                        return subprocess.CompletedProcess(
+                            command, 0, stdout=encoded(rows), stderr=b"")
+                    if tuple(command) in runtime_probes:
+                        if not removed[0]:
+                            pre_probes[0] += 1
+                        changed = (mutation == "probe" and removed[0]
+                                   and tuple(command) == runtime_probes[0])
+                        output = b"changed probe\n" if changed else (
+                            "probe " + command[0] + "\n").encode("ascii")
+                        return subprocess.CompletedProcess(
+                            command, 0, stdout=output, stderr=b"")
+                    if command[:4] == [rpm_tool, "-qf", "--qf",
+                                       "%{NEVRA}\\n"]:
+                        if not removed[0]:
+                            pre_owners[0] += 1
+                        owner = b"bash-5.3.0-2.fc45.x86_64\n"
+                        if removed[0] and pre_owners[0] == owner_count:
+                            if mutation == "owner-drift":
+                                owner = b"gcc-libs-16.2.1-3.fc45.x86_64\n"
+                            elif mutation == "uninstalled-owner":
+                                owner = b"absent-1.0-1.fc45.x86_64\n"
+                        return subprocess.CompletedProcess(
+                            command, 0, stdout=owner, stderr=b"")
+                    self.assertEqual(list(command), expected_remove)
+                    self.assertFalse(removed[0])
+                    self.assertEqual(pre_probes[0], len(runtime_probes))
+                    self.assertEqual(pre_owners[0], owner_count)
+                    removed[0] = True
+                    remove_calls[0] += 1
+                    if mutation == "replace":
+                        replacement = target.with_name(target.name + ".new")
+                        replacement.write_bytes(b"replacement runtime\n")
+                        replacement.chmod(0o755)
+                        os.replace(replacement, target)
+                    elif mutation == "truncate":
+                        target.write_bytes(b"")
+                    return subprocess.CompletedProcess(
+                        command, 0, stdout=b"", stderr=b"")
+
+                with (mock.patch.object(
+                        build, "FINAL_IMAGE_REQUIRED_EXECUTABLES",
+                        runtime_paths),
+                      mock.patch.object(
+                        build, "FINAL_IMAGE_REMOVE_TOOL", remove_tool),
+                      mock.patch.object(
+                        build, "FINAL_IMAGE_RPM_TOOL", rpm_tool),
+                      mock.patch.object(
+                        build, "FINAL_IMAGE_RUNTIME_PROBES", runtime_probes),
+                      self.assertRaisesRegex(
+                          ValueError,
+                          ("runtime semantic"
+                           if mutation in ("probe", "owner-drift")
+                           else "runtime RPM owner"
+                           if mutation == "uninstalled-owner"
+                           else "runtime executable"))):
+                    build.remove_final_image_build_inputs(
+                        self.repository, runner=runner,
+                        path_exists=lambda _path: False)
+                self.assertTrue(removed[0])
+                self.assertEqual(remove_calls[0], 1)
+                self.assertEqual(queries[0], 2)
+
+    def test_final_image_commands_use_live_output_bounds(self):
+        command = ["/usr/bin/example", "--version"]
+        completed = subprocess.CompletedProcess(
+            command, 0, stdout=b"example 1\n", stderr=b"")
+        with mock.patch.object(
+                build, "_subprocess_bounded",
+                return_value=completed) as bounded:
+            result = build._final_image_command_result(
+                command, timeout=15, maximum=1024)
+        self.assertEqual(result, {"stdout": b"example 1\n", "stderr": b""})
+        bounded.assert_called_once_with(
+            command, cwd="/",
+            environment={
+                "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+                "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+            }, timeout=15, maximum=1024)
 
     def test_host_controller_proves_fresh_passes_and_restores_private_store(self):
         with tempfile.TemporaryDirectory() as directory:

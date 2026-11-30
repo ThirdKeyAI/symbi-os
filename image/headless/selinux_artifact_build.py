@@ -95,6 +95,15 @@ FINAL_IMAGE_REMOVE_TOOL = "/usr/bin/dnf5"
 FINAL_IMAGE_RPM_QUERY = (
     "/usr/bin/rpm", "-qa", "--qf", "%{NAME}\\t%{NEVRA}\\n",
 )
+FINAL_IMAGE_RPM_TOOL = "/usr/bin/rpm"
+FINAL_IMAGE_RUNTIME_PROBES = (
+    ("/usr/bin/bootc", "--version"),
+    ("/usr/bin/dnf5", "--version"),
+    ("/usr/bin/python3", "-I", "-S", "-c",
+     "import sys; print(sys.implementation.name)"),
+    ("/usr/bin/rpm", "--version"),
+    ("/usr/sbin/sshd", "-V"),
+)
 FINAL_IMAGE_EMPTY_REPOS = "/run/symbi-empty-repos"
 RPM_PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+_.~-]{0,255}")
 
@@ -107,6 +116,20 @@ def _require(condition, message):
 def _identity(info):
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
             info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _identity_record(info):
+    return {
+        "device": info.st_dev,
+        "inode": info.st_ino,
+        "mode": info.st_mode,
+        "uid": info.st_uid,
+        "gid": info.st_gid,
+        "links": info.st_nlink,
+        "bytes": info.st_size,
+        "mtime_ns": info.st_mtime_ns,
+        "ctime_ns": info.st_ctime_ns,
+    }
 
 
 def _absolute(path):
@@ -191,6 +214,72 @@ def hash_direct_file(path, maximum=MAX_ARCHIVE_BYTES):
         return _hash_descriptor(descriptor, maximum)[0]
     finally:
         os.close(descriptor)
+
+
+def _runtime_executable_identity(path):
+    """Bind one executable path entry and its bounded regular-file target."""
+    path = _absolute(path)
+    descriptor = None
+    try:
+        direct = path.lstat()
+        _require(stat.S_ISREG(direct.st_mode) or stat.S_ISLNK(direct.st_mode),
+                 "required runtime executable is not a file or symlink")
+        resolved = path.resolve(strict=True)
+        executable_root = path.parent.parent.resolve(strict=True)
+        _require(resolved.is_relative_to(executable_root),
+                 "required runtime executable escaped its executable root")
+        target = resolved.lstat()
+        _require(stat.S_ISREG(target.st_mode) and target.st_nlink >= 1
+                 and 0 < target.st_size <= MAX_HOST_EXECUTABLE_BYTES
+                 and target.st_mode & 0o111,
+                 "required runtime executable target is not bounded and executable")
+        descriptor = os.open(
+            resolved, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+            | os.O_NOFOLLOW)
+        opened = os.fstat(descriptor)
+        _require(_identity(opened) == _identity(target),
+                 "required runtime executable changed while opening")
+        digest = hashlib.sha256()
+        count = 0
+        while True:
+            chunk = os.read(
+                descriptor,
+                min(COPY_BYTES, MAX_HOST_EXECUTABLE_BYTES + 1 - count))
+            if not chunk:
+                break
+            count += len(chunk)
+            _require(count <= MAX_HOST_EXECUTABLE_BYTES
+                     and count <= opened.st_size,
+                     "required runtime executable grew while hashing")
+            digest.update(chunk)
+        _require(count == opened.st_size
+                 and _identity(os.fstat(descriptor)) == _identity(opened)
+                 and _identity(path.lstat()) == _identity(direct)
+                 and path.resolve(strict=True) == resolved
+                 and _identity(resolved.lstat()) == _identity(target),
+                 "required runtime executable changed while hashing")
+        return {
+            "path": str(path),
+            "direct": _identity_record(direct),
+            "resolved": str(resolved),
+            "target": _identity_record(opened),
+            "sha256": digest.hexdigest(),
+        }
+    except (OSError, RuntimeError) as error:
+        raise ValueError(
+            "required runtime executable could not be inspected") from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _runtime_executable_identities(paths=None):
+    if paths is None:
+        paths = FINAL_IMAGE_REQUIRED_EXECUTABLES
+    _require(isinstance(paths, tuple) and paths
+             and len(paths) == len(set(paths)),
+             "required runtime executable set is invalid")
+    return [_runtime_executable_identity(path) for path in paths]
 
 
 def _hash_tree_file(path, expected_bytes):
@@ -3800,20 +3889,47 @@ def validate_final_image_absence(installed_packages, existing_paths, lock,
     }
 
 
-def _final_image_command(command, *, runner=subprocess.run):
-    result = runner(
-        list(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, timeout=180, check=False,
-        env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
-             "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+def _final_image_command_result(
+        command, *, runner=subprocess.run, timeout=180,
+        maximum=MAX_HOST_OUTPUT_BYTES):
+    _require(isinstance(command, (list, tuple)) and command
+             and all(isinstance(item, str) and item and "\0" not in item
+                     for item in command)
+             and Path(command[0]).is_absolute()
+             and sum(len(item.encode("utf-8")) + 1
+                     for item in command) <= MAX_COMMAND_BYTES
+             and type(timeout) in (int, float) and 0 < timeout <= 180
+             and type(maximum) is int
+             and 0 < maximum <= MAX_HOST_OUTPUT_BYTES,
+             "final-image command contract is invalid")
+    environment = {
+        "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    }
+    if runner is subprocess.run:
+        result = _subprocess_bounded(
+            list(command), cwd="/", environment=environment,
+            timeout=timeout, maximum=maximum)
+    else:
+        result = runner(
+            list(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, timeout=timeout, check=False,
+            env=environment)
     stdout = result.stdout if isinstance(result.stdout, bytes) else None
     stderr = result.stderr if isinstance(result.stderr, bytes) else None
     _require(type(result.returncode) is int and result.returncode == 0
              and stdout is not None and stderr is not None
-             and len(stdout) <= MAX_HOST_OUTPUT_BYTES
-             and len(stderr) <= MAX_HOST_OUTPUT_BYTES,
-             "final-image package command failed or exceeded its bound")
-    return stdout
+             and len(stdout) <= maximum and len(stderr) <= maximum,
+             "final-image command failed or exceeded its bound")
+    return {"stdout": stdout, "stderr": stderr}
+
+
+def _final_image_command(
+        command, *, runner=subprocess.run, timeout=180,
+        maximum=MAX_HOST_OUTPUT_BYTES):
+    return _final_image_command_result(
+        command, runner=runner, timeout=timeout,
+        maximum=maximum)["stdout"]
 
 
 def _installed_packages(*, runner=subprocess.run):
@@ -3842,11 +3958,79 @@ def _installed_packages(*, runner=subprocess.run):
     return packages
 
 
+def _runtime_semantic_observation(
+        runtime_identities, installed_packages, *, runner=subprocess.run):
+    expected_paths = [row["path"] for row in runtime_identities]
+    installed_nevras = {
+        row["nevra"] for row in installed_packages
+        if isinstance(row, dict) and set(row) == {"name", "nevra"}
+        and isinstance(row["nevra"], str)
+    }
+    _require(expected_paths == list(FINAL_IMAGE_REQUIRED_EXECUTABLES)
+             and FINAL_IMAGE_RPM_TOOL in FINAL_IMAGE_REQUIRED_EXECUTABLES
+             and isinstance(FINAL_IMAGE_RUNTIME_PROBES, tuple)
+             and FINAL_IMAGE_RUNTIME_PROBES
+             and installed_nevras
+             and len(installed_nevras) == len(installed_packages),
+             "required runtime semantic probe set is invalid")
+    probe_executables = []
+    probes = []
+    for command in FINAL_IMAGE_RUNTIME_PROBES:
+        _require(isinstance(command, tuple) and len(command) >= 2
+                 and all(isinstance(item, str) and item
+                         for item in command)
+                 and Path(command[0]).is_absolute()
+                 and command[0] in FINAL_IMAGE_REQUIRED_EXECUTABLES
+                 and sum(len(item.encode("utf-8")) + 1
+                         for item in command) <= MAX_COMMAND_BYTES,
+                 "required runtime semantic probe command is invalid")
+        probe_executables.append(command[0])
+        result = _final_image_command_result(
+            command, runner=runner, timeout=15,
+            maximum=MAX_COMMAND_BYTES)
+        _require(0 < len(result["stdout"]) + len(result["stderr"])
+                 <= MAX_COMMAND_BYTES,
+                 "required runtime semantic probe output is invalid")
+        probes.append({
+            "command": list(command),
+            "stdout_bytes": len(result["stdout"]),
+            "stdout_sha256": hashlib.sha256(
+                result["stdout"]).hexdigest(),
+            "stderr_bytes": len(result["stderr"]),
+            "stderr_sha256": hashlib.sha256(
+                result["stderr"]).hexdigest(),
+        })
+    _require(len(probe_executables) == len(set(probe_executables)),
+             "required runtime semantic probe executable is duplicated")
+    owners = []
+    for identity in runtime_identities:
+        targets = list(dict.fromkeys(
+            (identity["path"], identity["resolved"])))
+        for target in targets:
+            command = (FINAL_IMAGE_RPM_TOOL, "-qf", "--qf",
+                       "%{NEVRA}\\n", target)
+            result = _final_image_command_result(
+                command, runner=runner, timeout=15,
+                maximum=MAX_COMMAND_BYTES)
+            raw = result["stdout"]
+            try:
+                lines = raw.decode("ascii", "strict").splitlines()
+            except UnicodeDecodeError as error:
+                raise ValueError(
+                    "required runtime RPM owner is not ASCII") from error
+            _require(result["stderr"] == b""
+                     and len(lines) == 1 and 0 < len(lines[0]) <= 256
+                     and not any(character.isspace()
+                                 for character in lines[0])
+                     and lines[0] in installed_nevras,
+                     "required runtime RPM owner is invalid")
+            owners.append({"path": target, "nevra": lines[0]})
+    return {"probes": probes, "rpm_owners": owners}
+
+
 def remove_final_image_build_inputs(
         root, *, runner=subprocess.run,
-        path_exists=os.path.lexists,
-        runtime_usable=lambda path: Path(path).is_file()
-        and os.access(path, os.X_OK)):
+        path_exists=os.path.lexists):
     """Remove only reviewed inherited build packages and prove the equation."""
     root = Path(root).resolve(strict=True)
     lock = package_inputs.load_lock(root)
@@ -3870,8 +4054,11 @@ def remove_final_image_build_inputs(
     _require(inherited_set.issubset(before_set)
              and selected_set.isdisjoint(before_set)
              and observed_forbidden == inherited_set
-             and runtime_usable(FINAL_IMAGE_REMOVE_TOOL),
+             and FINAL_IMAGE_REMOVE_TOOL in FINAL_IMAGE_REQUIRED_EXECUTABLES,
              "final-image build-package identities differ before removal")
+    runtime_before = _runtime_executable_identities()
+    semantics_before = _runtime_semantic_observation(
+        runtime_before, before, runner=runner)
     command = [
         FINAL_IMAGE_REMOVE_TOOL, "--assumeyes", "--cacheonly",
         "--disable-plugin=*", "--setopt=reposdir=" + FINAL_IMAGE_EMPTY_REPOS,
@@ -3886,11 +4073,13 @@ def remove_final_image_build_inputs(
     _require(after == expected_after
              and len(after) == len(before) - len(inherited),
              "final-image RPM before/after equation changed")
-    missing_runtime = [
-        path for path in FINAL_IMAGE_REQUIRED_EXECUTABLES
-        if not runtime_usable(path)]
-    _require(not missing_runtime,
-             "required final-image runtime executable was removed")
+    runtime_after = _runtime_executable_identities()
+    _require(runtime_after == runtime_before,
+             "required final-image runtime executable identity changed")
+    semantics_after = _runtime_semantic_observation(
+        runtime_after, after, runner=runner)
+    _require(semantics_after == semantics_before,
+             "required final-image runtime semantic observation changed")
     existing_paths = [
         path for path in requirements["primary_forbidden_paths"]
         if path_exists(path)]
@@ -3907,6 +4096,12 @@ def remove_final_image_build_inputs(
         "package_equation_verified": True,
         "offline_transaction": True,
         "required_runtime_preserved": True,
+        "required_runtime_semantics_preserved": True,
+        "required_runtime_semantics_sha256": hashlib.sha256(
+            artifact.canonical_bytes(semantics_after)).hexdigest(),
+        "required_runtime_sha256": {
+            row["path"]: row["sha256"] for row in runtime_after
+        },
         **absence,
     }
 

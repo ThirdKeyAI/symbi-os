@@ -150,9 +150,12 @@ disposable builder sources are transient validation inputs and are never copied
 into a final layer. A networkless, plugin-free DNF5 transaction
 removes the five exact inherited build NEVRAs with automatic dependency removal
 disabled. The hardener requires the complete before/after RPM equation, retained
-inventory hashes, required runtime executables, exact forbidden package names,
-and the primary forbidden paths to pass. This is preparation only: the committed
-artifact lock is pending, so the recipe remains closed and no installer has run.
+inventory hashes, and identical direct-path identities, resolved-file identities
+and SHA-256 digests for every required runtime executable. Live output-bounded
+version/help probes and RPM ownership queries must also match before and after.
+Exact forbidden package names and the primary forbidden paths must pass. This is
+preparation only: the committed artifact lock is pending, so the recipe remains
+closed and no installer has run.
 
 `selinux-build-requirements.json` fixes the authenticated base index and
 `linux/amd64` child, complete base RPM inventory identity, source hashes,
