@@ -111,7 +111,7 @@ PROVISION_STATUS_PHASES = (
     "selinux-enforcement", "create-fixture-account", "lock-fixture-account",
     "select-graphical-target", "enable-display-manager",
 )
-FAILURE_STATUS_SENTINELS = frozenset({
+GUEST_FAILURE_STATUS_SENTINELS = frozenset({
     "provision-start", "provision-complete", "provision-failed",
     "verifier-start", "verifier-provision-receipt-accepted",
     "verifier-graphical-session-observed", "verifier-walker-observed",
@@ -120,7 +120,8 @@ FAILURE_STATUS_SENTINELS = frozenset({
     f"provision-phase-{outcome}:{phase}"
     for phase in PROVISION_STATUS_PHASES
     for outcome in ("start", "complete", "exit", "timeout", "error")
-} | {
+})
+PRODUCER_FAILURE_STATUS_SENTINELS = frozenset({
     f"producer-operation-{outcome}:{operation}"
     for operation in PRODUCER_PROGRESS_OPERATIONS
     for outcome in ("start", "complete")
@@ -137,6 +138,14 @@ FAILURE_STATUS_SENTINELS = frozenset({
     }.items()
     for kind in kinds
 })
+FAILURE_STATUS_SENTINELS = (
+    GUEST_FAILURE_STATUS_SENTINELS | PRODUCER_FAILURE_STATUS_SENTINELS
+)
+FAILURE_CONSOLE_PREFIX = re.compile(
+    rb"\A\[[ ]*[0-9]{1,10}\.[0-9]{6}\][ ]+"
+    rb"(?:symbi-appliance-provision|symbi-appliance-verify)"
+    rb"\[[1-9][0-9]{0,9}\]:[ ]+"
+)
 SCOPE = (
     "HIGHLY EXPERIMENTAL offline development appliance; no release, signature, "
     "security, containment or production-account qualification"
@@ -174,6 +183,33 @@ def unique_json(raw):
     if not isinstance(value, dict):
         raise ValueError("Expected one JSON object")
     return value
+
+
+def failure_log_payload(candidate):
+    """Remove only the reviewed journald console envelope from one byte line."""
+    if not isinstance(candidate, bytes):
+        raise TypeError("Appliance failure log lines must be bytes")
+    match = FAILURE_CONSOLE_PREFIX.match(candidate)
+    return candidate[match.end():] if match is not None else candidate
+
+
+def failure_status_sentinels(raw):
+    """Return only exact allowlisted lifecycle markers from untrusted bytes."""
+    if not isinstance(raw, bytes):
+        raise TypeError("Appliance failure log must be bytes")
+    observed = set()
+    prefix = b"SYMBI_APPLIANCE_STATUS:"
+    for line in raw.splitlines():
+        candidate = failure_log_payload(line.strip())
+        if not candidate.startswith(prefix):
+            continue
+        try:
+            sentinel = candidate[len(prefix):].decode("ascii")
+        except UnicodeError:
+            continue
+        if sentinel in FAILURE_STATUS_SENTINELS:
+            observed.add(sentinel)
+    return tuple(sorted(observed))
 
 
 def exact_hash(value, length=64):

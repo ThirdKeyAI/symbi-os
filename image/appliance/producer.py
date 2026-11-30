@@ -9,18 +9,22 @@ import time
 
 try:
     from .contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
-                           FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS, SCOPE,
+                           FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS,
+                           GUEST_FAILURE_STATUS_SENTINELS, SCOPE,
                            PRODUCER_INITIALIZATION_FAILURE_TYPES,
                            PRODUCER_INITIALIZATION_PHASES,
                            VIRTUAL_DISK_BYTES, failure_record,
+                           failure_status_sentinels,
                            provision_qemu_arguments, sha256, unique_json,
                            validate_guest_report, validate_source_binding)
 except ImportError:  # Copied as a standalone hosted-container program.
     from contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
-                          FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS, SCOPE,
+                          FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS,
+                          GUEST_FAILURE_STATUS_SENTINELS, SCOPE,
                           PRODUCER_INITIALIZATION_FAILURE_TYPES,
                           PRODUCER_INITIALIZATION_PHASES,
                           VIRTUAL_DISK_BYTES, failure_record,
+                          failure_status_sentinels,
                           provision_qemu_arguments, sha256, unique_json,
                           validate_guest_report, validate_source_binding)
 
@@ -72,14 +76,8 @@ def producer_failure_status(phase, error, child):
     }
 
 
-def emit_progress(outcome, operation, kind=None):
+def emit_status_sentinel(sentinel):
     """Emit one fixed parent-visible marker without exception or guest content."""
-    if outcome == "failure":
-        sentinel = f"producer-operation-failure:{operation}:{kind}"
-    elif kind is None:
-        sentinel = f"producer-operation-{outcome}:{operation}"
-    else:
-        return False
     if sentinel not in FAILURE_STATUS_SENTINELS:
         return False
     raw = ("SYMBI_APPLIANCE_STATUS:" + sentinel + "\n").encode("ascii")
@@ -93,6 +91,43 @@ def emit_progress(outcome, operation, kind=None):
     except OSError:
         return False
     return True
+
+
+def emit_progress(outcome, operation, kind=None):
+    """Construct and emit one reviewed producer-operation marker."""
+    if outcome == "failure":
+        sentinel = f"producer-operation-failure:{operation}:{kind}"
+    elif kind is None:
+        sentinel = f"producer-operation-{outcome}:{operation}"
+    else:
+        return False
+    return emit_status_sentinel(sentinel)
+
+
+def replay_guest_progress(path):
+    """Forward only exact guest markers after QEMU has stopped writing its log."""
+    try:
+        before = path.lstat()
+        if (path.is_symlink() or not stat.S_ISREG(before.st_mode)
+                or before.st_nlink != 1 or not 0 < before.st_size <= 4 * 1024**2):
+            return ()
+        raw = path.read_bytes()
+        after = path.lstat()
+        if (len(raw) != before.st_size
+                or (after.st_dev, after.st_ino, after.st_size,
+                    after.st_mtime_ns, after.st_ctime_ns)
+                != (before.st_dev, before.st_ino, before.st_size,
+                    before.st_mtime_ns, before.st_ctime_ns)):
+            return ()
+    except OSError:
+        return ()
+    sentinels = tuple(
+        sentinel for sentinel in failure_status_sentinels(raw)
+        if sentinel in GUEST_FAILURE_STATUS_SENTINELS
+    )
+    for sentinel in sentinels:
+        emit_status_sentinel(sentinel)
+    return sentinels
 
 
 def producer_failure_progress(operation, phase, error, child):
@@ -358,6 +393,8 @@ def main():
                 child.wait(timeout=10)
             result.update({"passed": False, "guest_booted": False,
                            "graphical_desktop_observed": False, "artifact_retained": False})
+        if result.get("passed") is not True:
+            replay_guest_progress(evidence / "provision-serial.log")
         if work.exists() and not work.is_symlink():
             shutil.rmtree(work)
         result["cgroup_final"] = {name: (group / name).read_text().strip()

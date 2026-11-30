@@ -1910,6 +1910,73 @@ class InteractiveApplianceContract(unittest.TestCase):
             sentinel = raw.decode().strip().split(":", 1)[1]
             self.assertIn(sentinel, FAILURE_STATUS_SENTINELS)
 
+    def test_guest_progress_replay_is_bounded_exact_and_content_free(self):
+        from image.appliance import producer
+
+        private = b"private token=topsecret"
+        raw = b"\n".join((
+            b"SYMBI_APPLIANCE_STATUS:provision-start",
+            (b"[   255.123456] symbi-appliance-verify[700]: "
+             b"SYMBI_APPLIANCE_STATUS:verifier-failed"),
+            b"xSYMBI_APPLIANCE_STATUS:provision-complete",
+            b"SYMBI_APPLIANCE_STATUS:unreviewed-state",
+            b"SYMBI_APPLIANCE_STATUS:producer-operation-complete:first-boot",
+            private,
+        )) + b"\n"
+        writes = []
+
+        def capture(descriptor, value):
+            writes.append((descriptor, value))
+            return len(value)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            log = root / "provision-serial.log"
+            log.write_bytes(raw)
+            with mock.patch.object(producer.os, "write", side_effect=capture):
+                self.assertEqual(producer.replay_guest_progress(log), (
+                    "provision-start", "verifier-failed",
+                ))
+            self.assertEqual(writes, [
+                (2, b"SYMBI_APPLIANCE_STATUS:provision-start\n"),
+                (2, b"SYMBI_APPLIANCE_STATUS:verifier-failed\n"),
+            ])
+            self.assertNotIn(private, b"".join(value for _, value in writes))
+
+            alias = root / "alias.log"
+            alias.symlink_to(log)
+            self.assertEqual(producer.replay_guest_progress(alias), ())
+            hardlink = root / "hardlink.log"
+            os.link(log, hardlink)
+            self.assertEqual(producer.replay_guest_progress(log), ())
+
+        before = mock.Mock(
+            st_mode=stat.S_IFREG | 0o600, st_nlink=1, st_size=len(raw),
+            st_dev=1, st_ino=2, st_mtime_ns=3, st_ctime_ns=4,
+        )
+        after = mock.Mock(
+            st_mode=stat.S_IFREG | 0o600, st_nlink=1, st_size=len(raw),
+            st_dev=1, st_ino=2, st_mtime_ns=5, st_ctime_ns=4,
+        )
+        changing = mock.Mock()
+        changing.lstat.side_effect = (before, after)
+        changing.is_symlink.return_value = False
+        changing.read_bytes.return_value = raw
+        with mock.patch.object(producer.os, "write") as write:
+            self.assertEqual(producer.replay_guest_progress(changing), ())
+        write.assert_not_called()
+
+        for refused_size in (0, 4 * 1024**2 + 1):
+            refused = mock.Mock()
+            refused.lstat.return_value = mock.Mock(
+                st_mode=stat.S_IFREG | 0o600, st_nlink=1,
+                st_size=refused_size,
+            )
+            refused.is_symlink.return_value = False
+            with self.subTest(refused_size=refused_size):
+                self.assertEqual(producer.replay_guest_progress(refused), ())
+                refused.read_bytes.assert_not_called()
+
     def test_guest_status_sentinels_are_fixed_and_allowlisted(self):
         from image.appliance import provision
 
