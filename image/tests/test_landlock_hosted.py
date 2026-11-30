@@ -31,6 +31,7 @@ from image.launcher.probes.bounded_process import run_bounded
 from image.qualification import landlock as landlock_driver
 from image.qualification.boot import (FW_CFG_FILE_SLOTS,
                                       FW_CFG_PLATFORM_FILE_RESERVE,
+                                      MAX_SETTLE_ELAPSED_MS,
                                       QEMU_TIMEOUT_SECONDS,
                                       MAX_QMP_MESSAGE_BYTES,
                                       MAX_QMP_MESSAGES_PER_CALL,
@@ -1212,6 +1213,35 @@ class HostedLandlock(unittest.TestCase):
         self.assertFalse(database_only["diagnosis"]["filesystem_link_after_settle"])
         appeared = self.diagnostic_record(before=False, after=True)
         self.assertTrue(appeared["diagnosis"]["filesystem_link_appeared_during_settle"])
+
+    def test_source_diagnostic_settle_uses_service_wall_bound(self):
+        completed = subprocess.CompletedProcess([], 0, b"", b"")
+        runner = mock.Mock(return_value=completed)
+        observed = source_diagnostic.settle(
+            runner=runner, clock=mock.Mock(side_effect=(10, 38)))
+        self.assertEqual(observed["elapsed_ms"], 28_000)
+        self.assertEqual(source_diagnostic.MAX_SETTLE_ELAPSED_MS, 120_000)
+        self.assertEqual(source_diagnostic.MAX_SETTLE_ELAPSED_MS,
+                         MAX_SETTLE_ELAPSED_MS)
+        runner.assert_called_once_with(
+            ["/usr/bin/udevadm", "settle", "--timeout=10",
+             "--exit-if-exists=/dev/disk/by-id/virtio-SYMBIQUAL"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=12,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"})
+
+        record = self.diagnostic_record()
+        record["settle"] = observed
+        self.assertEqual(validate_source_diagnostic(record), record)
+        record["settle"]["elapsed_ms"] = MAX_SETTLE_ELAPSED_MS
+        self.assertEqual(validate_source_diagnostic(record), record)
+        record["settle"]["elapsed_ms"] += 1
+        with self.assertRaisesRegex(ValueError, "settle result"):
+            validate_source_diagnostic(record)
+
+        with self.assertRaisesRegex(ValueError, "bounded udev settle result"):
+            source_diagnostic.settle(
+                runner=mock.Mock(return_value=completed),
+                clock=mock.Mock(side_effect=(0, 121)))
 
     def test_source_diagnostic_serial_record_is_bounded_and_non_authorizing(self):
         record = self.diagnostic_record()

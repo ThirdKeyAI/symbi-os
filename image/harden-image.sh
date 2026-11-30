@@ -48,7 +48,7 @@ for unit in abrtd.service abrt-journal-core.service abrt-oops.service abrt-xorg.
   ln -sfn /dev/null "/etc/systemd/system/$unit"
 done
 qualification_diagnostic=/usr/libexec/symbi-qualification-source-diagnostic.py
-qualification_diagnostic_sha256=8a740d27fcd7ffae7fda45cd890ebe3489beed35408fd0864064f887769a81f3
+qualification_diagnostic_sha256=e9e3aac553200a1fdfb5af9d5acb978420e145a7c951371800f572db830f6114
 [[ -f "$qualification_diagnostic" && ! -L "$qualification_diagnostic" ]] || {
   printf 'Fixed qualification source diagnostic is absent.\n' >&2
   exit 1

@@ -29,6 +29,7 @@ MAX_WHOLE_DISKS = 8
 MAX_SYSFS_BYTES = 4096
 MAX_UDEV_BYTES = 16 * 1024
 MAX_RECORD_BYTES = 32 * 1024
+MAX_SETTLE_ELAPSED_MS = 120_000
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.!-]{0,127}")
 SAFE_KEY = re.compile(r"[A-Z0-9_]{1,128}")
 MAJOR_MINOR = re.compile(r"(?:0|[1-9][0-9]{0,7}):(?:0|[1-9][0-9]{0,7})")
@@ -212,7 +213,7 @@ def settle(runner=subprocess.run, clock=time.monotonic):
     elapsed_ms = int(max(0, clock() - started) * 1000)
     if (not isinstance(completed.stdout, bytes) or not isinstance(completed.stderr, bytes)
             or len(completed.stdout) > 4096 or len(completed.stderr) > 4096
-            or elapsed_ms > 12_000):
+            or elapsed_ms > MAX_SETTLE_ELAPSED_MS):
         raise ValueError("invalid bounded udev settle result")
     return {
         "timeout_seconds": 10, "returncode": completed.returncode,

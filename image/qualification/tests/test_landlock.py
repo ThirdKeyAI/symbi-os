@@ -221,6 +221,7 @@ class Qualification(unittest.TestCase):
         self.assertEqual(settings["MemoryMax"], ["256M"])
         self.assertEqual(settings["MemorySwapMax"], ["0"])
         self.assertEqual(settings["TasksMax"], ["32"])
+        self.assertEqual(settings["StandardError"], ["journal+console"])
 
     def test_successful_namespace_refusal_is_not_qualification(self):
         self.platform.update(expected="namespace-refused", qualified=False)

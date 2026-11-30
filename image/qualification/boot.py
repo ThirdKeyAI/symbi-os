@@ -63,6 +63,7 @@ SOURCE_SERIAL = "SYMBIQUAL"
 ROOT_SERIAL = "SYMBIROOT"
 SOURCE_DIAGNOSTIC_PREFIX = b"SYMBI_SOURCE_DIAGNOSTIC="
 MAX_SOURCE_DIAGNOSTIC_BYTES = 32 * 1024
+MAX_SETTLE_ELAPSED_MS = 120_000
 SOURCE_DIAGNOSTIC_RULE_SHA256 = (
     "ac586b90886abf9d85348199c99afc395935806babebfa29aaac797463c2139c")
 QMP_TOPOLOGY = {
@@ -246,7 +247,7 @@ def validate_source_diagnostic(record):
             or type(settle["returncode"]) is not int
             or not -255 <= settle["returncode"] <= 255
             or type(settle["elapsed_ms"]) is not int
-            or not 0 <= settle["elapsed_ms"] <= 12_000
+            or not 0 <= settle["elapsed_ms"] <= MAX_SETTLE_ELAPSED_MS
             or any(type(settle[name]) is not int or not 0 <= settle[name] <= 4096
                    for name in ("stdout_bytes", "stderr_bytes"))):
         raise ValueError("invalid source diagnostic settle result")
