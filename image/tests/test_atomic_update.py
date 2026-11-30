@@ -118,6 +118,7 @@ from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
                                        fixed_bootc_status,
                                        write_channel)
 from image.atomic.update_hosted import (_lifecycle_observation,
+                                        require_matching_update_controllers,
                                         retain_controller_output, run_update)
 from image.atomic.hosted import (RETAINED_REPORT_MAX_BYTES,
                                  validate_retained_preflight)
@@ -2610,7 +2611,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_current_image_preflight_stays_stale_after_probe_input_change(self):
+    def test_current_image_preflight_matches_exact_reconciliation(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2633,25 +2634,28 @@ class AtomicUpdateTests(unittest.TestCase):
             "prepare_sha256", "independent_check_sha256",
             "kernel_observation_sha256", "manifest_digest",
         })
-        self.assertEqual(readiness["preflight_run"], 46267437261)
+        self.assertEqual(readiness["preflight_run"], 46329031662)
         self.assertEqual(readiness["source_commit"],
-                         "eec20a2fb400908af085eb3129b8897329477600")
+                         "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
         self.assertEqual((readiness["evidence_artifact_id"],
                           readiness["evidence_artifact_bytes"],
                           readiness["evidence_artifact_sha256"]),
-                         (15312489696, 64508,
-                          "80735e1ec582d23ce956fdfc959a220d9bebdc3ecbad41b350bfbb7b61a595eb"))
+                         (15336887811, 64477,
+                          "50122c0959e035af2993343115aaff1fc353541613377d68271a65666e1dcc5a"))
         self.assertEqual(readiness["manifest_digest"],
-                         "sha256:9ef66e8dc92ba86e2656db503ce1974e9302e3370592f1081993db27a90c4421")
+                         "sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221")
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
-        with self.assertRaisesRegex(
-                ValueError, "Exact saved-image preflight has not passed"):
-            validate_retained_preflight(
-                root, readiness, selected, manifest, expected)
+        reports = validate_retained_preflight(
+            root, readiness, selected, manifest, expected)
+        self.assertIs(reports["prepare"]["passed"], True)
+        self.assertIs(reports["inspect"]["passed"], True)
+        self.assertIs(reports["independent_check"]["passed"], True)
+        self.assertIs(reports["independent_check"]["os_qualified"], False)
+        self.assertIs(reports["independent_check"]["release_qualified"], False)
 
-    def test_new_image_has_no_preflight_alias_before_exact_gate(self):
+    def test_current_image_uses_canonical_preflight_without_alias(self):
         root = Path(__file__).resolve().parents[2]
         lock = json.loads((root / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
@@ -2674,10 +2678,15 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(check["manifest_digest"],
                          readiness["manifest_digest"])
         self.assertEqual(summary["run"]["id"], selected["run_id"])
-        self.assertNotEqual(check["image_source_commit"],
-                            selected["tested_commit"])
-        self.assertNotEqual(check["development_image_artifact"],
-                            selected["artifact"])
+        self.assertEqual(check["image_source_commit"],
+                         selected["tested_commit"])
+        self.assertEqual(check["development_image_artifact"],
+                         selected["artifact"])
+        self.assertEqual(summary["next_gate"]["current_preflight_lock_run"],
+                         46267437261)
+        self.assertEqual(
+            summary["next_gate"]["current_preflight_lock_source_commit"],
+            "eec20a2fb400908af085eb3129b8897329477600")
         self.assertIs(summary["next_gate"]
                       ["current_preflight_lock_matches_this_image"], False)
 
@@ -3033,12 +3042,62 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(config["preflight"]["controller"],
                          predecessor_controller)
 
-        current_inspect = json.loads((
+        current_preflight = json.loads(
+            (root / "image/atomic/preflight.lock.json").read_text())
+        current_inspect_path = (
             root / "docs/security/reports/P0-03-atomic-preflight"
-            / "46267437261/inspect.json").read_text())
-        self.assertEqual(predecessor_controller,
-                         current_inspect["installed_files"]
-                         ["atomic_update_controller"])
+            / str(current_preflight["preflight_run"])
+            / "inspect.json")
+        current_inspect_raw = current_inspect_path.read_bytes()
+        self.assertEqual(hashlib.sha256(current_inspect_raw).hexdigest(),
+                         current_preflight["inspect_sha256"])
+        current_inspect = json.loads(current_inspect_raw)
+        current_controller = current_inspect["installed_files"][
+            "atomic_update_controller"]
+        self.assertEqual(validate_controller_identity(current_controller),
+                         current_controller)
+        self.assertNotEqual(predecessor_controller, current_controller)
+        self.assertEqual({
+            "controller_sha256": (
+                predecessor_controller["controller_sha256"],
+                current_controller["controller_sha256"]),
+            "entrypoint_sha256": (
+                predecessor_controller["entrypoint_sha256"],
+                current_controller["entrypoint_sha256"]),
+            "manifest_sha256": (
+                predecessor_controller["manifest_sha256"],
+                current_controller["manifest_sha256"]),
+            "launcher_sha256": (
+                predecessor_controller["policy_sources"]["launcher_sha256"],
+                current_controller["policy_sources"]["launcher_sha256"]),
+        }, {
+            "controller_sha256": (
+                "17c34c999ead69520d7223d288180dc4805547f4afe949dbac233c59d6d1b13a",
+                "01460556f2abe67e16f7dbc58782b2d3c286336d4ea6b27d867a154376ca2621"),
+            "entrypoint_sha256": (
+                "45722cf23954087df8499bdb0925e6a3dc61843a80365596c1d935c66108613f",
+                "f8b47e448334236e885568552680d37082a28aab833705b70e77715193600844"),
+            "manifest_sha256": (
+                "ca88f18c96a6848c48195130b801d0e31ef3d8d3ce09e4e601048d52c801be83",
+                "0367c0c90616d203aec8ec8e74c6954442cad21b8b6cd5c52941a6e674de3980"),
+            "launcher_sha256": (
+                "450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba",
+                "8c234588d39024368690e526d1f67d897dbff91d04a6f1708a271d7e556bb79c"),
+        })
+        self.assertEqual(current_controller["controller_sha256"],
+                         hashlib.sha256((
+                             root / "image/atomic/update_guest.py"
+                         ).read_bytes()).hexdigest())
+        self.assertEqual(current_controller["policy_sources"][
+                             "launcher_sha256"],
+                         hashlib.sha256((
+                             root / "image/atomic/selinux/symbi-atomic-update.c"
+                         ).read_bytes()).hexdigest())
+        with self.assertRaisesRegex(
+                ValueError,
+                "predecessor and current Atomic update controllers differ"):
+            require_matching_update_controllers(
+                predecessor_controller, current_controller)
 
         evidence_path = root / current["images"]["generic"]["evidence"]
         evidence = json.loads(evidence_path.read_text())

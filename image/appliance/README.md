@@ -4,12 +4,12 @@ This manual hosted producer prepares an **unsigned, HIGHLY EXPERIMENTAL, short-l
 qcow2 so a human can evaluate the current graphical development image. It is not a
 release image, a security-qualified OS, or a safe place for real data or accounts.
 
-The selected generic target is image run `46264979084` at
-`9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3`. Its retained preparation, package
+The selected generic target is image run `46296722813` at
+`4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
-lock also preserves the newer NVIDIA entry. Atomic preflight run
-`46267437261` passed at exact controller head
-`eec20a2fb400908af085eb3129b8897329477600`. It authenticated the complete
+lock also preserves the NVIDIA entry. Atomic preflight run
+`46329031662` passed at exact controller head
+`ee42457a705d7bfcf0307d3a33efc7e75cf0635d`. It authenticated the complete
 retained OCI, compact controller inputs, and verifier and matches the current
 selector. The strict pre-download prerequisite is present; the hosted appliance
 workflow remains manual and still has to produce runtime evidence.
@@ -25,7 +25,7 @@ disk.
 
 Before any download, the workflow invokes the same retained-preflight validator as
 the controller and requires a preflight selected by the current strict lock. It also
-requires the 60 GiB controller floor plus the exact 4,178,137,911-byte retained ZIP and a 1 GiB
+requires the 60 GiB controller floor plus the exact 4,187,313,097-byte retained ZIP and a 1 GiB
 preparation margin. The nine workflow steps have hard limits of 5, 1, 2, 20, 20,
 130, 10, 10, and 30 minutes: 228 minutes total inside a 240-minute job, leaving 12
 minutes of outer margin. The download's 30-second metadata and 900-second archive caps leave
@@ -256,7 +256,7 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-The current lock selects matching preflight run `46267437261`; the
+The current lock selects matching preflight run `46329031662`; the
 `HIGHLY EXPERIMENTAL interactive appliance` workflow may now be run manually.
 Ordinary pushes and pull requests never schedule it. A controller failure before the evidence
 upload can retain only the bounded controller and systemd files with all success and

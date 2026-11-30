@@ -2144,22 +2144,22 @@ class InteractiveApplianceContract(unittest.TestCase):
             ROOT, available_bytes=available)
         self.assertEqual(result["schema"], 1)
         self.assertEqual(result["variant"], "generic")
-        self.assertEqual(result["preflight_run"], 46267437261)
+        self.assertEqual(result["preflight_run"], 46329031662)
         self.assertEqual(result["desktop_images_lock_sha256"],
-                         "bf78d55c49a0a628e976c3d5ee427f8554b9f1552d9fd146ba844e2b2dabed72")
-        self.assertEqual(result["artifact_bytes"], 4178137911)
+                         "49cdc8ffda620c93e6abcc46623d5d5b6e86142795b0d2869b6376bf01059e88")
+        self.assertEqual(result["artifact_bytes"], 4187313097)
         self.assertEqual(result["available_bytes"], available)
-        self.assertEqual(result["required_bytes"], 69676389175)
+        self.assertEqual(result["required_bytes"], 69685564361)
         self.assertIs(result["os_qualified"], False)
         self.assertIs(result["release_qualified"], False)
 
     def test_pre_download_capacity_has_controller_floor_and_working_margin(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
-        self.assertEqual(selected["artifact"]["bytes"], 4178137911)
+        self.assertEqual(selected["artifact"]["bytes"], 4187313097)
         expected = (MINIMUM_DISK_FREE_BYTES + selected["artifact"]["bytes"]
                     + DOWNLOAD_WORKING_MARGIN_BYTES)
-        self.assertEqual(expected, 69676389175)
+        self.assertEqual(expected, 69685564361)
         self.assertEqual(required_free_before_download(selected), expected)
         self.assertEqual(require_download_capacity(selected, expected), expected)
         with self.assertRaisesRegex(ValueError, "before downloading"):
@@ -2192,7 +2192,7 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("Immediately before the successful download upload", readme)
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)
-        self.assertIn("Atomic preflight run `46267437261`", readme_flat)
+        self.assertIn("Atomic preflight run `46329031662`", readme_flat)
         self.assertIn("matches the current selector", readme_flat)
         self.assertIn("pre-download prerequisite is present", readme_flat)
 
