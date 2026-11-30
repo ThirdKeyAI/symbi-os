@@ -6,9 +6,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import warnings
@@ -693,6 +696,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
     def test_snapshot_worker_timeout_is_killed_and_reaped(self):
         class TimedOutProcess:
             def __init__(self):
+                self.pid = 4242
                 self.returncode = None
                 self.killed = False
                 self.waited = False
@@ -705,20 +709,67 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             def kill(self):
                 self.killed = True
 
+            def poll(self):
+                return self.returncode
+
             def wait(self):
                 self.waited = True
                 self.returncode = -9
 
         process = TimedOutProcess()
         with patch.object(
-                reconcile.subprocess, "Popen", return_value=process), \
+                reconcile.subprocess, "Popen", return_value=process) as popen, \
+                patch.object(reconcile.os, "killpg") as killpg, \
                 self.assertRaisesRegex(ValueError, "process timed out"):
             reconcile._run_snapshot_process(
                 ["/trusted/python"], b"request", {"PATH": "/usr/bin"})
         self.assertEqual(process.input, b"request")
         self.assertEqual(process.timeout, 20)
+        popen.assert_called_once_with(
+            ["/trusted/python"], stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={"PATH": "/usr/bin"}, start_new_session=True)
+        killpg.assert_called_once_with(process.pid, signal.SIGKILL)
         self.assertTrue(process.killed)
         self.assertTrue(process.waited)
+
+    def test_snapshot_worker_timeout_stops_real_descendant(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_path = Path(temporary) / "descendant.pid"
+            worker = (
+                "import pathlib,subprocess,sys,time;"
+                "child=subprocess.Popen([sys.executable,'-c',"
+                "'import time;time.sleep(30)']);"
+                f"pathlib.Path({str(pid_path)!r}).write_text(str(child.pid));"
+                "sys.stdin.buffer.read();time.sleep(30)"
+            )
+            descendant = None
+            try:
+                with patch.object(
+                        reconcile, "SNAPSHOT_PROCESS_TIMEOUT_SECONDS", 0.5), \
+                        self.assertRaisesRegex(ValueError, "process timed out"):
+                    reconcile._run_snapshot_process(
+                        [sys.executable, "-c", worker], b"request",
+                        {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+                descendant = int(pid_path.read_text())
+                for _ in range(100):
+                    stat_path = Path(f"/proc/{descendant}/stat")
+                    try:
+                        raw_stat = stat_path.read_text()
+                    except (FileNotFoundError, ProcessLookupError):
+                        break
+                    state = raw_stat.partition(") ")[2].split()[0]
+                    if state == "Z":
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("snapshot worker descendant survived group termination")
+            finally:
+                if descendant is not None:
+                    try:
+                        os.kill(descendant, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
     def test_snapshot_worker_rejects_malformed_response_and_module_hashes(self):
         snapshots = {

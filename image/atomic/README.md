@@ -37,9 +37,11 @@ candidate build. The reconciliation records the committed SHA-256 of every
 validator source and input used. The worker trusts the resolved running Python
 interpreter and its standard library as host components outside the Git
 snapshot; the interpreter and every path ancestor must not be group- or
-world-writable. `-I -S -B` excludes caller paths, environment-selected Python
-code, user and system site packages, and bytecode writes, while the private
-source loader supplies the recorded repository modules. The desktop image lock,
+world-writable. It also trusts the root-controlled `/usr/bin/git` executable and
+the live repository and object store used to resolve exact commit, tree and blob
+identities. `-I -S -B` excludes caller paths, environment-selected Python code,
+user and system site packages, and bytecode writes, while the private source
+loader supplies the recorded repository modules. The desktop image lock,
 base-image pins and hosted workflow must be
 identical committed blobs in both the producer and reconciler commits; their
 hashes are retained for both identities. The raw API responses are not copied

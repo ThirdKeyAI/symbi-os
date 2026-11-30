@@ -17,6 +17,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import signal
 import stat
 import subprocess
 import sys
@@ -700,21 +701,34 @@ def _trusted_python():
     return executable
 
 
-def _run_snapshot_process(command, payload, environment):
-    """Run, time-bound and reap the isolated interpreter on every outcome."""
-    process = subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, env=environment)
+SNAPSHOT_PROCESS_TIMEOUT_SECONDS = 20
+
+
+def _terminate_snapshot_process_group(process):
+    """Kill the isolated worker and every child in its private session."""
     try:
-        process.communicate(input=payload, timeout=20)
-    except subprocess.TimeoutExpired as error:
-        process.kill()
-        process.wait()
-        raise ValueError("captured snapshot validator process timed out") from error
-    except BaseException:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    finally:
         if process.poll() is None:
             process.kill()
         process.wait()
+
+
+def _run_snapshot_process(command, payload, environment):
+    """Run, time-bound and reap the isolated interpreter process tree."""
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
+    try:
+        process.communicate(
+            input=payload, timeout=SNAPSHOT_PROCESS_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        _terminate_snapshot_process_group(process)
+        raise ValueError("captured snapshot validator process timed out") from error
+    except BaseException:
+        _terminate_snapshot_process_group(process)
         raise
     require(process.returncode == 0,
             "captured snapshot validator process failed")
