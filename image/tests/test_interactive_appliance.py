@@ -4462,7 +4462,12 @@ class InteractiveApplianceContract(unittest.TestCase):
         for text in (readme, card):
             self.assertIn("HIGHLY EXPERIMENTAL", text)
             self.assertIn("no NIC", text)
-        self.assertIn("Hosted runtime evidence is\nstill required", card)
+        self.assertIn(
+            "The stricter appliance producer and offline contract tests remain "
+            "preparation; its independent reboot and full hosted runtime evidence "
+            "are still required.",
+            " ".join(card.split()),
+        )
         self.assertIn(
             "Failures before the unit starts or reaches an observed terminal failure",
             readme_flat,
