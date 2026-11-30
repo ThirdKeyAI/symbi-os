@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "state": "pending",
-  "selected": false,
+  "state": "selected",
+  "selected": true,
   "qualified": false,
   "os_qualified": false,
   "release_qualified": false,
@@ -12,33 +12,33 @@
     "full_name": "ThirdKeyAI/symbi-os"
   },
   "workflow": {
-    "id": null,
+    "id": 434682304,
     "path": ".github/workflows/container-runtime-image.yml"
   },
   "producer": {
-    "run_id": null,
-    "run_attempt": null,
+    "run_id": 46292257160,
+    "run_attempt": 1,
     "event": "workflow_dispatch",
-    "head_sha": null,
-    "head_branch": null,
-    "status": "pending",
-    "conclusion": null
+    "head_sha": "988907065c37759d33096f052749917c4dd92fcb",
+    "head_branch": "p0-05-runtime-alignment-9889070-v5",
+    "status": "completed",
+    "conclusion": "success"
   },
   "artifact": {
-    "id": null,
+    "id": 15323245709,
     "name": "container-runtime-development-image",
-    "bytes": null,
-    "sha256": null
+    "bytes": 4267956801,
+    "sha256": "00a6aff675186295880a6e2bba1ab139eb55c2655c3eeed2ba66507910d37f44"
   },
   "manifest": {
-    "sha256": null,
-    "contract_sha256": null,
+    "sha256": "4d7996383b227bfda6c1e8ce931ba022432aa7bab742ff5b4f17e9a9771fe7ce",
+    "contract_sha256": "3c52c4e41a4b541e5234beb2d15c9d7512f6078c32188a088ee890a4c6024421",
     "archive": {
       "name": "symbi-container-runtime-generic.oci.tar.gz",
-      "bytes": null,
-      "sha256": null,
-      "image_id": null,
-      "manifest_digest": null
+      "bytes": 4267903259,
+      "sha256": "c4cc0180a1fbab14247a1f0965830173197ab5c146e9efdb0f84a247cd76d90a",
+      "image_id": "sha256:15c6694f2d4c42ebde49159ba85743340fad19fa7d7deab35c731464fe998b9d",
+      "manifest_digest": "sha256:c14426280ebc006ef2a24a43671d7c5b07bc0cbd949e9ad0ae9f7961bcd0b0c1"
     }
   },
   "scope": "Derived development image selection; unavailable hosted output cannot enter native qualification"

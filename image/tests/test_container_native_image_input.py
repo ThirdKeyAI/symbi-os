@@ -24,8 +24,37 @@ def digest(raw):
 
 class ContainerNativeImageInput(unittest.TestCase):
     def setUp(self):
-        self.pending = json.loads(
+        self.selected = json.loads(
             (ROOT / "image/container/fedora-runtime-image.lock.json").read_text())
+        self.pending = copy.deepcopy(self.selected)
+        self.pending.update(state="pending", selected=False)
+        self.pending["workflow"]["id"] = None
+        self.pending["producer"] = {
+            "run_id": None,
+            "run_attempt": None,
+            "event": "workflow_dispatch",
+            "head_sha": None,
+            "head_branch": None,
+            "status": "pending",
+            "conclusion": None,
+        }
+        self.pending["artifact"] = {
+            "id": None,
+            "name": inputs.ARTIFACT_NAME,
+            "bytes": None,
+            "sha256": None,
+        }
+        self.pending["manifest"] = {
+            "sha256": None,
+            "contract_sha256": None,
+            "archive": {
+                "name": inputs.ARCHIVE_NAME,
+                "bytes": None,
+                "sha256": None,
+                "image_id": None,
+                "manifest_digest": None,
+            },
+        }
         images = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         pins = json.loads((ROOT / "image/base-images.json").read_text())
         from image.boot.inputs import require_desktop_image
@@ -125,15 +154,25 @@ class ContainerNativeImageInput(unittest.TestCase):
         }
         return selection, run, metadata, bundle, manifest
 
-    def test_committed_slot_is_pending_and_cannot_select_unavailable_output(self):
-        status = inputs.validate_candidate_selection(self.pending)
-        self.assertFalse(status["ready"])
-        self.assertEqual(status["blocker"], "pending-container-runtime-image")
-        self.assertFalse(self.pending["selected"])
-        self.assertFalse(self.pending["signature_qualified"])
-        self.assertIsNone(self.pending["producer"]["run_id"])
-        self.assertIsNone(self.pending["artifact"]["id"])
-        self.assertIsNone(self.pending["manifest"]["sha256"])
+    def test_committed_slot_selects_exact_unqualified_output(self):
+        status = inputs.validate_candidate_selection(self.selected)
+        self.assertTrue(status["ready"])
+        self.assertIsNone(status["blocker"])
+        self.assertTrue(self.selected["selected"])
+        for field in ("qualified", "os_qualified", "release_qualified",
+                      "signature_qualified"):
+            self.assertFalse(self.selected[field])
+        self.assertEqual(self.selected["workflow"]["id"], 434682304)
+        self.assertEqual(self.selected["producer"]["run_id"], 46292257160)
+        self.assertEqual(self.selected["artifact"]["id"], 15323245709)
+        self.assertEqual(
+            self.selected["artifact"]["sha256"],
+            "00a6aff675186295880a6e2bba1ab139eb55c2655c3eeed2ba66507910d37f44",
+        )
+        self.assertEqual(
+            self.selected["manifest"]["archive"]["image_id"],
+            "sha256:15c6694f2d4c42ebde49159ba85743340fad19fa7d7deab35c731464fe998b9d",
+        )
 
     def test_exact_run_artifact_bundle_contract_and_generic_variant_are_consumed(self):
         with tempfile.TemporaryDirectory() as directory:

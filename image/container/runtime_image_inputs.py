@@ -19,11 +19,24 @@ EXPECTED_LIMITS = {
     "memory.max": "2147483648", "memory.swap.max": "0",
     "cpu.max": "100000 100000", "pids.max": "128",
 }
+# The Buildah RUN leaf-local value is ``max``. Acceptance also requires the exact
+# canonical descendant path and the separate 128-task parent record; this leaf
+# record alone never establishes the effective PID ceiling.
+INSTALL_DIRECT_LIMITS = {
+    "memory.max": "2147483648", "memory.swap.max": "0",
+    "cpu.max": "100000 100000", "pids.max": "max",
+}
+MAX_CGROUP_PATH_BYTES = 4096
+MAX_CGROUP_IDENTITY_BYTES = MAX_CGROUP_PATH_BYTES + len("0::\n".encode())
+MEMORY_EVENTS_BASELINE = {
+    "low", "high", "max", "oom", "oom_kill", "oom_group_kill",
+}
 SUMMARY_SCOPE = "Candidate signed package closure; not installed, compiled or qualified"
 GUEST_SCOPE = "Candidate RPM download and signature verification; no package install or build"
 EXPECTED_SOURCE_PACKAGE_PLAN = {
     "inventory": {
-        "run_id": 46107995231,
+        "run_id": 46264979084,
+        "retained_from_run_id": 46107995231,
         "path": "docs/security/reports/P0-03-desktop/46107995231/install/installed-after-stdout.log",
         "bytes": 88016,
         "sha256": "4142fa70cff7227a164225f6ebff5bbbaf7816c5d5d864a4a47c454969445387",
@@ -37,6 +50,18 @@ EXPECTED_SOURCE_PACKAGE_PLAN = {
     },
     "additive_nevras": [],
     "replacements_allowed": False,
+}
+SOURCE_IMAGE_PRODUCER = {
+    "repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
+    "head_repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
+    "workflow": {"id": 431169773, "path": ".github/workflows/desktop-image.yml"},
+    "run_id": 46264979084,
+    "run_attempt": 1,
+    "event": "workflow_dispatch",
+    "head_sha": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+    "head_branch": "card/P0-04-source-device-fix",
+    "status": "completed",
+    "conclusion": "success",
 }
 
 
@@ -110,18 +135,9 @@ def validate_selection(root, lock):
                 and type(artifact["bytes"]) is int and 0 < artifact["bytes"] <= maximum
                 and exact_hash(artifact["sha256"]),
                 "Fedora runtime artifact identity is invalid")
-    require(lock["source_image_producer"] == {
-        "repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
-        "head_repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
-        "workflow": {"id": 431169773, "path": ".github/workflows/desktop-image.yml"},
-        "run_id": 46107995231,
-        "run_attempt": 1,
-        "event": "workflow_dispatch",
-        "head_sha": "c6bf3ed9eba34562d886b6b315dd9cb46340c525",
-        "head_branch": "card/P0-04-hosted-fix",
-        "status": "completed",
-        "conclusion": "success",
-    }, "desktop image producer selection changed")
+    require(lock["source_image_producer"] == SOURCE_IMAGE_PRODUCER,
+            "desktop image producer selection changed")
+    _validate_source_inventory_binding(root, lock)
     requirements = unique_json(root / "image/container/runtime-requirements.json")
     require(requirements.get("schema") == 1 and requirements.get("profile") == lock["profile"]
             and requirements.get("packages") == ["moby-engine", "docker-cli", "container-selinux"],
@@ -218,7 +234,7 @@ def _safe_zip_rows(bundle, maximum_total):
             continue
         require(mode in (0, stat.S_IFREG)
                 and row.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
-                and 0 < row.file_size <= 2 * 1024**3,
+                and 0 <= row.file_size <= 2 * 1024**3,
                 "artifact ZIP has an unsafe member")
         total += row.file_size
         require(total <= maximum_total, "artifact ZIP expands beyond its bound")
@@ -410,6 +426,87 @@ def _inventory_nevra(row):
     return f"{name}-{epoch_prefix}{version}-{release}.{architecture}"
 
 
+def _validate_source_inventory_binding(root, lock):
+    """Bind retained inventory bytes to the current image producer attestation."""
+    from image.boot.inputs import require_desktop_image
+    from image.desktop.controller_inputs import load_controller_inputs
+
+    root = Path(root).resolve()
+    plan = lock.get("source_package_plan")
+    inventory = plan.get("inventory") if isinstance(plan, dict) else None
+    producer = lock.get("source_image_producer")
+    require(plan == EXPECTED_SOURCE_PACKAGE_PLAN
+            and isinstance(inventory, dict)
+            and producer == SOURCE_IMAGE_PRODUCER,
+            "source inventory or image producer selection changed")
+    images = unique_json(root / "image/desktop-images.lock.json")
+    pins = unique_json(root / "image/base-images.json")
+    manifest = require_desktop_image(images, pins, "generic")
+    selected = images["images"]["generic"]
+    controller_binding = selected.get("controller_inputs")
+    manifest_raw = (json.dumps(manifest, indent=2) + "\n").encode()
+    require(selected.get("run_id") == producer["run_id"] == inventory["run_id"]
+            and selected.get("tested_commit") == producer["head_sha"]
+            and manifest.get("source_commit") == producer["head_sha"]
+            and hashlib.sha256(manifest_raw).hexdigest()
+            == selected.get("manifest_sha256")
+            and isinstance(controller_binding, dict)
+            and set(controller_binding) == {"bytes", "sha256", "producer_bound"}
+            and controller_binding.get("producer_bound") is True
+            and manifest.get("controller_inputs_sha256")
+            == controller_binding.get("sha256"),
+            "current source image is not bound to the selected producer inventory")
+    controller = load_controller_inputs(root, images, manifest, "generic")
+    package_inventory = controller.get("package_inventory")
+    require(set(controller) == {
+                "schema", "passed", "os_qualified", "source_commit", "variant",
+                "base", "preparation_sha256", "payload", "overlay", "fonts",
+                "context", "package_inventory",
+            }
+            and controller.get("schema") == 1
+            and controller.get("passed") is True
+            and controller.get("os_qualified") is False
+            and controller.get("source_commit") == producer["head_sha"]
+            and controller.get("variant") == "generic"
+            and controller.get("base") == manifest["base"]
+            and controller.get("preparation_sha256")
+            == manifest["preparation_sha256"]
+            and isinstance(package_inventory, dict)
+            and set(package_inventory) == {
+                "entries", "unique_entries", "raw_sha256", "sorted_sha256",
+                "identities",
+            }
+            and package_inventory.get("entries") == inventory["package_count"]
+            and package_inventory.get("unique_entries") == inventory["package_count"]
+            and package_inventory.get("raw_sha256") == inventory["sha256"]
+            and package_inventory.get("sorted_sha256")
+            == inventory["canonical_sha256"],
+            "current source image inventory attestation changed")
+    return selected, controller
+
+
+def validate_download_metadata(root, lock, images, records):
+    """Reject every hosted metadata mismatch before downloading ZIP bytes."""
+    require(isinstance(records, dict) and set(records) == {
+                "candidate_run", "candidate_artifact", "evidence_artifact",
+                "source_run", "source_artifact",
+            }, "hosted download metadata set changed")
+    validate_selection(root, lock)
+    try:
+        selected = images["images"]["generic"]
+    except (KeyError, TypeError) as error:
+        raise ValueError("desktop image download selection changed") from error
+    validate_workflow_metadata(records["candidate_run"], lock)
+    validate_artifact_metadata(
+        records["candidate_artifact"], lock["candidate_artifact"], lock)
+    validate_artifact_metadata(
+        records["evidence_artifact"], lock["evidence_artifact"], lock)
+    validate_source_workflow_metadata(records["source_run"], selected, lock)
+    validate_source_artifact_metadata(
+        records["source_artifact"], selected, lock)
+    return selected
+
+
 def validate_source_package_plan(root, lock, signed_roots):
     """Bind the exact source inventory and accept only its reviewed empty transaction."""
     root = Path(root)
@@ -417,6 +514,7 @@ def validate_source_package_plan(root, lock, signed_roots):
     require(plan == EXPECTED_SOURCE_PACKAGE_PLAN and isinstance(signed_roots, dict)
             and signed_roots == plan["requested_root_nevras"],
             "signed roots differ from the reviewed source package plan")
+    _validate_source_inventory_binding(root, lock)
     inventory = plan["inventory"]
     path = root / inventory["path"]
     require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root)
@@ -491,7 +589,112 @@ def input_inventory(root):
     return result
 
 
-def validate_install_record(record, packages, package_plan, runsc_files, daemon_sha256):
+def parse_cgroup_rows(raw, label, required):
+    """Parse one cgroup key/value file without accepting ambiguous rows."""
+    require(isinstance(raw, str) and raw.strip(), label + " are missing")
+    rows = {}
+    for line in raw.splitlines():
+        fields = line.split()
+        require(len(fields) == 2 and fields[0] not in rows and fields[1].isdigit(),
+                label + " are malformed")
+        rows[fields[0]] = fields[1]
+    require(set(required).issubset(rows), label + " omit required fields")
+    return rows
+
+
+def validate_cgroup_statistics(final, label):
+    """Require stable kernel fields while allowing numeric extension rows."""
+    events = parse_cgroup_rows(
+        final.get("memory.events") if isinstance(final, dict) else None,
+        label + " memory events", MEMORY_EVENTS_BASELINE)
+    cpu = parse_cgroup_rows(
+        final.get("cpu.stat") if isinstance(final, dict) else None,
+        label + " CPU statistics", {"usage_usec"})
+    require(all(events[name] == "0"
+                for name in ("oom", "oom_kill", "oom_group_kill")),
+            label + " reports an out-of-memory event")
+    return events, cpu
+
+
+def _canonical_cgroup_path(value):
+    """Accept a bounded canonical path without restricting kernel leaf punctuation."""
+    if not isinstance(value, str):
+        return False
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if (not encoded or len(encoded) > MAX_CGROUP_PATH_BYTES
+            or not value.startswith("/") or value == "/" or "//" in value):
+        return False
+    parts = value.removeprefix("/").split("/")
+    return all(part and part not in (".", "..")
+               and part.isprintable()
+               for part in parts)
+
+
+def _cgroup_identity_path(identity):
+    """Authenticate and parse one retained bounded /proc/self/cgroup value."""
+    require(isinstance(identity, dict)
+            and set(identity) == {"hex", "bytes", "sha256"},
+            "installer cgroup identity evidence is incomplete")
+    raw_hex = identity.get("hex")
+    require(isinstance(raw_hex, str) and raw_hex,
+            "installer cgroup identity evidence is incomplete")
+    try:
+        encoded = bytes.fromhex(raw_hex)
+    except ValueError as error:
+        raise ValueError("installer cgroup identity evidence is malformed") from error
+    require(raw_hex == encoded.hex()
+            and type(identity.get("bytes")) is int
+            and 0 < len(encoded) <= MAX_CGROUP_IDENTITY_BYTES
+            and identity.get("bytes") == len(encoded)
+            and identity.get("sha256") == hashlib.sha256(encoded).hexdigest(),
+            "installer cgroup identity evidence is incomplete")
+    try:
+        raw = encoded.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("installer cgroup identity is not UTF-8") from error
+    row = raw[:-1] if raw.endswith("\n") else raw
+    require(row and "\n" not in row and "\r" not in row,
+            "installer must report one unified cgroup")
+    fields = row.split(":", 2)
+    require(len(fields) == 3 and fields[:2] == ["0", ""]
+            and _canonical_cgroup_path(fields[2]),
+            "installer cgroup identity evidence is malformed")
+    return fields[2]
+
+
+def validate_install_resources(record, requested_parent=None):
+    final = record.get("cgroup_final") if isinstance(record, dict) else None
+    observed = record.get("observed_cgroup") if isinstance(record, dict) else None
+    expected_final = set(INSTALL_DIRECT_LIMITS) | {
+        "memory.peak", "memory.events", "cpu.stat",
+    }
+    require(isinstance(record, dict)
+            and _canonical_cgroup_path(observed)
+            and _cgroup_identity_path(record.get("cgroup_identity")) == observed
+            and (requested_parent is None
+                 or (_canonical_cgroup_path(requested_parent)
+                     and (observed == requested_parent
+                          or observed.startswith(requested_parent + "/"))))
+            and record.get("limits") == INSTALL_DIRECT_LIMITS
+            and isinstance(final, dict) and set(final) == expected_final
+            and all(final.get(name) == value
+                    for name, value in INSTALL_DIRECT_LIMITS.items())
+            and isinstance(final.get("memory.peak"), str)
+            and final["memory.peak"].isdigit()
+            and int(final["memory.peak"])
+            <= int(INSTALL_DIRECT_LIMITS["memory.max"]) + 4096
+            and isinstance(final.get("cpu.stat"), str),
+            "container-runtime installation resource evidence is incomplete")
+    validate_cgroup_statistics(final, "container-runtime installation")
+    return record
+
+
+def validate_install_record(record, packages, package_plan, runsc_files, daemon_sha256,
+                            requested_parent=None):
+    validate_install_resources(record, requested_parent)
     package_nevras = sorted(row["nevra"] for row in packages)
     require(isinstance(record, dict) and record.get("passed") is True
             and record.get("installed") is True and record.get("qualified") is False

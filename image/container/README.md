@@ -45,6 +45,16 @@ authenticates those API records and the retained desktop OCI before extracting
 anything. It also rechecks the discovery summary, input bindings, complete
 closure manifest, Fedora key and gVisor's signed repository metadata.
 
+The current source selector is generic development-image run `46264979084`,
+artifact `15312650031`. Its producer-bound controller inputs report the same
+88,016-byte raw inventory hash, canonical inventory hash and 2,184 unique rows
+as the earlier retained inventory file. The lock records that older run only as
+the byte witness in `retained_from_run_id`; the selected producer and inventory
+run are both `46264979084`. Validation binds the current producer, manifest and
+controller-input digest to those exact inventory hashes before the workflow
+downloads any hosted artifact. This alignment makes no installation or
+qualification claim.
+
 The hosted build has no network and one job under a 2 GiB, one-CPU, zero-swap
 subtree. The 108-RPM empty-database closure is provenance and solvability
 evidence; it is not treated as an install delta because it contains clean-root
@@ -61,6 +71,24 @@ Any future source-aware additive RPM transaction requires a separate reviewed
 lock and hosted evidence; this candidate cannot infer one from the clean-root
 closure.
 
+Buildah reports the install `RUN` leaf-local value as `pids.max=max`, but that
+leaf is a strict descendant of the separately created and revalidated 128-task
+build parent. Cgroup v2 hierarchy therefore keeps the effective ceiling at 128.
+The build uses `--cgroupns=host` only so `/proc/self/cgroup` exposes the canonical
+descendant path that the outer controller rebinds; it is a visibility increase,
+not a resource-limit authority. The build remains capability-reduced,
+networkless and under `no-new-privileges`. A future runtime change that cannot
+prove the exact descendant and parent records fails closed.
+
+The Ubuntu fixture process has a nonzero UID and lacks direct DAC write
+permission to the checkout and root-owned authority inputs. Its Docker-group
+membership can nevertheless direct the root daemon to mount and modify host
+paths, so it is root-equivalent on that disposable qualification host. It is an
+orchestration identity, not a containment boundary. The host is single-purpose,
+the daemon uses attempt-bound storage and namespaces, and every container and
+daemon must be gone before acceptance. The actual containment claims come only
+from the runtime probes, six fixture reports and the later native/escape gates.
+
 The workflow emits a derived development OCI and `fedora-runtime.lock.json`.
 The contract records before/after inventory hashes and is accepted by the same
 fail-closed validator used by native preflight. It deliberately keeps
@@ -71,11 +99,12 @@ fixture runs, managed route, escape suite and required review still block P0-05.
 ### Native consumer binding
 
 `fedora-runtime-image.lock.json` is the reviewed selector for that generated
-output. It is committed as an exact pending slot: producer run, workflow ID,
-artifact ID, sizes and hashes, manifest hash, contract hash and OCI identity are
-`null`, `selected` is false, and all qualification/signature claims are false.
-The native workflow validates this slot before any multi-gigabyte transfer, so
-the current pending record cannot download or consume an unavailable artifact.
+output. It now selects successful producer run `46292257160`, workflow
+`434682304` and artifact `15323245709`, binding the artifact size and hash,
+manifest and contract hashes, and OCI archive identity. All qualification and
+signature claims remain false. The native workflow validates every selected
+field before any multi-gigabyte transfer and refuses an unavailable or changed
+artifact.
 
 After the producer has actually passed, the `record-selection` subcommand in
 `image.container.native_image_inputs` accepts the real GitHub run metadata,
@@ -87,7 +116,7 @@ the producer-recorded OCI identity and the generated `fedora-runtime.lock.json`.
 The normal contract validator then
 rechecks the signed Fedora closure, selected signed gVisor repository package,
 unchanged source inventory and installed file hashes. The command prints a
-reviewable replacement selector; it does not modify the committed pending slot.
+reviewable replacement selector; it does not modify the committed selector.
 
 GitHub artifact metadata does not expose the run attempt. The gate therefore
 does not claim an independently authenticated artifact-to-attempt relationship:
@@ -96,8 +125,8 @@ artifact ID, run ID, head commit, repository, byte count and digest. The
 selected bytes remain exact, while the attempt association remains a review
 constraint until the producer emits an attempt-bound manifest field.
 
-Once that exact replacement is reviewed, the native workflow records a
-structured pending/failure result and requires 30 GiB free before transfer: the
+With that exact replacement reviewed, the native workflow records a structured
+pre-transfer result and requires 30 GiB free before transfer: the
 13 GiB maximum artifact ZIP, 12 GiB maximum streamed OCI and a 5 GiB margin. It
 then downloads only the selected attempt record and artifact, and rechecks
 space before extraction. A one-CPU, 1 GiB, zero-swap, 30-minute hosted input
@@ -130,10 +159,10 @@ will record `candidate_boot_passed=true`, run cleanup, and then leave the overal
 qualification workflow nonzero until the six-profile controller and remaining
 gates pass.
 
-The committed selector is still pending, so this candidate install/boot path has
-not run against a real derived artifact, and the native second qualification
-boot remains pending. No native-containment result can be inferred until the
-producer and selector are retained and the later six-profile controller passes.
+The committed selector now binds a real derived artifact. Its candidate
+install/boot path and native second qualification boot have not completed. No
+native-containment result can be inferred until those stages and the later
+six-profile controller pass.
 
 `gvisor-inputs.json` fixes release `release-20261123.1`, its commit and tag
 object, the complete x86_64 bzip2 archive, the publisher checksum list, license,
@@ -224,12 +253,13 @@ hashes. A selected intake authenticates the producer run and artifact API
 records, expiry and repository IDs, exact ZIP bytes and members, the inner
 archive and the bounded manifest. It then verifies the manifest-derived image ID
 and repository digest against the OCI layout. The consumer run has its own exact
-identity and need not equal the earlier producer commit. The existing producer
-workflow has not emitted this OCI, so the gate remains closed.
+identity and need not equal the earlier producer commit. The producer has built,
+removed and cold-loaded an OCI, but has not retained it as a public artifact, so
+the consumer gate remains closed.
 
 A standard-library streaming exporter is wired behind the reviewed public
-package selection and the schema-2 `native-fixture-build.lock.json` run-ready
-gate. It
+package selection and the schema-3 `native-fixture-build.lock.json`
+`artifact-ready` gate. It
 converts one Docker-save image only after checking the ordered uncompressed
 layer `diff_id` values, Linux/amd64 configuration, current manual-run identity
 and output cleanup. It writes byte-stable gzip/tar output for identical
@@ -247,17 +277,48 @@ Docker inspect `Id` and `Descriptor.digest` to `G`, with the exact repository
 digest `localhost/symbi-ci/native-fixture@G`.
 
 The fixture Dockerfile consumes only the exact selected package archives and
-builds with `--network=none`. The run-ready prerequisite binds the selected
+builds with `--network=none`. The prerequisite binds the selected
 package lock at SHA-256
 `dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4`
 and the native contract's merge
 `cd4b34282ade880c8ac3d5136d31ff80cde92794`, exact tree and driver hashes.
 Preflight first validates the complete selected package lock and then requires
-those exact lock bytes. It authorizes one evidence-only run to install offline,
+those exact lock bytes. It authorizes one run to install offline,
 pass all six profiles, export deterministically, remove the tested image and
 cold-load the generated OCI by `G`. Cold-load success is required later in that
-same run; it is not pre-existing evidence. Native OCI upload is disabled for
-this run, and every build, verification and qualification claim remains false.
+same run; it is not pre-existing evidence. Every selection, verification and
+qualification claim remains false.
+
+The schema-3 lock binds successful evidence-only run `46329760399`, workflow
+`430851146`, evidence artifact `15337068738` and the exact retained artifact and
+result digests. That reviewed run passed all six profiles, deterministic export,
+removal, absence proof and same-run cold load. Its receipt recorded a
+123,709,965-byte archive with SHA-256
+`309ff4c9979a33337c063098c2ec6dcfa92d926667519767d4f429b33f5dfa16`;
+the archive was not included in the evidence artifact. The `artifact-ready`
+transition authorizes only a subsequent successful run to retain its separately
+revalidated output. The retention validator
+accepts no manifest/hash-only substitute. After the real remove, absence proof,
+cold load and cold inspect, the root producer writes a private exact-schema
+receipt that independently binds the current run, source, fixture pin, `D0`,
+`C`, `G`, repository digest and archive digest. The validator descriptor-reads
+that receipt, descriptor-copies the archive, performs the bounded OCI-layout
+validation, and requires the manifest and parsed target, config and source
+binding to match the receipt.
+
+With the separately reviewed `artifact-ready` state active, the validator
+copies those authenticated private bytes no-replace into a disk-backed,
+root-owned
+`/var/lib/symbi-native-fixture-artifacts/symbi-native-fixture-upload-RUN-ATTEMPT`
+directory. The directory and its
+two files are frozen read-only, and the result records their device, inode,
+owner, mode, size, modification time, change time and full digest. The hosted
+wrapper revalidates that record and exposes only this exact stable path. A
+conditional workflow step retains that directory for 14 days as
+`container-native-fixture-image` only when the current run produces the exact
+ready output. It contains only `manifest.json` and
+`symbi-native-fixture.oci.tar.gz`; any earlier failure or missing current-run
+receipt leaves the upload step disabled.
 
 The manual `containers` choice in the shared Fedora runtime workflow is a
 preflight skeleton. It verifies the retained signed gVisor Debian repository
@@ -462,3 +523,10 @@ the OCI by its manifest digest before success is recorded. Artifact upload is
 disabled for this evidence run, so no upload approval blocks execution. The
 workflow has no native OCI upload step, and none of these source changes
 verifies or qualifies the retained candidate.
+
+`native_fixture_inputs record-selection` prepares the later review without
+hand-editing identities. It accepts only the unchanged pending selector, exact
+successful run and artifact API records, and the exact two-member artifact ZIP.
+It independently checks the bounded manifest, inner OCI graph, tested-source
+annotation and all hashes, then prints a reviewable selector with every
+qualification field false. It does not change the selector on disk.

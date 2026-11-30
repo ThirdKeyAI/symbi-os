@@ -20,6 +20,12 @@ FILES = {"docs/gvisor-fixture-qualification.md", "scripts/container_fixture_prof
          "scripts/test-source-broker.py", "scripts/test_container_fixture_profile.py"}
 
 
+def require(condition, message):
+    """Keep every workspace gate active under optimized Python."""
+    if not condition:
+        raise ValueError(message)
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -49,7 +55,10 @@ def main():
     names = ("memory.max", "memory.swap.max", "cpu.max", "pids.max")
     limits = {name: (cgroup / name).read_text().strip() for name in names}
     (evidence / "cgroup-limits.json").write_text(json.dumps(limits, indent=2) + "\n")
-    assert limits == {"memory.max": "8589934592", "memory.swap.max": "0", "cpu.max": "200000 100000", "pids.max": "256"}
+    require(limits == {
+        "memory.max": "8589934592", "memory.swap.max": "0",
+        "cpu.max": "200000 100000", "pids.max": "256",
+    }, "workspace resource limits changed")
     record = {"schema": 1, "source_revision": PIN, "rust_version": RUST, "patch_sha256": PATCH, "checks": [],
               "baseline_passed": False, "patched_workspace_passed": False,
               "os_qualified": False, "source_commit": os.environ["GITHUB_SHA"],
@@ -99,8 +108,12 @@ def main():
         return all(outcomes)
 
     try:
-        assert tomllib.loads((root / "upstream/symbiont.toml").read_text())["revision"] == PIN
-        assert git("rev-parse", "HEAD") == PIN and not git("status", "--porcelain", "--untracked-files=all")
+        require(tomllib.loads(
+            (root / "upstream/symbiont.toml").read_text())["revision"] == PIN,
+            "upstream source pin changed")
+        require(git("rev-parse", "HEAD") == PIN
+                and not git("status", "--porcelain", "--untracked-files=all"),
+                "upstream source checkout is not the clean pinned commit")
         record["source_clean_before"] = True
         lock_hash = digest(source / "Cargo.lock")
         record["cargo_lock_sha256"] = lock_hash
@@ -114,23 +127,31 @@ def main():
         save()
         record["baseline_passed"] = workspace("baseline")
         save()
-        assert digest(source / "Cargo.lock") == lock_hash
-        assert not git("status", "--porcelain", "--untracked-files=all")
+        require(digest(source / "Cargo.lock") == lock_hash,
+                "baseline Cargo lock changed")
+        require(not git("status", "--porcelain", "--untracked-files=all"),
+                "baseline workspace changed")
         if not record["baseline_passed"]:
             raise RuntimeError("Unchanged baseline failed; fixture patch was not applied")
         patch = root / "image/container/upstream/gvisor-fixtures.patch"
-        assert digest(patch) == PATCH
+        require(digest(patch) == PATCH, "fixture patch changed")
         subprocess.run(["git", "apply", "--check", str(patch)], cwd=source, check=True)
         subprocess.run(["git", "apply", "--index", str(patch)], cwd=source, check=True)
-        assert set(git("diff", "--cached", "--name-only").splitlines()) == FILES
-        assert not git("diff", "--name-only")
+        require(set(git("diff", "--cached", "--name-only").splitlines())
+                == FILES, "fixture patch changed an unexpected file")
+        require(not git("diff", "--name-only"),
+                "fixture patch left an unstaged source change")
         record["patch_applied"] = True
         save()
         focused = run("fixture", "python", [sys.executable, "scripts/test_container_fixture_profile.py", "-v"], 120)
         gates = workspace("fixture")
-        assert digest(source / "Cargo.lock") == lock_hash
-        assert git("rev-parse", "HEAD") == PIN and not git("diff", "--name-only")
-        assert set(git("diff", "--cached", "--name-only").splitlines()) == FILES
+        require(digest(source / "Cargo.lock") == lock_hash,
+                "patched Cargo lock changed")
+        require(git("rev-parse", "HEAD") == PIN
+                and not git("diff", "--name-only"),
+                "patched source base or worktree changed")
+        require(set(git("diff", "--cached", "--name-only").splitlines())
+                == FILES, "patched source file inventory changed")
         record["patched_workspace_passed"] = focused and gates
         if not record["patched_workspace_passed"]:
             raise RuntimeError("Patched-source checks failed; no upstream commit is permitted")
@@ -147,7 +168,8 @@ def main():
     finally:
         final = {name: (cgroup / name).read_text().strip() for name in (*names, "memory.peak", "memory.events", "cpu.stat")}
         (evidence / "cgroup-final.json").write_text(json.dumps(final, indent=2) + "\n")
-        assert all(final[name] == value for name, value in limits.items())
+        require(all(final.get(name) == value for name, value in limits.items()),
+                "workspace resource limits changed before retention")
 
 
 if __name__ == "__main__":

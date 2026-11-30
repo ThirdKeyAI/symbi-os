@@ -4,11 +4,13 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 
 from image.boot.inputs import require_desktop_image
 from image.boot.preflight import validate_loaded_image
 from image.container.runtime_image_inputs import (
-    build_contract, digest, input_inventory, unique_json, validate_install_record,
+    build_contract, digest, input_inventory, unique_json, unique_json_bytes,
+    validate_cgroup_statistics, validate_install_record, validate_install_resources,
     validate_selection,
 )
 from image.container.package_inventory import inventory_digest
@@ -19,11 +21,185 @@ from image.toolchain.reuse import unique_json as parse_json
 
 LIMITS = {"memory.max": "4294967296", "memory.swap.max": "0",
           "cpu.max": "200000 100000", "pids.max": "256"}
+BUILD_PARENT_LIMITS = {"memory.max": "2147483648", "memory.swap.max": "0",
+                       "cpu.max": "100000 100000", "pids.max": "128"}
+INSTALL_RESULT_MAXIMUM = 1024**2
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def _safe_directory(path, label, expected_owner=None):
+    path = Path(path)
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError as error:
+        raise ValueError(label + " is missing") from error
+    require(stat.S_ISDIR(metadata.st_mode) and not path.is_symlink()
+            and path.resolve() == path
+            and (expected_owner is None or metadata.st_uid == expected_owner)
+            and (expected_owner is None or not metadata.st_mode & 0o022),
+            label + " is not one direct regular directory")
+    return path
+
+
+def _read_bounded_regular(path, maximum, label, expected_owner=None):
+    """Read one stable, unlinked regular file without following a final link."""
+    path = Path(path)
+    before = path.lstat()
+    require(stat.S_ISREG(before.st_mode) and not path.is_symlink()
+            and before.st_nlink == 1 and 0 < before.st_size <= maximum
+            and (expected_owner is None or before.st_uid == expected_owner)
+            and (expected_owner is None or not before.st_mode & 0o022),
+            label + " is not one bounded regular file")
+    flags = os.O_RDONLY | os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    descriptor = os.open(path, flags)
+    try:
+        opened = os.fstat(descriptor)
+        require(stat.S_ISREG(opened.st_mode) and opened.st_nlink == 1
+                and (expected_owner is None or opened.st_uid == expected_owner)
+                and (expected_owner is None or not opened.st_mode & 0o022)
+                and (opened.st_dev, opened.st_ino, opened.st_size)
+                == (before.st_dev, before.st_ino, before.st_size),
+                label + " changed before it was opened")
+        chunks, remaining = [], maximum + 1
+        while remaining:
+            chunk = os.read(descriptor, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+        after = os.fstat(descriptor)
+        require((after.st_dev, after.st_ino, after.st_size)
+                == (opened.st_dev, opened.st_ino, opened.st_size)
+                and len(raw) == opened.st_size and len(raw) <= maximum,
+                label + " changed while it was read")
+        return raw
+    finally:
+        os.close(descriptor)
+
+
+def retain_install_result(install_output, evidence):
+    """Copy the bounded installer report into the workflow-retained tree."""
+    owner = os.geteuid()
+    install_output = _safe_directory(
+        install_output, "installer evidence directory", owner)
+    evidence = _safe_directory(evidence, "workflow evidence directory")
+    raw = _read_bounded_regular(
+        install_output / "result.json", INSTALL_RESULT_MAXIMUM,
+        "installer result", owner)
+    result = unique_json_bytes(raw)
+    require(result.get("schema") == 1 and type(result.get("passed")) is bool
+            and result.get("installed") in (True, False),
+            "installer result identity is malformed")
+
+    retained = evidence / "install"
+    if retained.exists() or retained.is_symlink():
+        _safe_directory(retained, "retained installer evidence directory", owner)
+    else:
+        retained.mkdir(mode=0o700)
+        _safe_directory(retained, "retained installer evidence directory", owner)
+    target = retained / "result.json"
+    if target.exists() or target.is_symlink():
+        require(_read_bounded_regular(
+            target, INSTALL_RESULT_MAXIMUM, "retained installer result", owner) == raw,
+            "retained installer result differs from the source")
+    else:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        descriptor = os.open(target, flags, 0o600)
+        created = True
+        try:
+            view = memoryview(raw)
+            while view:
+                written = os.write(descriptor, view)
+                require(written > 0, "retained installer result write stopped")
+                view = view[written:]
+            os.fsync(descriptor)
+        except BaseException:
+            os.close(descriptor)
+            created = False
+            target.unlink(missing_ok=True)
+            raise
+        finally:
+            if created:
+                os.close(descriptor)
+        require(_read_bounded_regular(
+            target, INSTALL_RESULT_MAXIMUM, "retained installer result", owner) == raw,
+            "retained installer result copy changed")
+    return result, {"bytes": len(raw), "sha256": digest(target)}
+
+
+def run_with_install_retention(action, install_output, evidence, requested_parent,
+                               record, save):
+    """Run the image build and retain diagnostics without masking its failure."""
+    result = None
+    primary = None
+    traceback = None
+    try:
+        result = action()
+    except BaseException as error:
+        primary, traceback = error, error.__traceback__
+    try:
+        installation, identity = retain_install_result(
+            install_output, evidence)
+        record["retained_install_result"] = identity
+        record["installer_cgroup_identity"] = installation.get("cgroup_identity")
+        record["observed_installer_cgroup"] = installation.get("observed_cgroup")
+    except Exception as error:
+        record["install_evidence_retention_failure"] = (
+            type(error).__name__ + ": " + str(error))
+        if primary is None:
+            primary, traceback = error, error.__traceback__
+    else:
+        # Validate after copying so an invalid failure report remains available
+        # for diagnosis without being allowed to satisfy the build gate.
+        try:
+            validate_install_resources(installation, requested_parent)
+        except Exception as error:
+            record["install_evidence_validation_failure"] = (
+                type(error).__name__ + ": " + str(error))
+            if primary is None:
+                primary, traceback = error, error.__traceback__
+    try:
+        save()
+    except BaseException as error:
+        if primary is None:
+            primary, traceback = error, error.__traceback__
+    if primary is not None:
+        raise primary.with_traceback(traceback)
+    return result
+
+
+def validate_build_parent_record(record, build_group):
+    build_group = Path(build_group)
+    parent = "/" + str(build_group.relative_to("/sys/fs/cgroup"))
+    run_parent = parent + "/run"
+    final = record.get("image_build_cgroup_final") if isinstance(record, dict) else None
+    expected_final = set(BUILD_PARENT_LIMITS) | {
+        "memory.peak", "memory.events", "cpu.stat",
+    }
+    require(isinstance(record, dict)
+            and record.get("image_build_parent_cgroup") == parent
+            and record.get("image_run_cgroup_parent") == run_parent
+            and record.get("image_build_limits_verified") == BUILD_PARENT_LIMITS
+            and isinstance(final, dict) and set(final) == expected_final
+            and all(final.get(name) == value
+                    for name, value in BUILD_PARENT_LIMITS.items())
+            and isinstance(final.get("memory.peak"), str)
+            and final["memory.peak"].isdigit()
+            and int(final["memory.peak"])
+            <= int(BUILD_PARENT_LIMITS["memory.max"]) + 4096
+            and isinstance(final.get("cpu.stat"), str),
+            "runtime-image enforcing parent resource evidence is incomplete")
+    validate_cgroup_statistics(final, "runtime-image enforcing parent")
+    return record
 
 
 def main():
@@ -113,8 +289,7 @@ def main():
                 "hosted build parent did not enable delegated controllers")
         build_group = group / "image-build"
         build_group.mkdir()
-        build_limits = {"memory.max": "2147483648", "memory.swap.max": "0",
-                        "cpu.max": "100000 100000", "pids.max": "128"}
+        build_limits = BUILD_PARENT_LIMITS
         for name, value in build_limits.items():
             (build_group / name).write_text(value)
         require({name: (build_group / name).read_text().strip() for name in build_limits} == build_limits,
@@ -123,6 +298,14 @@ def main():
         require(required.issubset((build_group / "cgroup.subtree_control").read_text().split()),
                 "runtime-image build subtree controllers are incomplete")
         (build_group / "supervisor").mkdir()
+        record["image_build_parent_cgroup"] = "/" + str(
+            build_group.relative_to("/sys/fs/cgroup"))
+        record["image_run_cgroup_parent"] = (
+            record["image_build_parent_cgroup"] + "/run")
+        record["image_build_limits_verified"] = {
+            name: (build_group / name).read_text().strip() for name in build_limits
+        }
+        save()
 
         storage = root / ".cache/container-runtime-image-storage"
         storage.mkdir(mode=0o700)
@@ -142,23 +325,50 @@ def main():
         record["source_image"] = {key: loaded[key] for key in ("Id", "Digest", "Architecture", "Os")}
 
         iid = storage / "candidate-id"
-        run_group = build_group / "run"
+        # This is the exact Buildah cgroup beneath the enforcing build tree.
+        # The runtime may execute RUN directly in it or add a container leaf.
+        # A host cgroup namespace exposes that canonical path for evidence; it
+        # does not replace the inherited 128-task parent limit. The installer
+        # records /proc/self/cgroup and the retention gate binds that identity
+        # to this cgroup or one of its canonical descendants.
         build_command = ["/usr/bin/python3", "-m", "image.container.enter_build",
                          *podman, "build", "--pull=never", "--network=none",
-                         "--isolation=oci", "--jobs=1", "--layers=false", "--force-rm",
+                         "--isolation=oci", "--cgroupns=host", "--jobs=1",
+                         "--layers=false", "--force-rm",
                          "--memory=2g", "--memory-swap=2g", "--cpu-period=100000",
-                         "--cpu-quota=100000", "--cgroup-parent=/" + str(run_group.relative_to("/sys/fs/cgroup")),
+                         "--cpu-quota=100000",
+                         "--cgroup-parent=" + record["image_run_cgroup_parent"],
                          "--cap-drop=ALL", "--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETGID,SETUID,SETFCAP",
                          "--security-opt=no-new-privileges", "--volume",
                          str(install_output) + ":/symbi-container-evidence:rw",
                          "--iidfile", str(iid), "--file", str(context / "Containerfile"), str(context)]
-        try:
-            run("build-candidate-image", build_command, 1800)
-        finally:
-            record["image_build_cgroup_final"] = {
-                name: (build_group / name).read_text().strip()
-                for name in (*build_limits, "memory.peak", "memory.events", "cpu.stat")}
-            (build_group / "cgroup.kill").write_text("1")
+        def build_candidate():
+            result = None
+            primary = None
+            traceback = None
+            try:
+                result = run("build-candidate-image", build_command, 1800)
+            except BaseException as error:
+                primary, traceback = error, error.__traceback__
+            try:
+                record["image_build_cgroup_final"] = {
+                    name: (build_group / name).read_text().strip()
+                    for name in (*build_limits, "memory.peak", "memory.events", "cpu.stat")}
+                (build_group / "cgroup.kill").write_text("1")
+                validate_build_parent_record(record, build_group)
+            except BaseException as error:
+                record["image_build_capture_failure"] = (
+                    type(error).__name__ + ": " + str(error))
+                if primary is None:
+                    primary, traceback = error, error.__traceback__
+            if primary is not None:
+                raise primary.with_traceback(traceback)
+            return result
+
+        run_with_install_retention(
+            build_candidate, install_output, evidence,
+            record["image_run_cgroup_parent"],
+            record, save)
         candidate_id = iid.read_text().strip()
         require(re.fullmatch(r"sha256:[a-f0-9]{64}", candidate_id or "")
                 and candidate_id != source_id, "derived image ID is missing or unchanged")
@@ -170,9 +380,10 @@ def main():
         validate_install_record(install, install_manifest["packages"],
                                 install_manifest["source_package_plan"],
                                 install_manifest["runsc_files"],
-                                install_manifest["daemon_configuration"]["sha256"])
+                                install_manifest["daemon_configuration"]["sha256"],
+                                record["image_run_cgroup_parent"])
         retained_install = evidence / "install"
-        retained_install.mkdir()
+        _safe_directory(retained_install, "retained installer evidence directory")
         for name, expected_hash in (("installed-before-stdout.log", install["before_inventory_sha256"]),
                                     ("installed-after-stdout.log", install["after_inventory_sha256"])):
             source_path = install_output / name
@@ -181,7 +392,6 @@ def main():
                     and inventory_digest(source_path.read_bytes()) == expected_hash,
                     "retained package inventory differs from the installation record")
             shutil.copyfile(source_path, retained_install / name)
-        shutil.copyfile(install_output / "result.json", retained_install / "result.json")
         record["installation"] = install
 
         qualification = storage / "qualification"

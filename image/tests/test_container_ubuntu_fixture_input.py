@@ -18,6 +18,7 @@ import warnings
 import zipfile
 
 from image.container import ubuntu_fixture_inputs as inputs
+from image.container import native_fixture_build as fixture_build
 from image.container import ubuntu_fixture_package_build as build
 from image.container import ubuntu_fixture_package_hosted as hosted
 from image.container import ubuntu_fixture_packages as packages
@@ -1151,12 +1152,12 @@ class UbuntuFixtureInputContract(unittest.TestCase):
         self.assertLess(
             workflow.index("native_fixture_build --root . preflight"),
             workflow.index("check-container-ubuntu-package-input.sh"))
-        self.assertNotIn("container-native-fixture-output", workflow)
+        self.assertIn("native_fixture_upload_path", workflow)
         self.assertIn("def preflight_fixture_output", native)
         prerequisites = json.loads((
             ROOT / "image/container/native-fixture-build.lock.json").read_text())
-        self.assertEqual(prerequisites["schema"], 2)
-        self.assertEqual(prerequisites["state"], "run-ready")
+        self.assertEqual(prerequisites["schema"], 3)
+        self.assertEqual(prerequisites["state"], "artifact-ready")
         self.assertEqual(prerequisites["package_selection"], {
             "path": "image/container/ubuntu-fixture-packages.lock.json",
             "sha256": "dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4",
@@ -1164,10 +1165,27 @@ class UbuntuFixtureInputContract(unittest.TestCase):
         })
         self.assertEqual(prerequisites["cold_load"]["timing"], "same-run")
         self.assertIs(prerequisites["cold_load"]["required"], True)
-        self.assertIs(prerequisites["artifact_upload"]["enabled"], False)
+        self.assertIs(prerequisites["artifact_upload"]["enabled"], True)
         self.assertEqual(
             prerequisites["artifact_upload"]["approval"],
-            "pending-evidence-review")
+            "reviewed-hosted-success")
+        review = prerequisites["evidence_review"]
+        self.assertEqual(review["state"], "reviewed")
+        self.assertEqual(review["workflow"], {
+            "id": 430851146,
+            "path": ".github/workflows/container-fixtures.yml",
+        })
+        self.assertEqual(review["producer"]["run_id"], 46329760399)
+        self.assertEqual(
+            review["producer"]["head_sha"],
+            "5b054aaa5eccc81705c34b8980ee08c6753ead8b")
+        self.assertEqual(review["artifact"]["id"], 15337068738)
+        self.assertEqual(
+            review["artifact"]["sha256"],
+            "57f8f41d830dbb4434de494126c65d9a58b887cda6ea6fbe7360a43631191569")
+        self.assertEqual(
+            review["result_sha256"],
+            "140d333bcddf1faae00b042e769bf23dc85ea86aa8a49dc82d18642bcdc14dc9")
         for claim in (
                 "selected", "built", "qualified", "container_qualified",
                 "signature_qualified", "os_qualified", "release_qualified"):

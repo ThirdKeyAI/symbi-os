@@ -1,6 +1,6 @@
 {
-  "schema": 2,
-  "state": "run-ready",
+  "schema": 3,
+  "state": "artifact-ready",
   "selected": false,
   "built": false,
   "qualified": false,
@@ -43,10 +43,33 @@
     "reference": "manifest-digest",
     "repository": "localhost/symbi-ci/native-fixture"
   },
+  "evidence_review": {
+    "state": "reviewed",
+    "workflow": {
+      "id": 430851146,
+      "path": ".github/workflows/container-fixtures.yml"
+    },
+    "producer": {
+      "run_id": 46329760399,
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "head_sha": "5b054aaa5eccc81705c34b8980ee08c6753ead8b",
+      "head_branch": "card/P0-05-native-fixture-artifact",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    "artifact": {
+      "id": 15337068738,
+      "name": "container-fixture-evidence",
+      "bytes": 4400813,
+      "sha256": "57f8f41d830dbb4434de494126c65d9a58b887cda6ea6fbe7360a43631191569"
+    },
+    "result_sha256": "140d333bcddf1faae00b042e769bf23dc85ea86aa8a49dc82d18642bcdc14dc9"
+  },
   "artifact_upload": {
-    "enabled": false,
-    "approval": "pending-evidence-review",
+    "enabled": true,
+    "approval": "reviewed-hosted-success",
     "name": "container-native-fixture-image"
   },
-  "scope": "Reviewed evidence-only native fixture run; exact offline packages, six profiles, deterministic export, removal and same-run cold load are authorized; OCI upload and every qualification claim remain disabled"
+  "scope": "Reviewed hosted fixture evidence authorizes a subsequent successful run to retain its independently revalidated OCI; native container, OS, release and signature qualification remain open"
 }

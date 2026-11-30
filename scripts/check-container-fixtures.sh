@@ -93,5 +93,21 @@ mv --no-clobber -- "$staging" "$evidence"
   && "$(stat --format=%a -- "$evidence")" == 700 ]] || exit 1
 [[ -n "${GITHUB_OUTPUT:-}" && -f $GITHUB_OUTPUT \
   && ! -L $GITHUB_OUTPUT ]] || exit 1
+upload_path=disabled
+if (( status == 0 )); then
+  upload_path=$(
+    PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 \
+      -m image.container.native_fixture_build --root "$root" \
+      publication-handoff --result "$evidence/public/result.json"
+  )
+fi
+if [[ $upload_path == disabled ]]; then
+  printf 'native_fixture_upload_ready=false\n' >> "$GITHUB_OUTPUT"
+else
+  [[ $upload_path == "/var/lib/symbi-native-fixture-artifacts/symbi-native-fixture-upload-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+    && -d $upload_path && ! -L $upload_path ]] || exit 1
+  printf 'native_fixture_upload_ready=true\n' >> "$GITHUB_OUTPUT"
+  printf 'native_fixture_upload_path=%s\n' "$upload_path" >> "$GITHUB_OUTPUT"
+fi
 printf 'evidence_ready=true\n' >> "$GITHUB_OUTPUT"
 exit "$status"
