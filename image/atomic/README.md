@@ -72,33 +72,37 @@ authenticated inputs and commits the retained reports and
 `preflight.lock.json`. Never copy a partial staging directory or invent a
 selector from a run URL.
 
-The current generic image target is retained run
+The selected current generic image is retained run
+[`46297906894`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46297906894)
+at `eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c`, with 217 installed files and
+2,184 packages in its independently reviewed evidence. It is retained as
+artifact `15325470968`. The preceding generic image, run
 [`46296722813`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46296722813)
-at `4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d`, with 217 installed files and
-2,184 packages in its reviewed evidence. The image contains the corrected
-event-device qualification selector and is retained as artifact `15324711615`.
-The combined desktop-image lock preserves the NVIDIA entry.
+at `4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d`, is retained separately as the
+exact update predecessor and artifact `15324711615`. The combined desktop-image
+lock preserves the NVIDIA entry.
 
-The current atomic preflight
+The retained predecessor preflight
 [`46329031662`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46329031662)
 passed at the exact controller head
 `ee42457a705d7bfcf0307d3a33efc7e75cf0635d`. It authenticated and fully
-streamed the selected generic image, reproduced the outer and inner archive
+streamed predecessor run `46296722813`, reproduced the outer and inner archive
 digests, and inspected the 217 installed files, all 2,184 package identities,
 protected kernel inputs, bootc options, enforcing SELinux configuration and
-trust files. The repository retains the exact prepare and inspect reports plus
-an independent reconciliation. `preflight.lock.json` binds those report bytes,
-the complete desktop-image lock, the evidence artifact and the observed OCI
-manifest with an exact 13-key selector. The preflight did not install or boot an
-image; Landlock, containment, OS, signature and release qualification remain
-false. It satisfies the current image-selection prerequisite for native
-qualification and appliance production.
+trust files. Schema 2 of `update-base.lock.json` binds the canonical independent
+review, the exact prepare and inspect bytes, and the complete installed
+controller identity without creating a second evidence alias. The preflight did
+not install or boot an image; Landlock, containment, OS, signature and release
+qualification remain false.
 
 The independent reconciliation, SHA-256
 `08b1ddf183b4b9094ef6855ecbedd9120aaff235f4e668d0d94c8dd3dc1ce8a9`,
 is retained only at its canonical location under preflight run `46329031662`.
-The selected desktop run `46296722813` intentionally has no preflight-evidence
-alias; consumers resolve the canonical report through `preflight.lock.json`.
+Desktop run `46296722813` intentionally has no preflight-evidence alias;
+predecessor consumers resolve and authenticate the canonical report through
+`update-base.lock.json`. `preflight.lock.json` still names that older image, so
+it is deliberately stale for selected current run `46297906894`. Current-image
+preparation fails closed until a new exact preflight is reviewed and selected.
 
 Historical prerequisite `45910498271` remains an archived regression fixture for
 the earlier `d436c6ee8a7ed159afa59db9bd82377ae8ea2389` generic image; it is not a
@@ -550,8 +554,8 @@ boot result. Its evidence and qualification claim remain separate under
 
 ## Signed update and booted rollback gate
 
-`update-base.lock.json` binds retained generic image run `46194690974`, hosted
-artifact `15282949200`, and exact preflight run `46199320974`. The
+`update-base.lock.json` binds retained generic image run `46296722813`, hosted
+artifact `15324711615`, and exact preflight run `46329031662`. The
 Atomic workflow downloads both that predecessor and the current image by
 artifact ID, then validates workflow commit, name, size, digest and expiry. It
 uses the already-loaded current image only as the bounded installer and tooling
@@ -865,23 +869,21 @@ authorize a bootc operation.
 
 The installed-image inspection, retained preflight, guest expectation and host
 validator each require a complete launcher, bridge, controller, manifest,
-source-hash, SELinux-label and expanded-policy identity. The retained
-predecessor and selected current image do not presently carry the same complete
-identity: their controller, launcher entrypoint, generated manifest and launcher
-source hashes differ. The production host validator compares both complete
-validated identities and rejects this selection before predecessor artifact
-validation or unpacking, installation, or any guest update effect.
-The hosted signed update and rollback gate is therefore blocked. The retained
-current preflight remains evidence only for its bounded development-image
-inspection; it does not establish an update, rollback, OS qualification or
-release claim.
+source-hash, SELinux-label and expanded-policy identity. Predecessor run
+`46296722813` has that complete retained identity. Selected current run
+`46297906894` has independently reviewed build evidence with matching
+controller and policy source hashes, but its installed complete identity has
+not yet passed an exact current-image preflight. The production host validator
+requires that fresh evidence and compares both complete identities before any
+predecessor artifact validation, unpacking, installation or guest update
+effect. The hosted signed update and rollback gate is therefore blocked. The
+older preflight establishes no update, rollback, OS or release claim.
 
-The candidate recovery sequence is to retain and independently reconcile the
-later generic image run `46297906894` at
-`eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c`, run a new exact-head preflight for
-that image, and review the resulting lock. Only after that evidence proves a
-complete identity match may generic image run `46296722813` and preflight run
-`46329031662` become the retained predecessor for a new hosted update attempt.
+The recovery sequence now requires a new exact-head preflight for selected
+generic image run `46297906894`, followed by review and rotation of
+`preflight.lock.json`. Only then may the hosted update gate consume predecessor
+run `46296722813` and its canonical preflight `46329031662` for the signed
+switch, refusal, reboot and rollback attempt.
 
 The module adds no generic `unconfined_service_t` to `install_t` transition. A
 bounded complete query inventories every process `type_transition` from

@@ -1,30 +1,32 @@
 {
-  "schema": 1,
-  "manifest_digest": "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d",
+  "schema": 2,
+  "manifest_digest": "sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221",
   "preflight": {
-    "run_id": 46199320974,
-    "source_commit": "efce753d2f0e5e487d81970a581b71334c44cec1",
-    "inspect_sha256": "51181215399a250350ae142b02e5fa092d0ee0fc77646d428560530416415db1",
-    "prepare_sha256": "ef4aa4680f6cc438fd53419ca4891686c923cfd2cb8d75b4bc1ddc7f5f27ec0b",
+    "run_id": 46329031662,
+    "source_commit": "ee42457a705d7bfcf0307d3a33efc7e75cf0635d",
+    "evidence": "docs/security/reports/P0-03-atomic-preflight/46329031662/independent-check.json",
+    "evidence_sha256": "08b1ddf183b4b9094ef6855ecbedd9120aaff235f4e668d0d94c8dd3dc1ce8a9",
+    "inspect_sha256": "7957aaa2aabe1f6cd64ede5e2785db29fe13850ee5bec7c177eead5e165abe6d",
+    "prepare_sha256": "a8fa6e4c2c640b0b2d260c942842f3a471f4b738765611bf79dfa99d72c97996",
     "controller": {
       "schema": 1,
       "policy": "symbi_atomic_update",
       "entrypoint": "/usr/libexec/symbi-atomic-update",
-      "entrypoint_sha256": "45722cf23954087df8499bdb0925e6a3dc61843a80365596c1d935c66108613f",
+      "entrypoint_sha256": "f8b47e448334236e885568552680d37082a28aab833705b70e77715193600844",
       "entrypoint_selinux_label": "system_u:object_r:symbi_atomic_update_exec_t:s0",
       "bridge": "/usr/libexec/symbi-bootc-transition",
       "bridge_sha256": "31551321f26ffda4cefe9b9d4bac5d7685fce91b3e8d766230bc6160cdb7d8eb",
       "bridge_selinux_label": "system_u:object_r:symbi_bootc_transition_exec_t:s0",
       "controller": "/usr/libexec/symbi-atomic-update-controller.py",
-      "controller_sha256": "17c34c999ead69520d7223d288180dc4805547f4afe949dbac233c59d6d1b13a",
+      "controller_sha256": "01460556f2abe67e16f7dbc58782b2d3c286336d4ea6b27d867a154376ca2621",
       "manifest": "/usr/share/symbi-os/selinux/symbi-atomic-update.json",
-      "manifest_sha256": "ca88f18c96a6848c48195130b801d0e31ef3d8d3ce09e4e601048d52c801be83",
+      "manifest_sha256": "0367c0c90616d203aec8ec8e74c6954442cad21b8b6cd5c52941a6e674de3980",
       "controller_context": "system_u:system_r:symbi_atomic_update_t:s0",
       "install_context": "system_u:system_r:install_t:s0",
       "policy_sources": {
         "te_sha256": "29bab4ac8b0861bb1bb38d14fc7dacbf0268de1df3fffc44228976a508bafbe8",
         "fc_sha256": "3118151ced94f8657e0a6f7757852776fadd9dc2f92ef9d18e255233cc22faa4",
-        "launcher_sha256": "450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba",
+        "launcher_sha256": "8c234588d39024368690e526d1f67d897dbff91d04a6f1708a271d7e556bb79c",
         "bridge_sha256": "3d5166ed9650640bb06b0dc0f03d14f4bd9e2e323da2bfde828effc642975656"
       },
       "expanded_policy": {
@@ -58,37 +60,38 @@
     }
   },
   "image": {
-    "tested_commit": "0dd0e60b2003bbca0f2133f22ddeb551127066be",
-    "run_id": 46194690974,
-    "manifest_sha256": "3b55b627f22dfcd3d1e555fbbcd3283adfbcc327001cc088599fc40d58d96811",
+    "tested_commit": "4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d",
+    "run_id": 46296722813,
+    "manifest_sha256": "21516e7d7beff79b945bcbd9ae51506967567872b6ff3f87a7ef9fe50d0e8738",
     "manifest": {
       "schema": 1,
       "built": true,
       "os_qualified": false,
-      "source_commit": "0dd0e60b2003bbca0f2133f22ddeb551127066be",
+      "source_commit": "4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d",
       "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
       "variant": "generic",
       "archive": {
         "name": "symbiont-os-generic.oci.tar.gz",
-        "bytes": 4187338042,
-        "sha256": "9da1b6fe5c81b52b4ec6ce0e9a8d3feddd6a11ec271d8e76496228e7fcfaf9f6",
-        "image_id": "sha256:48ae05d969363e9782e667f74b5411578243ffbb702b79985c17fcd13468a2cf"
+        "bytes": 4187312079,
+        "sha256": "fe0aaf3012a806781f693fce064d784305cdd597a36c698b7acec02282e368c9",
+        "image_id": "sha256:7a535580c0930c071b66ea8beea7663286ffe27f00b301ad10e6d896549e0a4b"
       },
-      "preparation_sha256": "1ffcd87c7bf4265642a9d778f43a50537e418cc314815037a4fc3c4e57693f60"
+      "preparation_sha256": "1f868c477ab28b0e910445f978b4dd4a07ee20f0dd8847122bff51c04f2d02dc",
+      "controller_inputs_sha256": "ece0e49b177ee7225fa3a8b8b821dc4449f542ec51fac54069c531e93b469f7d"
     },
     "artifact": {
-      "id": 15282949200,
+      "id": 15324711615,
       "name": "desktop-development-image-generic",
-      "bytes": 4187338962,
-      "sha256": "c3f6f6d28951fe836ba61d742e4b93c69b40a577d93c04cfe881b2cd73e60872"
+      "bytes": 4187313097,
+      "sha256": "f7682b6324d2f1b81b9b72bb43e71ad5a001cba267a8b6fcdd370d6e249ed239"
     },
     "controller_inputs": {
       "bytes": 55029,
-      "sha256": "6c474f66991d03df002b2654477dbceb18299d9f6ce0f935bbc16747fafffe94",
-      "producer_bound": false
+      "sha256": "ece0e49b177ee7225fa3a8b8b821dc4449f542ec51fac54069c531e93b469f7d",
+      "producer_bound": true
     },
-    "expires_at": "2026-12-01T22:11:39Z",
-    "evidence": "docs/security/reports/P0-03-desktop/46194690974/independent-check.json"
+    "expires_at": "2026-12-02T18:50:36Z",
+    "evidence": "docs/security/reports/P0-03-desktop/46296722813/summary.json"
   },
   "scope": "Exact retained predecessor used only for disposable signed update and booted rollback qualification"
 }

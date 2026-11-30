@@ -23,7 +23,9 @@ from image.atomic.update_contract import (NEGATIVE_UPDATE_SOURCE, POSITIVE_OVERL
                                           negative_signature_payloads,
                                           validate_report, require_update_base,
                                           validate_artifact_metadata,
-                                          validate_controller_identity)
+                                          validate_controller_identity,
+                                          load_retained_preflight_evidence,
+                                          validate_retained_preflight_evidence)
 from image.atomic.update_boot import (DISPOSABLE_PHASE_TIMEOUT_SECONDS,
                                       TRANSITION_COLLECTOR_STAGES,
                                       TRANSITION_COLLECTOR_STAGE_OPERATION_SHA256,
@@ -3003,12 +3005,27 @@ class AtomicUpdateTests(unittest.TestCase):
         pins = json.loads((root / "image/base-images.json").read_text())
         current = json.loads((root / "image/desktop-images.lock.json").read_text())
         selected = require_update_base(config, pins, current)
-        self.assertEqual(selected["run_id"], 46194690974)
+        self.assertEqual(config["schema"], 2)
+        self.assertEqual(selected["run_id"], 46296722813)
         self.assertEqual(config["manifest_digest"],
-                         "sha256:f35337c9f7365aa9230de2a701d476b4e1b3b992e3c2e61aeba7be63d6d33e2d")
+                         "sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221")
         self.assertLess(selected["run_id"], current["images"]["generic"]["run_id"])
 
-        predecessor_check = json.loads((root / selected["evidence"]).read_text())
+        predecessor_summary = json.loads((root / selected["evidence"]).read_text())
+        self.assertEqual(predecessor_summary["run"]["id"], selected["run_id"])
+        self.assertEqual(predecessor_summary["run"]["head_sha"],
+                         selected["tested_commit"])
+        self.assertEqual(predecessor_summary["image_artifact"]["id"],
+                         selected["artifact"]["id"])
+
+        predecessor_review_path = root / config["preflight"]["evidence"]
+        predecessor_review_raw = predecessor_review_path.read_bytes()
+        self.assertEqual(hashlib.sha256(predecessor_review_raw).hexdigest(),
+                         config["preflight"]["evidence_sha256"])
+        predecessor_check = validate_retained_preflight_evidence(
+            config, selected, predecessor_review_raw)
+        self.assertEqual(load_retained_preflight_evidence(
+            root, config, selected), predecessor_check)
         self.assertEqual(predecessor_check["workflow_run"],
                          config["preflight"]["run_id"])
         self.assertEqual(predecessor_check["image_source_commit"],
@@ -3041,60 +3058,26 @@ class AtomicUpdateTests(unittest.TestCase):
 
         current_preflight = json.loads(
             (root / "image/atomic/preflight.lock.json").read_text())
-        current_inspect_path = (
-            root / "docs/security/reports/P0-03-atomic-preflight"
-            / str(current_preflight["preflight_run"])
-            / "inspect.json")
-        current_inspect_raw = current_inspect_path.read_bytes()
-        self.assertEqual(hashlib.sha256(current_inspect_raw).hexdigest(),
-                         current_preflight["inspect_sha256"])
-        current_inspect = json.loads(current_inspect_raw)
-        current_controller = current_inspect["installed_files"][
-            "atomic_update_controller"]
-        self.assertEqual(validate_controller_identity(current_controller),
-                         current_controller)
-        self.assertNotEqual(predecessor_controller, current_controller)
-        self.assertEqual({
-            "controller_sha256": (
-                predecessor_controller["controller_sha256"],
-                current_controller["controller_sha256"]),
-            "entrypoint_sha256": (
-                predecessor_controller["entrypoint_sha256"],
-                current_controller["entrypoint_sha256"]),
-            "manifest_sha256": (
-                predecessor_controller["manifest_sha256"],
-                current_controller["manifest_sha256"]),
-            "launcher_sha256": (
-                predecessor_controller["policy_sources"]["launcher_sha256"],
-                current_controller["policy_sources"]["launcher_sha256"]),
-        }, {
-            "controller_sha256": (
-                "17c34c999ead69520d7223d288180dc4805547f4afe949dbac233c59d6d1b13a",
-                "01460556f2abe67e16f7dbc58782b2d3c286336d4ea6b27d867a154376ca2621"),
-            "entrypoint_sha256": (
-                "45722cf23954087df8499bdb0925e6a3dc61843a80365596c1d935c66108613f",
-                "f8b47e448334236e885568552680d37082a28aab833705b70e77715193600844"),
-            "manifest_sha256": (
-                "ca88f18c96a6848c48195130b801d0e31ef3d8d3ce09e4e601048d52c801be83",
-                "0367c0c90616d203aec8ec8e74c6954442cad21b8b6cd5c52941a6e674de3980"),
-            "launcher_sha256": (
-                "450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba",
-                "8c234588d39024368690e526d1f67d897dbff91d04a6f1708a271d7e556bb79c"),
-        })
-        self.assertEqual(current_controller["controller_sha256"],
-                         hashlib.sha256((
-                             root / "image/atomic/update_guest.py"
-                         ).read_bytes()).hexdigest())
-        self.assertEqual(current_controller["policy_sources"][
-                             "launcher_sha256"],
-                         hashlib.sha256((
-                             root / "image/atomic/selinux/symbi-atomic-update.c"
-                         ).read_bytes()).hexdigest())
-        with self.assertRaisesRegex(
-                ValueError,
-                "predecessor and current Atomic update controllers differ"):
-            require_matching_update_controllers(
-                predecessor_controller, current_controller)
+        self.assertEqual(current_preflight["preflight_run"],
+                         config["preflight"]["run_id"])
+        self.assertNotEqual(predecessor_check["image_source_commit"],
+                            current["images"]["generic"]["tested_commit"])
+        current_controller_inputs = json.loads((
+            root / current["images"]["generic"]["evidence"]
+        ).with_name("controller-inputs.json").read_text())
+        current_sources = current_controller_inputs["context"]
+        self.assertEqual(predecessor_controller["controller_sha256"],
+                         current_sources["image/atomic/update_guest.py"]["sha256"])
+        for source, field in (
+                ("image/atomic/selinux/symbi_atomic_update.te", "te_sha256"),
+                ("image/atomic/selinux/symbi_atomic_update.fc", "fc_sha256"),
+                ("image/atomic/selinux/symbi-atomic-update.c", "launcher_sha256"),
+                ("image/atomic/selinux/symbi-bootc-transition.c", "bridge_sha256")):
+            self.assertEqual(predecessor_controller["policy_sources"][field],
+                             current_sources[source]["sha256"])
+        self.assertEqual(require_matching_update_controllers(
+            predecessor_controller, predecessor_controller),
+            predecessor_controller)
 
         evidence_path = root / current["images"]["generic"]["evidence"]
         evidence = json.loads(evidence_path.read_text())
@@ -3121,6 +3104,69 @@ class AtomicUpdateTests(unittest.TestCase):
             changed["preflight"]["controller"][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 require_update_base(changed, pins, current)
+
+        for case in ("old schema", "review alias"):
+            changed = copy.deepcopy(config)
+            if case == "old schema":
+                changed["schema"] = 1
+            else:
+                changed["preflight"]["evidence"] = selected["evidence"]
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                require_update_base(changed, pins, current)
+
+        for case in ("workflow run", "image source", "artifact",
+                     "qualification", "extra claim"):
+            changed_review = json.loads(predecessor_review_raw)
+            if case == "workflow run":
+                changed_review["workflow_run"] += 1
+            elif case == "image source":
+                changed_review["image_source_commit"] = "0" * 40
+            elif case == "artifact":
+                changed_review["development_image_artifact"]["id"] += 1
+            elif case == "qualification":
+                changed_review["os_qualified"] = True
+            else:
+                changed_review["update_qualified"] = True
+            changed_raw = (json.dumps(changed_review, sort_keys=True)
+                           + "\n").encode()
+            changed = copy.deepcopy(config)
+            changed["preflight"]["evidence_sha256"] = hashlib.sha256(
+                changed_raw).hexdigest()
+            with self.subTest(case=case), self.assertRaisesRegex(
+                    ValueError, "retained predecessor review differs"):
+                validate_retained_preflight_evidence(
+                    changed, selected, changed_raw)
+
+    def test_retained_predecessor_review_refuses_links(self):
+        repository = Path(__file__).resolve().parents[2]
+        config = json.loads((
+            repository / "image/atomic/update-base.lock.json").read_text())
+        selected = config["image"]
+        raw = (repository / config["preflight"]["evidence"]).read_bytes()
+        run_id = str(config["preflight"]["run_id"])
+        for case in ("file symlink", "hardlink", "directory symlink"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                parent = (root / "docs/security/reports"
+                          / "P0-03-atomic-preflight")
+                parent.mkdir(parents=True)
+                source = root / "source.json"
+                source.write_bytes(raw)
+                if case == "directory symlink":
+                    actual = root / "actual"
+                    actual.mkdir()
+                    (actual / "independent-check.json").write_bytes(raw)
+                    (parent / run_id).symlink_to(actual, target_is_directory=True)
+                else:
+                    directory = parent / run_id
+                    directory.mkdir()
+                    review = directory / "independent-check.json"
+                    if case == "file symlink":
+                        review.symlink_to(source)
+                    else:
+                        os.link(source, review)
+                with self.assertRaises(ValueError):
+                    load_retained_preflight_evidence(root, config, selected)
 
     def test_hosted_artifact_metadata_must_match_predecessor_lock(self):
         root = Path(__file__).resolve().parents[2]
@@ -5288,6 +5334,8 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertIn("atomic-update-artifact.json", workflow)
         self.assertIn("atomic-update-image.zip", workflow)
         self.assertIn("require_update_base(lock,pins,current)", workflow)
+        self.assertIn("load_retained_preflight_evidence(Path('.'),lock,selected)",
+                      workflow)
         self.assertIn(".cache/atomic-update-evidence", workflow)
         self.assertIn("SYMBI_QUALIFICATION=update", script)
         self.assertIn("--property=MemoryMax=5G", script)

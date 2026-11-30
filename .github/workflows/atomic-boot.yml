@@ -68,11 +68,11 @@ jobs:
         run: |
           mkdir -p .cache
           artifact=$(python3 - <<'PY'
-          import json
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
-          lock=json.loads(Path('image/desktop-images.lock.json').read_text())
-          pins=json.loads(Path('image/base-images.json').read_text())
+          from image.toolchain.reuse import unique_json
+          lock=unique_json(Path('image/desktop-images.lock.json').read_bytes())
+          pins=unique_json(Path('image/base-images.json').read_bytes())
           require_desktop_image(lock,pins,'generic')
           print(lock['images']['generic']['artifact']['id'])
           PY
@@ -80,13 +80,16 @@ jobs:
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact" > .cache/atomic-image-artifact.json
           timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip" > .cache/atomic-development-image.zip
           predecessor=$(python3 - <<'PY'
-          import json
           from pathlib import Path
-          from image.atomic.update_contract import require_update_base
-          lock=json.loads(Path('image/atomic/update-base.lock.json').read_text())
-          pins=json.loads(Path('image/base-images.json').read_text())
-          current=json.loads(Path('image/desktop-images.lock.json').read_text())
-          print(require_update_base(lock,pins,current)['artifact']['id'])
+          from image.atomic.update_contract import (
+              load_retained_preflight_evidence, require_update_base)
+          from image.toolchain.reuse import unique_json
+          lock=unique_json(Path('image/atomic/update-base.lock.json').read_bytes())
+          pins=unique_json(Path('image/base-images.json').read_bytes())
+          current=unique_json(Path('image/desktop-images.lock.json').read_bytes())
+          selected=require_update_base(lock,pins,current)
+          load_retained_preflight_evidence(Path('.'),lock,selected)
+          print(selected['artifact']['id'])
           PY
           )
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$predecessor" > .cache/atomic-update-artifact.json
