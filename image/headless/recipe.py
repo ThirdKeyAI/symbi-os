@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import re
 
+from image.headless import selinux_artifact_selection
+
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = re.compile(r"([a-z0-9.-]+(?::[0-9]+)?)/([a-z0-9_./-]+)@(sha256:[a-f0-9]{64})")
@@ -37,6 +39,15 @@ def render(config, variant, root=ROOT):
         raise ValueError("base public key escapes image/keys")
     if hashlib.sha256(resolved.read_bytes()).hexdigest() != pin.get("public_key_sha256"):
         raise ValueError("base public key hash mismatch")
+    # The artifact lock is checked only after the immutable base contract, but
+    # before a recipe or build context is emitted.  Its pending state therefore
+    # cannot cause artifact, network or output-path access.
+    artifact_lock, artifact_contract_sha256 = (
+        selinux_artifact_selection.validate_staged_output(
+            root, root / ".cache/headless-selinux-selected"))
+    artifact_lock_raw = (
+        json.dumps(artifact_lock, sort_keys=True, indent=2) + "\n").encode()
+    artifact_lock_sha256 = hashlib.sha256(artifact_lock_raw).hexdigest()
     return {
         "version": 2,
         "base": {
@@ -52,10 +63,16 @@ def render(config, variant, root=ROOT):
         "modules": [{"type": "containerfile", "snippets": [
             "COPY image/headless/overlay/ /",
             "COPY image/atomic/update_guest.py /usr/libexec/symbi-atomic-update-controller.py",
-            "COPY image/atomic/selinux/ /tmp/symbi-atomic-update-policy/",
+            "COPY .cache/headless-selinux-selected/ /tmp/symbi-atomic-update-prebuilt/",
+            "COPY image/__init__.py /tmp/symbi-prebuilt-installer/image/__init__.py",
+            "COPY image/atomic/__init__.py /tmp/symbi-prebuilt-installer/image/atomic/__init__.py",
+            "COPY image/atomic/selinux/ /tmp/symbi-prebuilt-installer/image/atomic/selinux/",
             "COPY LICENSE /usr/share/licenses/symbiont-os/Apache-2.0",
             "COPY image/headless/harden-image.sh /tmp/symbi-headless-harden-image.sh",
-            "RUN bash /tmp/symbi-headless-harden-image.sh && rm /tmp/symbi-headless-harden-image.sh",
+            "RUN SYMBI_SELINUX_SELECTION_SHA256=" + artifact_lock_sha256
+            + " SYMBI_SELINUX_CONTRACT_SHA256=" + artifact_contract_sha256
+            + " bash /tmp/symbi-headless-harden-image.sh && "
+            "rm /tmp/symbi-headless-harden-image.sh",
             "RUN /usr/bin/bootc container lint",
         ]}],
     }

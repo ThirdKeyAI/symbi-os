@@ -52,15 +52,24 @@ class HeadlessRecipe(unittest.TestCase):
             self.recipe.render(candidate, "generic", ROOT)
 
     def test_verified_recipe_is_separate_and_contains_no_desktop_overlay(self):
-        rendered = self.recipe.render(self.config, "generic", self.root)
+        selected_lock = {"state": "selected", "profile":
+                         "headless-selinux-artifact-selection"}
+        with mock.patch.object(
+                self.recipe.selinux_artifact_selection,
+                "validate_staged_output",
+                return_value=(selected_lock, "b" * 64)):
+            rendered = self.recipe.render(self.config, "generic", self.root)
         self.assertEqual(rendered["metadata"]["name"], "symbiont-os-headless")
         self.assertEqual(rendered["base"]["image"]["digest"], "sha256:" + "a" * 64)
         snippets = "\n".join(rendered["modules"][0]["snippets"])
         self.assertIn("image/headless/overlay", snippets)
         self.assertIn("image/headless/harden-image.sh", snippets)
-        self.assertEqual(rendered["modules"][0]["snippets"][-2],
-                         "RUN bash /tmp/symbi-headless-harden-image.sh && rm "
-                         "/tmp/symbi-headless-harden-image.sh")
+        self.assertIn(".cache/headless-selinux-selected", snippets)
+        self.assertIn("COPY image/atomic/selinux/ ", snippets)
+        self.assertIn("SYMBI_SELINUX_SELECTION_SHA256=", snippets)
+        self.assertIn("SYMBI_SELINUX_CONTRACT_SHA256=" + "b" * 64,
+                      snippets)
+        self.assertIn("bash /tmp/symbi-headless-harden-image.sh", snippets)
         self.assertEqual(rendered["modules"][0]["snippets"][-1],
                          "RUN /usr/bin/bootc container lint")
         self.assertNotIn("image/overlay/", snippets)
@@ -898,7 +907,7 @@ class HeadlessPolicy(unittest.TestCase):
                 for token in ("PRIVATE KEY", "ssh-rsa ", "ssh-ed25519 ", "Hyprland", "walker", "elephant"):
                     self.assertNotIn(token, text, str(path))
 
-    def test_hardener_requires_exact_securecore_identity_and_selinux_build_inputs(self):
+    def test_hardener_requires_exact_securecore_identity_and_prebuilt_inputs(self):
         script = (HEADLESS / "harden-image.sh").read_text()
         for field in ("ID:-} == secureblue", 'ID_LIKE:-} " == *" fedora "*',
                       "VERSION_ID:-} == 45",
@@ -906,8 +915,13 @@ class HeadlessPolicy(unittest.TestCase):
                       "IMAGE_ID:-} == securecore-main-hardened"):
             self.assertIn(field, script)
         for executable in ("bootc", "semodule", "sesearch", "matchpathcon",
-                           "sshd", "ssh-keygen", "gcc", "make"):
+                           "sshd", "ssh-keygen"):
             self.assertIn(executable, script)
+        self.assertIn("image.atomic.selinux.prebuilt", script)
+        self.assertIn("SYMBI_SELINUX_SELECTION_SHA256", script)
+        self.assertIn("SYMBI_SELINUX_CONTRACT_SHA256", script)
+        self.assertIn("/tmp/symbi-atomic-update-prebuilt", script)
+        self.assertIn("/usr/bin/gcc /usr/bin/make", script)
         self.assertIn("/usr/share/selinux/devel/Makefile", script)
         self.assertNotIn("sshd -T -f /etc/ssh/sshd_config", script)
         self.assertNotIn("sshd -t -f /etc/ssh/sshd_config", script)

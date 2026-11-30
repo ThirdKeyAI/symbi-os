@@ -25,10 +25,17 @@ main() {
     printf 'The selected Fedora CoreOS securecore family is required.\n' >&2
     return 1
   }
-  for executable in bootc python3 rpm semodule sesearch matchpathcon sshd ssh-keygen gcc make; do
+  for executable in bootc python3 rpm semodule sesearch matchpathcon sshd ssh-keygen; do
     command -v "$executable" >/dev/null
   done
-  test -f /usr/share/selinux/devel/Makefile
+  [[ ${SYMBI_SELINUX_SELECTION_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {
+    printf 'A reviewed headless SELinux selection binding is required.\n' >&2
+    return 1
+  }
+  [[ ${SYMBI_SELINUX_CONTRACT_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {
+    printf 'A reviewed headless SELinux install contract is required.\n' >&2
+    return 1
+  }
   reject_forbidden_desktop_executables
   for session_dir in /usr/share/wayland-sessions /usr/share/xsessions; do
     if [[ -e "$session_dir" || -L "$session_dir" ]]; then
@@ -37,8 +44,20 @@ main() {
       [[ -z "$session_entry" ]]
     fi
   done
-  /usr/bin/python3 /tmp/symbi-atomic-update-policy/install.py
-  rm -rf /tmp/symbi-atomic-update-policy
+  PYTHONPATH=/tmp/symbi-prebuilt-installer /usr/bin/python3 \
+    -m image.atomic.selinux.prebuilt \
+    --source /tmp/symbi-atomic-update-prebuilt \
+    --release-profile headless \
+    --selection-lock-sha256 "$SYMBI_SELINUX_SELECTION_SHA256" \
+    --install-contract-sha256 "$SYMBI_SELINUX_CONTRACT_SHA256"
+  rm -rf /tmp/symbi-atomic-update-prebuilt /tmp/symbi-prebuilt-installer
+  for build_input in /usr/bin/gcc /usr/bin/make \
+      /usr/share/selinux/devel/Makefile; do
+    [[ ! -e "$build_input" && ! -L "$build_input" ]] || {
+      printf 'Disposable SELinux build input remains: %s\n' "$build_input" >&2
+      return 1
+    }
+  done
   ln -sfn /usr/lib/systemd/system/multi-user.target /etc/systemd/system/default.target
   # The image contains no host private key.  Native activation runs both sshd
   # configuration modes only after Fedora's sshd-keygen.target has generated
