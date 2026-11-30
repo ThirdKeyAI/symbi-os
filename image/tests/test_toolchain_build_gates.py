@@ -51,6 +51,11 @@ class ToolchainBuildGateTests(unittest.TestCase):
                 outside = root / "outside.patch"
                 outside.write_bytes(b"unreviewed")
                 build.require_patch_path(root, "outside.patch")
+            patch.unlink()
+            patch.symlink_to(outside)
+            with self.assertRaisesRegex(RuntimeError, "reviewed patch directory"):
+                build.require_patch_path(
+                    root, "image/toolchain/patches/fix.patch")
             with self.assertRaisesRegex(RuntimeError, "hash mismatch"):
                 build.require_digest("0" * 64, "1" * 64, "Downstream patch")
 
@@ -105,6 +110,15 @@ with tempfile.TemporaryDirectory() as directory:
     outside.mkdir()
     (outside / "fix.patch").write_bytes(b"unreviewed")
     (toolchain / "patches").symlink_to(outside, target_is_directory=True)
+    rejected(lambda: build.require_patch_path(
+        root, "image/toolchain/patches/fix.patch"))
+with tempfile.TemporaryDirectory() as directory:
+    root = pathlib.Path(directory)
+    patches = root / "image/toolchain/patches"
+    patches.mkdir(parents=True)
+    outside = root / "outside.patch"
+    outside.write_bytes(b"unreviewed")
+    (patches / "fix.patch").symlink_to(outside)
     rejected(lambda: build.require_patch_path(
         root, "image/toolchain/patches/fix.patch"))
 '''
