@@ -827,8 +827,17 @@ class ContainerRuntimeImage(unittest.TestCase):
         self.assertIn("atomic-image-run.json", workflow)
         self.assertIn("validate_selection(root, candidates)", workflow)
         self.assertIn("validate_download_metadata(root, candidates, images", workflow)
+        self.assertIn("SYMBI_GITHUB_TOKEN: ${{ github.token }}", workflow)
+        self.assertIn("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN", workflow)
+        self.assertIn("python3 -m image.container.transfer", workflow)
+        self.assertNotIn("> .cache/container-runtime", workflow)
         first_zip = workflow.index("actions/artifacts/${values[1]}/zip")
         self.assertLess(workflow.index("validate_selection(root, candidates)"), first_zip)
+        self.assertLess(workflow.index("validate_selection(root, candidates)"),
+                        workflow.index("mkdir -m 0700 .cache"))
+        self.assertLess(
+            workflow.index("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN"),
+            workflow.index("validate_selection(root, candidates)"))
         self.assertLess(
             workflow.index("validate_download_metadata(root, candidates, images"),
             first_zip)

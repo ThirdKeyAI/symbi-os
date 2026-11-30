@@ -148,6 +148,18 @@ result and zero swap. Wrong run, head, artifact, ZIP/manifest/contract/OCI hash,
 signature claim, variant, linked path or resource record fails before an install
 disk is allocated.
 
+The hosted download boundary keeps the Actions credential out of repository
+validators. Each wrapper copies the credential from its dedicated environment
+slot, removes every token variable, validates the selector and disk gate, and
+reintroduces the credential only to the timeout-bounded API side of each
+download pipeline. API records are
+limited to 4 MiB. Artifact responses are descriptor-written as new mode-`0600`
+cache members under a hard ceiling and, when selected, must have the exact
+recorded byte count and SHA-256. Empty, oversized, truncated or changed streams
+are removed before the transfer failure is retained. The derived-image producer
+also validates its signed closure and current source-image binding before it
+creates the download cache or makes an API request.
+
 The hosted Atomic controller now binds the next stage. Once the reviewed slot
 contains a real selected producer, it loads only that streamed OCI archive,
 requires the selected image ID and manifest digest, verifies the opaque OCI

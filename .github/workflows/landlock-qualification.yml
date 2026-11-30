@@ -17,6 +17,7 @@ on:
       - "image/container/native-fixture-image.lock.json"
       - "image/container/native_fixture_inputs.py"
       - "image/container/native_image_inputs.py"
+      - "image/container/transfer.py"
       - "image/tests/test_container_native_fixture_input.py"
       - "image/base-images.json"
       - "image/release-trust.json"
@@ -104,12 +105,12 @@ jobs:
       - name: Validate and download the exact retained native fixture image
         if: env.SYMBI_REQUESTED_QUALIFICATION == 'containers'
         env:
-          GH_TOKEN: ${{ github.token }}
+          SYMBI_GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/check-container-fixture-native-transfer.sh
       - name: Validate and download the exact retained container-runtime image
         if: env.SYMBI_REQUESTED_QUALIFICATION == 'containers'
         env:
-          GH_TOKEN: ${{ github.token }}
+          SYMBI_GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/check-container-runtime-native-transfer.sh
       - name: Verify metadata and stream the exact retained image
         if: env.SYMBI_REQUESTED_QUALIFICATION != 'containers'
