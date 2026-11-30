@@ -17,6 +17,7 @@ from image.atomic.selinux import artifact
 from image.atomic.selinux import prebuilt
 from image.atomic.selinux.policy import (
     FORBIDDEN_EXPANSION, INSTALL_TRANSITION_INVENTORY, REQUIRED_EXPANSION)
+from image.headless import selinux_artifact_build as build
 from image.headless import selinux_artifact_selection as selection
 from image.headless import selinux_package_inputs
 from image.tests import headless_selinux_historical as historical
@@ -178,6 +179,12 @@ class SelectedArtifactFixture:
 
 class HeadlessSelectionTests(SelectedArtifactFixture, unittest.TestCase):
     def test_committed_pending_state_precedes_archive_and_output_access(self):
+        execution = build.load_execution_discovery_contract(ROOT)
+        self.assertEqual(execution["state"], "pending-discovery")
+        self.assertTrue(all(
+            value is False for value in execution["claims"].values()))
+        self.assertEqual(selection.load_lock(ROOT)["state"],
+                         "pending-selection")
         output = Path(self.temporary.name) / "must-not-exist"
         with mock.patch.object(selection, "_read_archive") as read, \
                 mock.patch.object(selection, "_stage_output") as stage:
