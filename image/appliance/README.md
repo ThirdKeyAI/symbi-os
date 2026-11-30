@@ -4,14 +4,15 @@ This manual hosted producer prepares an **unsigned, HIGHLY EXPERIMENTAL, short-l
 qcow2 so a human can evaluate the current graphical development image. It is not a
 release image, a security-qualified OS, or a safe place for real data or accounts.
 
-The selected generic target is image run `46194690974` at
-`0dd0e60b2003bbca0f2133f22ddeb551127066be`. Its retained preparation, package
+The selected generic target is image run `46297906894` at
+`eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
-lock also preserves the newer NVIDIA entry. Atomic preflight run
-`46199320974` passed at exact controller head
-`efce753d2f0e5e487d81970a581b71334c44cec1`. It authenticated the complete
-retained OCI, compact controller inputs, and current verifier for this exact
-selector. The strict pre-download prerequisite is therefore present.
+lock also preserves the NVIDIA entry. Atomic preflight run `46329031662` passed at
+exact controller head `ee42457a705d7bfcf0307d3a33efc7e75cf0635d`, but it
+authenticates predecessor image run `46296722813`. It intentionally does not match
+selected current image run `46297906894`, so the pre-download gate fails closed.
+A fresh exact preflight must be reviewed and selected before this manual workflow
+can run; hosted runtime evidence remains outstanding.
 
 The producer consumes the exact retained generic OCI selected by
 `image/desktop-images.lock.json`; the OCI bytes remain read-only and unchanged. The
@@ -24,8 +25,9 @@ disk.
 
 Before any download, the workflow invokes the same retained-preflight validator as
 the controller and requires a preflight selected by the current strict lock. It also
-requires the 60 GiB controller floor plus the exact 4,187,338,962-byte retained ZIP and a 1 GiB
-preparation margin. The nine workflow steps have hard limits of 5, 1, 2, 20, 20,
+requires the 60 GiB controller floor plus the exact 4,178,128,877-byte retained ZIP
+and a 1 GiB preparation margin after a matching preflight is selected. The nine
+workflow steps have hard limits of 5, 1, 2, 20, 20,
 130, 10, 10, and 30 minutes: 228 minutes total inside a 240-minute job, leaving 12
 minutes of outer margin. The download's 30-second metadata and 900-second archive caps leave
 4.5 minutes in its 20-minute step for hashing and wrapper work. The 20-minute
@@ -255,9 +257,12 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-Run the `HIGHLY EXPERIMENTAL interactive appliance` workflow manually only when a
-reviewed commit's strict lock selects preflight run `46199320974`. Ordinary
-pushes and pull requests never schedule it. A controller failure before the evidence
+The current strict preflight lock intentionally names predecessor preflight run
+`46329031662`. It does not match selected current image run `46297906894`, so the
+pre-download gate fails closed before capacity checking or download. Do not run the
+`HIGHLY EXPERIMENTAL interactive appliance` workflow until a fresh exact preflight
+for the selected image has been reviewed and selected. Ordinary pushes and pull
+requests never schedule it. A controller failure before the evidence
 upload can retain only the bounded controller and systemd files with all success and
 qualification claims false after the wrapper validates both records. The controller
 record contains a fixed stage, source commit/tree, local cleanup, exact cgroup

@@ -124,7 +124,7 @@ class DesktopImageInput(unittest.TestCase):
                   /str(selected["run_id"]))
         path = report/"controller-inputs.json"
         binding = selected["controller_inputs"]
-        self.assertIs(binding["producer_bound"], False)
+        self.assertIs(binding["producer_bound"], True)
         self.assertTrue(path.is_file())
         self.assertFalse(path.is_symlink())
         raw = path.read_bytes()
@@ -139,7 +139,7 @@ class DesktopImageInput(unittest.TestCase):
                          binding["bytes"])
         self.assertEqual(summary["controller_inputs"]["sha256"],
                          binding["sha256"])
-        self.assertIs(summary["controller_inputs"]["producer_bound"], False)
+        self.assertIs(summary["controller_inputs"]["producer_bound"], True)
         self.assertIs(summary["controller_inputs"]["raw_inputs_committed"],
                       False)
         self.assertIs(retained["passed"], True)
@@ -165,21 +165,29 @@ class DesktopImageInput(unittest.TestCase):
 
         preflight = json.loads((root/"image/atomic/preflight.lock.json").read_text())
         next_gate = summary["next_gate"]
-        self.assertEqual(preflight["preflight_run"],
-                         next_gate["current_preflight_lock_run"])
+        self.assertEqual(preflight["preflight_run"], 46329031662)
         self.assertEqual(preflight["source_commit"],
-                         next_gate["current_preflight_lock_source_commit"])
-        self.assertEqual(preflight["preflight_run"], 46199320974)
-        self.assertEqual(preflight["source_commit"],
-                         "efce753d2f0e5e487d81970a581b71334c44cec1")
-        self.assertNotEqual(preflight["source_commit"],
-                            selected["tested_commit"])
+                         "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
+        reconciliation = json.loads((
+            root/"docs/security/reports/P0-03-atomic-preflight"
+            /f'{preflight["preflight_run"]}-reconciled.json').read_text())
+        self.assertNotEqual(reconciliation["image_binding"]["image_source_run"],
+                            selected["run_id"])
+        self.assertNotEqual(reconciliation["image_binding"]["image_artifact"],
+                            selected["artifact"])
+        self.assertEqual(next_gate["current_preflight_lock_run"],
+                         46329031662)
+        self.assertEqual(next_gate["current_preflight_lock_source_commit"],
+                         "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
+        self.assertEqual(next_gate["preflight_evidence"],
+                         "docs/security/reports/P0-03-atomic-preflight/"
+                         "46329031662-reconciled.json")
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
-                      True)
+                      False)
         self.assertIs(next_gate["current_preflight_lock_matches_this_image"],
-                      True)
-        self.assertIs(next_gate["landlock_ready"], True)
+                      False)
+        self.assertIs(next_gate["landlock_ready"], False)
 
 
 

@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "source": {
+    "schema": 1,
+    "variant": "generic",
+    "preflight_run": 46267437261,
+    "repository_id": 1472078858,
+    "evidence_artifact_id": 15312489696,
+    "evidence_artifact_bytes": 64508,
+    "evidence_artifact_sha256": "80735e1ec582d23ce956fdfc959a220d9bebdc3ecbad41b350bfbb7b61a595eb",
+    "source_commit": "eec20a2fb400908af085eb3129b8897329477600",
+    "inspect_sha256": "bb423a701caa1c36cbaeb131b30a16a3df465cf4dc968808d212afb7076f40a4",
+    "prepare_sha256": "103af31fc30fa5cd9095b05eb808fbac116c2888ab60a79b8d927373d055ff7c",
+    "independent_check_sha256": "75f7905401a9521e90bae76b7d11bd10582432a1cbf9e863c07f3380f1163c75",
+    "kernel_observation_sha256": "2ab9db85f1492ddb0628b0fd8b7552a94f63d228d30a8a94660776506d94cf96",
+    "manifest_digest": "sha256:9ef66e8dc92ba86e2656db503ce1974e9302e3370592f1081993db27a90c4421"
+  },
+  "run": {
+    "id": 46267437261,
+    "head_branch": "card/P0-04-source-device-fix",
+    "head_sha": "eec20a2fb400908af085eb3129b8897329477600",
+    "head_tree": "421b581c096bafe164d87b8edd8189ad9a7c5303",
+    "event": "workflow_dispatch",
+    "workflow": "Atomic image preflight",
+    "job_id": 141360475668,
+    "job_name": "preflight",
+    "conclusion": "success",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46267437261"
+  },
+  "artifact": {
+    "id": 15312489696,
+    "name": "atomic-image-preflight-generic",
+    "bytes": 64508,
+    "digest": "sha256:80735e1ec582d23ce956fdfc959a220d9bebdc3ecbad41b350bfbb7b61a595eb",
+    "expires_at": "2026-12-13T13:30:34Z",
+    "downloaded_digest_matched": true
+  },
+  "archive_audit": {
+    "regular_members": 41,
+    "compressed_bytes": 58292,
+    "uncompressed_bytes": 206333,
+    "strict_json_documents": 3,
+    "unsafe_duplicate_encrypted_special_colliding_or_crc_failed_members": 0,
+    "secret_candidates": 0,
+    "extracted": false
+  },
+  "image_binding": {
+    "desktop_lock_sha256": "bf78d55c49a0a628e976c3d5ee427f8554b9f1552d9fd146ba844e2b2dabed72",
+    "controller_inputs_sha256": "0e908f902ff04376c117f7911d743c195623e4295ba60ba5e2bc320db21a7894",
+    "image_artifact_id": 15312650031,
+    "image_artifact_bytes": 4178137911,
+    "image_artifact_sha256": "d2227bb2296617a89251ffc5b64ae65167db06d9c21746a3986abc5ad4082c54",
+    "image_source_run": 46264979084,
+    "image_source_commit": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+    "manifest_sha256": "36e4852f73885477ade900f3708c431159e80faf758e253d81addcbbe728304f",
+    "oci_archive": {
+      "name": "symbiont-os-generic.oci.tar.gz",
+      "bytes": 4178136893,
+      "sha256": "48323bdaeb7375cc281a880bd2e0ba6667b030a1300d1d6b0301a184553f0129",
+      "image_id": "sha256:661170ca50013828f1ba888f079065d1461b60402d36170d97729d20602b6943"
+    },
+    "full_outer_archive_digest_recomputed": true,
+    "full_oci_archive_digest_recomputed": true,
+    "preparation_sha256": "a5419701257616a3e46630a991b9e52a6b9d4b7bb9906571f8e7b8611ff86186",
+    "installed_package_inventory": {
+      "entries": 2184,
+      "unique_entries": 2184,
+      "raw_sha256": "4142fa70cff7227a164225f6ebff5bbbaf7816c5d5d864a4a47c454969445387",
+      "sorted_sha256": "7af38020fc34399648c491a007e089982395582ad2f79448fb853a57c93effc4"
+    }
+  },
+  "checks": {
+    "prepare_passed": true,
+    "inspect_passed": true,
+    "installed_files_checked": 217,
+    "installed_package_identities_preserved": true,
+    "fonts_scanned": 98,
+    "kernel_version": "7.3.4-300.secureblue.1.fc45.x86_64",
+    "kernel_private_payload_removed": true,
+    "bootc_version": "1.17.1",
+    "filesystem_default": null,
+    "filesystem_argument_required": true,
+    "root_readonly": true,
+    "selinux_enforcing": true,
+    "trust_files_matched": true,
+    "controller_inputs_matched": true
+  },
+  "resources": {
+    "prepare": {
+      "memory_max_bytes": 1073741824,
+      "memory_peak_bytes": 26976256,
+      "memory_max_events": 0,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    },
+    "inspect": {
+      "memory_max_bytes": 4294967296,
+      "memory_peak_bytes": 4294971392,
+      "memory_max_events": 32584,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    },
+    "boot_input_probe": {
+      "memory_max_bytes": 536870912,
+      "memory_peak_bytes": 33513472,
+      "memory_max_events": 0,
+      "swap_max_bytes": 0,
+      "oom_events": 0,
+      "oom_kill_events": 0,
+      "oom_group_kill_events": 0
+    }
+  },
+  "cleanup": {
+    "containers_removed_and_absent": 3,
+    "loaded_image_removed_and_absent": true,
+    "kernel_private_payload_removed": true
+  },
+  "claims": {
+    "installation_attempted": false,
+    "guest_booted": false,
+    "landlock_qualified": false,
+    "containment_qualified": false,
+    "os_qualified": false,
+    "signature_qualified": false,
+    "release_qualified": false
+  },
+  "limitations": "This read-only preflight authenticated and fully streamed the retained development image, then inspected its bounded inputs. It did not install or boot the image. Native Landlock qualification remains a separate hosted gate."
+}

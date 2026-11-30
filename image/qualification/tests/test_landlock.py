@@ -1,6 +1,9 @@
 """Synthetic report validation tests, never runtime qualification evidence."""
+import contextlib
 import copy
+import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -83,6 +87,43 @@ class Qualification(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertFalse(path.exists())
 
+    def test_status_socket_handles_private_pid_namespace_peer_boundary(self):
+        report = {"apiVersion": "org.containers.bootc/v1", "kind": "BootcHost"}
+        raw = (json.dumps(report) + "\n").encode()
+        cases = ((0, 10001, None),
+                 (-1, 10001, "invalid status client credentials"),
+                 (0, 0, "root may not be the qualification client"))
+        for pid, uid, error_message in cases:
+            with self.subTest(pid=pid, uid=uid), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "status.sock"
+                errors = []
+
+                def server():
+                    try:
+                        self.status.serve(path, lambda: raw, expected_requests=1)
+                    except Exception as error:
+                        errors.append(error)
+
+                with mock.patch.object(
+                        self.status.struct, "unpack",
+                        return_value=(pid, uid, 10001)):
+                    thread = threading.Thread(target=server)
+                    thread.start()
+                    deadline = time.monotonic() + 2
+                    while not path.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if error_message is None:
+                        self.assertEqual(self.module.read_bootc_status(path), report)
+                    else:
+                        with self.assertRaises(ConnectionError):
+                            self.module.read_bootc_status(path)
+                    thread.join(timeout=2)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual(len(errors), 0 if error_message is None else 1)
+                if errors:
+                    self.assertEqual(str(errors[0]), error_message)
+                self.assertFalse(path.exists())
+
     def test_status_socket_rejects_input_invalid_json_duplicates_and_oversize(self):
         cases = [b"{}{}", b'{"kind":"a","kind":"b"}', b"x" * (128 * 1024 + 1)]
         for raw in cases:
@@ -105,6 +146,62 @@ class Qualification(unittest.TestCase):
                 thread.join(timeout=2)
                 self.assertFalse(thread.is_alive())
                 self.assertEqual(len(errors), 1)
+
+    def test_fixed_status_failure_retains_bounded_redacted_command_diagnostic(self):
+        stdout = (b"partial status\nAPI_TOKEN=not-for-public-evidence\n"
+                  + b"x" * 5000)
+        stderr = b"bootc status failed\nAuthorization: Bearer hidden-value\n\x00"
+        completed = self.status.subprocess.CompletedProcess(
+            self.status.STATUS_COMMAND, 23, stdout, stderr)
+        captured = io.StringIO()
+        with mock.patch.object(self.status.subprocess, "run", return_value=completed) as run:
+            with contextlib.redirect_stderr(captured), self.assertRaisesRegex(
+                    ValueError, "fixed bootc status command failed"):
+                self.status.collect_status()
+        run.assert_called_once_with(
+            self.status.STATUS_COMMAND, stdin=self.status.subprocess.DEVNULL,
+            capture_output=True, timeout=90, env=self.status.STATUS_ENV)
+        line = captured.getvalue().strip()
+        self.assertTrue(line.startswith(self.status.DIAGNOSTIC_PREFIX))
+        diagnostic = json.loads(line.removeprefix(self.status.DIAGNOSTIC_PREFIX))
+        command_raw = json.dumps(
+            self.status.STATUS_COMMAND, separators=(",", ":")).encode()
+        self.assertEqual(
+            {key: diagnostic[key] for key in
+             ("schema", "scope", "command", "command_sha256", "exit_code")},
+            {"schema": 1,
+             "scope": "Fixed bootc status failure; no qualification claim",
+             "command": self.status.STATUS_COMMAND,
+             "command_sha256": hashlib.sha256(command_raw).hexdigest(),
+             "exit_code": 23})
+        for name, raw in (("stdout", stdout), ("stderr", stderr)):
+            observed = diagnostic[name]
+            self.assertEqual(observed["bytes"], len(raw))
+            self.assertEqual(observed["sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertLessEqual(
+                len(observed["excerpt"].encode()),
+                self.status.DIAGNOSTIC_EXCERPT_BYTES)
+        self.assertTrue(diagnostic["stdout"]["truncated"])
+        self.assertTrue(diagnostic["stdout"]["redacted"])
+        self.assertFalse(diagnostic["stderr"]["truncated"])
+        self.assertTrue(diagnostic["stderr"]["redacted"])
+        self.assertIn("bootc status failed", diagnostic["stderr"]["excerpt"])
+        self.assertNotIn("not-for-public-evidence", line)
+        self.assertNotIn("hidden-value", line)
+        self.assertIn("<redacted>", line)
+
+    def test_fixed_status_success_uses_the_literal_command_without_diagnostic(self):
+        raw = b'{"apiVersion":"org.containers.bootc/v1","kind":"BootcHost"}\n'
+        completed = self.status.subprocess.CompletedProcess(
+            self.status.STATUS_COMMAND, 0, raw, b"")
+        captured = io.StringIO()
+        with mock.patch.object(self.status.subprocess, "run", return_value=completed) as run:
+            with contextlib.redirect_stderr(captured):
+                self.assertEqual(self.status.collect_status(), raw)
+        run.assert_called_once_with(
+            self.status.STATUS_COMMAND, stdin=self.status.subprocess.DEVNULL,
+            capture_output=True, timeout=90, env=self.status.STATUS_ENV)
+        self.assertEqual(captured.getvalue(), "")
 
     def test_root_status_service_has_one_fixed_command_and_bounded_authority(self):
         settings = {}

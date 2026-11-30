@@ -3,8 +3,7 @@ Description=Prepare the disposable non-root qualification account
 ConditionPathExists=!/etc/initrd-release
 Requires=m.service
 After=m.service
-Before=q.service l.service
-OnFailure=poweroff.target
+Before=u.service q.service l.service r.service
 
 [Service]
 Type=oneshot
@@ -23,7 +22,7 @@ PrivatePIDs=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/etc /var/lib/systemd /var/lib/symbi-qualification
+ReadWritePaths=/etc /var/lib/systemd /var/lib/symbi-qualification /run/symbi-qualification
 MemoryMax=256M
 MemorySwapMax=0
 CPUQuota=50%

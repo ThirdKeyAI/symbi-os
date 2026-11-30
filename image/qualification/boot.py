@@ -17,9 +17,13 @@ import time
 import zlib
 
 if __package__:
+    from .report_relay import (build_bindings,
+                               validate_report as validate_relay_report)
     from .symbi_mountinfo import (canonical_major_minor,
                                   validate_mount_observation)
 else:
+    from report_relay import (build_bindings,
+                              validate_report as validate_relay_report)
     from symbi_mountinfo import (canonical_major_minor,
                                  validate_mount_observation)
 
@@ -33,10 +37,13 @@ PROGRESS_INTERVAL_SECONDS = 30
 MAX_QMP_MESSAGE_BYTES = 16384
 MAX_QMP_MESSAGES_PER_CALL = 8
 QMP_TIMEOUT_SECONDS = 2
+QEMU_TIMEOUT_SECONDS = 7440
 QMP_SOCKET_MODE = 0o700
 QMP_CREDENTIALS = struct.Struct("=iII")
 MAX_PROCESS_CMDLINE_BYTES = 64 * 1024
 MAX_PROCESS_CGROUP_BYTES = 4096
+FW_CFG_FILE_SLOTS = 64
+FW_CFG_PLATFORM_FILE_RESERVE = 32
 QMP_STATES = frozenset({
     "colo", "debug", "finish-migrate", "guest-panicked", "inmigrate",
     "internal-error", "io-error", "paused", "postmigrate", "preconfig",
@@ -57,7 +64,7 @@ ROOT_SERIAL = "SYMBIROOT"
 SOURCE_DIAGNOSTIC_PREFIX = b"SYMBI_SOURCE_DIAGNOSTIC="
 MAX_SOURCE_DIAGNOSTIC_BYTES = 32 * 1024
 SOURCE_DIAGNOSTIC_RULE_SHA256 = (
-    "0158d5f15b022e0f7404a82283c0b878e04c79e117437ed3bf20f03e5cc79732")
+    "ac586b90886abf9d85348199c99afc395935806babebfa29aaac797463c2139c")
 QMP_TOPOLOGY = {
     "schema": 1,
     "strict_boot": True,
@@ -225,7 +232,7 @@ def validate_source_diagnostic(record):
         raise ValueError("inconsistent absent source diagnostic rule")
     if rule["exact_match"] and (not rule["exists"] or not rule["regular"]
                                 or not rule["root_owned"] or rule["mode"] != "0644"
-                                or rule["bytes"] != 154
+                                or rule["bytes"] != 168
                                 or rule["sha256"] != SOURCE_DIAGNOSTIC_RULE_SHA256):
         raise ValueError("inconsistent source diagnostic rule")
 
@@ -292,7 +299,7 @@ def validate_source_diagnostic(record):
         raise ValueError("ambiguous source diagnostic disk inventory")
 
     read_only = [row for row in disks if row["read_only"]]
-    serial = [row for row in read_only if row["parent_serial"] == SOURCE_SERIAL]
+    serial = [row for row in read_only if row["event_serial"] == SOURCE_SERIAL]
     pair = [row for row in serial if row["transport_subsystem"] == "virtio"
             and row["transport_driver"] == "virtio_blk"]
     database_link = any(SOURCE_DEVICE_LINK in
@@ -1119,7 +1126,7 @@ def progress_snapshot(child, control, output, group, started, sample):
     snapshot = {"schema": 1, "sample": sample,
                 "elapsed_seconds": int(max(0, time.monotonic() - started)),
                 "outputs": {}}
-    for name in ("qemu.log", "serial.log", "report.json", "guest.qcow2"):
+    for name in ("qemu.log", "serial.log", "report.raw", "guest.qcow2"):
         path = Path(output) / name
         try:
             info = path.lstat()
@@ -1192,20 +1199,27 @@ def firmware_arguments(directory):
     files = [
         ("fstab.extra", "fstab.extra"),
         ("systemd.extra-unit.d.service", "d.service"),
+        ("systemd.extra-unit.o.service", "o.service"),
         ("systemd.extra-unit.m.service", "m.service"),
         ("systemd.extra-unit.p.service", "p.service"),
+        ("systemd.extra-unit.u.service", "u.service"),
         ("systemd.extra-unit.q.service", "q.service"),
         ("systemd.extra-unit.l.service", "l.service"),
+        ("systemd.extra-unit.r.service", "r.service"),
         ("symbi-status-server.py", "status_server.py"),
         ("symbi-landlock.py", "landlock.py"),
         ("vertical_slice.py", "vertical_slice.py"),
         ("symbi-runner.py", "guest.py"),
+        ("symbi-report-relay.py", "report_relay.py"),
         ("symbi-prepare.py", "prepare.py"),
+        ("symbi-activate-user.py", "activate_user.py"),
         ("symbi-source-mount.py", "source_mount.py"),
         ("symbi_mountinfo.py", "symbi_mountinfo.py"),
         ("symbi-expected.json", "expected.json"),
         ("symbi-sysusers.conf", "sysusers.conf"),
     ]
+    if len(files) > FW_CFG_FILE_SLOTS - FW_CFG_PLATFORM_FILE_RESERVE:
+        raise ValueError("QEMU firmware file-slot budget exceeded")
     result = []
     for name, filename in files:
         name = "opt/io.systemd.credentials/" + name
@@ -1227,6 +1241,7 @@ def qemu_command(inputs=Path("/inputs"), output=Path("/output")):
         raise ValueError("fixed QEMU mounts required")
     return [
         "/usr/bin/qemu-system-x86_64", "-machine", "q35,dump-guest-core=off",
+        "-global", f"fw_cfg_io.x-file-slots={FW_CFG_FILE_SLOTS}",
         "-accel", "tcg,thread=multi", "-cpu", "max", "-m", "2048M",
         "-smp", "cpus=2,sockets=1,cores=2,threads=1",
         "-nodefaults", "-no-user-config", "-no-reboot", "-net", "none",
@@ -1241,7 +1256,7 @@ def qemu_command(inputs=Path("/inputs"), output=Path("/output")):
         "-device", "virtio-blk-pci,drive=symbi-qualification-source,"
                    "id=symbi-qualification-source-device,serial=SYMBIQUAL",
         "-device", "virtio-rng-pci", "-device", "virtio-serial-pci",
-        "-chardev", "file,id=report,path=/output/report.json",
+        "-chardev", "file,id=report,path=/output/report.raw",
         "-device", "virtserialport,chardev=report,name=org.symbi.qualification",
         "-qmp", "unix:/output/qmp.sock,server=on,wait=off",
         "-serial", "file:/output/serial.log", "-monitor", "none", "-display", "none",
@@ -1332,6 +1347,17 @@ def _bounded_decompress(encoded, compressed_bytes, expected_bytes):
 
 def validate_guest_report(report, expected, expected_hash, runner_hash, driver_hash,
                           validator_hash):
+    bindings = build_bindings(expected, expected_hash, runner_hash, driver_hash,
+                              validator_hash)
+    try:
+        report = validate_relay_report(
+            (json.dumps(report, sort_keys=True) + "\n").encode(), bindings)
+    except ValueError as error:
+        if "source device" in str(error):
+            raise ValueError("qualification source-device evidence differs") from error
+        raise ValueError("unbound, incomplete or falsely qualified guest report") from error
+    if report["passed"] is not True:
+        raise ValueError("guest qualification reported a bounded failure")
     required = {
         "schema": 1, "passed": True, "qualified": True, "guest_booted": True,
         "os_qualified": False, "release_qualified": False,
@@ -1372,6 +1398,40 @@ def validate_guest_report(report, expected, expected_hash, runner_hash, driver_h
             raise ValueError("public report bytes differ from the qualified summary")
         expanded[str(path)] = raw
     return expanded
+
+
+def consume_guest_report(path):
+    """Read and remove the untrusted channel bytes before any output retention."""
+    path = Path(path)
+    descriptor = None
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or not 0 < before.st_size <= MAX_REPORT_BYTES):
+            raise ValueError("missing bounded guest qualification report")
+        raw = b""
+        while len(raw) <= MAX_REPORT_BYTES:
+            chunk = os.read(descriptor,
+                            min(64 * 1024, MAX_REPORT_BYTES + 1 - len(raw)))
+            if not chunk:
+                break
+            raw += chunk
+        after = os.fstat(descriptor)
+        named = path.lstat()
+        report_identity = lambda info: (path_identity(info), info.st_size,
+                                        info.st_mtime_ns, info.st_ctime_ns)
+        if (len(raw) != before.st_size or report_identity(before) != report_identity(after)
+                or report_identity(after) != report_identity(named)):
+            raise ValueError("guest qualification report changed while reading")
+        return raw
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def main():
@@ -1450,7 +1510,7 @@ def main():
             while child.poll() is None:
                 for name, maximum in (("serial.log", 2 * 1024 * 1024),
                                       ("qemu.log", 1024 * 1024),
-                                      ("report.json", MAX_REPORT_BYTES)):
+                                      ("report.raw", MAX_REPORT_BYTES)):
                     path = output / name
                     if path.exists() and path.stat().st_size > maximum:
                         raise ValueError("guest output exceeded its bound: " + name)
@@ -1463,8 +1523,8 @@ def main():
                     )
                     progress_samples += 1
                     next_progress += PROGRESS_INTERVAL_SECONDS
-                if time.monotonic() - started >= 5700:
-                    raise TimeoutError("Landlock guest did not report and power off within 95 minutes")
+                if time.monotonic() - started >= QEMU_TIMEOUT_SECONDS:
+                    raise TimeoutError("Landlock guest exceeded its fixed total timeout")
                 time.sleep(0.5)
             write_progress_sample(
                 progress,
@@ -1475,10 +1535,15 @@ def main():
         record["elapsed_seconds"] = time.monotonic() - started
         if child.returncode != 0:
             raise RuntimeError("qualification QEMU failed; inspect original logs")
+        raw_path = output / "report.raw"
+        raw = consume_guest_report(raw_path)
+        bindings = build_bindings(expected, hashes["expected.json"], hashes["guest.py"],
+                                  hashes["landlock.py"], hashes["vertical_slice.py"])
+        report = validate_relay_report(raw, bindings)
         path = output / "report.json"
-        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_REPORT_BYTES:
-            raise ValueError("missing bounded guest qualification report")
-        report = unique_json(path.read_bytes())
+        path.write_bytes((json.dumps(report, sort_keys=True) + "\n").encode())
+        if report["passed"] is not True:
+            raise RuntimeError("guest qualification reported a bounded failure")
         files = validate_guest_report(report, expected, hashes["expected.json"],
                                       hashes["guest.py"], hashes["landlock.py"],
                                       hashes["vertical_slice.py"])

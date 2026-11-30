@@ -19,6 +19,7 @@ SOURCE_DISK_BYTES = 2 * 1024**3
 QUALIFICATION_FILES = {
     "boot.py": "image/qualification/boot.py",
     "guest.py": "image/qualification/guest.py",
+    "report_relay.py": "image/qualification/report_relay.py",
     "prepare.py": "image/qualification/prepare.py",
     "landlock.py": "image/qualification/landlock.py",
     "vertical_slice.py": "image/qualification/vertical_slice.py",
@@ -27,10 +28,14 @@ QUALIFICATION_FILES = {
     "symbi_mountinfo.py": "image/qualification/symbi_mountinfo.py",
     "fstab.extra": "image/qualification/fstab.extra",
     "d.service": "image/qualification/d.service",
+    "o.service": "image/qualification/o.service",
     "m.service": "image/qualification/m.service",
     "p.service": "image/qualification/p.service",
+    "activate_user.py": "image/qualification/activate_user.py",
+    "u.service": "image/qualification/u.service",
     "q.service": "image/qualification/q.service",
     "l.service": "image/qualification/l.service",
+    "r.service": "image/qualification/r.service",
     "sysusers.conf": "image/qualification/sysusers.conf",
 }
 MAX_SOURCE_BYTES = 1024**3
@@ -190,7 +195,7 @@ def _copy_bounded_output(source, destination):
     for path in sorted(source.rglob("*")):
         relative = path.relative_to(source)
         info = path.lstat()
-        if relative.parts[0] in {"guest.qcow2", "qmp.sock"}:
+        if relative.parts[0] in {"guest.qcow2", "qmp.sock", "report.raw"}:
             if len(relative.parts) == 1:
                 kind = ("regular" if stat.S_ISREG(info.st_mode) else
                         "socket" if stat.S_ISSOCK(info.st_mode) else

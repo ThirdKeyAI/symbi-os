@@ -56,7 +56,7 @@ concurrency:
 jobs:
   qualify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
       SYMBI_IMAGE_VARIANT: generic
       SYMBI_QUALIFICATION: landlock
@@ -123,6 +123,7 @@ jobs:
         if: env.SYMBI_REQUESTED_QUALIFICATION == 'containers'
         run: bash scripts/check-container-preflight.sh
       - name: Run the selected fail-closed native gate
+        timeout-minutes: 315
         run: |
           case "$SYMBI_REQUESTED_QUALIFICATION" in
             landlock) bash scripts/check-landlock-qualification.sh ;;

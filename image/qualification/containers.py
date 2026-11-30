@@ -53,12 +53,15 @@ ESCAPE_CASES = (
 )
 PAYLOAD = r'''
 import errno,json,os,socket
-assert os.getuid()==65534 and os.getgid()==65534
-assert not os.path.exists('/var/run/docker.sock') and not os.path.exists('/dev/uinput')
+if os.getuid()!=65534 or os.getgid()!=65534:
+    raise RuntimeError('container probe identity changed')
+if os.path.exists('/var/run/docker.sock') or os.path.exists('/dev/uinput'):
+    raise RuntimeError('container probe can reach a forbidden host device')
 try:
     open('/symbi-root-write-probe','w').close()
 except OSError as error:
-    assert error.errno in (errno.EROFS,errno.EACCES)
+    if error.errno not in (errno.EROFS,errno.EACCES):
+        raise RuntimeError('container root write failed unexpectedly') from error
 else:
     raise AssertionError('root filesystem is writable')
 with socket.socket() as sock:

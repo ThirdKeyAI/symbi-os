@@ -30,6 +30,9 @@ SOURCE_RECORD = Path("/run/symbi-qualification/source-device.json")
 SOURCE_DEVICE_LINK = "/dev/disk/by-id/virtio-SYMBIQUAL"
 SOURCE_SERIAL = "SYMBIQUAL"
 ROOT_SERIAL = "SYMBIROOT"
+DRIVER_TIMEOUT_SECONDS = 6240
+DRIVER_KILL_TIMEOUT_SECONDS = 15
+FAILURE_RUNNER = "qualification-runner-failed"
 
 
 def _validate_recorded_block_identity(observed):
@@ -66,6 +69,21 @@ def _validate_recorded_block_identity(observed):
 def sha256(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def execute_driver(command, env, popen=subprocess.Popen):
+    child = popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE, env=env, text=False, start_new_session=True)
+    try:
+        stdout, stderr = child.communicate(timeout=DRIVER_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        os.killpg(child.pid, signal.SIGKILL)
+        try:
+            child.communicate(timeout=DRIVER_KILL_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        raise ValueError("Landlock qualification driver exceeded its fixed timeout") from error
+    return child, stdout, stderr
 
 
 def unique_json(raw):
@@ -173,21 +191,57 @@ def collect_public_artifacts(output, summary):
     return result
 
 
-def write_channel(record):
+def write_report(record):
     raw = (json.dumps(record, sort_keys=True) + "\n").encode()
     if len(raw) > 20 * 1024 * 1024:
         raise ValueError("guest qualification report exceeded its bound")
-    channel = Path("/dev/virtio-ports/org.symbi.qualification")
-    deadline = time.monotonic() + 15
-    while not channel.exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    with channel.open("wb", buffering=0) as stream:
+    directory = Path("/run/symbi-qualification/report")
+    info = directory.lstat()
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                           | os.O_CLOEXEC)
+    descriptor = None
+    try:
+        opened_directory = os.fstat(directory_fd)
+        directory_identity = lambda item: (item.st_dev, item.st_ino,
+                                           stat.S_IFMT(item.st_mode),
+                                           stat.S_IMODE(item.st_mode),
+                                           item.st_uid, item.st_gid, item.st_nlink)
+        if (not stat.S_ISDIR(opened_directory.st_mode)
+                or opened_directory.st_uid != 10001 or opened_directory.st_gid != 10001
+                or stat.S_IMODE(opened_directory.st_mode) != 0o711
+                or directory_identity(info) != directory_identity(opened_directory)):
+            raise ValueError("unsafe qualification report directory")
+        descriptor = os.open("report.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                             | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644,
+                             dir_fd=directory_fd)
+        os.fchmod(descriptor, 0o644)
         offset = 0
         while offset < len(raw):
-            written = stream.write(raw[offset:])
+            written = os.write(descriptor, raw[offset:])
             if not written:
-                raise RuntimeError("guest report channel stopped accepting data")
+                raise RuntimeError("guest report spool stopped accepting data")
             offset += written
+        os.fsync(descriptor)
+        file_info = os.fstat(descriptor)
+        if (not stat.S_ISREG(file_info.st_mode) or file_info.st_uid != 10001
+                or file_info.st_gid != 10001 or file_info.st_nlink != 1
+                or stat.S_IMODE(file_info.st_mode) != 0o644
+                or file_info.st_size != len(raw)):
+            raise ValueError("unsafe qualification report file")
+        named = os.stat("report.json", dir_fd=directory_fd, follow_symlinks=False)
+        identity = lambda item: (item.st_dev, item.st_ino, stat.S_IFMT(item.st_mode),
+                                 stat.S_IMODE(item.st_mode), item.st_uid, item.st_gid,
+                                 item.st_nlink, item.st_size, item.st_mtime_ns,
+                                 item.st_ctime_ns)
+        if identity(file_info) != identity(named):
+            raise ValueError("qualification report changed while publishing")
+        if directory_identity(opened_directory) != directory_identity(directory.lstat()):
+            raise ValueError("qualification report directory changed while publishing")
+        os.fsync(directory_fd)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(directory_fd)
 
 
 def wait_status_socket(path):
@@ -219,16 +273,17 @@ def main():
         raise ValueError("oversized guest expectation")
     expected = unique_json(expected_raw)
     product = Path("/sys/class/dmi/id/product_name").read_text().strip()
-    record = {"schema": 1, "passed": False, "qualified": False,
-              "guest_booted": True, "os_qualified": False,
-              "release_qualified": False, "product": product,
-              "nonce": expected.get("nonce"), "expected_sha256": sha256(expected_path),
-              "runner_sha256": sha256(Path(__file__)), "driver_sha256": sha256(driver),
-              "validator_sha256": sha256(validator),
-              "source_revision": expected.get("source_revision"),
-              "source_manifest_sha256": expected.get("source_manifest_sha256"),
-              "binary_sha256": expected.get("binary_sha256"),
-              "image_ref": expected.get("image_ref")}
+    base = {"schema": 1, "passed": False, "qualified": False,
+            "guest_booted": True, "os_qualified": False,
+            "release_qualified": False, "product": product,
+            "nonce": expected.get("nonce"), "expected_sha256": sha256(expected_path),
+            "runner_sha256": sha256(Path(__file__)), "driver_sha256": sha256(driver),
+            "validator_sha256": sha256(validator),
+            "source_revision": expected.get("source_revision"),
+            "source_manifest_sha256": expected.get("source_manifest_sha256"),
+            "binary_sha256": expected.get("binary_sha256"),
+            "image_ref": expected.get("image_ref")}
+    record = dict(base)
     output = Path("/var/lib/symbi-qualification/evidence/driver")
     try:
         process = {key: value.strip() for key, value in
@@ -293,14 +348,7 @@ def main():
                "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
                "PYTHONDONTWRITEBYTECODE": "1", "CARGO_BUILD_JOBS": "1",
                "RUST_TEST_THREADS": "1", "RAYON_NUM_THREADS": "1"}
-        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, env=env, text=False, start_new_session=True)
-        try:
-            stdout, stderr = child.communicate(timeout=5400)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
-            stdout, stderr = child.communicate(timeout=15)
-            raise ValueError("Landlock qualification driver exceeded 90 minutes")
+        child, stdout, stderr = execute_driver(command, env)
         if len(stdout) > 128 * 1024 or len(stderr) > 128 * 1024:
             raise ValueError("qualification driver console output exceeded its bound")
         record["driver_exit_code"] = child.returncode
@@ -316,13 +364,15 @@ def main():
                 or summary.get("binary_sha256") != expected["binary_sha256"]
                 or summary.get("image_ref") != expected["image_ref"]):
             raise ValueError("Landlock driver did not qualify the selected bindings")
-        record["summary"] = summary
         record["artifacts"] = collect_public_artifacts(output, summary)
+        record["summary"] = {"passed": True, "qualified": True,
+                             "public_reports": summary["public_reports"]}
         record["passed"] = True
         record["qualified"] = True
     except Exception as error:
-        record["failure"] = type(error).__name__ + ": " + str(error)
-    write_channel(record)
+        print("qualification runner failed: " + type(error).__name__, file=sys.stderr)
+        record = {**base, "failure": FAILURE_RUNNER}
+    write_report(record)
     return 0 if record["passed"] else 1
 
 

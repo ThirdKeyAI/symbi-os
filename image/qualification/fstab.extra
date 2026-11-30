@@ -1,1 +1,1 @@
-/dev/disk/by-id/virtio-SYMBIQUAL /run/symbi-qualification/source ext4 ro,nosuid,nodev,noexec,x-systemd.device-timeout=30s 0 0
+/dev/disk/by-id/virtio-SYMBIQUAL /run/symbi-qualification/source ext4 ro,nosuid,nodev,noexec,x-systemd.device-timeout=30s,x-systemd.required-by=m.service,x-systemd.before=m.service,x-systemd.after=d.service 0 0

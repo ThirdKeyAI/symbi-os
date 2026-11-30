@@ -1,8 +1,8 @@
 [Unit]
 Description=Fixed bootc status service for hosted runtime qualification
 ConditionPathExists=!/etc/initrd-release
-Requires=p.service
-After=local-fs.target p.service
+Requires=p.service u.service
+After=local-fs.target p.service u.service
 Before=l.service
 
 [Service]
@@ -29,7 +29,8 @@ MemoryMax=256M
 MemorySwapMax=0
 CPUQuota=50%
 TasksMax=32
-RuntimeMaxSec=100min
+TimeoutStartSec=30
+RuntimeMaxSec=115min
 TimeoutStopSec=15
 StandardOutput=journal+console
 StandardError=journal+console

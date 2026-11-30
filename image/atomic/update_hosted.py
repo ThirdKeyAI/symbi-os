@@ -14,6 +14,7 @@ from image.atomic.contract import (create_disk, directory_source, installer_moun
 from image.atomic.update_contract import (NEGATIVE_CASES, NEGATIVE_UPDATE_SOURCE,
                                           POSITIVE_OVERLAY_CASE,
                                           negative_signature_payloads,
+                                          load_retained_preflight_evidence,
                                           require_update_base, update_policy,
                                           validate_artifact_metadata,
                                           validate_controller_identity,
@@ -649,6 +650,16 @@ def _retained_predecessor_controller(config, selected, reports):
         raise ValueError("malformed retained predecessor preflight") from error
 
 
+def require_matching_update_controllers(predecessor, current):
+    """Require the complete predecessor and current controller identities."""
+    predecessor = validate_controller_identity(predecessor)
+    current = validate_controller_identity(current)
+    if predecessor != current:
+        raise ValueError(
+            "predecessor and current Atomic update controllers differ")
+    return predecessor
+
+
 def run_update(root, group, podman, image_id, storage, containers, run, pins,
                current_lock, current_digest, current_source, current_signing,
                current_authentication, release_policy, release_policy_bytes,
@@ -664,8 +675,9 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
     try:
         config = unique_json((root / "image/atomic/update-base.lock.json").read_bytes())
         selected = require_update_base(config, pins, current_lock)
-        preflight = (root / "docs/security/reports/P0-03-atomic-preflight"
-                     / str(config["preflight"]["run_id"]))
+        preflight_review = root / config["preflight"]["evidence"]
+        load_retained_preflight_evidence(root, config, selected)
+        preflight = preflight_review.parent
         old_original_policy_sha256 = None
         retained_reports = {}
         for phase in ("inspect", "prepare"):
@@ -678,11 +690,10 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
             if phase == "inspect":
                 old_original_policy_sha256 = retained_reports[phase][
                     "expected_inputs"]["trust"]["etc/containers/policy.json"]
-        controller = _retained_predecessor_controller(
-            config, selected, retained_reports)
-        if controller != validate_controller_identity(current_controller):
-            raise ValueError(
-                "predecessor and current Atomic update controllers differ")
+        controller = require_matching_update_controllers(
+            _retained_predecessor_controller(
+                config, selected, retained_reports),
+            current_controller)
         if (not isinstance(old_original_policy_sha256, str)
                 or len(old_original_policy_sha256) != 64
                 or any(character not in "0123456789abcdef"

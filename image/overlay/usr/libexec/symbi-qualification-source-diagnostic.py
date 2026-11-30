@@ -21,7 +21,7 @@ SOURCE_LINK = Path("/dev/disk/by-id/virtio-SYMBIQUAL")
 RULE = Path("/usr/lib/udev/rules.d/61-symbi-qualification-source.rules")
 EXPECTED_RULE = (
     'ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", '
-    'ATTRS{serial}=="SYMBIQUAL", DRIVERS=="virtio_blk", '
+    'KERNEL=="vd*", ATTR{serial}=="SYMBIQUAL", DRIVERS=="virtio_blk", '
     'SYMLINK+="disk/by-id/virtio-SYMBIQUAL"\n'
 ).encode("ascii")
 MAX_BLOCK_ENTRIES = 64
@@ -227,7 +227,7 @@ def settle(runner=subprocess.run, clock=time.monotonic):
 def diagnosis(disks, rule, before, after):
     """Classify observations only; never convert a candidate into a selector."""
     read_only = [row for row in disks if row["read_only"] is True]
-    serial = [row for row in read_only if row["parent_serial"] == "SYMBIQUAL"]
+    serial = [row for row in read_only if row["event_serial"] == "SYMBIQUAL"]
     pair = [row for row in serial if row["transport_subsystem"] == "virtio"
             and row["transport_driver"] == "virtio_blk"]
     fixed_link = str(SOURCE_LINK)

@@ -7,6 +7,7 @@ Before=m.service
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/libexec/symbi-qualification-source-diagnostic.py
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LANG=C.UTF-8
@@ -30,11 +31,11 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
-MemoryMax=64M
+MemoryMax=128M
 MemorySwapMax=0
-CPUQuota=25%
-TasksMax=8
-TimeoutStartSec=20
+CPUQuota=100%
+TasksMax=16
+TimeoutStartSec=120
 TimeoutStopSec=5
 StandardOutput=journal+console
 StandardError=journal+console

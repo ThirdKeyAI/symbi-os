@@ -1,0 +1,37 @@
+[Unit]
+Description=Activate the bounded hosted Landlock qualification
+ConditionPathExists=!/etc/initrd-release
+FailureAction=poweroff-force
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/systemctl start d.service
+ExecStart=-/usr/bin/systemctl start l.service
+ExecStart=/usr/bin/systemctl start r.service
+User=root
+Group=root
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+MemoryMax=128M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=32
+TimeoutStartSec=7260
+TimeoutStopSec=15
+StandardOutput=journal+console
+StandardError=journal+console

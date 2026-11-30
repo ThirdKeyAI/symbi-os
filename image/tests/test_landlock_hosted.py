@@ -1,4 +1,5 @@
 """Inert acceptance tests for the offline hosted Landlock qualification boot."""
+import ast
 import base64
 import copy
 from contextlib import redirect_stdout
@@ -9,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -23,7 +25,10 @@ import zlib
 from image.atomic.hosted import LANDLOCK_PARENT_LIMITS, run_hosted_command
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification import landlock as landlock_driver
-from image.qualification.boot import (MAX_QMP_MESSAGE_BYTES,
+from image.qualification.boot import (FW_CFG_FILE_SLOTS,
+                                      FW_CFG_PLATFORM_FILE_RESERVE,
+                                      QEMU_TIMEOUT_SECONDS,
+                                      MAX_QMP_MESSAGE_BYTES,
                                       MAX_QMP_MESSAGES_PER_CALL,
                                       capture_process_identity,
                                       discard_control_socket, discard_overlay,
@@ -46,7 +51,15 @@ from image.qualification.boot import (MAX_QMP_MESSAGE_BYTES,
                                       unique_json,
                                       verify_process_identity,
                                       write_progress_sample)
-from image.qualification.guest import collect_public_artifacts
+from image.qualification.guest import (DRIVER_KILL_TIMEOUT_SECONDS,
+                                       DRIVER_TIMEOUT_SECONDS,
+                                       collect_public_artifacts,
+                                       execute_driver)
+from image.qualification.report_relay import (FAILURE_INVALID_REPORT,
+                                              FAILURE_MISSING_REPORT,
+                                              build_bindings,
+                                              relay_once,
+                                              validate_report as validate_relay_report)
 from image.qualification.hosted import (QUALIFICATION_FILES,
                                         retain_deferred_landlock_output,
                                         validate_landlock_controller_result,
@@ -78,6 +91,15 @@ ROOT_BACKEND_QDEV = (
     "/machine/peripheral/symbi-atomic-root-device/virtio-backend")
 SOURCE_BACKEND_QDEV = (
     "/machine/peripheral/symbi-qualification-source-device/virtio-backend")
+ACTIVATE_USER_PATH = ROOT / "image/qualification/activate_user.py"
+
+
+def activate_user_module():
+    spec = importlib.util.spec_from_file_location(
+        "symbi_qualification_activate_user", ACTIVATE_USER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def settings(name):
@@ -143,6 +165,11 @@ class HostedLandlock(unittest.TestCase):
             "source_manifest_sha256": expected["source_manifest_sha256"],
             "binary_sha256": expected["binary_sha256"],
             "image_ref": expected["image_ref"],
+            "driver_exit_code": 0,
+            "driver_stdout_bytes": 0,
+            "driver_stdout_sha256": hashlib.sha256(b"").hexdigest(),
+            "driver_stderr_bytes": 0,
+            "driver_stderr_sha256": hashlib.sha256(b"").hexdigest(),
             "landlock_abi": 6,
             "source_device": {"link": "/dev/disk/by-id/virtio-SYMBIQUAL",
                               "link_target": "../../vdb",
@@ -176,6 +203,11 @@ class HostedLandlock(unittest.TestCase):
                                   "zlib_base64": base64.b64encode(compressed).decode()}},
         }
 
+    def relay_bindings(self):
+        expected = self.expected()
+        return build_bindings(expected, "f" * 64, "1" * 64,
+                              "2" * 64, "3" * 64)
+
     def block_identity_fixture(self):
         row = lambda name, serial, major_minor, read_only: {
             "name": name,
@@ -204,15 +236,20 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(set(names), {
             "opt/io.systemd.credentials/fstab.extra",
             "opt/io.systemd.credentials/systemd.extra-unit.d.service",
+            "opt/io.systemd.credentials/systemd.extra-unit.o.service",
             "opt/io.systemd.credentials/systemd.extra-unit.m.service",
             "opt/io.systemd.credentials/systemd.extra-unit.p.service",
+            "opt/io.systemd.credentials/systemd.extra-unit.u.service",
             "opt/io.systemd.credentials/systemd.extra-unit.q.service",
             "opt/io.systemd.credentials/systemd.extra-unit.l.service",
+            "opt/io.systemd.credentials/systemd.extra-unit.r.service",
             "opt/io.systemd.credentials/symbi-status-server.py",
             "opt/io.systemd.credentials/symbi-landlock.py",
             "opt/io.systemd.credentials/vertical_slice.py",
             "opt/io.systemd.credentials/symbi-runner.py",
+            "opt/io.systemd.credentials/symbi-report-relay.py",
             "opt/io.systemd.credentials/symbi-prepare.py",
+            "opt/io.systemd.credentials/symbi-activate-user.py",
             "opt/io.systemd.credentials/symbi-source-mount.py",
             "opt/io.systemd.credentials/symbi_mountinfo.py",
             "opt/io.systemd.credentials/symbi-expected.json",
@@ -225,15 +262,33 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(staged - {"expected.json"},
                          set(QUALIFICATION_FILES) - {"boot.py"})
 
+    def test_qemu_reserves_fw_cfg_slots_for_platform_files(self):
+        firmware = firmware_arguments(Path("/inputs"))
+        command = qemu_command(Path("/inputs"), Path("/output"))
+        credential_count = len(firmware) // 2
+        self.assertEqual(credential_count, 20)
+        self.assertGreaterEqual(FW_CFG_FILE_SLOTS - credential_count,
+                                FW_CFG_PLATFORM_FILE_RESERVE)
+        self.assertEqual(command.count("-global"), 1)
+        self.assertEqual(command[command.index("-global") + 1],
+                         f"fw_cfg_io.x-file-slots={FW_CFG_FILE_SLOTS}")
+        self.assertLess(command.index("-global"), command.index("-fw_cfg"))
+        with mock.patch("image.qualification.boot.FW_CFG_FILE_SLOTS",
+                        credential_count + FW_CFG_PLATFORM_FILE_RESERVE - 1):
+            with self.assertRaisesRegex(ValueError,
+                                        "QEMU firmware file-slot budget exceeded"):
+                firmware_arguments(Path("/inputs"))
+
     def test_guest_units_have_fixed_user_mount_and_authority(self):
         fstab = (ROOT / "image/qualification/fstab.extra").read_text().split()
         self.assertEqual(fstab, ["/dev/disk/by-id/virtio-SYMBIQUAL",
                                  "/run/symbi-qualification/source", "ext4",
-                                 "ro,nosuid,nodev,noexec,x-systemd.device-timeout=30s",
+                                 "ro,nosuid,nodev,noexec,x-systemd.device-timeout=30s,x-systemd.required-by=m.service,x-systemd.before=m.service,x-systemd.after=d.service",
                                  "0", "0"])
         prepare = settings("p.service")
         self.assertEqual(prepare["Requires"], ["m.service"])
         self.assertEqual(prepare["After"], ["m.service"])
+        self.assertEqual(prepare["Before"], ["u.service q.service l.service r.service"])
         self.assertEqual(set(prepare["ImportCredential"]),
                          {"symbi-sysusers.conf", "symbi-prepare.py"})
         self.assertTrue(all("/bin/sh" not in command and "/bin/bash" not in command
@@ -242,8 +297,11 @@ class HostedLandlock(unittest.TestCase):
                          ["/usr/bin/python3 %d/symbi-prepare.py %d/symbi-sysusers.conf"])
         mount = settings("m.service")
         diagnostic = settings("d.service")
+        orchestrator = settings("o.service")
+        activation = settings("u.service")
         self.assertEqual(diagnostic["ExecStart"],
                          ["/usr/libexec/symbi-qualification-source-diagnostic.py"])
+        self.assertEqual(diagnostic["RemainAfterExit"], ["yes"])
         self.assertNotIn("ImportCredential", diagnostic)
         self.assertEqual(diagnostic["CapabilityBoundingSet"], [""])
         self.assertEqual(diagnostic["AmbientCapabilities"], [""])
@@ -252,15 +310,21 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(diagnostic["ProtectControlGroups"], ["yes"])
         self.assertEqual(diagnostic["RestrictAddressFamilies"],
                          ["AF_UNIX AF_NETLINK"])
-        self.assertEqual(diagnostic["MemoryMax"], ["64M"])
+        self.assertEqual(diagnostic["MemoryMax"], ["128M"])
         self.assertEqual(diagnostic["MemorySwapMax"], ["0"])
-        self.assertEqual(diagnostic["CPUQuota"], ["25%"])
-        self.assertEqual(diagnostic["TasksMax"], ["8"])
-        self.assertEqual(diagnostic["TimeoutStartSec"], ["20"])
+        self.assertEqual(diagnostic["CPUQuota"], ["100%"])
+        self.assertEqual(diagnostic["TasksMax"], ["16"])
+        self.assertEqual(diagnostic["TimeoutStartSec"], ["120"])
+        self.assertNotIn("FailureAction", diagnostic)
+        self.assertNotIn("OnFailure", diagnostic)
         self.assertEqual(diagnostic["StandardOutput"], ["journal+console"])
+        self.assertEqual(diagnostic["Wants"],
+                         ["systemd-udevd.service systemd-udev-trigger.service"])
+        self.assertEqual(diagnostic["After"],
+                         ["systemd-udevd.service systemd-udev-trigger.service"])
         self.assertEqual(diagnostic["Before"], ["m.service"])
-        self.assertIn("d.service", mount["Wants"])
-        self.assertNotIn("d.service", mount.get("Requires", []))
+        self.assertEqual(mount["Wants"], ["systemd-udevd.service"])
+        self.assertIn("d.service", mount["Requires"])
         self.assertIn("d.service", mount["After"])
         self.assertEqual(mount["CapabilityBoundingSet"], [""])
         self.assertEqual(mount["RequiresMountsFor"],
@@ -270,13 +334,91 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(set(mount["ImportCredential"]),
                          {"symbi-source-mount.py", "symbi_mountinfo.py",
                           "symbi-expected.json"})
+        self.assertNotIn("FailureAction", mount)
+        self.assertNotIn("FailureAction", prepare)
+        self.assertNotIn("OnFailure", mount)
+        self.assertNotIn("OnFailure", prepare)
+        self.assertEqual(prepare["PrivatePIDs"], ["yes"])
+        self.assertEqual(activation["Requires"], ["p.service"])
+        self.assertEqual(activation["After"], ["p.service"])
+        self.assertEqual(activation["Before"], ["q.service l.service"])
+        self.assertEqual(activation["ImportCredential"],
+                         ["symbi-activate-user.py"])
+        self.assertEqual(activation["ExecStart"],
+                         ["/usr/bin/python3 -I -B %d/symbi-activate-user.py"])
+        self.assertEqual(activation["PrivatePIDs"], ["no"])
+        self.assertEqual(activation["PrivateNetwork"], ["yes"])
+        self.assertEqual(activation["PrivateDevices"], ["yes"])
+        self.assertEqual(activation["NoNewPrivileges"], ["yes"])
+        self.assertEqual(activation["CapabilityBoundingSet"], [""])
+        self.assertEqual(activation["AmbientCapabilities"], [""])
+        self.assertEqual(activation["ProtectControlGroups"], ["yes"])
+        self.assertEqual(activation["RestrictNamespaces"], ["yes"])
+        self.assertEqual(activation["RestrictAddressFamilies"], ["AF_UNIX"])
+        self.assertEqual(activation["ProtectHome"], ["read-only"])
+        self.assertEqual(activation["InaccessiblePaths"], ["/home /root"])
+        self.assertEqual(activation["ReadOnlyPaths"], ["/run"])
+        self.assertNotIn("ReadWritePaths", activation)
+        self.assertEqual(activation["MemoryMax"], ["128M"])
+        self.assertEqual(activation["MemorySwapMax"], ["0"])
+        self.assertEqual(activation["CPUQuota"], ["25%"])
+        self.assertEqual(activation["TasksMax"], ["16"])
+        self.assertEqual(activation["TimeoutStartSec"], ["180"])
+        self.assertNotIn("FailureAction", activation)
+        self.assertNotIn("OnFailure", activation)
+        status = settings("q.service")
+        runner = settings("l.service")
+        self.assertEqual(status["Requires"], ["p.service u.service"])
+        self.assertEqual(status["After"], ["local-fs.target p.service u.service"])
+        self.assertEqual(status["TimeoutStartSec"], ["30"])
+        self.assertEqual(runner["Requires"], ["p.service u.service q.service"])
+        self.assertEqual(
+            runner["After"],
+            ["p.service u.service q.service user@10001.service"],
+        )
+        self.assertNotIn("Wants", orchestrator)
+        self.assertNotIn("After", orchestrator)
+        self.assertEqual(orchestrator["FailureAction"], ["poweroff-force"])
+        self.assertNotIn("OnFailure", orchestrator)
+        self.assertEqual(orchestrator["Type"], ["oneshot"])
+        self.assertNotIn("ExecStartPre", orchestrator)
+        self.assertEqual(orchestrator["ExecStart"], [
+            "-/usr/bin/systemctl start d.service",
+            "-/usr/bin/systemctl start l.service",
+            "/usr/bin/systemctl start r.service",
+        ])
+        self.assertEqual(orchestrator["CapabilityBoundingSet"], [""])
+        self.assertEqual(orchestrator["AmbientCapabilities"], [""])
+        self.assertEqual(orchestrator["NoNewPrivileges"], ["yes"])
+        self.assertEqual(orchestrator["ProtectKernelTunables"], ["yes"])
+        self.assertNotIn("ReadWritePaths", orchestrator)
+        self.assertEqual(orchestrator["RestrictAddressFamilies"],
+                         ["AF_UNIX AF_NETLINK"])
+        self.assertNotIn("PrivateNetwork", orchestrator)
+        self.assertNotIn("ImportCredential", orchestrator)
+        self.assertNotIn("l.service", orchestrator.get("Requires", []))
+        self.assertEqual(orchestrator["MemorySwapMax"], ["0"])
+        self.assertEqual(orchestrator["TimeoutStartSec"], ["7260"])
+        self.assertNotIn("--no-block", " ".join(orchestrator["ExecStart"]))
+        self.assertNotIn("/bin/sh", " ".join(orchestrator["ExecStart"]))
+        contract = (ROOT / "image/atomic/contract.py").read_text()
+        self.assertEqual(contract.count("'--karg=systemd.wants=o.service'"), 1)
+        for name in ("d.service", "m.service", "p.service", "u.service",
+                     "q.service", "l.service", "r.service"):
+            self.assertNotIn("o.service", (ROOT / "image/qualification" / name).read_text())
         self.assertNotIn('"/usr/bin/mount"',
                          (ROOT / "image/qualification/source_mount.py").read_text())
         setup = (ROOT / "image/qualification/prepare.py").read_text()
         for control in ("pwd.getpwuid", "grp.getgrgid", "os.O_EXCL", "os.O_NOFOLLOW",
                         'user.pw_uid == UID', 'group.gr_gid == UID',
-                        'not RUNTIME.exists()', 'stat.S_IMODE(runtime.st_mode) == 0o700'):
+                        'not RUNTIME.exists()'):
             self.assertIn(control, setup)
+        self.assertNotIn("/usr/bin/systemctl", setup)
+        activator = ACTIVATE_USER_PATH.read_text()
+        for control in ('user.pw_uid == UID', 'group.gr_gid == UID',
+                        'stat.S_IMODE(runtime["mode"]) == 0o700',
+                        'user-runtime-dir@10001.service', 'user@10001.service'):
+            self.assertIn(control, activator)
         guest = (ROOT / "image/qualification/guest.py").read_text()
         self.assertNotIn("stderr.decode", guest)
         self.assertIn('record["driver_stderr_sha256"]', guest)
@@ -285,9 +427,15 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(runner["CapabilityBoundingSet"], [""])
         self.assertEqual(runner["AmbientCapabilities"], [""])
         self.assertEqual(runner["NoNewPrivileges"], ["yes"])
+        self.assertEqual(runner["PrivateDevices"], ["yes"])
+        self.assertNotIn("DeviceAllow", runner)
+        self.assertEqual(runner["Type"], ["oneshot"])
+        self.assertEqual(runner["ProtectHome"], ["read-only"])
+        self.assertEqual(runner["InaccessiblePaths"], ["/home /root"])
+        self.assertIn("/run/user/10001", runner["ReadWritePaths"][0].split())
         self.assertEqual(runner["MemorySwapMax"], ["0"])
-        self.assertEqual(runner["SuccessAction"], ["poweroff"])
-        self.assertEqual(runner["FailureAction"], ["poweroff"])
+        self.assertNotIn("SuccessAction", runner)
+        self.assertNotIn("FailureAction", runner)
         self.assertNotIn("ExecStopPost", runner)
         self.assertEqual(set(runner["ImportCredential"]),
                          {"symbi-landlock.py", "vertical_slice.py", "symbi-runner.py",
@@ -296,6 +444,186 @@ class HostedLandlock(unittest.TestCase):
             "/usr/bin/python3 %d/symbi-runner.py %d/symbi-landlock.py "
             "%d/vertical_slice.py %d/symbi-expected.json",
         ])
+        self.assertIn("/run/symbi-qualification/report",
+                      runner["ReadWritePaths"][0].split())
+        relay = settings("r.service")
+        self.assertNotIn("Requires", relay)
+        self.assertEqual(relay["After"], ["p.service l.service"])
+        self.assertEqual(relay["SuccessAction"], ["poweroff"])
+        self.assertEqual(relay["FailureAction"], ["poweroff"])
+        self.assertEqual(set(relay["ImportCredential"]), {
+            "symbi-report-relay.py", "symbi-expected.json", "symbi-runner.py",
+            "symbi-landlock.py", "vertical_slice.py",
+        })
+        self.assertEqual(relay["ExecStart"],
+                         ["/usr/bin/python3 -I -B %d/symbi-report-relay.py "
+                          "%d/symbi-expected.json %d/symbi-runner.py "
+                          "%d/symbi-landlock.py %d/vertical_slice.py"])
+        self.assertEqual(relay["User"], ["root"])
+        self.assertEqual(relay["CapabilityBoundingSet"], [""])
+        self.assertEqual(relay["AmbientCapabilities"], [""])
+        self.assertEqual(relay["NoNewPrivileges"], ["yes"])
+        self.assertEqual(relay["PrivateDevices"], ["no"])
+        self.assertEqual(relay["DevicePolicy"], ["closed"])
+        self.assertEqual(relay["DeviceAllow"],
+                         ["/dev/virtio-ports/org.symbi.qualification w"])
+        self.assertEqual(relay["ReadOnlyPaths"],
+                         ["-/run/symbi-qualification/report"])
+        self.assertNotIn("ReadWritePaths", relay)
+        self.assertEqual(relay["MemorySwapMax"], ["0"])
+        guest = (ROOT / "image/qualification/guest.py").read_text()
+        self.assertNotIn("/dev/virtio-ports", guest)
+        self.assertIn('/run/symbi-qualification/report', guest)
+
+    def test_pre_script_and_activation_failures_still_reach_the_relay(self):
+        for name in ("d.service", "m.service", "p.service", "u.service"):
+            self.assertNotIn("FailureAction", settings(name))
+        orchestrator = settings("o.service")
+        self.assertEqual(orchestrator["ExecStart"][:2], [
+            "-/usr/bin/systemctl start d.service",
+            "-/usr/bin/systemctl start l.service",
+        ])
+        self.assertEqual(orchestrator["ExecStart"][-1],
+                         "/usr/bin/systemctl start r.service")
+        relay = settings("r.service")
+        self.assertNotIn("Requires", relay)
+        self.assertEqual(relay["ReadOnlyPaths"],
+                         ["-/run/symbi-qualification/report"])
+
+    def test_user_manager_activation_is_fixed_bounded_and_identity_stable(self):
+        activate = activate_user_module()
+        runtime = {"device": 17, "inode": 23, "mode": 0o040700,
+                   "uid": 10001, "gid": 10001, "links": 2}
+        observations = iter((None, runtime, runtime))
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            stdout = b"active\n" if command[1] == "is-active" else b""
+            return subprocess.CompletedProcess(command, 0, stdout, b"")
+
+        result = activate.activate_user_manager(
+            runner=runner, observe_runtime=lambda: next(observations))
+        self.assertEqual(result, runtime)
+        self.assertEqual([call[0] for call in calls], [
+            ["/usr/bin/systemctl", "start", "user-runtime-dir@10001.service"],
+            ["/usr/bin/systemctl", "start", "user@10001.service"],
+            ["/usr/bin/systemctl", "is-active", "user@10001.service"],
+        ])
+        self.assertEqual([kwargs["timeout"] for _command, kwargs in calls],
+                         [30, 120, 10])
+        self.assertGreater(int(settings("u.service")["TimeoutStartSec"][0]),
+                           sum(kwargs["timeout"] for _command, kwargs in calls))
+        for _command, kwargs in calls:
+            self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertTrue(kwargs["capture_output"])
+            self.assertEqual(kwargs["env"],
+                             {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+
+    def test_user_manager_activation_allows_delayed_start_within_budget(self):
+        activate = activate_user_module()
+        runtime = {"device": 17, "inode": 23, "mode": 0o040700,
+                   "uid": 10001, "gid": 10001, "links": 2}
+        observations = iter((None, runtime, runtime))
+        calls = []
+
+        def delayed_runner(command, **kwargs):
+            calls.append((command, kwargs["timeout"]))
+            if command[1:] == ["start", "user@10001.service"]:
+                simulated_elapsed = 90
+                if simulated_elapsed > kwargs["timeout"]:
+                    raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            stdout = b"active\n" if command[1] == "is-active" else b""
+            return subprocess.CompletedProcess(command, 0, stdout, b"")
+
+        self.assertEqual(
+            activate.activate_user_manager(
+                runner=delayed_runner,
+                observe_runtime=lambda: next(observations)),
+            runtime,
+        )
+        self.assertEqual([timeout for _command, timeout in calls], [30, 120, 10])
+
+    def test_user_manager_timeout_stops_state_check_and_downstream_units(self):
+        activate = activate_user_module()
+        runtime = {"device": 17, "inode": 23, "mode": 0o040700,
+                   "uid": 10001, "gid": 10001, "links": 2}
+        observations = iter((None, runtime))
+        calls = []
+
+        def timeout_runner(command, **kwargs):
+            calls.append((command, kwargs["timeout"]))
+            if command[1:] == ["start", "user@10001.service"]:
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        with self.assertRaises(subprocess.TimeoutExpired):
+            activate.activate_user_manager(
+                runner=timeout_runner,
+                observe_runtime=lambda: next(observations))
+        self.assertEqual(calls, [
+            (["/usr/bin/systemctl", "start",
+              "user-runtime-dir@10001.service"], 30),
+            (["/usr/bin/systemctl", "start", "user@10001.service"], 120),
+        ])
+        for unit in ("q.service", "l.service"):
+            controls = settings(unit)
+            self.assertIn("u.service", controls["Requires"][0].split())
+            self.assertIn("u.service", controls["After"][0].split())
+
+    def test_user_manager_activation_fails_closed_before_widening_work(self):
+        activate = activate_user_module()
+        safe = {"device": 17, "inode": 23, "mode": 0o040700,
+                "uid": 10001, "gid": 10001, "links": 2}
+
+        calls = []
+
+        def failed_runner(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 1, b"", b"failed")
+
+        with self.assertRaisesRegex(ValueError, "user runtime service failed"):
+            activate.activate_user_manager(
+                runner=failed_runner, observe_runtime=lambda: None)
+        self.assertEqual(calls, [["/usr/bin/systemctl", "start",
+                                  "user-runtime-dir@10001.service"]])
+
+        with self.assertRaisesRegex(ValueError, "must be absent"):
+            activate.activate_user_manager(
+                runner=lambda *_args, **_kwargs: self.fail("systemctl ran"),
+                observe_runtime=lambda: safe)
+
+        observations = iter((None, {**safe, "uid": 0}))
+        calls.clear()
+        with self.assertRaisesRegex(ValueError, "runtime directory is unsafe"):
+            activate.activate_user_manager(
+                runner=lambda command, **_kwargs: (
+                    calls.append(command) or subprocess.CompletedProcess(
+                        command, 0, b"", b"")),
+                observe_runtime=lambda: next(observations))
+        self.assertEqual(len(calls), 1)
+
+    def test_user_manager_activation_rejects_path_replacement_and_output_abuse(self):
+        activate = activate_user_module()
+        safe = {"device": 17, "inode": 23, "mode": 0o040700,
+                "uid": 10001, "gid": 10001, "links": 2}
+        changed = {**safe, "inode": 24}
+        observations = iter((None, safe, changed))
+
+        def runner(command, **_kwargs):
+            stdout = b"active\n" if command[1] == "is-active" else b""
+            return subprocess.CompletedProcess(command, 0, stdout, b"")
+
+        with self.assertRaisesRegex(ValueError, "runtime directory changed"):
+            activate.activate_user_manager(
+                runner=runner, observe_runtime=lambda: next(observations))
+
+        def noisy_runner(command, **_kwargs):
+            return subprocess.CompletedProcess(command, 0, b"x" * 4097, b"")
+
+        with self.assertRaisesRegex(ValueError, "output exceeded"):
+            activate.activate_user_manager(
+                runner=noisy_runner, observe_runtime=lambda: None)
 
     def test_staged_driver_imports_validator_without_repository_package(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -538,11 +866,12 @@ class HostedLandlock(unittest.TestCase):
         self.assertIn("qualification_rule_sha256=" + digest, hardener)
         self.assertIn('sha256sum < "$qualification_rule"', hardener)
         mutations = {
-            "broad serial": raw.replace('ATTRS{serial}=="SYMBIQUAL"',
-                                        'ATTRS{serial}=="?*"'),
-            "event serial": raw.replace('ATTRS{serial}=="SYMBIQUAL"',
-                                        'ATTR{serial}=="SYMBIQUAL"'),
+            "broad serial": raw.replace('ATTR{serial}=="SYMBIQUAL"',
+                                        'ATTR{serial}=="?*"'),
+            "parent serial": raw.replace('ATTR{serial}=="SYMBIQUAL"',
+                                         'ATTRS{serial}=="SYMBIQUAL"'),
             "dynamic link": raw.replace("virtio-SYMBIQUAL", "virtio-$attr{serial}", 1),
+            "all kernel names": raw.replace('KERNEL=="vd*", ', ""),
             "all transports": raw.replace(', DRIVERS=="virtio_blk"', ""),
             "partitions": raw.replace('ENV{DEVTYPE}=="disk"', 'ENV{DEVTYPE}=="partition"'),
             "extra rule": raw + raw,
@@ -572,7 +901,7 @@ class HostedLandlock(unittest.TestCase):
         return {
             "name": "vdb", "major_minor": "252:16", "read_only": True,
             "sysfs_path": "/sys/devices/pci0000:00/virtio2/block/vdb",
-            "event_serial": None, "parent_serial": serial,
+            "event_serial": serial, "parent_serial": None,
             "transport_subsystem": "virtio", "transport_driver": driver,
             "uevent": {"bytes": 0, "sha256": empty, "properties": {}},
             "udev": {"returncode": 0, "stdout_bytes": 0,
@@ -620,6 +949,11 @@ class HostedLandlock(unittest.TestCase):
         missing_serial = self.diagnostic_record(
             self.diagnostic_disk(serial=None))
         self.assertFalse(missing_serial["diagnosis"]["source_serial_on_read_only_disk"])
+        parent_only = self.diagnostic_disk(serial=None)
+        parent_only["parent_serial"] = "SYMBIQUAL"
+        parent_only = self.diagnostic_record(parent_only)
+        self.assertFalse(parent_only["diagnosis"]["source_serial_on_read_only_disk"])
+        self.assertFalse(parent_only["diagnosis"]["source_serial_driver_match"])
         wrong_driver = self.diagnostic_record(
             self.diagnostic_disk(driver="virtio_scsi"))
         self.assertTrue(wrong_driver["diagnosis"]["source_serial_on_read_only_disk"])
@@ -760,7 +1094,7 @@ class HostedLandlock(unittest.TestCase):
             (entry / "ro").write_text("1\n")
             (entry / "uevent").write_text(
                 "MAJOR=252\nMINOR=16\nDEVNAME=vdb\nDEVTYPE=disk\n")
-            (device / "serial").write_text("SYMBIQUAL\n")
+            (entry / "serial").write_text("SYMBIQUAL\n")
             subsystem = root / "devices/virtio"
             driver = root / "devices/virtio_blk"
             subsystem.mkdir(parents=True)
@@ -772,8 +1106,8 @@ class HostedLandlock(unittest.TestCase):
             completed = subprocess.CompletedProcess([], 0, properties, b"")
             rows = source_diagnostic.observe_whole_disks(
                 sys_block, runner=mock.Mock(return_value=completed))
-        self.assertEqual(rows[0]["parent_serial"], "SYMBIQUAL")
-        self.assertIsNone(rows[0]["event_serial"])
+        self.assertEqual(rows[0]["event_serial"], "SYMBIQUAL")
+        self.assertIsNone(rows[0]["parent_serial"])
         self.assertEqual(rows[0]["transport_driver"], "virtio_blk")
         self.assertEqual(rows[0]["uevent"]["properties"]["DEVTYPE"], "disk")
         self.assertEqual(rows[0]["udev"]["properties"]["DEVLINKS"],
@@ -803,7 +1137,7 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(validate_block_identity(reversed_inventory, link)["path"],
                          "/dev/vdb")
 
-    def test_source_inventory_reads_the_virtio_parent_serial(self):
+    def test_source_inventory_reads_the_virtio_event_serial(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             sys_block = root / "sys/class/block"
@@ -811,15 +1145,15 @@ class HostedLandlock(unittest.TestCase):
             entry = sys_block / "vda"
             (entry / "device").mkdir(parents=True)
             dev_root.mkdir()
-            (entry / "serial").write_text("WRONG-EVENT")
-            (entry / "device/serial").write_text("SYMBIROOT")
+            (entry / "serial").write_text("SYMBIROOT")
+            (entry / "device/serial").write_text("CONFLICTING-PARENT")
             (entry / "dev").write_text("252:0\n")
             (entry / "ro").write_text("0\n")
             (dev_root / "vda").touch()
             rows = observe_block_inventory(sys_block, dev_root)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["serial"], "SYMBIROOT")
-            (entry / "device/serial").unlink()
+            (entry / "serial").unlink()
             self.assertEqual(observe_block_inventory(sys_block, dev_root), [])
 
     def test_source_block_identity_rejects_adversarial_aliases(self):
@@ -1647,17 +1981,19 @@ class HostedLandlock(unittest.TestCase):
             expected_bytes = sum((source / name).stat().st_size
                                  for name in ("result.json", "progress.jsonl"))
             (source / "guest.qcow2").write_bytes(b"private overlay")
+            (source / "report.raw").write_bytes(b'{"unexpected_private":"secret"}\n')
             with socket.socket(socket.AF_UNIX) as channel:
                 channel.bind(str(source / "qmp.sock"))
                 retained = retain_deferred_landlock_output(source, evidence)
             self.assertTrue(retained["attempted"])
             self.assertEqual(retained["bytes"], expected_bytes)
             self.assertEqual(set(retained["cleanup_residue"]),
-                             {"guest.qcow2", "qmp.sock"})
+                             {"guest.qcow2", "qmp.sock", "report.raw"})
             self.assertTrue((destination / "result.json").is_file())
             self.assertTrue((destination / "progress.jsonl").is_file())
             self.assertFalse((destination / "guest.qcow2").exists())
             self.assertFalse((destination / "qmp.sock").exists())
+            self.assertFalse((destination / "report.raw").exists())
             outer = json.loads((evidence / "result.json").read_text())
             self.assertTrue(outer["outer_container_absence_proven"])
             self.assertFalse(
@@ -1994,22 +2330,305 @@ class HostedLandlock(unittest.TestCase):
                         self.landlock_cgroup, self.landlock_image)
 
     def test_landlock_deadlines_remain_nested_and_bounded(self):
-        self.assertEqual(TIMEOUT_SECONDS, 6000)
+        self.assertEqual(TIMEOUT_SECONDS, 7620)
+        self.assertEqual(QEMU_TIMEOUT_SECONDS, 7440)
+        self.assertEqual(DRIVER_TIMEOUT_SECONDS, 6240)
         boot = (ROOT / "image/qualification/boot.py").read_text()
-        service = (ROOT / "image/qualification/l.service").read_text()
+        guest = (ROOT / "image/qualification/guest.py").read_text()
+        driver = (ROOT / "image/qualification/landlock.py").read_text()
+        status_server = (ROOT / "image/qualification/status_server.py").read_text()
+        atomic_hosted = (ROOT / "image/atomic/hosted.py").read_text()
+        landlock_hosted = (ROOT / "image/qualification/hosted.py").read_text()
+        runner = settings("l.service")
+        relay = settings("r.service")
+        orchestrator = settings("o.service")
+        diagnostic = settings("d.service")
+        mount = settings("m.service")
+        prepare = settings("p.service")
+        activation = settings("u.service")
+        status = settings("q.service")
+        fstab = (ROOT / "image/qualification/fstab.extra").read_text()
         wrapper = (ROOT / "scripts/check-landlock-qualification.sh").read_text()
+        preflight_wrapper = (ROOT / "scripts/check-atomic-image.sh").read_text()
         container_wrapper = (ROOT / "scripts/check-container-qualification.sh").read_text()
-        atomic = (ROOT / "image/atomic/hosted.py").read_text()
+        documentation = (ROOT / "image/qualification/README.md").read_text()
+        atomic = atomic_hosted
         workflow = (ROOT / ".github/workflows/landlock-qualification.yml").read_text()
-        self.assertIn("time.monotonic() - started >= 5700", boot)
-        self.assertIn("RuntimeMaxSec=95min", service)
-        self.assertIn("RuntimeMaxSec=145min", wrapper)
+        self.assertIn("time.monotonic() - started >= QEMU_TIMEOUT_SECONDS", boot)
+
+        def function(tree, name):
+            return next(
+                node for node in ast.walk(tree)
+                if isinstance(node, ast.FunctionDef) and node.name == name)
+
+        def call_timeout(node, attribute):
+            call = next(
+                item for item in ast.walk(node)
+                if (isinstance(item, ast.Call)
+                    and isinstance(item.func, ast.Attribute)
+                    and item.func.attr == attribute))
+            return ast.literal_eval(next(
+                keyword.value for keyword in call.keywords
+                if keyword.arg == "timeout"))
+
+        driver_tree = ast.parse(driver)
+        command_timeout = call_timeout(
+            function(driver_tree, "command_output"), "check_output")
+        host_details = function(driver_tree, "host_details")
+        host_command_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "command_output"
+            for node in ast.walk(host_details))
+        container_check_timeout = call_timeout(host_details, "run")
+        source_validator = function(driver_tree, "validate_source")
+        source_command_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "command_output"
+            for node in ast.walk(source_validator))
+        status_client = function(driver_tree, "read_bootc_status")
+        status_operation_timeout = ast.literal_eval(next(
+            node.args[0] for node in ast.walk(status_client)
+            if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "settimeout")))
+        self.assertIn("deadline = time.monotonic() + 120", driver)
+        driver_main = function(driver_tree, "main")
+        source_validation_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "validate_source"
+            for node in ast.walk(driver_main))
+        status_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "read_bootc_status"
+            for node in ast.walk(driver_main))
+        native_driver_timeouts = [
+            ast.literal_eval(node.args[2]) for node in ast.walk(driver_main)
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "run_driver")
+        ]
+        self.assertEqual((command_timeout, host_command_calls,
+                          container_check_timeout, source_command_calls,
+                          source_validation_calls, status_operation_timeout,
+                          status_calls, native_driver_timeouts),
+                         (30, 2, 10, 2, 2, 120, 2, [180, 5400]))
+        bounded_driver_budget = (
+            command_timeout * (host_command_calls
+                               + source_command_calls * source_validation_calls)
+            + container_check_timeout
+            + status_operation_timeout * status_calls
+            + sum(native_driver_timeouts))
+        self.assertEqual(bounded_driver_budget, 6010)
+        driver_local_work_margin = DRIVER_TIMEOUT_SECONDS - bounded_driver_budget
+        self.assertEqual(driver_local_work_margin, 230)
+        self.assertGreaterEqual(driver_local_work_margin, 180)
+
+        status_tree = ast.parse(status_server)
+        status_accept_timeout = ast.literal_eval(next(
+            node.args[0] for node in ast.walk(function(status_tree, "serve"))
+            if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "settimeout")))
+        between_status_requests = (
+            sum(native_driver_timeouts) + source_command_calls * command_timeout)
+        self.assertEqual((status_accept_timeout, between_status_requests),
+                         (6000, 5640))
+        self.assertGreaterEqual(
+            status_accept_timeout - between_status_requests,
+            driver_local_work_margin)
+
+        guest_tree = ast.parse(guest)
+        guest_main = function(guest_tree, "main")
+        manager_timeout = call_timeout(guest_main, "run")
+        wait_socket = function(guest_tree, "wait_status_socket")
+        socket_wait_timeout = ast.literal_eval(next(
+            node.right for node in ast.walk(wait_socket)
+            if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+                and isinstance(node.right, ast.Constant))))
+        runner_timeout = int(runner["TimeoutStartSec"][0])
+        relay_timeout = int(relay["TimeoutStartSec"][0])
+        orchestrator_timeout = int(orchestrator["TimeoutStartSec"][0])
+        runner_margin = (runner_timeout - DRIVER_TIMEOUT_SECONDS
+                         - DRIVER_KILL_TIMEOUT_SECONDS
+                         - manager_timeout - socket_wait_timeout)
+        self.assertEqual((manager_timeout, socket_wait_timeout, runner_margin),
+                         (20, 30, 115))
+        self.assertGreaterEqual(runner_margin, 90)
+        units = (diagnostic, mount, prepare, activation, status, runner, relay)
+        activation_budget = sum(int(unit["TimeoutStartSec"][0]) for unit in units)
+        stop_budget = sum(int(unit["TimeoutStopSec"][0]) for unit in units)
+        device_budget = int(fstab.split("x-systemd.device-timeout=", 1)[1].split("s", 1)[0])
+        orchestrator_margin = (orchestrator_timeout - activation_budget
+                               - stop_budget - device_budget)
+        self.assertEqual((activation_budget, stop_budget, device_budget,
+                          orchestrator_margin), (6975, 100, 30, 155))
+        self.assertGreaterEqual(orchestrator_margin, 120)
+        self.assertGreaterEqual(QEMU_TIMEOUT_SECONDS - orchestrator_timeout, 120)
+        self.assertGreaterEqual(TIMEOUT_SECONDS - QEMU_TIMEOUT_SECONDS, 120)
+        self.assertEqual(status["RuntimeMaxSec"], ["115min"])
+        self.assertGreaterEqual(
+            int(status["RuntimeMaxSec"][0].removesuffix("min")) * 60
+            - runner_timeout, 120)
+
+        def run_timeouts(source, default_timeout):
+            calls = {}
+            for node in ast.walk(ast.parse(source)):
+                if (not isinstance(node, ast.Call)
+                        or not isinstance(node.func, ast.Name)
+                        or node.func.id != "run" or not node.args
+                        or not isinstance(node.args[0], ast.Constant)
+                        or not isinstance(node.args[0].value, str)):
+                    continue
+                timeout = default_timeout
+                if len(node.args) >= 3:
+                    try:
+                        timeout = ast.literal_eval(node.args[2])
+                    except (ValueError, TypeError):
+                        continue
+                if type(timeout) is int:
+                    calls[node.args[0].value] = timeout
+            return calls
+
+        atomic_tree = ast.parse(atomic_hosted)
+        landlock_tree = ast.parse(landlock_hosted)
+        shared_runner = next(
+            node for node in ast.walk(atomic_tree)
+            if (isinstance(node, ast.FunctionDef) and node.name == "run"
+                and [argument.arg for argument in node.args.args]
+                == ["name", "command", "timeout", "check"])
+        )
+        shared_timeout = ast.literal_eval(shared_runner.args.defaults[0])
+        self.assertEqual(shared_timeout, 60)
+        git_function = next(
+            node for node in ast.walk(landlock_tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_git")
+        git_subprocess = next(
+            node for node in ast.walk(git_function)
+            if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "check_output"))
+        git_timeout = ast.literal_eval(next(
+            keyword.value for keyword in git_subprocess.keywords
+            if keyword.arg == "timeout"))
+        source_validator = next(
+            node for node in ast.walk(landlock_tree)
+            if (isinstance(node, ast.FunctionDef)
+                and node.name == "validate_source_checkout"))
+        source_git_calls = [
+            node for node in ast.walk(source_validator)
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "_git")
+        ]
+        self.assertEqual((git_timeout, len(source_git_calls)), (120, 4))
+        source_checkout_budget = git_timeout * len(source_git_calls)
+        atomic_timeouts = run_timeouts(atomic_hosted, shared_timeout)
+        landlock_timeouts = run_timeouts(landlock_hosted, shared_timeout)
+        predecessor_timeouts = {
+            name: atomic_timeouts[name]
+            for name in (
+                "load-image", "inspect-image", "sign-source", "install",
+                "disk-loops-after-install", "boot",
+            )
+        }
+        predecessor_timeouts.update({
+            name: landlock_timeouts[name]
+            for name in (
+                "landlock-source-filesystem",
+                "landlock-source-filesystem-identity",
+            )
+        })
+        self.assertEqual(predecessor_timeouts, {
+            "load-image": 1800,
+            "inspect-image": 60,
+            "sign-source": 480,
+            "install": 2400,
+            "disk-loops-after-install": 60,
+            "boot": 960,
+            "landlock-source-filesystem": 600,
+            "landlock-source-filesystem-identity": 30,
+        })
+        predecessor_budget = (
+            sum(predecessor_timeouts.values()) + source_checkout_budget)
+        self.assertEqual(predecessor_budget, 6870)
+        cleanup_timeouts = {
+            name: atomic_timeouts[name]
+            for name in (
+                "disk-loops-cleanup", "disk-loops-absent", "remove-image",
+                "image-absent",
+            )
+        }
+        self.assertEqual(cleanup_timeouts, {
+            "disk-loops-cleanup": 60,
+            "disk-loops-absent": 60,
+            "remove-image": 300,
+            "image-absent": 60,
+        })
+        atomic_containers = re.findall(
+            r"container='([^']+)';containers\.append\(container\)", atomic_hosted)
+        self.assertEqual(atomic_containers, [
+            "symbi-atomic-signer", "symbi-atomic-installer", "symbi-atomic-qemu",
+        ])
+        self.assertIn('name = "symbi-landlock-qemu"', landlock_hosted)
+        self.assertIn("containers.append(name)", landlock_hosted)
+        container_cleanup_budget = (
+            (len(atomic_containers) + 1) * 2 * shared_timeout)
+        supporting_cleanup_budget = (
+            container_cleanup_budget + sum(cleanup_timeouts.values()))
+        self.assertEqual(supporting_cleanup_budget, 960)
+
+        unit_match = re.search(r"RuntimeMaxSec=([0-9]+)min", wrapper)
+        selected_step_match = re.search(
+            r"(?m)^      - name: Run the selected fail-closed native gate\n"
+            r"        timeout-minutes: ([0-9]+)$", workflow)
+        job_match = re.search(
+            r"(?m)^    timeout-minutes: ([0-9]+)$", workflow)
+        self.assertIsNotNone(unit_match)
+        self.assertIsNotNone(selected_step_match)
+        self.assertIsNotNone(job_match)
+        unit_minutes = int(unit_match.group(1))
+        selected_step_minutes = int(selected_step_match.group(1))
+        job_minutes = int(job_match.group(1))
+        self.assertEqual((unit_minutes, selected_step_minutes, job_minutes),
+                         (300, 315, 360))
+        unit_local_work_margin = (
+            unit_minutes * 60 - predecessor_budget
+            - TIMEOUT_SECONDS - supporting_cleanup_budget)
+        self.assertEqual(unit_local_work_margin, 2550)
+        self.assertGreaterEqual(unit_local_work_margin, 40 * 60)
+        self.assertGreaterEqual(
+            selected_step_minutes * 60 - unit_minutes * 60, 15 * 60)
+        preflight_match = re.search(
+            r"(?s)prepare\).*?RuntimeMaxSec=([0-9]+)min",
+            preflight_wrapper)
+        self.assertIsNotNone(preflight_match)
+        preflight_minutes = int(preflight_match.group(1))
+        transfer_timeouts = [int(value) for value in re.findall(
+            r"(?m)^\s+timeout ([0-9]+) gh api ", workflow)]
+        self.assertEqual(transfer_timeouts, [30, 900])
+        workflow_predecessor_budget = (
+            preflight_minutes * 60 + sum(transfer_timeouts))
+        job_local_work_margin = (
+            job_minutes * 60 - selected_step_minutes * 60
+            - workflow_predecessor_budget)
+        self.assertEqual(job_local_work_margin, 870)
+        self.assertGreaterEqual(
+            job_local_work_margin, 10 * 60)
         self.assertIn("MemoryHigh=4G", wrapper)
         self.assertIn("MemoryMax=5G", wrapper)
         self.assertIn("MemoryMax=4G", container_wrapper)
         self.assertIn("LANDLOCK_PARENT_LIMITS = {'memory.high':'4294967296','memory.max':'5368709120'", atomic)
         self.assertIn("LANDLOCK_PARENT_LIMITS if qualification=='landlock'", atomic)
-        self.assertIn("timeout-minutes: 300", workflow)
+        self.assertIn("timeout-minutes: 360", workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertNotIn("card/P0-04-source-device-fix", workflow)
+        for current_bound in (
+                "6,010 seconds", "6,240-second", "6,420-second",
+                "6,000-second", "7,260-second", "7,440-second",
+                "7,620-second"):
+            self.assertIn(current_bound, documentation)
+        self.assertNotIn("5,520-second", documentation)
+        self.assertNotIn("5,700-second", documentation)
+        self.assertIn(
+            "require manual dispatch", " ".join(documentation.split()))
 
     def test_bounded_public_report_is_authenticated_and_expanded(self):
         report = self.report()
@@ -2017,12 +2636,106 @@ class HostedLandlock(unittest.TestCase):
                                       "2" * 64, "3" * 64)
         self.assertEqual(files, {"platform.json": b'{"passed":true}\n'})
 
+    def test_privileged_relay_accepts_only_canonical_bound_reports(self):
+        report = self.report()
+        raw = (json.dumps(report, sort_keys=True) + "\n").encode()
+        bindings = self.relay_bindings()
+        self.assertTrue(validate_relay_report(raw, bindings)["passed"])
+        with self.assertRaisesRegex(ValueError, "canonical JSON"):
+            validate_relay_report(json.dumps(report).encode() + b"\n", bindings)
+        duplicate = raw.replace(b'{"artifacts":', b'{"schema":1,"artifacts":', 1)
+        with self.assertRaisesRegex(ValueError, "duplicate qualification report key"):
+            validate_relay_report(duplicate, bindings)
+        failed = copy.deepcopy(report)
+        failed["passed"] = False
+        failed["qualified"] = False
+        for key in set(failed) - set(bindings["base"]) - {"passed", "qualified"}:
+            failed.pop(key)
+        failed["failure"] = "qualification-runner-failed"
+        self.assertFalse(validate_relay_report(
+            (json.dumps(failed, sort_keys=True) + "\n").encode(), bindings)["passed"])
+        failed.pop("failure")
+        with self.assertRaisesRegex(ValueError, "failure schema"):
+            validate_relay_report((json.dumps(failed, sort_keys=True) + "\n").encode(),
+                                  bindings)
+
+    def test_relay_rejects_extra_private_fields_and_wrong_bindings(self):
+        bindings = self.relay_bindings()
+        for mutation in ("extra", "nonce", "source", "image", "artifact-extra",
+                         "private-artifact"):
+            report = self.report()
+            if mutation == "extra":
+                report["unexpected_private"] = "secret"
+            elif mutation == "nonce":
+                report["nonce"] = "0" * 32
+            elif mutation == "source":
+                report["source_revision"] = "0" * 40
+            elif mutation == "image":
+                report["image_ref"] = "ghcr.io/thirdkeyai/symbiont-os@sha256:" + "0" * 64
+            elif mutation == "artifact-extra":
+                report["artifacts"]["platform.json"]["private"] = "secret"
+            else:
+                item = report["artifacts"].pop("platform.json")
+                digest = report["summary"]["public_reports"].pop("platform.json")
+                report["artifacts"]["private-actions/key.pem"] = item
+                report["summary"]["public_reports"]["private-actions/key.pem"] = digest
+            raw = (json.dumps(report, sort_keys=True) + "\n").encode()
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                validate_relay_report(raw, bindings)
+
+    def test_relay_synthesizes_exact_failure_when_spool_is_missing_or_invalid(self):
+        bindings = self.relay_bindings()
+        written = []
+        for error, expected_failure in (
+                (FileNotFoundError("missing"), FAILURE_MISSING_REPORT),
+                (ValueError("unsafe"), FAILURE_INVALID_REPORT)):
+            with self.subTest(error=type(error).__name__):
+                report = relay_once(bindings, reader=mock.Mock(side_effect=error),
+                                    opener=lambda: 7,
+                                    writer=lambda descriptor, raw: written.append(
+                                        (descriptor, validate_relay_report(raw, bindings))),
+                                    closer=lambda _descriptor: None)
+                self.assertEqual(set(report),
+                                 set(bindings["base"]) | {"passed", "qualified", "failure"})
+                self.assertEqual(report["failure"], expected_failure)
+                self.assertFalse(report["passed"])
+        self.assertEqual([item[1]["failure"] for item in written],
+                         [FAILURE_MISSING_REPORT, FAILURE_INVALID_REPORT])
+
+    def test_driver_timeout_is_bounded_and_becomes_a_fixed_failure(self):
+        child = mock.Mock(pid=123, returncode=-signal.SIGKILL)
+        child.communicate.side_effect = [
+            subprocess.TimeoutExpired(["driver"], DRIVER_TIMEOUT_SECONDS),
+            (b"", b""),
+        ]
+        with mock.patch("image.qualification.guest.os.killpg") as kill:
+            with self.assertRaisesRegex(ValueError, "exceeded"):
+                execute_driver(["driver"], {}, popen=lambda *args, **kwargs: child)
+        kill.assert_called_once_with(123, signal.SIGKILL)
+        self.assertEqual(child.communicate.call_args_list, [
+            mock.call(timeout=DRIVER_TIMEOUT_SECONDS),
+            mock.call(timeout=DRIVER_KILL_TIMEOUT_SECONDS),
+        ])
+
     def test_validator_hash_substitution_is_rejected(self):
         report = self.report()
         report["validator_sha256"] = "0" * 64
         with self.assertRaisesRegex(ValueError, "unbound, incomplete or falsely qualified"):
             validate_guest_report(report, self.expected(), "f" * 64, "1" * 64,
                                   "2" * 64, "3" * 64)
+
+    def test_outer_validator_rejects_unexpected_fields_before_retention(self):
+        for mutation in ("top-level", "summary", "artifact"):
+            report = self.report()
+            if mutation == "top-level":
+                report["unexpected_private"] = "secret"
+            elif mutation == "summary":
+                report["summary"]["private"] = "secret"
+            else:
+                report["artifacts"]["platform.json"]["private"] = "secret"
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                validate_guest_report(report, self.expected(), "f" * 64, "1" * 64,
+                                      "2" * 64, "3" * 64)
 
     def test_private_changed_or_excessive_report_is_rejected(self):
         cases = []
@@ -2096,6 +2809,22 @@ class HostedLandlock(unittest.TestCase):
         self.assertIn("branches: [main, card/P0-04-hosted-fix]", workflow)
         self.assertIn("cancel-in-progress: true", workflow)
         self.assertIn("include-hidden-files: true", workflow)
+
+    def test_container_probe_security_gates_survive_optimized_python(self):
+        source = (ROOT / "image/qualification/containers.py").read_text()
+        module = ast.parse(source, filename="image/qualification/containers.py")
+        payload = None
+        for node in module.body:
+            if (isinstance(node, ast.Assign)
+                    and any(isinstance(target, ast.Name)
+                            and target.id == "PAYLOAD"
+                            for target in node.targets)):
+                payload = ast.literal_eval(node.value)
+                break
+        self.assertIsInstance(payload, str)
+        tree = ast.parse(payload, filename="container-smoke-payload.py")
+        self.assertFalse(any(isinstance(node, ast.Assert) for node in ast.walk(tree)))
+        compile(payload, "container-smoke-payload.py", "exec", optimize=2)
 
 
 if __name__ == "__main__":

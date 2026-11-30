@@ -30,7 +30,10 @@ are not a qualification of Symbiont, Fedora or any sandbox.
    `/run/symbi-qualification/status.sock`. The root `q.service` accepts exactly
    two connections and can execute only `/usr/bin/bootc status --json`; it has a
    private PID/mount/network namespace, only `CAP_SYS_ADMIN`, bounded output and
-   no request protocol. It never grants sudo or root execution to the runtime.
+   no request protocol. A client outside that private PID namespace has PID 0 in
+   the collector's `SO_PEERCRED` view, while its UID and GID remain available;
+   the fixed-output socket authorizes the non-root client by UID. It never grants
+   sudo or root execution to the runtime.
    The collector accepts OSTree; composefs needs separate digest semantics
    qualification before support is added.
 5. Run the driver below using the authenticated binary digest and expected ABI
@@ -227,19 +230,40 @@ fails, bounded regular evidence is retained without either private leaf, and
 the root parent removes its identity-bound private storage only after verifying
 exact Podman-container absence.
 
-Before the fixed 30-second by-id device wait can fail, a credential-free,
-image-owned helper records one diagnostic-only JSON line on the retained serial
-console. It inventories at most eight whole disks from a bounded 64-entry sysfs
-view and records their read-only state, parent and event serials, transport
-subsystem and driver, exact uevent properties, and bounded `udevadm info`
-properties and hashes. It also records the installed rule hash and shape, the
-fixed link before and after a ten-second settle, and whether udev's database
-mentions that link. The record keeps `qualified` and `selector_applied` false;
-it neither creates a link nor chooses a kernel device, and the mount still
-requires only `/dev/disk/by-id/virtio-SYMBIQUAL`.
-The controller treats this record as optional failure context: malformed or
-missing diagnostics cannot replace the primary failure or prevent final cgroup
-and result retention. Process-control interrupts still propagate.
+The installed disk already requests `o.service` from the multi-user boot. For
+the second boot, firmware supplies a qualification-specific `o.service`. It
+synchronously starts the diagnostic service, whose own ordering waits for the
+real-root udev trigger, and only after that service completes starts the
+complete Landlock chain. The controller is credential-free, invokes no shell,
+retains an empty capability set and has no writable sysfs path. It does not
+retrigger device events. The Landlock runner is a bounded oneshot: its result is
+ignored only long enough to start the fixed report relay. The guest driver's
+6,010 seconds of explicit subprocess and socket allowances remain inside its
+6,240-second bound and the 6,420-second service wrapper. The 6,000-second
+between-request status timeout remains inside the status service's 115-minute
+runtime. The guest orchestrator's 7,260-second bound remains inside the
+7,440-second QEMU bound, which remains inside the dedicated host runner's
+7,620-second bound. Any service activation failure terminates the guest with
+`FailureAction=poweroff-force`.
+
+The source fstab entry is required by and ordered before `m.service`, rather
+than being part of `local-fs.target`. This prevents its fixed 30-second device
+job from starting before udev discovery. `m.service` independently
+requires the completed diagnostic and the mount. The mount still accepts only
+`/dev/disk/by-id/virtio-SYMBIQUAL`; the verifier then requires the exact event
+serial, virtio transport and driver, read-only device, ext4 identity, secure
+mount flags and authenticated source manifest. No kernel-name or device-order
+fallback is available.
+
+The credential-free, image-owned diagnostic records one JSON line on the
+retained serial console. It inventories at most eight whole disks from a
+bounded 64-entry sysfs view and records their read-only state, parent and event
+serials, transport subsystem and driver, exact uevent properties, bounded
+`udevadm info` properties and hashes, the installed rule, and the fixed link.
+The record keeps `qualified` and `selector_applied` false; it cannot create a
+link or choose a device. The controller treats it as optional failure context:
+malformed or missing diagnostics cannot replace the primary failure or prevent
+final cgroup and result retention. Process-control interrupts still propagate.
 
 When executable-link access remains denied, the kernel signals above cannot
 distinguish a same-task re-exec with identical argv. The authenticated QEMU
@@ -256,11 +280,24 @@ key-like names, malformed compression and mismatched hashes before writing the
 artifact directory. It opens every retained path component with `O_NOFOLLOW`, so
 a report cannot disguise a private path behind a parent symlink. Raw stdout and
 stderr from the outer qualification wrapper never cross the guest channel; only
-their byte counts and hashes do. Automatic execution is limited to `main`, with
-manual dispatch available for a review branch, and stale runs are canceled. The
-workflow uses an ephemeral CI fixture signature for the local install source, so
+their byte counts and hashes do. Matching-path pushes to `main` and the
+configured `card/P0-04-hosted-fix` branch pattern execute automatically. Other
+review branches, including `card/P0-04-source-device-fix`, require manual
+dispatch; stale runs are canceled. The workflow uses an ephemeral CI fixture
+signature for the local install source, so
 even a passing run is native development-image qualification, not release-signature
 or OS-release approval.
+
+The unprivileged runner retains `PrivateDevices=yes` and never sees the virtio
+report device. It atomically writes one canonical, bounded report into a new
+UID-owned spool directory. After that oneshot has stopped, a separate root relay
+descriptor-reads the regular file with no-follow and identity checks. The relay
+has an empty capability set, no writable filesystem path, a closed device policy,
+and a single write-only exception for the named `org.symbi.qualification` port.
+It validates the report's base bindings, opens only the root-owned direct
+character-device target of that fixed udev link, and applies a 15-second
+nonblocking write deadline. Poweroff is attached to the relay, so both passing
+and failing reports can reach the outer validator before the disposable VM exits.
 
 ## Upstream references
 
