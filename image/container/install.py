@@ -18,10 +18,10 @@ PACKAGE_FIELDS = {
     "filename", "bytes", "sha256", "nevra", "vendor", "license",
     "signature_verified", "key_fingerprint",
 }
-# Buildah exposes the RUN leaf's inherited PID limit as ``max``. This does not
-# remove the limit: the hosted controller places the complete build tree below
-# and verifies an exact 128-task parent. The leaf value must never be treated as
-# independent process authority.
+# Buildah exposes the RUN leaf-local PID limit as ``max``. This does not remove
+# the effective limit: the hosted controller places the complete build tree
+# below and verifies an exact 128-task parent. The leaf value must never be
+# treated as independent process authority.
 LIMITS = {"memory.max": "2147483648", "memory.swap.max": "0",
           "cpu.max": "100000 100000", "pids.max": "max"}
 MAX_CGROUP_PATH_BYTES = 4096

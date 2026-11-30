@@ -19,9 +19,9 @@ EXPECTED_LIMITS = {
     "memory.max": "2147483648", "memory.swap.max": "0",
     "cpu.max": "100000 100000", "pids.max": "128",
 }
-# The Buildah RUN leaf exposes its inherited value as ``max``. Acceptance also
-# requires the exact canonical descendant path and the separate 128-task parent
-# record; this leaf record alone never establishes the effective PID ceiling.
+# The Buildah RUN leaf-local value is ``max``. Acceptance also requires the exact
+# canonical descendant path and the separate 128-task parent record; this leaf
+# record alone never establishes the effective PID ceiling.
 INSTALL_DIRECT_LIMITS = {
     "memory.max": "2147483648", "memory.swap.max": "0",
     "cpu.max": "100000 100000", "pids.max": "max",
