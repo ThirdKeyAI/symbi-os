@@ -7,8 +7,8 @@ import re
 USERNAME = "symbi-preview"
 ARTIFACT_NAME = "symbi-os-highly-experimental-desktop-preview.qcow2"
 VIRTUAL_DISK_BYTES = 24 * 1024**3
-GUEST_BOOT_TIMEOUT_SECONDS = 8 * 60
-HOST_BOOT_BUDGET_SECONDS = 10 * 60
+GUEST_BOOT_TIMEOUT_SECONDS = 12 * 60
+HOST_BOOT_BUDGET_SECONDS = 14 * 60
 PRODUCER_TIMEOUT_SECONDS = 45 * 60
 SCOPE = (
     "HIGHLY EXPERIMENTAL offline desktop preview; no release, signature, "
@@ -170,6 +170,7 @@ def installer_arguments(manifest_digest):
         "--enforce-container-sigpolicy", "--filesystem=btrfs", "--generic-image",
         "--via-loopback", "--karg=console=ttyS0,115200n8", "--karg=selinux=1",
         "--karg=enforcing=1", "--karg=systemd.unit=graphical.target",
+        "--karg=systemd.wants=v.service",
         "/output/atomic.raw",
     ]
 

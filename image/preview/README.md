@@ -27,15 +27,15 @@ and waits only for:
 - the exact `/usr/lib/symbi/hyprland/bin/Hyprland` executable to run with all four
   Linux UID fields equal to 1000.
 
-The guest gets eight minutes to complete and power off. QEMU starts paused while
+The guest gets twelve minutes to complete and power off. QEMU starts paused while
 the producer binds the private QMP socket to the direct child process, completes
 the bounded greeting and capability handshake, and then resumes the x86/q35 guest.
 Success requires the terminal QMP event `SHUTDOWN` with `guest=true` and
 `reason=guest-shutdown`, followed by QEMU exit zero. Reset, reboot
 (`guest-reset`), panic, watchdog, stop, malformed evidence, premature EOF and exit
 without that event all fail closed. The normalized shutdown event is included in
-the source-bound receipt. Its surrounding boot phase keeps a ten-minute cleanup
-margin. After that proven guest poweroff, the producer compresses the disk as
+the source-bound receipt. Its surrounding boot phase records a fourteen-minute
+host budget. After that proven guest poweroff, the producer compresses the disk as
 qcow2, runs `qemu-img check`, records the exact byte length and SHA-256, and
 retains it for two days. Success and failure both produce one compact source-bound
 receipt. The provisioner and observer can emit one canonical, 4 KiB maximum
@@ -47,6 +47,23 @@ fixed states. These frames are debugging hints from the disposable guest, not an
 independent trust boundary: a compromised guest can forge them, while the binding
 only prevents stale or cross-run attribution. Raw guest and controller logs,
 exception text, commands, paths and environment values are not uploaded.
+
+The installer also retains the weak kernel argument
+`systemd.wants=v.service`. This uses the hosted-proven installed-want mechanism
+to make the transient verifier enter the final systemd transaction; the verifier
+in turn requires the transient provisioner. Those two units exist only while the preview
+producer supplies them through firmware. On later user boots the absent weak want
+may be logged, while `graphical.target` continues. Do not add or inject another
+unit named `v.service` into this disposable image. The persistent preview-only
+want is an accepted limitation of this **HIGHLY EXPERIMENTAL** handoff and is not
+permitted in a release or qualification artifact.
+
+Both transient units power the guest off if systemd reports a service failure, so
+missing credentials and early verifier failures do not consume the full deadline.
+The host still requires a bound validated-success frame; a failure-triggered
+poweroff cannot satisfy the preview gate. The twelve-minute guest deadline closes
+the TCG budget around up to two minutes of provisioning, seven minutes of verifier
+service time, report emission, and slow graphical boot.
 
 Every OS, release, signature, security, containment, update, rollback, Landlock
 and container qualification flag is false. This path does not check the complete

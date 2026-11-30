@@ -91,8 +91,8 @@ class DesktopPreviewContractTests(unittest.TestCase):
                                             HOST_BOOT_BUDGET_SECONDS,
                                             qemu_arguments)
         command = qemu_arguments()
-        self.assertEqual(GUEST_BOOT_TIMEOUT_SECONDS, 8 * 60)
-        self.assertEqual(HOST_BOOT_BUDGET_SECONDS, 10 * 60)
+        self.assertEqual(GUEST_BOOT_TIMEOUT_SECONDS, 12 * 60)
+        self.assertEqual(HOST_BOOT_BUDGET_SECONDS, 14 * 60)
         self.assertIn("-net", command)
         self.assertEqual(command[command.index("-net") + 1], "none")
         self.assertNotIn("user", command)
@@ -101,6 +101,19 @@ class DesktopPreviewContractTests(unittest.TestCase):
             command[command.index("-qmp") + 1],
             "unix:/output/private/qmp.sock,server=on,wait=off",
         )
+
+    def test_installer_uses_an_installed_verifier_boot_want(self):
+        from image.preview.contract import installer_arguments, qemu_arguments
+        command = installer_arguments("sha256:" + "a" * 64)
+        self.assertEqual(command.count("--karg=systemd.wants=v.service"), 1)
+        self.assertNotIn("--karg=systemd.wants=p.service", command)
+        self.assertTrue(any(
+            value.startswith(
+                "type=11,value=io.systemd.credential.binary:"
+                "systemd.unit-dropin.graphical.target~symbi-preview="
+            )
+            for value in qemu_arguments()
+        ))
 
     def test_success_receipt_stays_preview_only(self):
         from image.preview.contract import (ARTIFACT_NAME, build_success_receipt,
@@ -855,7 +868,7 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
             'run(["/usr/bin/systemctl", "enable", "sddm.service"])', source,
         )
 
-    def test_only_successful_verification_powers_off_the_guest(self):
+    def test_guest_powers_off_after_success_or_service_failure(self):
         provisioner = [
             line.strip()
             for line in (ROOT / "image/preview/p.service").read_text().splitlines()
@@ -866,7 +879,7 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
         ]
         self.assertIn("OnFailure=poweroff.target", provisioner)
         self.assertIn("SuccessAction=poweroff", verifier)
-        self.assertFalse(any(line.startswith("OnFailure=") for line in verifier))
+        self.assertIn("OnFailure=poweroff.target", verifier)
 
     def test_fixture_account_is_locked_and_non_admin(self):
         provision = (ROOT / "image/preview/provision.py").read_text()
