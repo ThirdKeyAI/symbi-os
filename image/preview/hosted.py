@@ -30,6 +30,21 @@ ARTIFACT_DIRECTORY = ".cache/desktop-preview-artifact"
 EVIDENCE_DIRECTORY = ".cache/desktop-preview-evidence"
 
 
+def _display_runtime_absent(run_id, run_attempt, runtime_root=Path("/run")):
+    """Fail closed if systemd did not remove the private Xvfb runtime."""
+    if (type(run_id) is not int or type(run_attempt) is not int
+            or run_id < 1 or run_attempt < 1):
+        raise ValueError("Invalid desktop-preview workflow identity")
+    path = Path(runtime_root) / f"symbi-preview-{run_id}-{run_attempt}-display"
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def _hosted_display(environ=None, socket_root=Path("/tmp/.X11-unix")):
     """Validate the private Xvfb endpoint created by the hosted wrapper."""
     environ = os.environ if environ is None else environ
@@ -449,6 +464,7 @@ def finalize(root):
         and preview.get("preview_passed") is True
         and preview.get("source_binding") == source
         and preview.get("qualification") == qualification_claims()
+        and _display_runtime_absent(run_id, run_attempt)
     )
     artifact_directory = root / ARTIFACT_DIRECTORY
     if success:

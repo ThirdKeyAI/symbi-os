@@ -148,6 +148,23 @@ class DesktopPreviewContractTests(unittest.TestCase):
                     socket_root,
                 )
 
+    def test_display_runtime_must_be_absent_before_success_finalization(self):
+        from image.preview.hosted import _display_runtime_absent
+
+        with tempfile.TemporaryDirectory() as raw:
+            runtime_root = Path(raw)
+            runtime = runtime_root / "symbi-preview-7-2-display"
+            self.assertTrue(_display_runtime_absent(7, 2, runtime_root))
+            runtime.mkdir()
+            self.assertFalse(_display_runtime_absent(7, 2, runtime_root))
+            runtime.rmdir()
+            runtime.symlink_to(runtime_root / "missing")
+            self.assertFalse(_display_runtime_absent(7, 2, runtime_root))
+        for run_id, run_attempt in ((0, 1), (1, 0), (True, 1), (1, False)):
+            with self.subTest(run_id=run_id, run_attempt=run_attempt):
+                with self.assertRaises(ValueError):
+                    _display_runtime_absent(run_id, run_attempt, Path("/run"))
+
     def test_readiness_failures_distinguish_each_missing_component(self):
         from image.preview.verify import readiness_failure_code
 
@@ -994,7 +1011,12 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
         self.assertIn("CPUQuota=200%", wrapper)
         self.assertIn("TasksMax=256", wrapper)
         self.assertIn("--property=UMask=0077", wrapper)
+        self.assertIn('--property="RuntimeDirectory=$display_runtime"', wrapper)
+        self.assertIn("--property=RuntimeDirectoryMode=0700", wrapper)
         self.assertIn("/usr/bin/xvfb-run --auto-servernum", wrapper)
+        self.assertIn('--error-file="$display_error"', wrapper)
+        self.assertNotIn("--error-file=/dev/stderr", wrapper)
+        self.assertIn("Desktop-preview display runtime was not removed.", wrapper)
         self.assertIn("-screen 0 640x480x24 -nolisten tcp", wrapper)
         self.assertNotIn("apt-get", wrapper)
 

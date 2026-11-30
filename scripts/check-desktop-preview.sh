@@ -30,10 +30,18 @@ for path in \
   }
 done
 unit="symbi-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+display_runtime="${unit}-display"
+display_directory="/run/${display_runtime}"
+display_error="${display_directory}/xvfb.log"
+[[ ! -e $display_directory && ! -L $display_directory ]] || {
+  echo 'Desktop-preview display runtime path must be new.' >&2
+  exit 3
+}
 set +e
 sudo systemd-run --unit="$unit" --wait --quiet --collect --working-directory="$root" \
   --property=Type=oneshot --property=OOMPolicy=stop \
   --property=UMask=0077 \
+  --property="RuntimeDirectory=$display_runtime" --property=RuntimeDirectoryMode=0700 \
   --property=MemoryMax=5G --property=MemorySwapMax=0 --property=CPUQuota=200% \
   --property=TasksMax=256 --property=RuntimeMaxSec=85min \
   --property=TimeoutStartSec=85min --property=TimeoutStopSec=30s \
@@ -43,11 +51,15 @@ sudo systemd-run --unit="$unit" --wait --quiet --collect --working-directory="$r
   GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted "GITHUB_SHA=$source_commit" \
   GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
   SYMBI_IMAGE_VARIANT=generic SYMBI_QUALIFICATION=preview PYTHONDONTWRITEBYTECODE=1 \
-  /usr/bin/xvfb-run --auto-servernum --error-file=/dev/stderr \
+  /usr/bin/xvfb-run --auto-servernum --error-file="$display_error" \
   --server-args='-screen 0 640x480x24 -nolisten tcp' \
   python3 -m image.atomic.hosted
 unit_status=$?
 set -e
+if [[ -e $display_directory || -L $display_directory ]]; then
+  echo 'Desktop-preview display runtime was not removed.' >&2
+  unit_status=1
+fi
 sudo /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   PYTHONPATH="$root" PYTHONDONTWRITEBYTECODE=1 "GITHUB_SHA=$source_commit" \
   "GITHUB_RUN_ID=$GITHUB_RUN_ID" "GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT" \
