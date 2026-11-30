@@ -70,6 +70,11 @@ PRODUCER_FAILURE_PHASES = frozenset({
     "initialization", "input-validation", "raw-conversion", "first-boot",
     "guest-report", "artifact-compression", "artifact-validation",
 })
+PRODUCER_PROGRESS_OPERATIONS = (
+    "input-validation", "raw-conversion", "first-boot",
+    "guest-report", "artifact-compression", "artifact-check",
+    "artifact-validation",
+)
 PRODUCER_FAILURE_KINDS = frozenset({
     "exception", "qemu-exit", "subprocess-exit", "subprocess-timeout",
     "controller-timeout",
@@ -115,6 +120,22 @@ FAILURE_STATUS_SENTINELS = frozenset({
     f"provision-phase-{outcome}:{phase}"
     for phase in PROVISION_STATUS_PHASES
     for outcome in ("start", "complete", "exit", "timeout", "error")
+} | {
+    f"producer-operation-{outcome}:{operation}"
+    for operation in PRODUCER_PROGRESS_OPERATIONS
+    for outcome in ("start", "complete")
+} | {
+    f"producer-operation-failure:{operation}:{kind}"
+    for operation, kinds in {
+        "input-validation": ("exception", "subprocess-exit", "subprocess-timeout"),
+        "raw-conversion": ("exception", "subprocess-exit", "subprocess-timeout"),
+        "first-boot": ("exception", "qemu-exit", "controller-timeout"),
+        "guest-report": ("exception",),
+        "artifact-compression": ("exception", "subprocess-exit", "subprocess-timeout"),
+        "artifact-check": ("exception", "subprocess-exit", "subprocess-timeout"),
+        "artifact-validation": ("exception", "subprocess-exit", "subprocess-timeout"),
+    }.items()
+    for kind in kinds
 })
 SCOPE = (
     "HIGHLY EXPERIMENTAL offline development appliance; no release, signature, "

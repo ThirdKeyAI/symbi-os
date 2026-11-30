@@ -9,7 +9,7 @@ import time
 
 try:
     from .contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
-                           FIRST_BOOT_TIMEOUT_SECONDS, SCOPE,
+                           FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS, SCOPE,
                            PRODUCER_INITIALIZATION_FAILURE_TYPES,
                            PRODUCER_INITIALIZATION_PHASES,
                            VIRTUAL_DISK_BYTES, failure_record,
@@ -17,7 +17,7 @@ try:
                            validate_guest_report, validate_source_binding)
 except ImportError:  # Copied as a standalone hosted-container program.
     from contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
-                          FIRST_BOOT_TIMEOUT_SECONDS, SCOPE,
+                          FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS, SCOPE,
                           PRODUCER_INITIALIZATION_FAILURE_TYPES,
                           PRODUCER_INITIALIZATION_PHASES,
                           VIRTUAL_DISK_BYTES, failure_record,
@@ -70,6 +70,38 @@ def producer_failure_status(phase, error, child):
         "phase": failed_phase, "kind": kind, "exit_code": exit_code,
         "timeout_seconds": timeout, "qemu_exit_code": qemu_exit,
     }
+
+
+def emit_progress(outcome, operation, kind=None):
+    """Emit one fixed parent-visible marker without exception or guest content."""
+    if outcome == "failure":
+        sentinel = f"producer-operation-failure:{operation}:{kind}"
+    elif kind is None:
+        sentinel = f"producer-operation-{outcome}:{operation}"
+    else:
+        return False
+    if sentinel not in FAILURE_STATUS_SENTINELS:
+        return False
+    raw = ("SYMBI_APPLIANCE_STATUS:" + sentinel + "\n").encode("ascii")
+    written = 0
+    try:
+        while written < len(raw):
+            count = os.write(2, raw[written:])
+            if count <= 0:
+                return False
+            written += count
+    except OSError:
+        return False
+    return True
+
+
+def producer_failure_progress(operation, phase, error, child):
+    """Classify a producer failure and emit only its fixed allowlisted identity."""
+    status = producer_failure_status(phase, error, child)
+    if status["phase"] == "guest-report":
+        operation = "guest-report"
+    emit_progress("failure", operation, status["kind"])
+    return status
 
 
 def _write_initialization_failure(output, phase, error):
@@ -213,6 +245,7 @@ def main():
     result.update({"limits": limits, "command": provision_qemu_arguments()})
     child = None
     phase = "initialization"
+    operation = "initialization"
     work, evidence, public = output / "work", output / "evidence", output / "public"
     try:
         if output.is_symlink() or not output.is_dir() or any(output.iterdir()):
@@ -220,6 +253,8 @@ def main():
         for path in (work, evidence, public):
             path.mkdir(mode=0o700)
         phase = "input-validation"
+        operation = phase
+        emit_progress("start", operation)
         raw = inputs / "atomic.raw"
         if (raw.is_symlink() or not raw.is_file() or raw.stat().st_size != VIRTUAL_DISK_BYTES
                 or sha256(raw) != source["installed_raw_sha256"]):
@@ -232,39 +267,57 @@ def main():
             ["/usr/bin/qemu-system-x86_64", "--version"], text=True, timeout=15)
         result["tools"] = {name: sha256(Path("/usr/bin") / name)
                            for name in ("qemu-system-x86_64", "qemu-img")}
+        emit_progress("complete", operation)
         phase = "raw-conversion"
+        operation = phase
+        emit_progress("start", operation)
         with (evidence / "convert-raw.log").open("x") as log:
             subprocess.run(["/usr/bin/qemu-img", "convert", "-f", "raw", "-O", "qcow2",
                             str(raw), str(work / "provisioned.qcow2")],
                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=1200)
+        emit_progress("complete", operation)
         command = provision_qemu_arguments()
         start = time.monotonic()
         phase = "first-boot"
+        operation = phase
+        emit_progress("start", operation)
         with (evidence / "provision-qemu.log").open("x") as log:
             child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
                                      stderr=subprocess.STDOUT,
                                      env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
                                           "HOME": "/output"})
             elapsed, report = await_first_boot_report(child, start, evidence)
+        emit_progress("complete", operation)
         result["provision_exit_code"] = child.returncode
         result["provision_elapsed_seconds"] = elapsed
+        operation = "guest-report"
+        emit_progress("start", operation)
         report_path = evidence / "guest-report.json"
         validate_guest_report(report, expected, sha256(inputs / "verify.py"),
                               sha256(inputs / "expected.json"))
         if report.get("autologin_sha256") != expected.get("sddm_config_sha256"):
             raise ValueError("Development-only SDDM configuration changed")
+        emit_progress("complete", operation)
         artifact_path = public / ARTIFACT_NAME
         phase = "artifact-compression"
+        operation = phase
+        emit_progress("start", operation)
         with (evidence / "compress-qcow2.log").open("x") as log:
             subprocess.run(["/usr/bin/qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "-c",
                             str(work / "provisioned.qcow2"), str(artifact_path)],
                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=1200)
+            emit_progress("complete", operation)
+            operation = "artifact-check"
+            emit_progress("start", operation)
             subprocess.run(["/usr/bin/qemu-img", "check", "-f", "qcow2", str(artifact_path)],
                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=300)
+        emit_progress("complete", operation)
         phase = "artifact-validation"
+        operation = phase
+        emit_progress("start", operation)
         info = json.loads(subprocess.check_output(
             ["/usr/bin/qemu-img", "info", "--output=json", str(artifact_path)],
             timeout=30, text=True))
@@ -277,6 +330,7 @@ def main():
             "sha256": sha256(artifact_path), "format": "qcow2",
             "compression": "qcow2-zlib-clusters", "virtual_bytes": VIRTUAL_DISK_BYTES,
         }
+        emit_progress("complete", operation)
         result = {
             "schema": 1, "passed": True, "guest_booted": True,
             "graphical_desktop_observed": True, "artifact_retained": True,
@@ -290,7 +344,8 @@ def main():
     except Exception as error:
         result = failure_record(source, type(error).__name__ + ": " + str(error)) | {
             "limits": limits,
-            "producer_status": producer_failure_status(phase, error, child),
+            "producer_status": producer_failure_progress(
+                operation, phase, error, child),
         }
         raise
     finally:

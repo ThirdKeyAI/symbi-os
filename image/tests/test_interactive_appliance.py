@@ -1865,6 +1865,51 @@ class InteractiveApplianceContract(unittest.TestCase):
             with self.subTest(valid_timeout=value):
                 self.assertTrue(validate_producer_failure_status(value))
 
+    def test_producer_progress_is_fixed_allowlisted_and_content_free(self):
+        from image.appliance import producer
+
+        writes = []
+
+        def capture(descriptor, raw):
+            writes.append((descriptor, raw))
+            return len(raw)
+
+        private = "/home/runner/private token=topsecret"
+        with mock.patch.object(producer.os, "write", side_effect=capture):
+            self.assertTrue(producer.emit_progress("start", "first-boot"))
+            self.assertTrue(producer.emit_progress("complete", "first-boot"))
+            status = producer.producer_failure_progress(
+                "first-boot", "first-boot", TimeoutError(private), None,
+            )
+            check_status = producer.producer_failure_progress(
+                "artifact-check", "artifact-compression",
+                subprocess.TimeoutExpired([private], 300), mock.Mock(returncode=0),
+            )
+            self.assertFalse(producer.emit_progress("failure", private, "exception"))
+
+        self.assertEqual(status, producer_status(
+            phase="first-boot", kind="controller-timeout",
+            timeout_seconds=producer.FIRST_BOOT_TIMEOUT_SECONDS,
+            qemu_exit_code=None,
+        ))
+        self.assertEqual(check_status, producer_status(
+            phase="artifact-compression", kind="subprocess-timeout",
+            timeout_seconds=300, qemu_exit_code=0,
+        ))
+        self.assertEqual([descriptor for descriptor, _ in writes], [2, 2, 2, 2])
+        self.assertEqual([raw for _, raw in writes], [
+            b"SYMBI_APPLIANCE_STATUS:producer-operation-start:first-boot\n",
+            b"SYMBI_APPLIANCE_STATUS:producer-operation-complete:first-boot\n",
+            (b"SYMBI_APPLIANCE_STATUS:producer-operation-failure:first-boot:"
+             b"controller-timeout\n"),
+            (b"SYMBI_APPLIANCE_STATUS:producer-operation-failure:artifact-check:"
+             b"subprocess-timeout\n"),
+        ])
+        self.assertNotIn(private, b"".join(raw for _, raw in writes).decode())
+        for _, raw in writes:
+            sentinel = raw.decode().strip().split(":", 1)[1]
+            self.assertIn(sentinel, FAILURE_STATUS_SENTINELS)
+
     def test_guest_status_sentinels_are_fixed_and_allowlisted(self):
         from image.appliance import provision
 
@@ -2474,6 +2519,11 @@ class InteractiveApplianceContract(unittest.TestCase):
                 + b"unrecognized parent output\n"
             )
             stderr = b"ValueError: " + secret.encode() + b"\n"
+            stderr = (
+                b"SYMBI_APPLIANCE_STATUS:producer-operation-start:first-boot\n"
+                b"SYMBI_APPLIANCE_STATUS:producer-operation-failure:first-boot:"
+                b"controller-timeout\n" + stderr
+            )
             (logs / "interactive-appliance-producer-stdout.log").write_bytes(stdout)
             (logs / "interactive-appliance-producer-stderr.log").write_bytes(stderr)
             container = producer_container_evidence(exit_code=1)
@@ -2496,7 +2546,10 @@ class InteractiveApplianceContract(unittest.TestCase):
                     "stderr": {
                         "bytes": len(stderr),
                         "authority": "untrusted-log-observation",
-                        "observed_sentinels": [],
+                        "observed_sentinels": [
+                            "producer-operation-failure:first-boot:controller-timeout",
+                            "producer-operation-start:first-boot",
+                        ],
                         "observed_error_classes": ["ValueError"],
                     },
                 },

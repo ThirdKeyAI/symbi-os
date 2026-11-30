@@ -387,9 +387,13 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-Run the `HIGHLY EXPERIMENTAL interactive appliance` workflow manually only when a
-reviewed commit's strict lock selects preflight run `46199320974`. Ordinary
-pushes and pull requests never schedule it. A controller failure before the evidence
+Do not rerun the `HIGHLY EXPERIMENTAL interactive appliance` workflow from this
+branch's current selector. It still names superseded generic image run
+`46194690974` and preflight run `46199320974`. First rebase or integrate the
+reviewed P0-03 current-image and preflight chain, require the strict lock to select
+generic recovery image run `46297906894` with a fresh exact preflight for that
+image, and rerun the pre-download prerequisite. Ordinary pushes and pull requests
+never schedule the appliance. A controller failure before the evidence
 upload can retain only a bounded all-false receipt and the systemd record after the
 wrapper validates both files. If the appliance controller produced the receipt, it
 contains a fixed stage, source commit/tree, local cleanup, exact cgroup
