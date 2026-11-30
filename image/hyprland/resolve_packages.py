@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -14,6 +15,168 @@ import sys
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def _network_file_identity(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+            info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _bounded_file(path, limit=65536):
+    """Read one diagnostic file without allowing an unbounded artifact."""
+    descriptor = os.open(
+        Path(path), os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode)
+                or before.st_size > limit):
+            raise ValueError('Network diagnostic input is not bounded')
+        content = bytearray()
+        while len(content) <= limit:
+            chunk = os.read(descriptor, min(65536, limit + 1 - len(content)))
+            if not chunk:
+                break
+            content.extend(chunk)
+        after = os.fstat(descriptor)
+        if (len(content) > limit
+                or _network_file_identity(before) !=
+                _network_file_identity(after)):
+            raise ValueError('Network diagnostic file exceeds its bound')
+        return bytes(content), before
+    finally:
+        os.close(descriptor)
+
+
+def network_context(resolver=Path('/etc/resolv.conf'),
+                    nsswitch=Path('/etc/nsswitch.conf'),
+                    mountinfo=Path('/proc/self/mountinfo')):
+    """Describe the resolver inputs presented to this exact container."""
+    result = {'schema': 1, 'files': {}, 'resolv_mounts': []}
+    for name, path in (('resolv.conf', Path(resolver)),
+                       ('nsswitch.conf', Path(nsswitch))):
+        direct = path.lstat()
+        symlink_target = (os.readlink(path)
+                          if stat.S_ISLNK(direct.st_mode) else None)
+        content, opened = _bounded_file(path)
+        direct_after = path.lstat()
+        if (_network_file_identity(direct) !=
+                _network_file_identity(direct_after)
+                or (symlink_target is not None
+                    and os.readlink(path) != symlink_target)):
+            raise ValueError('Network diagnostic path changed while reading')
+        resolved = path.resolve(strict=True)
+        if (_network_file_identity(resolved.stat()) !=
+                _network_file_identity(opened)
+                or (stat.S_ISREG(direct.st_mode)
+                    and _network_file_identity(direct) !=
+                    _network_file_identity(opened))):
+            raise ValueError('Network diagnostic target changed while reading')
+        text = content.decode('utf-8', errors='strict')
+        row = {
+            'path': str(path),
+            'kind': ('symlink' if stat.S_ISLNK(direct.st_mode)
+                     else 'regular' if stat.S_ISREG(direct.st_mode)
+                     else 'other'),
+            'symlink_target': symlink_target,
+            'resolved': str(resolved),
+            'bytes': len(content),
+            'sha256': hashlib.sha256(content).hexdigest(),
+            'content': text,
+        }
+        result['files'][name] = row
+    mount_content, _mount_identity = _bounded_file(
+        mountinfo, 1024 * 1024)
+    mount_rows = mount_content.decode(
+        'utf-8', errors='strict').splitlines()
+    result['resolv_mounts'] = [
+        line for line in mount_rows
+        if ' /etc/resolv.conf ' in line or line.endswith(' /etc/resolv.conf')]
+    if len(result['resolv_mounts']) > 4:
+        raise ValueError('Resolver mount evidence is ambiguous')
+    return result
+
+
+def inspect_image_owned_key(path, reviewed_bytes, expected_sha256,
+                            expected_uid=0, expected_gid=0):
+    """Describe and verify one direct, bounded regular key file."""
+    result = {
+        'schema': 1,
+        'path': str(path),
+        'kind': 'missing',
+        'bytes': None,
+        'uid': None,
+        'gid': None,
+        'mode': None,
+        'links': None,
+        'sha256': None,
+        'matches_reviewed': False,
+        'passed': False,
+    }
+    if (not path.is_absolute() or not isinstance(reviewed_bytes, bytes)
+            or not 0 < len(reviewed_bytes) <= 65536
+            or not re.fullmatch(r'[0-9a-f]{64}', expected_sha256)
+            or hashlib.sha256(reviewed_bytes).hexdigest() != expected_sha256):
+        result['kind'] = 'invalid-contract'
+        return result
+    parent = Path(path.anchor)
+    try:
+        for component in path.parts[1:-1]:
+            parent /= component
+            parent_info = parent.lstat()
+            if not stat.S_ISDIR(parent_info.st_mode):
+                result['kind'] = 'linked-or-nondirectory-parent'
+                return result
+        direct = path.lstat()
+    except OSError:
+        return result
+    if stat.S_ISLNK(direct.st_mode):
+        result['kind'] = 'symlink'
+        return result
+    if not stat.S_ISREG(direct.st_mode):
+        result['kind'] = 'other'
+        return result
+    result['kind'] = 'regular'
+    result['bytes'] = direct.st_size
+    result['uid'] = direct.st_uid
+    result['gid'] = direct.st_gid
+    result['mode'] = stat.S_IMODE(direct.st_mode)
+    result['links'] = direct.st_nlink
+    if (direct.st_size != len(reviewed_bytes)
+            or direct.st_uid != expected_uid
+            or direct.st_gid != expected_gid
+            or stat.S_IMODE(direct.st_mode) != 0o644
+            or direct.st_nlink != 1):
+        return result
+    descriptor = None
+    try:
+        descriptor = os.open(
+            path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        before = os.fstat(descriptor)
+        if ((before.st_dev, before.st_ino, before.st_size) !=
+                (direct.st_dev, direct.st_ino, direct.st_size)
+                or not stat.S_ISREG(before.st_mode)):
+            return result
+        content = bytearray()
+        while len(content) <= 65536:
+            chunk = os.read(descriptor, min(65536, 65537 - len(content)))
+            if not chunk:
+                break
+            content.extend(chunk)
+        after = os.fstat(descriptor)
+        if ((after.st_dev, after.st_ino, after.st_size) !=
+                (before.st_dev, before.st_ino, before.st_size)
+                or len(content) > 65536 or len(content) != before.st_size):
+            return result
+    except OSError:
+        return result
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    result['sha256'] = hashlib.sha256(content).hexdigest()
+    result['matches_reviewed'] = bytes(content) == reviewed_bytes
+    result['passed'] = (result['sha256'] == expected_sha256
+                        and result['matches_reviewed'])
+    return result
 
 
 def require_keyring(output, fingerprint):
@@ -73,6 +236,58 @@ def requires_offline_closure(requirements):
     return requirements.get('profile') == 'container-runtime'
 
 
+def is_headless_selinux(requirements):
+    return requirements.get('profile') == 'headless-selinux-build-requirements'
+
+
+def rpm_row_nevra(row):
+    """Convert the canonical five-field inventory row to RPM's NEVRA form."""
+    fields = row.split('\t')
+    if len(fields) != 5 or any(not field for field in fields):
+        raise ValueError('Malformed base RPM inventory row')
+    name, epoch, version, release, architecture = fields
+    if not epoch.isdigit():
+        raise ValueError('Malformed base RPM epoch')
+    version_part = version if epoch == '0' else epoch + ':' + version
+    return name, f'{name}-{version_part}-{release}.{architecture}'
+
+
+def canonical_rpm_inventory(rows):
+    """Return the exact bounded digest used by the headless base inventory."""
+    if (not isinstance(rows, list) or not 0 < len(rows) <= 10000
+            or rows != sorted(set(rows))):
+        raise ValueError('Base RPM inventory is not canonical')
+    for row in rows:
+        rpm_row_nevra(row)
+    canonical = ('\n'.join(rows) + '\n').encode()
+    if len(canonical) > 4 * 1024**2:
+        raise ValueError('Base RPM inventory is too large')
+    return {'count': len(rows),
+            'sha256': hashlib.sha256(canonical).hexdigest()}
+
+
+def validate_headless_base(requirements, rows):
+    """Bind GCC discovery to the retained child inventory and build tools."""
+    if not is_headless_selinux(requirements):
+        return None
+    base = requirements.get('base')
+    required = requirements.get('inherited_removal_nevras')
+    if (not isinstance(base, dict)
+            or canonical_rpm_inventory(rows) != base.get('rpm_inventory')
+            or not isinstance(required, list) or not required):
+        raise ValueError('Headless base RPM inventory differs from requirements')
+    inherited = {}
+    for row in rows:
+        name, nevra = rpm_row_nevra(row)
+        if name == 'gcc':
+            raise ValueError('Headless base unexpectedly contains GCC')
+        if nevra in required:
+            inherited[name] = nevra
+    if sorted(inherited.values()) != sorted(required):
+        raise ValueError('Headless inherited build packages changed')
+    return inherited
+
+
 def resolve_command(requirements, installed_roots=None):
     """Return the fixed no-transaction command for one reviewed package profile."""
     packages = package_specs(requirements)
@@ -130,17 +345,33 @@ def main():
     inputs, output = Path('/inputs'), Path('/output')
     trust = json.loads((inputs / 'fedora-package-trust.json').read_text())
     requirements = json.loads((inputs / 'build-requirements.json').read_text())
+    headless = is_headless_selinux(requirements)
     assert trust['release'] == platform.freedesktop_os_release()['VERSION_ID'] == '45'
     assert trust['architecture'] == platform.machine() == 'x86_64'
     key = inputs / 'fedora-45-primary.asc'
     assert digest(key) == trust['key']['sha256']
-    fingerprint = trust['key']['fingerprint']
     evidence = output / 'evidence'
     evidence.mkdir()
+    if headless:
+        if (trust.get('source', {}).get('index') != requirements['base']['index']
+                or trust['source'].get('child') != requirements['base']['child']
+                or trust['source'].get('rpm_inventory') !=
+                    requirements['base']['rpm_inventory']
+                or trust.get('os_qualified') is not False):
+            raise ValueError('Headless trust does not select the exact base')
+        image_key_result = inspect_image_owned_key(
+            Path(trust['source']['path']), key.read_bytes(),
+            trust['key']['sha256'])
+        (evidence / 'image-owned-key.json').write_text(
+            json.dumps(image_key_result, indent=2) + '\n')
+        if not image_key_result['passed']:
+            raise ValueError('Image-owned Fedora key differs from reviewed bytes')
+    fingerprint = trust['key']['fingerprint']
     rpms = output / 'rpms'
     rpms.mkdir()
     record = {'schema': 1, 'scope': 'Candidate RPM download and signature verification; no package install or build',
-              'base': trust['source']['image'], 'key': trust['key'], 'requirements': requirements,
+              'base': requirements['base'] if headless else trust['source']['image'],
+              'key': trust['key'], 'requirements': requirements,
               'limits': limits, 'commands': [], 'packages': [], 'passed': False, 'os_qualified': False}
 
     def save():
@@ -160,6 +391,11 @@ def main():
 
     rpm_query = ['rpm', '-qa', '--qf', '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n']
     before = sorted(run('installed-before', rpm_query).stdout.splitlines())
+    if headless:
+        record['inherited_base_nevras'] = validate_headless_base(
+            requirements, before)
+        record['base_inventory_verified'] = True
+        save()
     for name in ('keyring', 'empty-keyring', 'rpmdb', 'gnupg'):
         (output / name).mkdir(mode=0o700)
     gpg = run('public-key', ['gpg', '--homedir', str(output / 'gnupg'), '--batch', '--no-options',
@@ -184,6 +420,12 @@ def main():
             validate_installed_roots(requirements, installed_roots)
             record['installed_root_nevras'] = installed_roots
             save()
+        if headless:
+            (evidence / 'network-context.json').write_text(
+                json.dumps(network_context(), indent=2) + '\n')
+            run('dns-preflight',
+                ['/usr/bin/getent', 'ahostsv4',
+                 'mirrors.fedoraproject.org'], timeout=15)
         # The root filesystem is read-only. DNF gets only the two reviewed Fedora
         # repos and private cache/log/state paths. Both command forms only download.
         command = resolve_command(requirements, installed_roots)
@@ -196,15 +438,32 @@ def main():
             assert package.is_file() and not package.is_symlink()
             verified = run(f'rpm-{index:03}-signature', rpmkeys + ['--checksig', '--verbose', str(package)], check=False)
             require_verified_rpm(verified.returncode, verified.stdout, fingerprint)
-            query = run(f'rpm-{index:03}-identity', ['rpm', '-qp', '--qf', '%{NEVRA}\t%{VENDOR}\t%{LICENSE}\n', str(package)])
-            nevra, vendor, license_name = query.stdout.strip().split('\t')
+            query_format = ('%{NAME}\t%{NEVRA}\t%{VENDOR}\t%{LICENSE}\n'
+                            if headless else
+                            '%{NEVRA}\t%{VENDOR}\t%{LICENSE}\n')
+            query = run(f'rpm-{index:03}-identity',
+                        ['rpm', '-qp', '--qf', query_format, str(package)])
+            fields = query.stdout.strip().split('\t')
+            if headless:
+                name, nevra, vendor, license_name = fields
+            else:
+                nevra, vendor, license_name = fields
             if nevra in downloaded_nevras:
                 raise ValueError('Candidate closure contains a duplicate NEVRA')
             downloaded_nevras.append(nevra)
-            record['packages'].append({'filename': package.name, 'bytes': package.stat().st_size,
-                                       'sha256': digest(package), 'nevra': nevra, 'vendor': vendor,
-                                       'license': license_name, 'signature_verified': True,
-                                       'key_fingerprint': fingerprint})
+            row = {'filename': package.name, 'bytes': package.stat().st_size,
+                   'sha256': digest(package), 'nevra': nevra, 'vendor': vendor,
+                   'license': license_name, 'signature_verified': True,
+                   'key_fingerprint': fingerprint}
+            if headless:
+                row['name'] = name
+            record['packages'].append(row)
+            save()
+        if headless:
+            gcc = [row for row in record['packages'] if row['name'] == 'gcc']
+            if len(gcc) != 1:
+                raise ValueError('Candidate delta needs exactly one GCC root RPM')
+            record['requested_root_nevras'] = {'gcc': gcc[0]['nevra']}
             save()
         if container_runtime:
             record['downloaded_root_nevras'] = require_downloaded_roots(
@@ -243,6 +502,12 @@ def main():
         tampered.unlink()
         after = sorted(run('installed-after', rpm_query).stdout.splitlines())
         assert before == after, 'Discovery must not change installed packages'
+        if headless:
+            if (canonical_rpm_inventory(after) !=
+                    requirements['base']['rpm_inventory']
+                    or validate_headless_base(requirements, after) !=
+                    record['inherited_base_nevras']):
+                raise ValueError('Headless base changed during package discovery')
         record['installed_packages_unchanged'] = True
         record['negative_controls'] = {'missing_key_rejected': True, 'tampered_package_rejected': True}
         record['passed'] = True

@@ -1,0 +1,65 @@
+name: Headless securecore base verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "image/__init__.py"
+      - "image/headless/__init__.py"
+      - "image/headless/base-images.json"
+      - "image/headless/base-contract.json"
+      - "image/headless/bounded_process.py"
+      - "image/headless/guest_inventory.py"
+      - "image/headless/verify_base.py"
+      - "scripts/check-headless-base.sh"
+      - "image/keys/secureblue-2026.pub"
+      - "image/toolchain/bootstrap_cosign.py"
+      - "image/toolchain/cosign.json"
+      - "image/toolchain/reuse.py"
+      - "image/toolchain/keys/**"
+      - ".github/workflows/headless-base.yml"
+  pull_request:
+    paths:
+      - "image/__init__.py"
+      - "image/headless/__init__.py"
+      - "image/headless/base-images.json"
+      - "image/headless/base-contract.json"
+      - "image/headless/bounded_process.py"
+      - "image/headless/guest_inventory.py"
+      - "image/headless/verify_base.py"
+      - "scripts/check-headless-base.sh"
+      - "image/keys/secureblue-2026.pub"
+      - "image/toolchain/bootstrap_cosign.py"
+      - "image/toolchain/cosign.json"
+      - "image/toolchain/reuse.py"
+      - "image/toolchain/keys/**"
+      - ".github/workflows/headless-base.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: headless-base-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    # The bounded 40 + 3 minute units leave seven minutes for setup and evidence upload.
+    timeout-minutes: 50
+    steps:
+      - name: Check out the proposed OS revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Authenticate and inventory the exact securecore base
+        run: bash scripts/check-headless-base.sh
+      - name: Retain public base-verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: headless-base-evidence
+          path: .cache/headless-base-evidence/
+          retention-days: 14
+          if-no-files-found: error

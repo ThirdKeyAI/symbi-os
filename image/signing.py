@@ -62,18 +62,24 @@ def rule(key, repo):
 
 def render(release, bases, root=ROOT):
     require(release.get("schema") == 1 and bases.get("schema") == 1, "unsupported trust configuration schema")
+    release_profile = release.get("profile", "desktop")
+    base_profile = bases.get("profile", "desktop")
+    require(release_profile in {"desktop", "headless"} and release_profile == base_profile,
+            "release and base profiles must match")
     outputs = release.get("repositories") or {}
     require(outputs, "release trust setup is pending; see OQ-03")
     variants = bases.get("variants") or {}
     require(set(outputs) == set(variants) and set(outputs) <= VARIANTS, "release/base variants must match")
+    repositories = {variant: repository(destination) for variant, destination in outputs.items()}
+    require(len(set(repositories.values())) == len(repositories),
+            "release repositories must be unique")
     release_key = public_key(release, root)
     scopes = {}
-    for variant, destination in sorted(outputs.items()):
-        repo = repository(destination)
+    for variant, repo in sorted(repositories.items()):
         pin = variants[variant]
         base_ref = pin.get("image")
         base_repo = image_reference(base_ref)
-        require(base_repo not in outputs.values(), "release repository must not replace a base repository trust root")
+        require(base_repo not in repositories.values(), "release repository must not replace a base repository trust root")
         scopes[repo] = [rule(release_key, repo)]
         base_rule = [rule(public_key(pin, root), base_repo)]
         require(base_ref not in scopes or scopes[base_ref] == base_rule, "conflicting keys for one base image")

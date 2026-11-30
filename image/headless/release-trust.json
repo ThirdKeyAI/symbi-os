@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "profile": "headless",
+  "status": "repository-selected-signing-key-pending",
+  "repositories": {
+    "generic": "ghcr.io/thirdkeyai/symbiont-os-headless"
+  },
+  "public_key": null,
+  "public_key_sha256": null,
+  "rotation_policy": "pending"
+}
