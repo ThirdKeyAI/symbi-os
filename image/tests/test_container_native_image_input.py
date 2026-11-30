@@ -28,6 +28,7 @@ class ContainerNativeImageInput(unittest.TestCase):
             (ROOT / "image/container/fedora-runtime-image.lock.json").read_text())
         self.pending = copy.deepcopy(self.selected)
         self.pending.update(state="pending", selected=False)
+        self.pending["source_image"] = None
         self.pending["workflow"]["id"] = None
         self.pending["producer"] = {
             "run_id": None,
@@ -59,6 +60,7 @@ class ContainerNativeImageInput(unittest.TestCase):
         pins = json.loads((ROOT / "image/base-images.json").read_text())
         from image.boot.inputs import require_desktop_image
         source_manifest = require_desktop_image(images, pins, "generic")
+        self.current_source_image = inputs.current_source_image_binding(ROOT)
         self.source_commit = images["images"]["generic"]["tested_commit"]
         self.source_image_id = source_manifest["archive"]["image_id"]
         self.hosted_environment = {
@@ -83,6 +85,7 @@ class ContainerNativeImageInput(unittest.TestCase):
         }
         selection = copy.deepcopy(self.pending)
         selection.update(state="selected", selected=True)
+        selection["source_image"] = copy.deepcopy(self.current_source_image)
         selection["workflow"]["id"] = 123
         selection["producer"].update(
             run_id=456,
@@ -154,11 +157,20 @@ class ContainerNativeImageInput(unittest.TestCase):
         }
         return selection, run, metadata, bundle, manifest
 
-    def test_committed_slot_selects_exact_unqualified_output(self):
-        status = inputs.validate_candidate_selection(self.selected)
-        self.assertTrue(status["ready"])
-        self.assertIsNone(status["blocker"])
-        self.assertTrue(self.selected["selected"])
+    def install_source_locks(self, root):
+        root = Path(root)
+        (root / "image").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "image/desktop-images.lock.json",
+                    root / "image/desktop-images.lock.json")
+        shutil.copy(ROOT / "image/base-images.json", root / "image/base-images.json")
+
+    def test_committed_predecessor_output_is_retained_but_stale(self):
+        status = inputs.validate_candidate_selection(
+            self.selected, self.current_source_image)
+        self.assertFalse(status["ready"])
+        self.assertEqual(status["blocker"], "stale-container-runtime-source-image")
+        self.assertFalse(self.selected["selected"])
+        self.assertEqual(self.selected["state"], "stale")
         for field in ("qualified", "os_qualified", "release_qualified",
                       "signature_qualified"):
             self.assertFalse(self.selected[field])
@@ -173,12 +185,58 @@ class ContainerNativeImageInput(unittest.TestCase):
             self.selected["manifest"]["archive"]["image_id"],
             "sha256:15c6694f2d4c42ebde49159ba85743340fad19fa7d7deab35c731464fe998b9d",
         )
+        self.assertEqual(self.selected["source_image"]["run_id"], 46264979084)
+        self.assertEqual(
+            self.selected["source_image"]["tested_commit"],
+            "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+        )
+        self.assertNotEqual(self.selected["source_image"], self.current_source_image)
+
+    def test_selection_source_binding_is_exact_and_cannot_be_omitted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            selection, _, _, _, _ = self.ready_fixture(directory)
+            for field in inputs.SOURCE_IMAGE_FIELDS:
+                changed = copy.deepcopy(selection)
+                changed["source_image"].pop(field)
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    inputs.validate_candidate_selection(
+                        changed, self.current_source_image)
+            changed = copy.deepcopy(selection)
+            changed["source_image"]["run_id"] += 1
+            self.assertEqual(
+                inputs.validate_candidate_selection(
+                    changed, self.current_source_image),
+                {"ready": False,
+                 "blocker": "stale-container-runtime-source-image"},
+            )
+            changed = copy.deepcopy(selection)
+            changed.update(state="stale", selected=False)
+            self.assertEqual(
+                inputs.validate_candidate_selection(
+                    changed, self.current_source_image),
+                {"ready": False, "blocker": "stale-container-runtime-image"},
+            )
+
+    def test_generated_manifest_is_bound_to_selected_source_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            selection, _, _, _, manifest = self.ready_fixture(directory)
+            contract_raw = json.dumps(
+                {"schema": 1, "packages": []}, sort_keys=True).encode() + b"\n"
+            changed = copy.deepcopy(manifest)
+            changed["source_image_commit"] = "0" * 40
+            manifest_raw = json.dumps(changed, indent=2).encode() + b"\n"
+            changed_selection = copy.deepcopy(selection)
+            changed_selection["manifest"]["sha256"] = digest(manifest_raw)
+            with self.assertRaises(ValueError):
+                inputs.validate_generated_manifest(
+                    changed, manifest_raw, contract_raw, changed_selection)
 
     def test_exact_run_artifact_bundle_contract_and_generic_variant_are_consumed(self):
         with tempfile.TemporaryDirectory() as directory:
             selection, run, metadata, bundle, manifest = self.ready_fixture(directory)
             proposed = inputs.propose_candidate_selection(
                 self.pending, run, metadata, bundle,
+                self.current_source_image,
                 validate_contract=lambda contract, source_commit, source_image_id: None,
             )
             self.assertEqual(proposed, selection)
@@ -186,6 +244,7 @@ class ContainerNativeImageInput(unittest.TestCase):
             calls = []
             observed = inputs.consume_candidate_bundle(
                 bundle, selection, run, metadata, destination,
+                self.current_source_image,
                 validate_contract=lambda contract, source_commit, source_image_id: calls.append(
                     (contract, source_commit, source_image_id)),
             )
@@ -228,6 +287,7 @@ class ContainerNativeImageInput(unittest.TestCase):
                     inputs.consume_candidate_bundle(
                         candidate_bundle, candidate_selection, candidate_run,
                         candidate_metadata, Path(directory) / ("output-" + label),
+                        self.current_source_image,
                         validate_contract=lambda contract, source_commit, source_image_id: None,
                     )
             tampered = Path(directory) / "tampered.zip"
@@ -236,6 +296,7 @@ class ContainerNativeImageInput(unittest.TestCase):
                 inputs.consume_candidate_bundle(
                     tampered, selection, run, metadata,
                     Path(directory) / "output-zip-hash",
+                    self.current_source_image,
                     validate_contract=lambda contract, source_commit, source_image_id: None,
                 )
 
@@ -310,6 +371,7 @@ class ContainerNativeImageInput(unittest.TestCase):
             (root / "image/container").mkdir(parents=True)
             (root / "image/container/fedora-runtime-image.lock.json").write_text(
                 json.dumps(self.pending) + "\n")
+            self.install_source_locks(root)
             (root / ".cache").mkdir()
             with self.assertRaises(ValueError):
                 inputs.prepare_transfer(
@@ -328,6 +390,70 @@ class ContainerNativeImageInput(unittest.TestCase):
             self.assertEqual(failed["transfer"]["exit_code"], 22)
             self.assertFalse(failed["transfer"]["download_complete"])
 
+    def test_pretransfer_refuses_stale_or_changed_source_before_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "image/container").mkdir(parents=True)
+            (root / ".cache").mkdir()
+            self.install_source_locks(root)
+            for label, selection, mutate_live in (
+                ("retained-stale", self.selected, False),
+                ("live-selector-changed", self.ready_fixture(root)[0], True),
+            ):
+                with self.subTest(label=label):
+                    lock_path = root / "image/container/fedora-runtime-image.lock.json"
+                    lock_path.write_text(json.dumps(selection) + "\n")
+                    if mutate_live:
+                        desktop_path = root / "image/desktop-images.lock.json"
+                        desktop = json.loads(desktop_path.read_text())
+                        desktop["images"]["generic"]["run_id"] += 1
+                        desktop_path.write_text(json.dumps(desktop) + "\n")
+                    evidence = root / ".cache/container-runtime-native-evidence"
+                    if evidence.exists():
+                        shutil.rmtree(evidence)
+                    with self.assertRaises(ValueError):
+                        inputs.prepare_transfer(
+                            root, self.hosted_environment,
+                            available_bytes=inputs.PRE_TRANSFER_REQUIRED_BYTES + 1)
+                    record = json.loads((evidence / "pre-transfer.json").read_text())
+                    self.assertEqual(
+                        record["blocker"], "stale-container-runtime-source-image")
+                    self.assertEqual(record["transfer"], {
+                        "stage": "selection",
+                        "metadata_validated": False,
+                        "download_complete": False,
+                        "exit_code": None,
+                    })
+                    self.assertNotIn("producer", record)
+                    self.assertFalse(record["passed"])
+                    if mutate_live:
+                        self.install_source_locks(root)
+
+    def test_stale_selection_blocks_before_capacity_observation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "image/container").mkdir(parents=True)
+            (root / "image/container/fedora-runtime-image.lock.json").write_text(
+                json.dumps(self.selected) + "\n")
+            self.install_source_locks(root)
+            (root / ".cache").mkdir()
+            with mock.patch.object(
+                    inputs.shutil, "disk_usage",
+                    side_effect=AssertionError("capacity must not be observed")):
+                with self.assertRaisesRegex(
+                        ValueError, "stale-container-runtime-source-image"):
+                    inputs.prepare_transfer(root, self.hosted_environment)
+            record = json.loads((
+                root / ".cache/container-runtime-native-evidence/pre-transfer.json"
+            ).read_text())
+            self.assertEqual(
+                record["blocker"], "stale-container-runtime-source-image")
+            self.assertIsNone(record["disk"]["available_before_transfer"])
+            self.assertEqual(record["transfer"]["stage"], "selection")
+            self.assertFalse(record["transfer"]["metadata_validated"])
+            self.assertFalse(record["transfer"]["download_complete"])
+            self.assertNotIn("producer", record)
+
     def test_pretransfer_refuses_insufficient_space_before_download(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -335,6 +461,7 @@ class ContainerNativeImageInput(unittest.TestCase):
             selection, _, _, _, _ = self.ready_fixture(root)
             (root / "image/container/fedora-runtime-image.lock.json").write_text(
                 json.dumps(selection) + "\n")
+            self.install_source_locks(root)
             (root / ".cache").mkdir()
             with self.assertRaises(ValueError):
                 inputs.prepare_transfer(
@@ -354,6 +481,7 @@ class ContainerNativeImageInput(unittest.TestCase):
             selection, run, metadata, bundle, _ = self.ready_fixture(root)
             (root / "image/container/fedora-runtime-image.lock.json").write_text(
                 json.dumps(selection) + "\n")
+            self.install_source_locks(root)
             (cache / "container-runtime-image-run.json").write_text(
                 json.dumps(run) + "\n")
             (cache / "container-runtime-image-artifact.json").write_text(
@@ -405,6 +533,7 @@ class ContainerNativeImageInput(unittest.TestCase):
                     inputs.consume_candidate_bundle(
                         changed_bundle, changed_selection, run, changed_metadata,
                         root / ("output-" + case),
+                        self.current_source_image,
                         validate_contract=lambda contract, source_commit, source_image_id: None,
                     )
 

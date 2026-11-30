@@ -1,7 +1,7 @@
 {
-  "schema": 1,
-  "state": "selected",
-  "selected": true,
+  "schema": 2,
+  "state": "stale",
+  "selected": false,
   "qualified": false,
   "os_qualified": false,
   "release_qualified": false,
@@ -41,5 +41,14 @@
       "manifest_digest": "sha256:c14426280ebc006ef2a24a43671d7c5b07bc0cbd949e9ad0ae9f7961bcd0b0c1"
     }
   },
-  "scope": "Derived development image selection; unavailable hosted output cannot enter native qualification"
+  "source_image": {
+    "run_id": 46264979084,
+    "tested_commit": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
+    "artifact_id": 15312650031,
+    "artifact_sha256": "d2227bb2296617a89251ffc5b64ae65167db06d9c21746a3986abc5ad4082c54",
+    "manifest_sha256": "36e4852f73885477ade900f3708c431159e80faf758e253d81addcbbe728304f",
+    "image_id": "sha256:661170ca50013828f1ba888f079065d1461b60402d36170d97729d20602b6943",
+    "controller_inputs_sha256": "0e908f902ff04376c117f7911d743c195623e4295ba60ba5e2bc320db21a7894"
+  },
+  "scope": "Retained derived development image evidence; a stale source image cannot enter native qualification"
 }

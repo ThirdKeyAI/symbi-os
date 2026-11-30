@@ -99,14 +99,25 @@ fixture runs, managed route, escape suite and required review still block P0-05.
 ### Native consumer binding
 
 `fedora-runtime-image.lock.json` is the reviewed selector for that generated
-output. It now selects successful producer run `46292257160`, workflow
-`434682304` and artifact `15323245709`, binding the artifact size and hash,
-manifest and contract hashes, and OCI archive identity. All qualification and
-signature claims remain false. The native workflow validates every selected
-field before any multi-gigabyte transfer and refuses an unavailable or changed
-artifact.
+output. Its schema-2 record retains successful producer run `46292257160`,
+workflow `434682304` and artifact `15323245709`, including the artifact,
+manifest, contract and OCI identities. That artifact was derived from desktop
+image run `46264979084`, while the current generic desktop selection is run
+`46297906894`; the record is therefore explicitly `stale` and unselected. All
+qualification and signature claims remain false.
 
-After the producer has actually passed, the `record-selection` subcommand in
+The source binding records the exact desktop run, tested commit, artifact,
+manifest, OCI image and controller-input digest used by the producer. Before
+observing disk capacity, printing transfer values, calling artifact APIs or
+downloading bytes, the native workflow compares every source field with the
+current P0-03 generic selector. The retained predecessor output returns
+`stale-container-runtime-source-image`. The same comparison runs again at
+metadata intake, download completion and bounded consumption. Downstream
+manifest and contract checks remain defense in depth; they do not make the
+predecessor artifact eligible.
+
+After a reviewed reset to a pending slot and the producer has actually passed,
+the `record-selection` subcommand in
 `image.container.native_image_inputs` accepts the real GitHub run metadata,
 artifact metadata and downloaded artifact ZIP. It verifies the successful
 manual workflow through the attempt-specific run endpoint, repository, head
@@ -125,8 +136,8 @@ artifact ID, run ID, head commit, repository, byte count and digest. The
 selected bytes remain exact, while the attempt association remains a review
 constraint until the producer emits an attempt-bound manifest field.
 
-With that exact replacement reviewed, the native workflow records a structured
-pre-transfer result and requires 30 GiB free before transfer: the
+With a fresh current-image-derived replacement reviewed, the native workflow
+records a structured pre-transfer result and requires 30 GiB free before transfer: the
 13 GiB maximum artifact ZIP, 12 GiB maximum streamed OCI and a 5 GiB margin. It
 then downloads only the selected attempt record and artifact, and rechecks
 space before extraction. A one-CPU, 1 GiB, zero-swap, 30-minute hosted input
@@ -159,10 +170,11 @@ will record `candidate_boot_passed=true`, run cleanup, and then leave the overal
 qualification workflow nonzero until the six-profile controller and remaining
 gates pass.
 
-The committed selector now binds a real derived artifact. Its candidate
-install/boot path and native second qualification boot have not completed. No
-native-containment result can be inferred until those stages and the later
-six-profile controller pass.
+The committed selector retains a real predecessor-derived artifact as stale
+evidence. A fresh artifact derived from the current generic image must be
+selected before transfer, candidate install/boot or the native second
+qualification boot can begin. No native-containment result can be inferred
+until those stages and the later six-profile controller pass.
 
 `gvisor-inputs.json` fixes release `release-20261123.1`, its commit and tag
 object, the complete x86_64 bzip2 archive, the publisher checksum list, license,

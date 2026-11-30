@@ -133,10 +133,14 @@ separately, re-verifies the retained signed gVisor Debian repository metadata
 offline, and binds the complete package inventory plus the shared P0-04 fixed
 status-service inputs.
 
-The gate currently has two explicit pending selectors.
-`image/container/fedora-runtime-image.lock.json` contains no invented derived
-image run, artifact or digest. `image/container/native-fixture-image.lock.json`
-likewise contains no invented offline fixture OCI identity. The latter is bound
+The gate currently has one stale derived-image selector and one explicit pending
+fixture selector. `image/container/fedora-runtime-image.lock.json` retains exact
+producer run `46292257160` and artifact `15323245709`, but binds them to
+predecessor desktop run `46264979084`. Schema-2 validation compares every source
+identity with current desktop run `46297906894` before capacity observation or
+artifact API/download work, so the record is explicitly stale and unselected.
+`image/container/native-fixture-image.lock.json` contains no invented offline
+fixture OCI identity. The latter is bound
 to the reviewed merge, tree and all three driver hashes. When selected, a
 separate intake authenticates producer and artifact metadata, exact outer and
 inner bytes, and the bounded manifest, then verifies manifest-derived image
@@ -151,7 +155,8 @@ and the Fedora signing-key fingerprint. Fedora deliberately uses
 `repository_metadata_sha256`; the reviewed repository-configuration hash and
 each RPM's verified signature are separate evidence.
 
-After a real successful producer run, the `record-selection` subcommand in
+After a reviewed reset to a pending slot and a real successful producer run,
+the `record-selection` subcommand in
 `image.container.native_image_inputs` can derive a reviewable selector from its
 authenticated run and artifact metadata plus the exact artifact bytes. The
 native workflow then revalidates the
@@ -160,8 +165,8 @@ false signature/qualification claims, generated contract, signed packages,
 installed gVisor files, the complete OCI archive hash and the producer-recorded
 OCI identity under a one-CPU, 1 GiB, zero-swap input unit. A 30 GiB pre-transfer
 disk gate covers the bounded 13 GiB ZIP,
-12 GiB streamed OCI and 5 GiB margin. Either pending selector, metadata and download failures
-retain structured evidence. Acceptance also rechecks the hosted source, run and
+12 GiB streamed OCI and 5 GiB margin. A pending or stale selector, metadata and
+download failures retain structured evidence. Acceptance also rechecks the hosted source, run and
 attempt, cgroup limits, zero OOM/swap observation and final systemd result. The
 attempt-specific run endpoint is exact, while GitHub artifact metadata exposes
 only its run/head/repository link and not an independent attempt field. Its
