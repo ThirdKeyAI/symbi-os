@@ -188,8 +188,8 @@ forwarding, tunnels and gateway ports. The `00-symbi-headless.conf` name is
 intentional: it fixes the global defaults before Fedora's fragments, while
 activation rejects active `Match` and nested `Include` directives across the
 root-controlled standard drop-in closure and rechecks the source snapshot after
-the effective probes. It compares the complete effective result for every local
-account and explicit denied-user
+the effective probes. It compares the complete required effective control set
+for every local account and explicit denied-user
 probe over both actual qualification connection paths, with the remote address
 and numeric host plus the bound local address and port supplied to `sshd -T -C`.
 Agent service identities have locked passwords,
@@ -243,9 +243,11 @@ authentication, account, forwarding and listener controls pass for the QEMU
 gateway and guest-local connection contexts does it create
 `/etc/symbi/headless-provisioned` with an exclusive, directory-bound write in a
 root-owned parent that is not writable by group or other. Candidate cleanup is
-bound to the inode activation created. A failed or partial activation leaves
-that final marker absent, so the SSH service condition remains false. The image
-build never creates a host private key.
+bound to the inode activation created. A failure before atomic marker
+publication leaves the final marker absent, so the SSH service condition remains
+false. Once publication succeeds, the marker records completed validation and a
+later crash does not roll back that commit. The image build never creates a host
+private key.
 
 A later hosted boot workflow must authenticate and pin a real Butane converter,
 run it with `--strict`, and pass the rendered document to
