@@ -18,7 +18,8 @@ FAILURE_CODES = {
         "network-policy", "unexpected",
     },
     "verifier": {
-        "provision-input", "desktop-not-ready", "account-policy",
+        "provision-input", "desktop-not-ready", "desktop-not-observed",
+        "sddm-not-active", "hyprland-not-observed", "account-policy",
         "sddm-policy", "network-policy", "unexpected",
     },
 }

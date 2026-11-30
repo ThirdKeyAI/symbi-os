@@ -46,7 +46,8 @@ GUEST_FAILURE_CODES = {
         "network-policy", "unexpected",
     },
     "verifier": {
-        "provision-input", "desktop-not-ready", "account-policy",
+        "provision-input", "desktop-not-ready", "desktop-not-observed",
+        "sddm-not-active", "hyprland-not-observed", "account-policy",
         "sddm-policy", "network-policy", "unexpected",
     },
 }
@@ -207,7 +208,7 @@ def qemu_arguments():
         "type=1,manufacturer=Symbi-Test,product=Symbi-Desktop-Preview",
         "-drive", "file=/output/work/preview.qcow2,format=qcow2,if=none,id=root",
         "-device", "virtio-blk-pci,drive=root,id=symbi-root",
-        "-device", "virtio-vga,id=symbi-display",
+        "-device", "virtio-vga-gl,id=symbi-display",
         "-device", "virtio-keyboard-pci,id=symbi-keyboard",
         "-device", "virtio-tablet-pci,id=symbi-pointer",
         "-device", "virtio-rng-pci,id=symbi-rng",
@@ -216,7 +217,7 @@ def qemu_arguments():
         "-device", "virtserialport,chardev=report,name=org.symbi.preview",
         "-serial", "file:/output/private/guest-serial.log",
         "-qmp", "unix:/output/private/qmp.sock,server=on,wait=off",
-        "-monitor", "none", "-display", "none",
+        "-monitor", "none", "-display", "sdl,gl=on",
         *_firmware_arguments(), "-smbios", "type=11,value=" + dropin,
     ]
 

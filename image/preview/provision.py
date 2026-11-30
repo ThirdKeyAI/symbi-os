@@ -13,6 +13,7 @@ import time
 
 
 USERNAME = "symbi-preview"
+HYPRLAND_LINK = "../lib/symbi/hyprland/bin/Hyprland"
 SDDM_CONFIGURATION = """# HIGHLY EXPERIMENTAL disposable desktop preview only.
 # The locked account has no password, key, or administrative group.
 [Autologin]
@@ -60,6 +61,31 @@ def run(command):
     result.check_returncode()
 
 
+def validate_hyprland_launcher(root=Path("/"), *, expected_uid=0, expected_gid=0):
+    """Require the reviewed launcher and a root-owned executable target."""
+    if (type(expected_uid) is not int or expected_uid < 0
+            or type(expected_gid) is not int or expected_gid < 0):
+        raise ValueError("Invalid Hyprland launcher owner")
+    root = Path(root)
+    launcher = root / "usr/bin/Hyprland"
+    target = root / "usr/lib/symbi/hyprland/bin/Hyprland"
+    launcher_info = launcher.lstat()
+    target_info = target.lstat()
+    link = os.readlink(launcher)
+    candidate = (launcher.parent / link).resolve(strict=True)
+    if (not stat.S_ISLNK(launcher_info.st_mode) or launcher_info.st_nlink != 1
+            or launcher_info.st_uid != expected_uid
+            or launcher_info.st_gid != expected_gid
+            or link != HYPRLAND_LINK or Path(link).is_absolute()
+            or candidate != target.resolve(strict=True)
+            or not stat.S_ISREG(target_info.st_mode)
+            or target.is_symlink() or target_info.st_uid != expected_uid
+            or target_info.st_gid != expected_gid or target_info.st_mode & 0o022
+            or target_info.st_mode & 0o111 != 0o111):
+        raise ValueError("Hyprland launcher binding changed")
+    return True
+
+
 def _load_reporter(path):
     spec = importlib.util.spec_from_file_location("symbi_preview_guest_report", path)
     if spec is None or spec.loader is None:
@@ -96,10 +122,10 @@ def main():
         for path in (
             Path("/usr/bin/sddm"), Path("/usr/lib/systemd/system/sddm.service"),
             Path("/usr/share/wayland-sessions/symbi.desktop"),
-            Path("/usr/lib/symbi/hyprland/bin/Hyprland"),
         ):
             if not path.is_file():
                 raise ValueError("Required preview desktop entry is absent")
+        validate_hyprland_launcher()
         code = "network-policy"
         if sorted(path.name for path in Path("/sys/class/net").iterdir()) != ["lo"]:
             raise ValueError("Desktop-preview guest gained a network device")
@@ -132,6 +158,7 @@ def main():
             "expected_sha256": digest(expected_path),
             "autologin_sha256": digest(autologin),
             "uid": 1000, "account_locked": True,
+            "hyprland_launcher_validated": True,
         }
         target = Path("/run/symbi-preview-provision.json")
         target.write_text(json.dumps(state, sort_keys=True) + "\n")

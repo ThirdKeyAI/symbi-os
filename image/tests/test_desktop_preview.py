@@ -101,6 +101,82 @@ class DesktopPreviewContractTests(unittest.TestCase):
             command[command.index("-qmp") + 1],
             "unix:/output/private/qmp.sock,server=on,wait=off",
         )
+        self.assertIn("virtio-vga-gl,id=symbi-display", command)
+        self.assertEqual(command[command.index("-display") + 1], "sdl,gl=on")
+
+    def test_qemu_uses_only_the_fixed_software_gl_environment(self):
+        from image.preview.producer import qemu_environment
+
+        self.assertEqual(qemu_environment(":17"), {
+            "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
+            "HOME": "/output", "XDG_RUNTIME_DIR": "/output/private/runtime",
+            "DISPLAY": ":17", "XAUTHORITY": "/inputs/xauthority",
+            "SDL_VIDEODRIVER": "x11", "LIBGL_ALWAYS_SOFTWARE": "1",
+            "GALLIUM_DRIVER": "llvmpipe", "LP_NUM_THREADS": "1",
+            "OMP_NUM_THREADS": "1",
+        })
+        for value in (None, "localhost:17", ":", ":100000", 17):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                qemu_environment(value)
+
+    def test_hosted_display_accepts_only_the_bound_xvfb_socket_and_cookie(self):
+        from image.preview.hosted import _hosted_display
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            socket_root = root / ".X11-unix"
+            socket_root.mkdir()
+            authority = root / "authority"
+            authority.write_bytes(b"private-cookie")
+            authority.chmod(0o600)
+            endpoint = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                endpoint.bind(os.fspath(socket_root / "X17"))
+                self.assertEqual(
+                    _hosted_display(
+                        {"DISPLAY": ":17", "XAUTHORITY": os.fspath(authority)},
+                        socket_root,
+                    ),
+                    (":17", socket_root / "X17", authority),
+                )
+            finally:
+                endpoint.close()
+            authority.chmod(0o644)
+            with self.assertRaises(ValueError):
+                _hosted_display(
+                    {"DISPLAY": ":17", "XAUTHORITY": os.fspath(authority)},
+                    socket_root,
+                )
+
+    def test_readiness_failures_distinguish_each_missing_component(self):
+        from image.preview.verify import readiness_failure_code
+
+        self.assertEqual(readiness_failure_code(False, []), "desktop-not-observed")
+        self.assertEqual(readiness_failure_code(False, [7]), "sddm-not-active")
+        self.assertEqual(readiness_failure_code(True, []), "hyprland-not-observed")
+        self.assertIsNone(readiness_failure_code(True, [7]))
+
+    def test_hyprland_process_observation_uses_bounded_comm_only_when_exe_is_hidden(self):
+        from image.preview import verify
+
+        with tempfile.TemporaryDirectory() as raw:
+            process = Path(raw) / "41"
+            process.mkdir()
+            (process / "status").write_text("Name:\tHyprland\nUid:\t1000\t1000\t1000\t1000\n")
+            (process / "comm").write_bytes(b"Hyprland\n")
+            with mock.patch.object(
+                    verify.os, "readlink", return_value=verify.EXPECTED_HYPRLAND):
+                self.assertTrue(verify.process_is_hyprland(process))
+            with mock.patch.object(verify.os, "readlink", side_effect=PermissionError):
+                self.assertTrue(verify.process_is_hyprland(process))
+                (process / "comm").write_bytes(b"not-hyprland\n")
+                self.assertFalse(verify.process_is_hyprland(process))
+            with mock.patch.object(verify.os, "readlink", return_value="/usr/bin/false"):
+                (process / "comm").write_bytes(b"Hyprland\n")
+                self.assertFalse(verify.process_is_hyprland(process))
+            (process / "status").write_text("Uid:\t0\t0\t0\t0\n")
+            with mock.patch.object(verify.os, "readlink", side_effect=PermissionError):
+                self.assertFalse(verify.process_is_hyprland(process))
 
     def test_installer_uses_an_installed_verifier_boot_want(self):
         from image.preview.contract import installer_arguments, qemu_arguments
@@ -833,7 +909,7 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
     def test_guest_checks_exact_uid_and_hyprland_executable(self):
         verifier = (ROOT / "image/preview/verify.py").read_text()
         self.assertIn('EXPECTED_HYPRLAND = "/usr/lib/symbi/hyprland/bin/Hyprland"', verifier)
-        self.assertIn("uids == (1000, 1000, 1000, 1000)", verifier)
+        self.assertIn("uids != (1000, 1000, 1000, 1000)", verifier)
         self.assertIn("os.seteuid(1000)", verifier)
         self.assertIn("os.seteuid(0)", verifier)
         self.assertIn('["/usr/bin/systemctl", "is-active", "sddm.service"]', verifier)
@@ -844,6 +920,29 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
         from image.preview.contract import SDDM_CONFIGURATION as host_configuration
         from image.preview.provision import SDDM_CONFIGURATION as guest_configuration
         self.assertEqual(guest_configuration, host_configuration)
+
+    def test_provision_validates_the_reviewed_hyprland_launcher(self):
+        from image.preview.provision import validate_hyprland_launcher
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            launcher = root / "usr/bin/Hyprland"
+            target = root / "usr/lib/symbi/hyprland/bin/Hyprland"
+            launcher.parent.mkdir(parents=True)
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"executable")
+            target.chmod(0o755)
+            launcher.symlink_to("../lib/symbi/hyprland/bin/Hyprland")
+            owner = {"expected_uid": os.geteuid(), "expected_gid": os.getegid()}
+            self.assertTrue(validate_hyprland_launcher(root, **owner))
+            target.chmod(0o775)
+            with self.assertRaises(ValueError):
+                validate_hyprland_launcher(root, **owner)
+            target.chmod(0o755)
+            launcher.unlink()
+            launcher.symlink_to("/bin/true")
+            with self.assertRaises(ValueError):
+                validate_hyprland_launcher(root, **owner)
 
     def test_provision_uses_exact_offline_systemctl_commands(self):
         from image.preview import provision
@@ -894,6 +993,26 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
         self.assertIn("MemorySwapMax=0", wrapper)
         self.assertIn("CPUQuota=200%", wrapper)
         self.assertIn("TasksMax=256", wrapper)
+        self.assertIn("--property=UMask=0077", wrapper)
+        self.assertIn("/usr/bin/xvfb-run --auto-servernum", wrapper)
+        self.assertIn("-screen 0 640x480x24 -nolisten tcp", wrapper)
+        self.assertNotIn("apt-get", wrapper)
+
+    def test_hosted_gl_route_keeps_the_producer_offline(self):
+        hosted = (ROOT / "image/preview/hosted.py").read_text()
+        self.assertIn('"run", "--rm", "--name=" + container, "--pull=never", "--network=none"', hosted)
+        self.assertIn('"--hostname=" + socket.gethostname()', hosted)
+        self.assertIn('"--mount", f"type=bind,src={x_socket},dst={x_socket}"', hosted)
+        self.assertIn('"--env=XAUTHORITY=/inputs/xauthority"', hosted)
+        self.assertIn('(inputs / "xauthority").unlink(missing_ok=True)', hosted)
+        wrapper = (ROOT / "scripts/check-desktop-preview.sh").read_text()
+        for tool in ("/usr/bin/Xvfb", "/usr/bin/xvfb-run", "/usr/bin/xauth"):
+            self.assertIn(tool, wrapper)
+
+    def test_documented_local_launch_keeps_the_required_gl_device(self):
+        procedure = (ROOT / "image/preview/README.md").read_text()
+        self.assertIn("-device virtio-vga-gl -display sdl,gl=on", procedure)
+        self.assertNotIn("-device virtio-vga -device", procedure)
 
     def test_existing_qualification_workflow_is_untouched_by_preview(self):
         appliance = (ROOT / ".github/workflows/interactive-appliance.yml").read_text()

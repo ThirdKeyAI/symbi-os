@@ -24,12 +24,21 @@ non-administrative `symbi-preview` account at UID 1000, configures SDDM autologi
 and waits only for:
 
 - `sddm.service` to be active; and
-- the exact `/usr/lib/symbi/hyprland/bin/Hyprland` executable to run with all four
-  Linux UID fields equal to 1000.
+- a Hyprland process with all four Linux UID fields equal to 1000. The observer
+  requires the exact `/usr/lib/symbi/hyprland/bin/Hyprland` executable when
+  `/proc/PID/exe` is readable. If hardened `/proc` hides that link, it accepts only
+  the exact `Hyprland` command name after provisioning validates the reviewed
+  root-owned launcher symlink and non-writable executable target.
 
 The guest gets twelve minutes to complete and power off. QEMU starts paused while
 the producer binds the private QMP socket to the direct child process, completes
 the bounded greeting and capability handshake, and then resumes the x86/q35 guest.
+On the hosted runner, QEMU exposes `virtio-vga-gl` through the same authenticated,
+TCP-disabled Xvfb, SDL and software-GL route already exercised by the graphics
+probe. Only the exact X socket and a private Xauthority cookie enter the offline
+producer. The copied cookie is removed after the producer attempt. Software
+rendering is fixed to llvmpipe with one LP and OpenMP worker; the existing
+two-vCPU, 4 GiB producer, no-swap, 64-task and no-NIC limits remain in force.
 Success requires the terminal QMP event `SHUTDOWN` with `guest=true` and
 `reason=guest-shutdown`, followed by QEMU exit zero. Reset, reboot
 (`guest-reset`), panic, watchdog, stop, malformed evidence, premature EOF and exit
@@ -47,6 +56,11 @@ fixed states. These frames are debugging hints from the disposable guest, not an
 independent trust boundary: a compromised guest can forge them, while the binding
 only prevents stale or cross-run attribution. Raw guest and controller logs,
 exception text, commands, paths and environment values are not uploaded.
+The verifier distinguishes `sddm-not-active`, `hyprland-not-observed`, and
+`desktop-not-observed` when neither component is observed. The observable wording
+does not claim that a process hidden by `/proc` policy is absent. The historical
+`desktop-not-ready` code remains accepted only so retained prior evidence can be
+validated.
 
 The installer also retains the weak kernel argument
 `systemd.wants=v.service`. This uses the hosted-proven installed-want mechanism
@@ -76,10 +90,16 @@ After a successful hosted run, download
 `receipt.json` together. A local KVM launch can use:
 
 ```sh
+LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+LP_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 qemu-system-x86_64 -machine q35 -enable-kvm -cpu host -m 4096 -smp 4 \
   -drive file=symbi-os-highly-experimental-desktop-preview.qcow2,format=qcow2,if=virtio \
-  -device virtio-vga -device virtio-keyboard-pci -device virtio-tablet-pci \
+  -device virtio-vga-gl -display sdl,gl=on \
+  -device virtio-keyboard-pci -device virtio-tablet-pci \
   -device virtio-rng-pci -net none
 ```
+
+That command needs local QEMU SDL, OpenGL, virglrenderer and Mesa software-renderer
+support. Keep `-net none` for the disposable preview.
 
 Use it only with disposable data and accounts.

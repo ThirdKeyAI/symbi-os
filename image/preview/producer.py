@@ -138,6 +138,20 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def qemu_environment(display):
+    """Return the fixed software-GL environment for the hosted Xvfb display."""
+    if not isinstance(display, str) or re.fullmatch(r":[0-9]{1,5}", display) is None:
+        raise ValueError("Desktop-preview Xvfb display is invalid")
+    return {
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
+        "HOME": "/output", "XDG_RUNTIME_DIR": "/output/private/runtime",
+        "DISPLAY": display, "XAUTHORITY": "/inputs/xauthority",
+        "SDL_VIDEODRIVER": "x11", "LIBGL_ALWAYS_SOFTWARE": "1",
+        "GALLIUM_DRIVER": "llvmpipe", "LP_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+    }
+
+
 def bounded_regular(path, maximum):
     info = path.lstat()
     if (path.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
@@ -586,6 +600,10 @@ def main():
                 "contract.py", "p.service", "v.service", "provision.py", "verify.py",
                 "guest_report.py"):
             bounded_regular(inputs / name, 256 * 1024)
+        authority = bounded_regular(inputs / "xauthority", 4096)
+        if (authority.st_uid != os.geteuid() or authority.st_gid != os.getegid()
+                or stat.S_IMODE(authority.st_mode) != 0o600):
+            raise ValueError("Desktop-preview Xauthority changed")
         reporter_hashes = {
             "provisioner": digest(inputs / "provision.py"),
             "verifier": digest(inputs / "verify.py"),
@@ -593,6 +611,7 @@ def main():
         writer_sha256 = digest(inputs / "guest_report.py")
         for path in (work, private, public):
             path.mkdir(mode=0o700)
+        (private / "runtime").mkdir(mode=0o700)
         private_identity = path_identity(private.lstat())
         if qmp_path.exists() or qmp_path.is_symlink():
             raise ValueError("Desktop-preview QMP path already exists")
@@ -626,8 +645,7 @@ def main():
                 child = subprocess.Popen(
                     qemu_arguments(), stdin=subprocess.DEVNULL, stdout=log,
                     stderr=subprocess.STDOUT,
-                    env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
-                         "HOME": "/output"},
+                    env=qemu_environment(os.environ.get("DISPLAY")),
                 )
             finally:
                 os.umask(previous_umask)

@@ -59,6 +59,32 @@ def run(command, *, check=True, timeout=5):
     return result
 
 
+def process_is_hyprland(entry):
+    """Observe one exact-UID process, with a bounded hardened-/proc fallback."""
+    entry = Path(entry)
+    try:
+        status = (entry / "status").read_text()
+        if len(status.encode()) > 64 * 1024:
+            return False
+        line = next(item for item in status.splitlines() if item.startswith("Uid:"))
+        uids = tuple(int(value) for value in line.split()[1:])
+    except (FileNotFoundError, PermissionError, ProcessLookupError,
+            StopIteration, ValueError, OSError):
+        return False
+    if uids != (1000, 1000, 1000, 1000):
+        return False
+    try:
+        return os.readlink(entry / "exe") == EXPECTED_HYPRLAND
+    except PermissionError:
+        try:
+            # Linux comm is TASK_COMM_LEN-bounded and read with a trailing newline.
+            return (entry / "comm").read_bytes() == b"Hyprland\n"
+        except (FileNotFoundError, PermissionError, ProcessLookupError, OSError):
+            return False
+    except (FileNotFoundError, ProcessLookupError, OSError):
+        return False
+
+
 def hyprland_pids():
     observed = []
     if os.geteuid() != 0:
@@ -70,22 +96,24 @@ def hyprland_pids():
         for entry in Path("/proc").iterdir():
             if not entry.name.isdecimal():
                 continue
-            try:
-                status = (entry / "status").read_text()
-                line = next(
-                    item for item in status.splitlines() if item.startswith("Uid:")
-                )
-                uids = tuple(int(value) for value in line.split()[1:])
-                executable = os.readlink(entry / "exe")
-            except (FileNotFoundError, PermissionError, ProcessLookupError,
-                    StopIteration, ValueError):
-                continue
-            if (uids == (1000, 1000, 1000, 1000)
-                    and executable == EXPECTED_HYPRLAND):
+            if process_is_hyprland(entry):
                 observed.append(int(entry.name))
     finally:
         os.seteuid(0)
     return sorted(set(observed))
+
+
+def readiness_failure_code(sddm_active, pids):
+    """Map the final desktop observation to one closed diagnostic code."""
+    if type(sddm_active) is not bool or not isinstance(pids, list):
+        raise ValueError("Invalid desktop-preview readiness observation")
+    if not sddm_active and not pids:
+        return "desktop-not-observed"
+    if not sddm_active:
+        return "sddm-not-active"
+    if not pids:
+        return "hyprland-not-observed"
+    return None
 
 
 def _load_reporter(path):
@@ -134,9 +162,10 @@ def main():
                 "expected_sha256": digest(expected_path),
                 "autologin_sha256": expected["sddm_config_sha256"],
                 "uid": 1000, "account_locked": True,
+                "hyprland_launcher_validated": True,
         }):
             raise ValueError("Desktop-preview provisioning receipt changed")
-        code = "desktop-not-ready"
+        code = "desktop-not-observed"
         deadline = time.monotonic() + 360
         pids = []
         sddm_active = False
@@ -145,10 +174,12 @@ def main():
                 ["/usr/bin/systemctl", "is-active", "sddm.service"], check=False,
             ).returncode == 0
             pids = hyprland_pids()
+            code = readiness_failure_code(sddm_active, pids) or "desktop-not-observed"
             if sddm_active and pids:
                 break
             time.sleep(2)
-        if not sddm_active or not pids:
+        code = readiness_failure_code(sddm_active, pids)
+        if code is not None:
             raise TimeoutError("SDDM and UID-1000 Hyprland did not become active")
         code = "account-policy"
         account = pwd.getpwnam(USERNAME)

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -27,6 +28,32 @@ PRODUCER_NAME = "symbi-desktop-preview-producer"
 SAFE_FAILURE = ".cache/desktop-preview-safe-failure.json"
 ARTIFACT_DIRECTORY = ".cache/desktop-preview-artifact"
 EVIDENCE_DIRECTORY = ".cache/desktop-preview-evidence"
+
+
+def _hosted_display(environ=None, socket_root=Path("/tmp/.X11-unix")):
+    """Validate the private Xvfb endpoint created by the hosted wrapper."""
+    environ = os.environ if environ is None else environ
+    display = environ.get("DISPLAY")
+    if not isinstance(display, str) or re.fullmatch(r":[0-9]{1,5}", display) is None:
+        raise ValueError("Desktop-preview Xvfb display is unavailable")
+    x_socket = Path(socket_root) / ("X" + display[1:])
+    socket_info = x_socket.lstat()
+    if (x_socket.is_symlink() or not stat.S_ISSOCK(socket_info.st_mode)
+            or socket_info.st_nlink != 1 or socket_info.st_uid != os.geteuid()
+            or socket_info.st_gid != os.getegid()):
+        raise ValueError("Desktop-preview Xvfb socket is unsafe")
+    authority = Path(environ.get("XAUTHORITY", ""))
+    if not authority.is_absolute():
+        raise ValueError("Desktop-preview Xauthority is unavailable")
+    authority_info = authority.lstat()
+    if (authority.is_symlink() or not stat.S_ISREG(authority_info.st_mode)
+            or authority_info.st_nlink != 1
+            or authority_info.st_uid != os.geteuid()
+            or authority_info.st_gid != os.getegid()
+            or stat.S_IMODE(authority_info.st_mode) != 0o600
+            or not 0 < authority_info.st_size <= 4096):
+        raise ValueError("Desktop-preview Xauthority is unsafe")
+    return display, x_socket, authority
 
 
 def _git_value(root, argument):
@@ -266,6 +293,7 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
     }
     (inputs / "expected.json").write_text(json.dumps(expected, sort_keys=True) + "\n")
     (inputs / "expected.json").chmod(0o644)
+    display, x_socket, authority = _hosted_display()
     output = storage / "preview-output"
     output.mkdir(mode=0o700)
     os.chown(output, 10001, 10001)
@@ -273,6 +301,7 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
     containers.append(container)
     command = podman + [
         "run", "--rm", "--name=" + container, "--pull=never", "--network=none",
+        "--hostname=" + socket.gethostname(),
         "--pid=private", "--cgroup-parent=/" + str(group.relative_to("/sys/fs/cgroup")),
         "--read-only", "--user=10001:10001", "--cap-drop=ALL",
         "--security-opt=no-new-privileges", "--memory=4g", "--memory-swap=4g",
@@ -280,23 +309,31 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
         "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
         "--mount", f"type=bind,src={disk},dst=/inputs/atomic.raw,ro",
         "--mount", f"type=bind,src={output},dst=/output",
+        "--mount", f"type=bind,src={x_socket},dst={x_socket}",
+        "--env=DISPLAY=" + display, "--env=XAUTHORITY=/inputs/xauthority",
         "--env=LANG=C.UTF-8", "--env=PYTHONDONTWRITEBYTECODE=1",
         "--entrypoint=/usr/bin/python3", image_id, "/inputs/producer.py",
     ]
     expected_sha256 = digest(inputs / "expected.json")
     try:
-        run("desktop-preview-producer", command, PRODUCER_TIMEOUT_SECONDS)
-    except Exception:
+        shutil.copyfile(authority, inputs / "xauthority")
+        (inputs / "xauthority").chmod(0o600)
+        os.chown(inputs / "xauthority", 10001, 10001)
         try:
-            _retain_safe_failure(
-                root, output, source, expected["nonce"], expected_sha256,
-                int(os.environ["GITHUB_RUN_ID"]),
-                int(os.environ["GITHUB_RUN_ATTEMPT"]),
-            )
-        except (OSError, ValueError, TypeError):
-            # Failure evidence must never replace the primary producer error.
-            pass
-        raise
+            run("desktop-preview-producer", command, PRODUCER_TIMEOUT_SECONDS)
+        except Exception:
+            try:
+                _retain_safe_failure(
+                    root, output, source, expected["nonce"], expected_sha256,
+                    int(os.environ["GITHUB_RUN_ID"]),
+                    int(os.environ["GITHUB_RUN_ATTEMPT"]),
+                )
+            except (OSError, ValueError, TypeError):
+                # Failure evidence must never replace the primary producer error.
+                pass
+            raise
+    finally:
+        (inputs / "xauthority").unlink(missing_ok=True)
     result_path = output / "result.json"
     _direct_regular(result_path, 256 * 1024)
     result = _validate_producer_success(
