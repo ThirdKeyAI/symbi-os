@@ -65,6 +65,7 @@ from image.atomic.hosted import (APPLIANCE_NESTED_COMMAND_BUDGET_SECONDS,
                                  APPLIANCE_UNIT_TIMEOUT_SECONDS,
                                  MINIMUM_DISK_FREE_BYTES,
                                  enforce_appliance_final_status,
+                                 run_hosted_command,
                                  write_appliance_cleanup_receipt)
 
 
@@ -1604,6 +1605,16 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertEqual(APPLIANCE_UNIT_TIMEOUT_SECONDS, 12000)
         self.assertGreater(APPLIANCE_UNIT_TIMEOUT_SECONDS,
                            APPLIANCE_NESTED_COMMAND_BUDGET_SECONDS)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            command = [sys.executable, "-c", "pass"]
+            completed = run_hosted_command(
+                "appliance", "interactive-appliance-producer", command,
+                root / "stdout.log", root / "stderr.log",
+                PRODUCER_COMMAND_TIMEOUT_SECONDS,
+            )
+            self.assertEqual(completed.returncode, 0)
 
         def unit_timeout(name, field="TimeoutStartSec"):
             unit = (ROOT / "image/appliance" / name).read_text()
