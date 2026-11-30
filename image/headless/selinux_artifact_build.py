@@ -80,6 +80,32 @@ SEMANTIC_BOUNDARY = {
     "max_files": 4096,
     "max_bytes": 256 * 1024**2,
 }
+FINAL_IMAGE_REQUIRED_EXECUTABLES = (
+    "/usr/bin/bootc",
+    "/usr/bin/dnf5",
+    "/usr/bin/python3",
+    "/usr/bin/rpm",
+    "/usr/sbin/sshd",
+    "/usr/bin/ssh-keygen",
+    "/usr/sbin/semodule",
+    "/usr/bin/sesearch",
+    "/usr/sbin/matchpathcon",
+)
+FINAL_IMAGE_REMOVE_TOOL = "/usr/bin/dnf5"
+FINAL_IMAGE_RPM_QUERY = (
+    "/usr/bin/rpm", "-qa", "--qf", "%{NAME}\\t%{NEVRA}\\n",
+)
+FINAL_IMAGE_RPM_TOOL = "/usr/bin/rpm"
+FINAL_IMAGE_RUNTIME_PROBES = (
+    ("/usr/bin/bootc", "--version"),
+    ("/usr/bin/dnf5", "--version"),
+    ("/usr/bin/python3", "-I", "-S", "-c",
+     "import sys; print(sys.implementation.name)"),
+    ("/usr/bin/rpm", "--version"),
+    ("/usr/sbin/sshd", "-V"),
+)
+FINAL_IMAGE_EMPTY_REPOS = "/run/symbi-empty-repos"
+RPM_PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+_.~-]{0,255}")
 
 
 def _require(condition, message):
@@ -90,6 +116,20 @@ def _require(condition, message):
 def _identity(info):
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
             info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _identity_record(info):
+    return {
+        "device": info.st_dev,
+        "inode": info.st_ino,
+        "mode": info.st_mode,
+        "uid": info.st_uid,
+        "gid": info.st_gid,
+        "links": info.st_nlink,
+        "bytes": info.st_size,
+        "mtime_ns": info.st_mtime_ns,
+        "ctime_ns": info.st_ctime_ns,
+    }
 
 
 def _absolute(path):
@@ -174,6 +214,72 @@ def hash_direct_file(path, maximum=MAX_ARCHIVE_BYTES):
         return _hash_descriptor(descriptor, maximum)[0]
     finally:
         os.close(descriptor)
+
+
+def _runtime_executable_identity(path):
+    """Bind one executable path entry and its bounded regular-file target."""
+    path = _absolute(path)
+    descriptor = None
+    try:
+        direct = path.lstat()
+        _require(stat.S_ISREG(direct.st_mode) or stat.S_ISLNK(direct.st_mode),
+                 "required runtime executable is not a file or symlink")
+        resolved = path.resolve(strict=True)
+        executable_root = path.parent.parent.resolve(strict=True)
+        _require(resolved.is_relative_to(executable_root),
+                 "required runtime executable escaped its executable root")
+        target = resolved.lstat()
+        _require(stat.S_ISREG(target.st_mode) and target.st_nlink >= 1
+                 and 0 < target.st_size <= MAX_HOST_EXECUTABLE_BYTES
+                 and target.st_mode & 0o111,
+                 "required runtime executable target is not bounded and executable")
+        descriptor = os.open(
+            resolved, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+            | os.O_NOFOLLOW)
+        opened = os.fstat(descriptor)
+        _require(_identity(opened) == _identity(target),
+                 "required runtime executable changed while opening")
+        digest = hashlib.sha256()
+        count = 0
+        while True:
+            chunk = os.read(
+                descriptor,
+                min(COPY_BYTES, MAX_HOST_EXECUTABLE_BYTES + 1 - count))
+            if not chunk:
+                break
+            count += len(chunk)
+            _require(count <= MAX_HOST_EXECUTABLE_BYTES
+                     and count <= opened.st_size,
+                     "required runtime executable grew while hashing")
+            digest.update(chunk)
+        _require(count == opened.st_size
+                 and _identity(os.fstat(descriptor)) == _identity(opened)
+                 and _identity(path.lstat()) == _identity(direct)
+                 and path.resolve(strict=True) == resolved
+                 and _identity(resolved.lstat()) == _identity(target),
+                 "required runtime executable changed while hashing")
+        return {
+            "path": str(path),
+            "direct": _identity_record(direct),
+            "resolved": str(resolved),
+            "target": _identity_record(opened),
+            "sha256": digest.hexdigest(),
+        }
+    except (OSError, RuntimeError) as error:
+        raise ValueError(
+            "required runtime executable could not be inspected") from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _runtime_executable_identities(paths=None):
+    if paths is None:
+        paths = FINAL_IMAGE_REQUIRED_EXECUTABLES
+    _require(isinstance(paths, tuple) and paths
+             and len(paths) == len(set(paths)),
+             "required runtime executable set is invalid")
+    return [_runtime_executable_identity(path) for path in paths]
 
 
 def _hash_tree_file(path, expected_bytes):
@@ -1760,6 +1866,68 @@ def _artifact_identities_at(directory):
     return identities
 
 
+def _validate_artifact_identities(identities):
+    _require(isinstance(identities, dict)
+             and set(identities) == set(artifact.ARTIFACTS),
+             "offline build artifact inventory changed")
+    checked = {}
+    for name, (mode, maximum, _elf) in artifact.ARTIFACTS.items():
+        row = identities[name]
+        _require(isinstance(row, dict)
+                 and set(row) == {"bytes", "sha256", "mode"}
+                 and type(row["bytes"]) is int
+                 and 0 < row["bytes"] <= maximum
+                 and isinstance(row["sha256"], str)
+                 and HEX64.fullmatch(row["sha256"])
+                 and row["sha256"] != "0" * 64
+                 and row["mode"] == format(mode, "04o"),
+                 "offline build artifact identity changed")
+        checked[name] = copy.deepcopy(row)
+    _require(len({row["sha256"] for row in checked.values()}) == len(checked),
+             "offline build artifact identities are ambiguous")
+    return checked
+
+
+def _validate_pass_report(report, selection, expected_name, identities):
+    """Validate a retained pass report without trusting its enclosing archive."""
+    required = {
+        "schema", "profile", "pass", "execution_id", "builder_image_id",
+        "selection_sha256", "artifacts", "expanded_policy", "tool_nevras",
+        "execution", "claims", "commands",
+    }
+    identities = _validate_artifact_identities(identities)
+    _require(isinstance(report, dict) and set(report) == required
+             and report.get("schema") == 1
+             and report.get("profile") == BUILD_PROFILE
+             and report.get("pass") == expected_name
+             and isinstance(report.get("execution_id"), str)
+             and HEX64.fullmatch(report["execution_id"])
+             and isinstance(report.get("builder_image_id"), str)
+             and report["builder_image_id"].startswith("sha256:")
+             and HEX64.fullmatch(report["builder_image_id"][7:])
+             and report.get("selection_sha256") == hashlib.sha256(
+                 artifact.canonical_bytes(selection)).hexdigest()
+             and report.get("artifacts") == identities
+             and isinstance(report.get("tool_nevras"), dict)
+             and set(selection["tool_nevras"]).issubset(
+                 report["tool_nevras"])
+             and set(SEMANTIC_TOOL_PATHS).issubset(report["tool_nevras"])
+             and all(report["tool_nevras"].get(name) == value
+                     for name, value in selection["tool_nevras"].items())
+             and report.get("execution") == {
+                 "uid": 10001, "gid": 10001, "network": "none",
+                 "limits": artifact.EXPECTED_LIMITS,
+             }
+             and report.get("claims") == {
+                 "build_executed": True, "artifacts_produced": True,
+                 "selected": False, "consumable": False,
+                 "os_qualified": False, "release_qualified": False,
+             }, "offline build pass report changed")
+    _validate_command_observations(report["commands"], selection, expected_name)
+    validate_sesearch_evidence(report["expanded_policy"])
+    return copy.deepcopy(report)
+
+
 def _load_pass(root, directory, selection, expected_name):
     directory = Path(directory).absolute()
     descriptor = _open_directory(directory)
@@ -1790,41 +1958,8 @@ def _load_pass(root, directory, selection, expected_name):
         if payload is not None:
             os.close(payload)
         os.close(descriptor)
-    required = {
-        "schema", "profile", "pass", "execution_id", "builder_image_id",
-        "selection_sha256",
-        "artifacts", "expanded_policy", "tool_nevras", "execution", "claims",
-        "commands",
-    }
-    _require(set(report) == required and report.get("schema") == 1
-             and report.get("profile") == BUILD_PROFILE
-             and report.get("pass") == expected_name
-             and isinstance(report.get("execution_id"), str)
-             and HEX64.fullmatch(report["execution_id"])
-             and isinstance(report.get("builder_image_id"), str)
-             and report["builder_image_id"].startswith("sha256:")
-             and HEX64.fullmatch(report["builder_image_id"][7:])
-             and report.get("selection_sha256") == hashlib.sha256(
-                 artifact.canonical_bytes(selection)).hexdigest()
-             and report.get("artifacts") == identities
-             and isinstance(report.get("tool_nevras"), dict)
-             and set(selection["tool_nevras"]).issubset(
-                 report["tool_nevras"])
-             and set(SEMANTIC_TOOL_PATHS).issubset(report["tool_nevras"])
-             and all(report["tool_nevras"].get(name) == value
-                     for name, value in selection["tool_nevras"].items())
-             and report.get("execution") == {
-                 "uid": 10001, "gid": 10001, "network": "none",
-                 "limits": artifact.EXPECTED_LIMITS,
-             }
-             and report.get("claims") == {
-                 "build_executed": True, "artifacts_produced": True,
-                 "selected": False, "consumable": False,
-                 "os_qualified": False, "release_qualified": False,
-             }, "offline build pass report changed")
-    _validate_command_observations(report["commands"], selection, expected_name)
-    validate_sesearch_evidence(report["expanded_policy"])
-    return report, identities
+    return _validate_pass_report(
+        report, selection, expected_name, identities), identities
 
 
 def _host_command_record(command, result):
@@ -3614,12 +3749,125 @@ def finalize_two_pass_build(root, pass_a, pass_b, selection, package_input,
     }
 
 
-def validate_final_image_absence(installed_nevras, existing_paths, lock,
+def validate_consumer_manifest(manifest, *, root):
+    """Revalidate every retained build observation before artifact selection.
+
+    This is the public consumer boundary for the hosted candidate manifest.  It
+    intentionally derives the selection, requirements, RPM lock and execution
+    contract from the current reviewed repository inputs rather than accepting
+    those bindings from the candidate itself.
+    """
+    root = Path(root).resolve(strict=True)
+    required = {
+        "schema", "profile", "selection_sha256", "selection",
+        "package_input", "passes", "host_execution", "artifacts",
+        "byte_comparison", "semantic_comparison", "payload_boundary",
+        "status", "selected", "consumable", "os_qualified",
+        "release_qualified", "scope",
+    }
+    _require(isinstance(manifest, dict) and set(manifest) == required,
+             "offline consumer manifest fields changed")
+    lock = package_inputs.load_lock(root)
+    selection = package_inputs.build_selection(lock, root=root)
+    requirements, _trust = package_inputs._current_inputs(root, lock)
+    execution_contract = load_execution_contract(root)
+    selection_sha256 = hashlib.sha256(
+        artifact.canonical_bytes(selection)).hexdigest()
+    _require(type(manifest["schema"]) is int
+             and manifest["schema"] == 1
+             and manifest["profile"] == BUILD_PROFILE
+             and manifest["selection_sha256"] == selection_sha256
+             and manifest["selection"] == selection
+             and execution_contract["inputs"]["selection_sha256"]
+             == selection_sha256
+             and execution_contract["inputs"]["rpm_lock"] == {
+                 "path": str(package_inputs.LOCK_PATH),
+                 "sha256": package_inputs.REVIEWED_LOCK_SHA256,
+             }
+             and execution_contract["inputs"]["requirements"]
+             == lock["bindings"]["requirements"],
+             "offline consumer selection or current input binding changed")
+    package_input = _validate_package_input(
+        root, manifest["package_input"], selection, lock)
+    artifacts = _validate_artifact_identities(manifest["artifacts"])
+    reports = manifest["passes"]
+    _require(isinstance(reports, list) and len(reports) == len(PASS_NAMES),
+             "offline consumer pass inventory changed")
+    checked_reports = [
+        _validate_pass_report(reports[index], selection, pass_name, artifacts)
+        for index, pass_name in enumerate(PASS_NAMES)
+    ]
+    _require(checked_reports[0]["execution_id"]
+             != checked_reports[1]["execution_id"]
+             and checked_reports[0]["builder_image_id"]
+             == checked_reports[1]["builder_image_id"]
+             == package_input["builder"]["builder_image_id"]
+             and checked_reports[0]["expanded_policy"]
+             == checked_reports[1]["expanded_policy"]
+             and checked_reports[0]["tool_nevras"]
+             == checked_reports[1]["tool_nevras"],
+             "offline consumer pass independence changed")
+    host = manifest["host_execution"]
+    _require(isinstance(host, dict)
+             and set(host) == {"verified", "builder", "passes", "timing"}
+             and host["verified"] is True,
+             "offline consumer host execution fields changed")
+    checked_host = _validated_host_execution(
+        root, selection, host["builder"], host["passes"], package_input,
+        checked_reports, [artifacts, artifacts], host["timing"])
+    expected_boundary = {
+        "artifact_names": sorted(artifact.ARTIFACTS),
+        "selected_build_only_nevras": sorted(
+            row["nevra"] for row in lock["packages"]),
+        "inherited_build_only_nevras": copy.deepcopy(
+            requirements["inherited_removal_nevras"]),
+        "build_only_package_names": _build_only_names(lock, requirements),
+        "primary_forbidden_paths": copy.deepcopy(
+            requirements["primary_forbidden_paths"]),
+        "build_tools_copied": False,
+        "final_image_absence_verified": False,
+    }
+    _require(manifest["package_input"] == package_input
+             and manifest["passes"] == checked_reports
+             and manifest["host_execution"] == checked_host
+             and manifest["artifacts"] == artifacts
+             and manifest["byte_comparison"] == {
+                 "directories": 2, "byte_identical": True,
+                 "independent_builds_verified": True,
+             }
+             and manifest["semantic_comparison"] == {
+                 "modules": 2, "identical": True,
+                 "contract_verified": True,
+             }
+             and manifest["payload_boundary"] == expected_boundary
+             and manifest["status"] == "verified-offline-build-candidate"
+             and manifest["selected"] is False
+             and manifest["consumable"] is False
+             and manifest["os_qualified"] is False
+             and manifest["release_qualified"] is False
+             and manifest["scope"] == BUILD_SCOPE,
+             "offline consumer manifest result changed")
+    return copy.deepcopy(manifest)
+
+
+def validate_final_image_absence(installed_packages, existing_paths, lock,
                                  requirements):
     """Fail if any disposable build input appears in an assembled-image probe."""
-    _require(isinstance(installed_nevras, list)
-             and all(isinstance(item, str) for item in installed_nevras)
-             and len(installed_nevras) == len(set(installed_nevras))
+    _require(isinstance(installed_packages, list)
+             and all(isinstance(item, dict)
+                     and set(item) == {"name", "nevra"}
+                     and isinstance(item["name"], str)
+                     and RPM_PACKAGE_NAME.fullmatch(item["name"])
+                     and isinstance(item["nevra"], str)
+                     and 0 < len(item["nevra"].encode("ascii")) <= 256
+                     and item["nevra"].startswith(item["name"] + "-")
+                     and not any(character.isspace()
+                                 for character in item["nevra"])
+                     for item in installed_packages)
+             and installed_packages == sorted(
+                 installed_packages, key=lambda item: item["nevra"])
+             and len(installed_packages)
+             == len({item["nevra"] for item in installed_packages})
              and isinstance(existing_paths, list)
              and all(isinstance(item, str) for item in existing_paths)
              and len(existing_paths) == len(set(existing_paths)),
@@ -3628,16 +3876,233 @@ def validate_final_image_absence(installed_nevras, existing_paths, lock,
         row["nevra"] for row in lock["packages"]
     } | set(requirements["inherited_removal_nevras"])
     forbidden_names = set(_build_only_names(lock, requirements))
-    _require(forbidden_nevras.isdisjoint(installed_nevras)
-             and not any(
-                 nevra.startswith(name + "-")
-                 for nevra in installed_nevras for name in forbidden_names)
+    _require(forbidden_nevras.isdisjoint(
+                 item["nevra"] for item in installed_packages)
+             and forbidden_names.isdisjoint(
+                 item["name"] for item in installed_packages)
              and set(requirements["primary_forbidden_paths"]).isdisjoint(
                  existing_paths),
              "disposable SELinux build input entered the final image")
     return {
         "build_package_nevras_absent": True,
         "primary_build_paths_absent": True,
+    }
+
+
+def _final_image_command_result(
+        command, *, runner=subprocess.run, timeout=180,
+        maximum=MAX_HOST_OUTPUT_BYTES):
+    _require(isinstance(command, (list, tuple)) and command
+             and all(isinstance(item, str) and item and "\0" not in item
+                     for item in command)
+             and Path(command[0]).is_absolute()
+             and sum(len(item.encode("utf-8")) + 1
+                     for item in command) <= MAX_COMMAND_BYTES
+             and type(timeout) in (int, float) and 0 < timeout <= 180
+             and type(maximum) is int
+             and 0 < maximum <= MAX_HOST_OUTPUT_BYTES,
+             "final-image command contract is invalid")
+    environment = {
+        "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    }
+    if runner is subprocess.run:
+        result = _subprocess_bounded(
+            list(command), cwd="/", environment=environment,
+            timeout=timeout, maximum=maximum)
+    else:
+        result = runner(
+            list(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, timeout=timeout, check=False,
+            env=environment)
+    stdout = result.stdout if isinstance(result.stdout, bytes) else None
+    stderr = result.stderr if isinstance(result.stderr, bytes) else None
+    _require(type(result.returncode) is int and result.returncode == 0
+             and stdout is not None and stderr is not None
+             and len(stdout) <= maximum and len(stderr) <= maximum,
+             "final-image command failed or exceeded its bound")
+    return {"stdout": stdout, "stderr": stderr}
+
+
+def _final_image_command(
+        command, *, runner=subprocess.run, timeout=180,
+        maximum=MAX_HOST_OUTPUT_BYTES):
+    return _final_image_command_result(
+        command, runner=runner, timeout=timeout,
+        maximum=maximum)["stdout"]
+
+
+def _installed_packages(*, runner=subprocess.run):
+    raw = _final_image_command(FINAL_IMAGE_RPM_QUERY, runner=runner)
+    try:
+        lines = raw.decode("ascii", "strict").splitlines()
+    except UnicodeDecodeError as error:
+        raise ValueError("final-image RPM inventory is not ASCII") from error
+    packages = []
+    for line in lines:
+        fields = line.split("\t")
+        _require(len(fields) == 2,
+                 "final-image RPM inventory row is invalid")
+        name, nevra = fields
+        _require(RPM_PACKAGE_NAME.fullmatch(name)
+                 and 0 < len(nevra.encode("ascii")) <= 256
+                 and nevra.startswith(name + "-")
+                 and not any(character.isspace() for character in nevra),
+                 "final-image RPM inventory row is invalid")
+        packages.append({"name": name, "nevra": nevra})
+    packages.sort(key=lambda item: item["nevra"])
+    _require(0 < len(packages) <= 10000
+             and len(packages)
+             == len({item["nevra"] for item in packages}),
+             "final-image RPM inventory is invalid")
+    return packages
+
+
+def _runtime_semantic_observation(
+        runtime_identities, installed_packages, *, runner=subprocess.run):
+    expected_paths = [row["path"] for row in runtime_identities]
+    installed_nevras = {
+        row["nevra"] for row in installed_packages
+        if isinstance(row, dict) and set(row) == {"name", "nevra"}
+        and isinstance(row["nevra"], str)
+    }
+    _require(expected_paths == list(FINAL_IMAGE_REQUIRED_EXECUTABLES)
+             and FINAL_IMAGE_RPM_TOOL in FINAL_IMAGE_REQUIRED_EXECUTABLES
+             and isinstance(FINAL_IMAGE_RUNTIME_PROBES, tuple)
+             and FINAL_IMAGE_RUNTIME_PROBES
+             and installed_nevras
+             and len(installed_nevras) == len(installed_packages),
+             "required runtime semantic probe set is invalid")
+    probe_executables = []
+    probes = []
+    for command in FINAL_IMAGE_RUNTIME_PROBES:
+        _require(isinstance(command, tuple) and len(command) >= 2
+                 and all(isinstance(item, str) and item
+                         for item in command)
+                 and Path(command[0]).is_absolute()
+                 and command[0] in FINAL_IMAGE_REQUIRED_EXECUTABLES
+                 and sum(len(item.encode("utf-8")) + 1
+                         for item in command) <= MAX_COMMAND_BYTES,
+                 "required runtime semantic probe command is invalid")
+        probe_executables.append(command[0])
+        result = _final_image_command_result(
+            command, runner=runner, timeout=15,
+            maximum=MAX_COMMAND_BYTES)
+        _require(0 < len(result["stdout"]) + len(result["stderr"])
+                 <= MAX_COMMAND_BYTES,
+                 "required runtime semantic probe output is invalid")
+        probes.append({
+            "command": list(command),
+            "stdout_bytes": len(result["stdout"]),
+            "stdout_sha256": hashlib.sha256(
+                result["stdout"]).hexdigest(),
+            "stderr_bytes": len(result["stderr"]),
+            "stderr_sha256": hashlib.sha256(
+                result["stderr"]).hexdigest(),
+        })
+    _require(len(probe_executables) == len(set(probe_executables)),
+             "required runtime semantic probe executable is duplicated")
+    owners = []
+    for identity in runtime_identities:
+        targets = list(dict.fromkeys(
+            (identity["path"], identity["resolved"])))
+        for target in targets:
+            command = (FINAL_IMAGE_RPM_TOOL, "-qf", "--qf",
+                       "%{NEVRA}\\n", target)
+            result = _final_image_command_result(
+                command, runner=runner, timeout=15,
+                maximum=MAX_COMMAND_BYTES)
+            raw = result["stdout"]
+            try:
+                lines = raw.decode("ascii", "strict").splitlines()
+            except UnicodeDecodeError as error:
+                raise ValueError(
+                    "required runtime RPM owner is not ASCII") from error
+            _require(result["stderr"] == b""
+                     and len(lines) == 1 and 0 < len(lines[0]) <= 256
+                     and not any(character.isspace()
+                                 for character in lines[0])
+                     and lines[0] in installed_nevras,
+                     "required runtime RPM owner is invalid")
+            owners.append({"path": target, "nevra": lines[0]})
+    return {"probes": probes, "rpm_owners": owners}
+
+
+def remove_final_image_build_inputs(
+        root, *, runner=subprocess.run,
+        path_exists=os.path.lexists):
+    """Remove only reviewed inherited build packages and prove the equation."""
+    root = Path(root).resolve(strict=True)
+    lock = package_inputs.load_lock(root)
+    requirements, _trust = package_inputs._current_inputs(root, lock)
+    artifact.validate_requirements(requirements, root=root)
+    load_execution_contract(root)
+    inherited = list(requirements["inherited_removal_nevras"])
+    selected = sorted(row["nevra"] for row in lock["packages"])
+    _require(inherited == artifact.INHERITED_REMOVAL_NEVRAS
+             and len(inherited) == 5 and len(set(inherited)) == 5,
+             "reviewed inherited build-package removal set changed")
+    before = _installed_packages(runner=runner)
+    before_by_nevra = {row["nevra"]: row for row in before}
+    before_set = set(before_by_nevra)
+    selected_set = set(selected)
+    inherited_set = set(inherited)
+    forbidden_names = set(_build_only_names(lock, requirements))
+    observed_forbidden = {
+        row["nevra"] for row in before if row["name"] in forbidden_names
+    }
+    _require(inherited_set.issubset(before_set)
+             and selected_set.isdisjoint(before_set)
+             and observed_forbidden == inherited_set
+             and FINAL_IMAGE_REMOVE_TOOL in FINAL_IMAGE_REQUIRED_EXECUTABLES,
+             "final-image build-package identities differ before removal")
+    runtime_before = _runtime_executable_identities()
+    semantics_before = _runtime_semantic_observation(
+        runtime_before, before, runner=runner)
+    command = [
+        FINAL_IMAGE_REMOVE_TOOL, "--assumeyes", "--cacheonly",
+        "--disable-plugin=*", "--setopt=reposdir=" + FINAL_IMAGE_EMPTY_REPOS,
+        "remove", "--no-autoremove", "--", *inherited,
+    ]
+    _final_image_command(command, runner=runner)
+    after = _installed_packages(runner=runner)
+    expected_after = sorted(
+        (row for nevra, row in before_by_nevra.items()
+         if nevra not in inherited_set),
+        key=lambda item: item["nevra"])
+    _require(after == expected_after
+             and len(after) == len(before) - len(inherited),
+             "final-image RPM before/after equation changed")
+    runtime_after = _runtime_executable_identities()
+    _require(runtime_after == runtime_before,
+             "required final-image runtime executable identity changed")
+    semantics_after = _runtime_semantic_observation(
+        runtime_after, after, runner=runner)
+    _require(semantics_after == semantics_before,
+             "required final-image runtime semantic observation changed")
+    existing_paths = [
+        path for path in requirements["primary_forbidden_paths"]
+        if path_exists(path)]
+    absence = validate_final_image_absence(
+        after, existing_paths, lock, requirements)
+    return {
+        "removed_nevras": inherited,
+        "before_count": len(before),
+        "after_count": len(after),
+        "before_inventory_sha256": hashlib.sha256(
+            artifact.canonical_bytes(before)).hexdigest(),
+        "after_inventory_sha256": hashlib.sha256(
+            artifact.canonical_bytes(after)).hexdigest(),
+        "package_equation_verified": True,
+        "offline_transaction": True,
+        "required_runtime_preserved": True,
+        "required_runtime_semantics_preserved": True,
+        "required_runtime_semantics_sha256": hashlib.sha256(
+            artifact.canonical_bytes(semantics_after)).hexdigest(),
+        "required_runtime_sha256": {
+            row["path"]: row["sha256"] for row in runtime_after
+        },
+        **absence,
     }
 
 
@@ -3760,6 +4225,8 @@ def main(argv=None):
     operation.add_argument("--execute-pass", choices=PASS_NAMES)
     operation.add_argument("--consume-selected", action="store_true")
     operation.add_argument("--run-two-pass", action="store_true")
+    operation.add_argument("--remove-final-image-build-inputs",
+                           action="store_true")
     parser.add_argument("--repository", type=Path)
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--run-metadata", type=Path)
@@ -3775,6 +4242,12 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
     if arguments.execute_pass is not None:
         execute_pass_cli(arguments.execute_pass)
+        return
+    if arguments.remove_final_image_build_inputs:
+        if arguments.repository is None:
+            parser.error("the reviewed repository root is required")
+        result = remove_final_image_build_inputs(arguments.repository)
+        print(json.dumps(result, sort_keys=True, separators=(",", ":")))
         return
     required = [arguments.repository]
     if arguments.consume_selected:

@@ -25,10 +25,31 @@ main() {
     printf 'The selected Fedora CoreOS securecore family is required.\n' >&2
     return 1
   }
-  for executable in bootc python3 rpm semodule sesearch matchpathcon sshd ssh-keygen gcc make; do
+  for executable in bootc dnf5 find python3 rpm semodule sesearch stat \
+      matchpathcon sshd ssh-keygen; do
     command -v "$executable" >/dev/null
   done
-  test -f /usr/share/selinux/devel/Makefile
+  [[ ${SYMBI_SELINUX_SELECTION_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {
+    printf 'A reviewed headless SELinux selection binding is required.\n' >&2
+    return 1
+  }
+  [[ ${SYMBI_SELINUX_CONTRACT_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {
+    printf 'A reviewed headless SELinux install contract is required.\n' >&2
+    return 1
+  }
+  [[ -d /run/symbi-empty-repos && ! -L /run/symbi-empty-repos ]] || {
+    printf 'The empty offline DNF repository mount is required.\n' >&2
+    return 1
+  }
+  chmod 0700 /run/symbi-empty-repos
+  [[ $(stat -c '%u:%g:%a' /run/symbi-empty-repos) == 0:0:700 ]] || {
+    printf 'The offline DNF repository mount controls changed.\n' >&2
+    return 1
+  }
+  [[ -z $(find /run/symbi-empty-repos -mindepth 1 -print -quit) ]] || {
+    printf 'The offline DNF repository mount is not empty.\n' >&2
+    return 1
+  }
   reject_forbidden_desktop_executables
   for session_dir in /usr/share/wayland-sessions /usr/share/xsessions; do
     if [[ -e "$session_dir" || -L "$session_dir" ]]; then
@@ -37,8 +58,15 @@ main() {
       [[ -z "$session_entry" ]]
     fi
   done
-  /usr/bin/python3 /tmp/symbi-atomic-update-policy/install.py
-  rm -rf /tmp/symbi-atomic-update-policy
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/run/symbi-src /usr/bin/python3 \
+    -m image.atomic.selinux.prebuilt \
+    --source /run/symbi-artifacts \
+    --release-profile headless \
+    --selection-lock-sha256 "$SYMBI_SELINUX_SELECTION_SHA256" \
+    --install-contract-sha256 "$SYMBI_SELINUX_CONTRACT_SHA256"
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/run/symbi-src /usr/bin/python3 \
+    -m image.headless.selinux_artifact_build \
+    --remove-final-image-build-inputs --repository /run/symbi-src
   ln -sfn /usr/lib/systemd/system/multi-user.target /etc/systemd/system/default.target
   # The image contains no host private key.  Native activation runs both sshd
   # configuration modes only after Fedora's sshd-keygen.target has generated

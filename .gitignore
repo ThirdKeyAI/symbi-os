@@ -3,6 +3,11 @@
 /.cache/
 /artifacts/
 
+# The selected headless SELinux payload is a generated, reviewed build-context
+# input. Keep this one narrow path out of Git while leaving it available to the
+# container builder; .dockerignore deliberately does not exclude it.
+/build-inputs/headless-selinux-selected/
+
 # Local language and test caches are disposable. They caused noisy worktrees
 # during bounded qualification checks and must never become retained evidence.
 __pycache__/
