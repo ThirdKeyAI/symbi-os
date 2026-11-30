@@ -56,8 +56,8 @@ concurrency:
 
 jobs:
   runtime:
-    # Internal branches run once per relevant push; forks retain PR validation.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    # Trusted same-repository pull requests run; fork pull requests are refused.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

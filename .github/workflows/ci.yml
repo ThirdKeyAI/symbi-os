@@ -2,7 +2,7 @@ name: Workspace and formal checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, card/P0-integration-next]
   pull_request:
   workflow_dispatch:
 

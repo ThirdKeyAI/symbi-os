@@ -30,6 +30,35 @@ class WorkflowScopeTests(unittest.TestCase):
                 self.assertIn("workflow_dispatch", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
+    def test_heavy_workflows_run_trusted_prs_and_refuse_forks(self):
+        root = ROOT / ".github/workflows"
+        expected = (
+            "github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name == github.repository"
+        )
+        covered = set()
+        for name in sorted(HEAVY):
+            with self.subTest(workflow=name):
+                document = yaml.safe_load((root / name).read_text())
+                if "pull_request" not in document[True]:
+                    continue
+                covered.add(name)
+                self.assertEqual(document["jobs"][next(iter(document["jobs"]))]["if"],
+                                 expected)
+        self.assertEqual(len(covered), 24)
+
+    def test_workspace_checks_cover_main_integration_and_pull_requests(self):
+        document = yaml.safe_load(
+            (ROOT / ".github/workflows/ci.yml").read_text())
+        triggers = document[True]
+        self.assertEqual(
+            triggers["push"]["branches"],
+            ["main", "card/P0-integration-next"],
+        )
+        self.assertIn("pull_request", triggers)
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertEqual(document["permissions"], {"contents": "read"})
+
     def test_headless_base_tracks_all_imported_verifier_inputs(self):
         document = yaml.safe_load(
             (ROOT / ".github/workflows/headless-base.yml").read_text())
