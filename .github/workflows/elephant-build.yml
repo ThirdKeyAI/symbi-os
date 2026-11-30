@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "image/launcher/hosted_build.py"
+      - "image/evidence_retention.py"
       - "image/launcher/toolchain_guest.py"
       - "image/launcher/build_guest.py"
       - "image/launcher/go_identity.py"
@@ -32,6 +33,7 @@ on:
   pull_request:
     paths:
       - "image/launcher/hosted_build.py"
+      - "image/evidence_retention.py"
       - "image/launcher/toolchain_guest.py"
       - "image/launcher/build_guest.py"
       - "image/launcher/go_identity.py"

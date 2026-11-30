@@ -6,6 +6,7 @@ on:
     paths:
       - "image/qualification/**"
       - "image/atomic/**"
+      - "image/evidence_retention.py"
       - "image/assembly/runtime-development.lock.json"
       - "image/desktop-images.lock.json"
       - "image/desktop/verify.py"

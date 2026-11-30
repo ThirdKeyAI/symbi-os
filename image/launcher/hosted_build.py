@@ -19,6 +19,8 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted' or os.geteuid() != 0:
         raise SystemExit('Launcher builds require the disposable hosted resource unit')
     root = Path.cwd()
+    sys.path.insert(0, str(root))
+    from image.evidence_retention import retain_bounded_path
     process = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     group = process.parent
     assert process.name == 'supervisor' and group.name.startswith('symbi-elephant-')
@@ -39,6 +41,17 @@ def main():
     record = {'passed': False, 'os_qualified': False, 'source_commit': os.environ['GITHUB_SHA'],
               'limits': limits, 'commands': [], 'upstream_tests_passed': False,
               'scope': 'Source-built Elephant and actual provider refusal on the selected base; no OS qualification'}
+    retained_evidence = set()
+
+    def retain_tree(source, name, missing_ok=False):
+        result = retain_bounded_path(
+            source, evidence/name, max_files=4096, max_directories=1024,
+            max_depth=64, max_file_bytes=64*1024**2,
+            max_total_bytes=64*1024**2, file_mode=0o600,
+            directory_mode=0o700, missing_ok=missing_ok)
+        if result is not None:
+            retained_evidence.add(name)
+        return result
 
     def save():
         (evidence/'result.json').write_text(json.dumps(record, indent=2)+'\n')
@@ -111,7 +124,7 @@ def main():
             '--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETGID,SETUID,SETFCAP',
             '--memory=2g', '--memory-swap=2g', '--cpus=1', '--pids-limit=128', *common,
             base['image'], '/inputs/toolchain_guest.py'], 600)
-        shutil.copytree(output/'toolchain-evidence', evidence/'toolchain')
+        retain_tree(output/'toolchain-evidence', 'toolchain')
         installed = json.loads((evidence/'toolchain/result.json').read_text())
         assert installed['passed'] and installed['all_base_packages_unchanged']
         compiler = subprocess.check_output(podman+['commit', 'symbi-elephant-compiler'], text=True, timeout=300).strip()
@@ -126,7 +139,7 @@ def main():
                              '--memory=3g', '--memory-swap=3g', '--cpus=2', '--pids-limit=128', *common,
                              compiler, '/inputs/build_guest.py', mode]
             completion = run(mode, command, 1500 if mode == 'download' else 5400, check=mode == 'download')
-            shutil.copytree(output/(mode+'-evidence'), evidence/mode)
+            retain_tree(output/(mode+'-evidence'), mode)
         built = json.loads((evidence/'compile/result.json').read_text())
         assert built.get('compiled') and not built['os_qualified']
         binaries = {name: output/'binaries'/name for name in ('baseline', 'patched', 'desktopapplications', 'marker')}
@@ -159,12 +172,21 @@ def main():
         record['failure'] = type(error).__name__+': '+str(error)
         raise
     finally:
+        primary_failure = sys.exc_info()[0] is not None
+        retention_failed = False
         for directory, name in (('toolchain-evidence', 'toolchain'), ('download-evidence', 'download'), ('compile-evidence', 'compile')):
-            source = output/directory
-            if source.is_dir() and not (evidence/name).exists():
-                shutil.copytree(source, evidence/name)
+            if name not in retained_evidence:
+                try:
+                    retain_tree(output/directory, name, missing_ok=True)
+                except Exception as error:
+                    record.setdefault('evidence_retention_errors', []).append({
+                        'name': name, 'error': type(error).__name__})
+                    record['passed'] = False
+                    retention_failed = True
         record['cgroup_final'] = {name: (group/name).read_text().strip() for name in (*limits, 'memory.peak', 'memory.events', 'cpu.stat')}
         save()
+        if retention_failed and not primary_failure:
+            raise RuntimeError('Bounded public evidence retention failed')
 
 
 if __name__ == '__main__':
