@@ -24,29 +24,14 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Download the exact selected development OCI artifact
+      - name: Download the exact selected artifact within its byte ceiling
         timeout-minutes: 20
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p .cache
-          artifact_id=$(PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
-          from pathlib import Path
-          from image.boot.inputs import require_desktop_image
-          from image.toolchain.reuse import unique_json
-          lock = unique_json(Path('image/desktop-images.lock.json').read_bytes())
-          pins = unique_json(Path('image/base-images.json').read_bytes())
-          require_desktop_image(lock, pins, 'generic')
-          print(lock['images']['generic']['artifact']['id'])
-          PY
-          )
-          [[ $artifact_id =~ ^[0-9]+$ ]]
-          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact_id" \
-            > .cache/atomic-image-artifact.json
-          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact_id/zip" \
-            > .cache/atomic-development-image.zip
+          PYTHONDONTWRITEBYTECODE=1 python3 -m image.preview.download
       - name: Verify exact artifact ID, size, SHA-256, manifest, and source binding
         timeout-minutes: 20
         run: bash scripts/check-atomic-image.sh prepare

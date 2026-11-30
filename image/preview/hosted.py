@@ -16,7 +16,7 @@ from image.preview.contract import (
     SDDM_CONFIGURATION, VIRTUAL_DISK_BYTES, build_failure_receipt,
     build_success_receipt,
     qualification_claims, unique_json, validate_artifact, validate_receipt,
-    validate_source_binding,
+    validate_shutdown_evidence, validate_source_binding,
 )
 from image.preview.producer import LIMITS
 from image.toolchain.reuse import digest
@@ -92,7 +92,7 @@ def _validate_producer_success(result, source, installed_raw_sha256, manifest_di
         "hyprland_uid_1000", "source_binding", "qualification", "artifact",
         "guest_report_sha256", "boot_elapsed_seconds", "guest_boot_timeout_seconds",
         "host_boot_budget_seconds", "installed_raw_sha256", "oci_manifest_digest",
-        "scope", "limits", "cgroup_final",
+        "shutdown", "scope", "limits", "cgroup_final",
     }
     if (not isinstance(result, dict) or set(result) != expected_keys
             or result.get("schema") != 1 or result.get("preview_passed") is not True
@@ -111,6 +111,7 @@ def _validate_producer_success(result, source, installed_raw_sha256, manifest_di
             or result.get("scope") != SCOPE):
         raise ValueError("Desktop-preview producer result is incomplete")
     validate_artifact(result.get("artifact"))
+    validate_shutdown_evidence(result.get("shutdown"))
     _validate_resources(result)
     return result
 
@@ -201,6 +202,7 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
         "preview_passed": True, "guest_booted": True, "sddm_active": True,
         "hyprland_uid_1000": True, "source_binding": source, "artifact": artifact,
         "guest_report_sha256": result["guest_report_sha256"],
+        "shutdown": result["shutdown"],
         "oci_manifest_digest": manifest_digest,
         "installed_raw_sha256": installed_raw_sha256,
         "qualification": qualification_claims(), "scope": SCOPE,
@@ -281,6 +283,7 @@ def finalize(root):
         receipt = build_success_receipt(
             source, artifact, preview["guest_report_sha256"],
             preview["oci_manifest_digest"], preview["installed_raw_sha256"],
+            preview["shutdown"],
             run_id=run_id, run_attempt=run_attempt,
         )
     else:

@@ -12,6 +12,13 @@ shared offline bootc installer machinery with an ephemeral CI-only signing key.
 That key authenticates the local transfer only and makes no release-signature
 claim.
 
+The GitHub metadata response is capped at 1 MiB. The workflow validates its
+artifact size, digest, run, source commit and repository before following the
+allowlisted signed storage redirect. It never forwards the GitHub token to that
+storage host. The ZIP is streamed through an exact lock-derived byte ceiling to
+a private partial file, hashed, fsynced and published atomically; overflow,
+truncation, timeout, cancellation or hash failure removes partial and final output.
+
 The guest has no virtual NIC. A transient boot fixture creates the locked,
 non-administrative `symbi-preview` account at UID 1000, configures SDDM autologin,
 and waits only for:
@@ -20,12 +27,19 @@ and waits only for:
 - the exact `/usr/lib/symbi/hyprland/bin/Hyprland` executable to run with all four
   Linux UID fields equal to 1000.
 
-The guest gets eight minutes to complete and power off. Its surrounding boot
-phase keeps a ten-minute cleanup margin. After a successful clean shutdown, the
-producer compresses the disk as qcow2, runs `qemu-img check`, records the exact
-byte length and SHA-256, and retains it for two days. Success and failure both
-produce one compact source-bound receipt. Failure diagnostics are limited to a
-fixed stage and exception class; raw guest and controller logs are not uploaded.
+The guest gets eight minutes to complete and power off. QEMU starts paused while
+the producer binds the private QMP socket to the direct child process, completes
+the bounded greeting and capability handshake, and then resumes the x86/q35 guest.
+Success requires the terminal QMP event `SHUTDOWN` with `guest=true` and
+`reason=guest-shutdown`, followed by QEMU exit zero. Reset, reboot
+(`guest-reset`), panic, watchdog, stop, malformed evidence, premature EOF and exit
+without that event all fail closed. The normalized shutdown event is included in
+the source-bound receipt. Its surrounding boot phase keeps a ten-minute cleanup
+margin. After that proven guest poweroff, the producer compresses the disk as
+qcow2, runs `qemu-img check`, records the exact byte length and SHA-256, and
+retains it for two days. Success and failure both produce one compact source-bound
+receipt. Failure diagnostics are limited to a fixed stage and exception class;
+raw guest and controller logs are not uploaded.
 
 Every OS, release, signature, security, containment, update, rollback, Landlock
 and container qualification flag is false. This path does not check the complete

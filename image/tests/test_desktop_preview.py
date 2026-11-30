@@ -1,10 +1,52 @@
 """Acceptance tests for the deliberately narrow desktop-preview path."""
+from email.message import Message
+import hashlib
+import io
 import json
+import os
 from pathlib import Path
+import socket
+import tempfile
 import unittest
+from unittest import mock
+from urllib.error import HTTPError
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def qmp_event(name, data=None):
+    value = {
+        "event": name,
+        "timestamp": {"seconds": 1, "microseconds": 2},
+    }
+    if data is not None:
+        value["data"] = data
+    return value
+
+
+class Response(io.BytesIO):
+    status = 200
+
+    def __init__(self, payload, url, *, length=None):
+        super().__init__(payload)
+        self.url = url
+        self.headers = {
+            "Content-Length": str(len(payload) if length is None else length),
+        }
+
+    def geturl(self):
+        return self.url
+
+
+class Opener:
+    def __init__(self, response):
+        self.response = response
+        self.requests = []
+
+    def open(self, request, timeout):
+        self.requests.append((request, timeout))
+        return self.response
 
 
 class DesktopPreviewContractTests(unittest.TestCase):
@@ -50,6 +92,11 @@ class DesktopPreviewContractTests(unittest.TestCase):
         self.assertIn("-net", command)
         self.assertEqual(command[command.index("-net") + 1], "none")
         self.assertNotIn("user", command)
+        self.assertIn("-S", command)
+        self.assertEqual(
+            command[command.index("-qmp") + 1],
+            "unix:/output/private/qmp.sock,server=on,wait=off",
+        )
 
     def test_success_receipt_stays_preview_only(self):
         from image.preview.contract import (ARTIFACT_NAME, build_success_receipt,
@@ -60,13 +107,87 @@ class DesktopPreviewContractTests(unittest.TestCase):
         }
         receipt = build_success_receipt(
             self.source(), artifact, "3" * 64, "sha256:" + "4" * 64,
-            "5" * 64, run_id=7, run_attempt=2,
+            "5" * 64,
+            {"event": "SHUTDOWN", "guest": True, "reason": "guest-shutdown"},
+            run_id=7, run_attempt=2,
         )
         self.assertEqual(validate_receipt(receipt), receipt)
         self.assertTrue(receipt["preview_passed"])
         self.assertTrue(receipt["sddm_active"])
         self.assertTrue(receipt["hyprland_uid_1000"])
+        self.assertEqual(receipt["shutdown"], {
+            "event": "SHUTDOWN", "guest": True, "reason": "guest-shutdown",
+        })
         self.assertTrue(all(value is False for value in receipt["qualification"].values()))
+
+    def test_qmp_accepts_only_one_guest_poweroff(self):
+        from image.preview.producer import terminal_shutdown_evidence
+        poweroff = qmp_event(
+            "SHUTDOWN", {"guest": True, "reason": "guest-shutdown"})
+        self.assertEqual(terminal_shutdown_evidence([qmp_event("RESUME"), poweroff]), {
+            "event": "SHUTDOWN", "guest": True, "reason": "guest-shutdown",
+        })
+        rejected = {
+            "exit-without-event": [],
+            "reset": [qmp_event("RESET")],
+            "guest-reset": [qmp_event(
+                "SHUTDOWN", {"guest": True, "reason": "guest-reset"})],
+            "panic": [qmp_event("GUEST_PANICKED", {})],
+            "watchdog": [qmp_event("WATCHDOG", {})],
+            "stop": [qmp_event("STOP")],
+            "second-shutdown": [poweroff, poweroff],
+        }
+        for name, events in rejected.items():
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                terminal_shutdown_evidence(events)
+
+    def test_qmp_rejects_shutdown_during_handshake(self):
+        from image.preview.producer import _send_qmp
+
+        class Channel:
+            def sendall(self, raw):
+                self.raw = raw
+
+        class Reader:
+            def read(self, _deadline):
+                return qmp_event(
+                    "SHUTDOWN", {"guest": True, "reason": "guest-shutdown"})
+
+        class Child:
+            def poll(self):
+                return None
+
+        with self.assertRaisesRegex(ValueError, "before guest start"):
+            _send_qmp(
+                Channel(), Reader(), Child(), "cont", "symbi-preview-cont", [],
+                10**20,
+            )
+
+    def test_qmp_socket_replacement_is_not_unlinked(self):
+        from image.preview.producer import path_identity, unlink_exact_qmp
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            directory.chmod(0o700)
+            identity = path_identity(directory.lstat())
+            path = directory / "qmp.sock"
+            first = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            first.bind(str(path))
+            path.chmod(0o700)
+            captured = path_identity(path.lstat())
+            first.close()
+            path.unlink()
+            self.assertFalse(unlink_exact_qmp(
+                path, identity, os.geteuid(), os.getegid(), captured))
+            replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                replacement.bind(str(path))
+                path.chmod(0o700)
+                with self.assertRaises(ValueError):
+                    unlink_exact_qmp(
+                        path, identity, os.geteuid(), os.getegid(), captured)
+                self.assertTrue(path.exists())
+            finally:
+                replacement.close()
 
     def test_failure_receipt_has_only_fixed_diagnostics(self):
         from image.preview.contract import build_failure_receipt, validate_receipt
@@ -91,6 +212,8 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
         self.assertIn("Ensure one compact source-bound receipt exists", workflow)
         self.assertIn("image.preview.hosted --finalize", workflow)
         self.assertIn("image.preview.hosted --validate", workflow)
+        self.assertIn("python3 -m image.preview.download", workflow)
+        self.assertNotIn("gh api", workflow)
         self.assertNotIn("preflight.lock", workflow)
         self.assertNotIn("image.appliance.prerequisite", workflow)
         self.assertNotIn("interactive-appliance", workflow)
@@ -140,6 +263,166 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
         appliance = (ROOT / ".github/workflows/interactive-appliance.yml").read_text()
         self.assertNotIn("desktop-preview", appliance)
         self.assertIn("image.appliance.prerequisite", appliance)
+
+
+class DesktopPreviewDownloadTests(unittest.TestCase):
+    URL = "https://results.blob.core.windows.net/actions-results/image.zip?sig=x"
+
+    def test_stream_accepts_exact_limit_without_forwarding_token(self):
+        from image.preview import download
+        payload = b"exact artifact bytes"
+        with tempfile.TemporaryDirectory() as raw:
+            destination = Path(raw) / "artifact.zip"
+            opener = Opener(Response(payload, self.URL))
+            download._stream_zip(
+                self.URL, destination, len(payload), hashlib.sha256(payload).hexdigest(),
+                opener=opener,
+            )
+            self.assertEqual(destination.read_bytes(), payload)
+            self.assertFalse((destination.parent / ".artifact.zip.partial").exists())
+            request, timeout = opener.requests[0]
+            self.assertIsNone(request.get_header("Authorization"))
+            self.assertEqual(timeout, 30)
+
+    def test_stream_rejects_limit_plus_one_and_removes_partial_output(self):
+        from image.preview import download
+        selected = b"12345678"
+        payload = selected + b"x"
+        with tempfile.TemporaryDirectory() as raw:
+            destination = Path(raw) / "artifact.zip"
+            opener = Opener(Response(payload, self.URL, length=len(selected)))
+            with self.assertRaisesRegex(ValueError, "byte ceiling"):
+                download._stream_zip(
+                    self.URL, destination, len(selected),
+                    hashlib.sha256(selected).hexdigest(), opener=opener,
+                )
+            self.assertFalse(destination.exists())
+            self.assertFalse((destination.parent / ".artifact.zip.partial").exists())
+
+    def test_publish_race_never_deletes_a_foreign_destination(self):
+        from image.preview import download
+        payload = b"selected artifact"
+        with tempfile.TemporaryDirectory() as raw:
+            destination = Path(raw) / "artifact.zip"
+            opener = Opener(Response(payload, self.URL))
+
+            def race(_source, target, **_kwargs):
+                Path(target).write_bytes(b"concurrent creator")
+                raise FileExistsError("destination won the race")
+
+            with mock.patch.object(download.os, "link", side_effect=race), \
+                    self.assertRaises(FileExistsError):
+                download._stream_zip(
+                    self.URL, destination, len(payload),
+                    hashlib.sha256(payload).hexdigest(), opener=opener,
+                )
+            self.assertEqual(destination.read_bytes(), b"concurrent creator")
+            self.assertFalse((destination.parent / ".artifact.zip.partial").exists())
+
+    def test_blob_side_redirect_is_rejected_without_forwarding_token(self):
+        from image.preview import download
+        payload = b"selected artifact"
+
+        class BlobRedirect:
+            def open(self, request, timeout):
+                self.request = request
+                self.timeout = timeout
+                headers = Message()
+                headers["Location"] = DesktopPreviewDownloadTests.URL + "2"
+                raise HTTPError(
+                    DesktopPreviewDownloadTests.URL, 302, "Found", headers,
+                    io.BytesIO(),
+                )
+
+        with tempfile.TemporaryDirectory() as raw:
+            destination = Path(raw) / "artifact.zip"
+            opener = BlobRedirect()
+            with self.assertRaisesRegex(ValueError, "storage redirected"):
+                download._stream_zip(
+                    self.URL, destination, len(payload),
+                    hashlib.sha256(payload).hexdigest(), opener=opener,
+                )
+            self.assertIsNone(opener.request.get_header("Authorization"))
+            self.assertFalse(destination.exists())
+            self.assertFalse((destination.parent / ".artifact.zip.partial").exists())
+
+    def test_preexisting_partial_is_never_removed(self):
+        from image.preview import download
+        payload = b"selected artifact"
+        with tempfile.TemporaryDirectory() as raw:
+            destination = Path(raw) / "artifact.zip"
+            partial = destination.parent / ".artifact.zip.partial"
+            partial.write_bytes(b"foreign partial")
+            with self.assertRaises(FileExistsError):
+                download._stream_zip(
+                    self.URL, destination, len(payload),
+                    hashlib.sha256(payload).hexdigest(),
+                    opener=Opener(Response(payload, self.URL)),
+                )
+            self.assertEqual(partial.read_bytes(), b"foreign partial")
+            self.assertFalse(destination.exists())
+
+    def test_metadata_json_has_a_fixed_one_megabyte_ceiling(self):
+        from image.preview import download
+        url = download.API_ROOT + "1"
+        opener = Opener(Response(b"{}", url, length=download.MAX_API_BYTES + 1))
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            download._api_json(url, "secret", opener)
+        request, timeout = opener.requests[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(timeout, 30)
+
+    def test_metadata_must_match_lock_run_source_size_digest_and_repository(self):
+        from image.preview import download
+        selected = {
+            "run_id": 11, "tested_commit": "a" * 40,
+            "artifact": {
+                "id": 12, "name": "desktop-development-image-generic",
+                "bytes": 13, "sha256": "b" * 64,
+            },
+        }
+        value = {
+            "id": 12, "name": "desktop-development-image-generic",
+            "size_in_bytes": 13, "digest": "sha256:" + "b" * 64,
+            "expired": False,
+            "workflow_run": {
+                "id": 11, "head_sha": "a" * 40,
+                "repository_id": download.REPOSITORY_ID,
+                "head_repository_id": download.REPOSITORY_ID,
+            },
+        }
+        self.assertIs(download._validate_metadata(value, selected), value)
+        for path, changed in (
+                (("size_in_bytes",), 14),
+                (("digest",), "sha256:" + "c" * 64),
+                (("workflow_run", "id"), 99),
+                (("workflow_run", "head_sha"), "d" * 40),
+                (("workflow_run", "repository_id"), 99)):
+            mutated = json.loads(json.dumps(value))
+            target = mutated
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = changed
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                download._validate_metadata(mutated, selected)
+
+    def test_signed_redirect_is_allowlisted_and_uses_authenticated_api_only(self):
+        from image.preview import download
+        url = download.API_ROOT + "1/zip"
+
+        class RedirectOpener:
+            def open(self, request, timeout):
+                self.request = request
+                self.timeout = timeout
+                headers = Message()
+                headers["Location"] = DesktopPreviewDownloadTests.URL
+                raise HTTPError(url, 302, "Found", headers, io.BytesIO())
+
+        opener = RedirectOpener()
+        self.assertEqual(
+            download._download_redirect(url, "secret", opener), self.URL)
+        self.assertEqual(opener.request.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(opener.timeout, 30)
 
 
 if __name__ == "__main__":

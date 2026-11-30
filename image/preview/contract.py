@@ -14,6 +14,9 @@ SCOPE = (
     "HIGHLY EXPERIMENTAL offline desktop preview; no release, signature, "
     "security, containment, update, rollback, Landlock or container qualification"
 )
+SHUTDOWN_EVIDENCE = {
+    "event": "SHUTDOWN", "guest": True, "reason": "guest-shutdown",
+}
 QUALIFICATION_FLAGS = (
     "os_qualified", "release_qualified", "signature_qualified",
     "security_qualified", "containment_qualified", "update_qualified",
@@ -67,6 +70,15 @@ def exact_hex(value, length):
 
 def qualification_claims():
     return {name: False for name in QUALIFICATION_FLAGS}
+
+
+def validate_shutdown_evidence(value):
+    if (not isinstance(value, dict) or set(value) != set(SHUTDOWN_EVIDENCE)
+            or value.get("event") != "SHUTDOWN"
+            or value.get("guest") is not True
+            or value.get("reason") != "guest-shutdown"):
+        raise ValueError("Desktop-preview shutdown was not guest poweroff")
+    return dict(SHUTDOWN_EVIDENCE)
 
 
 def validate_source_binding(value):
@@ -137,7 +149,7 @@ def qemu_arguments():
         "/usr/bin/qemu-system-x86_64", "-machine", "q35,dump-guest-core=off",
         "-accel", "tcg,thread=multi", "-cpu", "max", "-m", "2048M",
         "-smp", "cpus=2,sockets=1,cores=2,threads=1", "-nodefaults",
-        "-no-user-config", "-no-reboot", "-net", "none", "-smbios",
+        "-no-user-config", "-no-reboot", "-S", "-net", "none", "-smbios",
         "type=1,manufacturer=Symbi-Test,product=Symbi-Desktop-Preview",
         "-drive", "file=/output/work/preview.qcow2,format=qcow2,if=none,id=root",
         "-device", "virtio-blk-pci,drive=root,id=symbi-root",
@@ -149,6 +161,7 @@ def qemu_arguments():
         "-chardev", "file,id=report,path=/output/private/guest-report.json",
         "-device", "virtserialport,chardev=report,name=org.symbi.preview",
         "-serial", "file:/output/private/guest-serial.log",
+        "-qmp", "unix:/output/private/qmp.sock,server=on,wait=off",
         "-monitor", "none", "-display", "none",
         *_firmware_arguments(), "-smbios", "type=11,value=" + dropin,
     ]
@@ -175,7 +188,7 @@ def validate_artifact(value):
 
 
 def build_success_receipt(source, artifact, guest_report_sha256,
-                          oci_manifest_digest, installed_raw_sha256, *,
+                          oci_manifest_digest, installed_raw_sha256, shutdown, *,
                           run_id, run_attempt):
     if (not isinstance(oci_manifest_digest, str)
             or not oci_manifest_digest.startswith("sha256:")
@@ -192,7 +205,8 @@ def build_success_receipt(source, artifact, guest_report_sha256,
             "oci_manifest_digest": oci_manifest_digest,
             "installed_raw_sha256": installed_raw_sha256,
         },
-        "guest_report_sha256": guest_report_sha256, "scope": SCOPE,
+        "guest_report_sha256": guest_report_sha256,
+        "shutdown": validate_shutdown_evidence(shutdown), "scope": SCOPE,
     }
 
 
@@ -218,7 +232,7 @@ def validate_receipt(value):
         "sddm_active", "hyprland_uid_1000", "qcow2_retained", "qualification",
         "source_binding", "workflow", "scope",
     }
-    expected = common | ({"artifact", "installation", "guest_report_sha256"}
+    expected = common | ({"artifact", "installation", "guest_report_sha256", "shutdown"}
                          if success else {"failure"})
     if (set(value) != expected or type(value.get("schema")) is not int
             or value["schema"] != 1 or value.get("highly_experimental") is not True
@@ -234,6 +248,7 @@ def validate_receipt(value):
                 or not exact_hex(value.get("guest_report_sha256"), 64)):
             raise ValueError("Incomplete desktop-preview success receipt")
         validate_artifact(value.get("artifact"))
+        validate_shutdown_evidence(value.get("shutdown"))
         installation = value.get("installation")
         if (not isinstance(installation, dict)
                 or set(installation) != {"oci_manifest_digest", "installed_raw_sha256"}
