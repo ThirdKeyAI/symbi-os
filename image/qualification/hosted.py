@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -12,7 +13,14 @@ import tomllib
 import uuid
 
 from image.qualification.hosted_process import TIMEOUT_SECONDS
-from image.qualification.boot import validate_qmp_topology_record
+from image.qualification.boot import (unique_json, validate_guest_report,
+                                      validate_qmp_topology_record)
+from image.qualification.landlock import (REQUIRED_CASES, validate_deployment,
+                                          validate_os_release,
+                                          validate_results)
+from image.qualification.report_relay import (MAX_ARTIFACT_BYTES,
+                                              MAX_REPORT_BYTES)
+from image.qualification.vertical_slice import validate_vertical_slice
 
 
 SOURCE_DISK_BYTES = 2 * 1024**3
@@ -40,6 +48,50 @@ QUALIFICATION_FILES = {
 }
 MAX_SOURCE_BYTES = 1024**3
 MAX_SOURCE_ENTRIES = 200_000
+DIRECT_CASES = {
+    "onboarding": ("test-landlock-onboarding.py", ()),
+    "files": ("test-filesystem-grants.py",
+              ("granted", "undeclared", "parser", "oversize", "existing",
+               "symlink", "nested", "descendant", "substitution",
+               "no_read_root", "no_write_root")),
+    "source": ("test-source-broker.py",
+               ("read", "list", "grep", "traversal", "symlink", "hardlink",
+                "no_ceiling", "denied", "scratch")),
+    "git": ("test-git-source.py",
+            ("log", "diff", "snapshot", "capacity", "crash")),
+    "managed": ("test-landlock-managed.py", ("allowed", "denied")),
+    "actions": ("test-intake-actions.py", ()),
+}
+EVIDENCE_SUITES = {
+    "broker": ("test-containment-evidence.py", "verify-containment-evidence.py",
+               "test-containment-evidence-integrity.py", 19,
+               frozenset({"changed_signature", "forged_receiver_hash", "missing_trial",
+                          "false_success", "incomplete_journal"}), False),
+    "lifecycle": ("test-containment-lifecycle.py",
+                  "verify-containment-lifecycle.py",
+                  "test-containment-lifecycle-integrity.py", 11,
+                  frozenset({"missing_case", "substituted_effect",
+                             "substituted_approval", "incomplete_journal"}), True),
+    "external-effects": ("test-external-effect-recovery.py",
+                         "verify-external-effect-recovery.py",
+                         "test-external-effect-integrity.py", 5,
+                         frozenset({"missing_case", "receiver_substitution",
+                                    "approval_substitution", "resolution_substitution",
+                                    "resolution_signature"}), True),
+}
+RUNTIME_DRIVER_FILES = frozenset({
+    "test-landlock-platform.py", "test-landlock-release.py",
+    *(item[0] for item in DIRECT_CASES.values()),
+    *(name for suite in EVIDENCE_SUITES.values() for name in suite[:3]),
+})
+REQUIRED_PUBLIC_REPORTS = frozenset({
+    "bootc-before.json", "bootc-after.json", "platform.json", "platform.log",
+    "release-driver.log", "release/qualification.json", "vertical-slice.json",
+    *(f"release/{name}.{suffix}" for name in DIRECT_CASES
+      for suffix in ("json", "log")),
+    *(f"release/{name}{suffix}" for name in EVIDENCE_SUITES
+      for suffix in (".log", "-verification.json", "-integrity.json")),
+})
 
 
 def sha256(path):
@@ -234,17 +286,334 @@ def _controller_exit_proven(output):
     return result.get("child_cleanup", {}).get("exit_proven") is True
 
 
-def validate_landlock_controller_result(exit_code, controller, source_revision,
-                                        binary_sha256):
-    """Bind a successful controller result to source, binary and boot topology."""
-    if (type(exit_code) is not int or exit_code != 0
-            or not isinstance(controller, dict)
-            or controller.get("passed") is not True
+def _digest_value(value, length=64):
+    return (isinstance(value, str)
+            and re.fullmatch(rf"[a-f0-9]{{{length}}}", value) is not None)
+
+
+def _read_output_file(root, relative, maximum):
+    """Read one stable regular output without following an untrusted link."""
+    root = Path(root)
+    relative = PurePosixPath(relative)
+    if (relative.is_absolute() or not relative.parts
+            or any(part in ("", ".", "..") for part in relative.parts)):
+        raise ValueError("unsafe hosted qualification output path")
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022:
+        raise ValueError("unsafe hosted qualification output root")
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                         | os.O_CLOEXEC)
+    try:
+        for index, part in enumerate(relative.parts):
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+            if index < len(relative.parts) - 1:
+                flags |= os.O_DIRECTORY
+            try:
+                child = os.open(part, flags, dir_fd=descriptor)
+            except OSError as error:
+                raise ValueError("missing or unsafe hosted qualification output") from error
+            os.close(descriptor)
+            descriptor = child
+            if index < len(relative.parts) - 1:
+                directory = os.fstat(descriptor)
+                if (not stat.S_ISDIR(directory.st_mode)
+                        or directory.st_mode & 0o022):
+                    raise ValueError("unsafe hosted qualification output directory")
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or before.st_mode & 0o022 or not 0 < before.st_size <= maximum):
+            raise ValueError("unsafe hosted qualification output file")
+        chunks = []
+        total = 0
+        while chunk := os.read(descriptor, min(64 * 1024, maximum + 1 - total)):
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > maximum:
+                raise ValueError("hosted qualification output exceeded its bound")
+        after = os.fstat(descriptor)
+        identity = lambda value: (value.st_dev, value.st_ino, value.st_size,
+                                  value.st_mtime_ns, value.st_ctime_ns)
+        if total != before.st_size or identity(before) != identity(after):
+            raise ValueError("hosted qualification output changed while reading")
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
+
+
+def _read_output_json(root, relative, maximum=MAX_ARTIFACT_BYTES):
+    return unique_json(_read_output_file(root, relative, maximum))
+
+
+def _runtime_driver_hashes(source):
+    scripts = Path(source) / "scripts"
+    return {name: sha256(scripts / name) for name in sorted(RUNTIME_DRIVER_FILES)}
+
+
+def _parse_os_release(raw):
+    if not isinstance(raw, str) or not 0 < len(raw.encode()) <= 128 * 1024:
+        raise ValueError("platform OS release evidence differs")
+    release = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise ValueError("platform OS release evidence differs")
+        name, value = line.split("=", 1)
+        if (not re.fullmatch(r"[A-Z][A-Z0-9_]*", name)
+                or name in release):
+            raise ValueError("platform OS release evidence differs")
+        try:
+            values = shlex.split(value, comments=True, posix=True)
+        except ValueError as error:
+            raise ValueError("platform OS release evidence differs") from error
+        if len(values) != 1:
+            raise ValueError("platform OS release evidence differs")
+        release[name] = values[0]
+    validate_os_release(release)
+    return release
+
+
+def _required_evidence_inventory(output, expanded):
+    evidence = Path(output) / "evidence"
+    root = evidence.lstat()
+    if not stat.S_ISDIR(root.st_mode) or root.st_mode & 0o022:
+        raise ValueError("unsafe hosted qualification evidence root")
+    files = set()
+    directories = set()
+    for path in evidence.rglob("*"):
+        relative = path.relative_to(evidence).as_posix()
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            if info.st_mode & 0o022:
+                raise ValueError("unsafe hosted qualification evidence directory")
+            directories.add(relative)
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            files.add(relative)
+        else:
+            raise ValueError("unsafe hosted qualification evidence entry")
+    expected_files = set(expanded) | {"summary.json"}
+    expected_directories = {str(PurePosixPath(name).parent)
+                            for name in expected_files
+                            if PurePosixPath(name).parent != PurePosixPath(".")}
+    if files != expected_files or directories != expected_directories:
+        raise ValueError("hosted qualification evidence inventory differs")
+    for name, raw in expanded.items():
+        if _read_output_file(output, "evidence/" + name, MAX_ARTIFACT_BYTES) != raw:
+            raise ValueError("expanded hosted qualification report differs")
+
+
+def _case_rows(report, expected_names, label):
+    rows = report.get("cases") if isinstance(report, dict) else None
+    if (not isinstance(rows, list) or len(rows) != len(expected_names)
+            or [row.get("name") if isinstance(row, dict) else None for row in rows]
+            != list(expected_names)
+            or any(row.get("passed") is not True for row in rows)):
+        raise ValueError(label + " detailed case outcomes differ")
+    return rows
+
+
+def _validate_direct_report(name, report, binary_sha256, driver_sha256):
+    if not isinstance(report, dict):
+        raise ValueError(name + " public report is not an object")
+    if name == "onboarding":
+        checks = report.get("checks")
+        if (report.get("success") is not True or report.get("sha256") != binary_sha256
+                or not isinstance(checks, list) or len(checks) != 13
+                or not all(isinstance(item, str) and item for item in checks)
+                or len(set(checks)) != len(checks)
+                or "error" in report or "cleanup_error" in report):
+            raise ValueError("onboarding detailed outcomes differ")
+        return
+    if name == "actions":
+        checks, runs = report.get("checks"), report.get("runs")
+        expected_runs = ("acceptance", "approved", "denied", "unattended",
+                         "pending", "crashed", "recovered")
+        if (report.get("status") != "completed"
+                or report.get("binary_sha256") != binary_sha256
+                or report.get("driver_sha256") != driver_sha256
+                or report.get("synthetic_provider") is not True
+                or not isinstance(checks, list) or len(checks) != 8
+                or not all(isinstance(item, str) and item for item in checks)
+                or len(set(checks)) != len(checks)
+                or [row.get("name") if isinstance(row, dict) else None for row in
+                    (runs if isinstance(runs, list) else [])] != list(expected_runs)
+                or report.get("proxy_errors") != []
+                or "cleanup_error" in report or "retained_pool" in report):
+            raise ValueError("actions detailed outcomes differ")
+        return
+    if (report.get("passed") is not True
+            or report.get("binary_sha256") != binary_sha256
+            or report.get("driver_sha256") != driver_sha256
+            or "error" in report or "cleanup_error" in report):
+        raise ValueError(name + " detailed binding differs")
+    _case_rows(report, DIRECT_CASES[name][1], name)
+    if name in ("source", "git") and (report.get("remaining_workers") != []
+                                       or report.get("remaining_leases") != []):
+        raise ValueError(name + " detailed cleanup differs")
+
+
+def _validate_evidence_suite(name, verification, integrity, row,
+                             source_revision, binary_sha256):
+    driver, verifier, checker, count, rejected, optimization = EVIDENCE_SUITES[name]
+    if (not isinstance(verification, dict)
+            or verification.get("passed") is not True
+            or verification.get("complete_suite") is not True
+            or verification.get("cases") != count
+            or verification.get("binary_sha256") != binary_sha256
+            or verification.get("manifest_sha256") != row.get("manifest_sha256")):
+        raise ValueError(name + " independently verified outcomes differ")
+    if name == "broker" and verification.get("runtime_source") != source_revision:
+        raise ValueError("broker verification source revision differs")
+    if name == "external-effects" and verification.get("receiver_effects") != count:
+        raise ValueError("external-effects receiver count differs")
+    if name == "lifecycle" and (type(verification.get("runs")) is not int
+                                or verification["runs"] < count
+                                or type(verification.get("provider_requests")) is not int
+                                or verification["provider_requests"] <= 0):
+        raise ValueError("lifecycle verification counts differ")
+    rejected_outcomes = integrity.get("rejected") if isinstance(integrity, dict) else None
+    if (not isinstance(integrity, dict) or integrity.get("passed") is not True
+            or integrity.get("original_cases") != count
+            or not isinstance(rejected_outcomes, list)
+            or not all(isinstance(item, str) for item in rejected_outcomes)
+            or len(rejected_outcomes) != len(rejected)
+            or set(rejected_outcomes) != rejected
+            or (optimization and integrity.get("optimization_refused") is not True)):
+        raise ValueError(name + " integrity outcomes differ")
+
+
+def _validate_public_landlock_reports(expanded, expected, runtime_hashes, abi):
+    if set(expanded) != REQUIRED_PUBLIC_REPORTS:
+        raise ValueError("required hosted Landlock public report inventory differs")
+    reports = {name: unique_json(raw) for name, raw in expanded.items()
+               if name.endswith(".json")}
+    image_ref = expected["image_ref"]
+    validate_deployment(reports["bootc-before.json"], image_ref)
+    validate_deployment(reports["bootc-after.json"], image_ref)
+    platform = reports["platform.json"]
+    release = reports["release/qualification.json"]
+    if (platform.get("driver_sha256") != runtime_hashes["test-landlock-platform.py"]
+            or platform.get("machine") != "x86_64"):
+        raise ValueError("platform driver or architecture differs")
+    _parse_os_release(platform.get("distribution"))
+    if release.get("driver_sha256") != runtime_hashes["test-landlock-release.py"]:
+        raise ValueError("release driver differs from pinned source")
+    rows = release.get("cases")
+    if not isinstance(rows, list) or len(rows) != len(REQUIRED_CASES):
+        raise ValueError("release case inventory differs")
+    indexed = {}
+    for row in rows:
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or name in indexed:
+            raise ValueError("release case inventory differs")
+        indexed[name] = row
+    if set(indexed) != set(REQUIRED_CASES):
+        raise ValueError("release case inventory differs")
+    validate_results(platform, release, expected["binary_sha256"],
+                     expected["source_revision"], abi)
+    for name, (driver, _) in DIRECT_CASES.items():
+        row = indexed[name]
+        raw = expanded[f"release/{name}.json"]
+        if (row.get("driver") != driver
+                or row.get("driver_sha256") != runtime_hashes[driver]
+                or row.get("report_sha256") != hashlib.sha256(raw).hexdigest()):
+            raise ValueError(name + " release driver or report binding differs")
+        _validate_direct_report(name, reports[f"release/{name}.json"],
+                                expected["binary_sha256"], runtime_hashes[driver])
+    for name, suite in EVIDENCE_SUITES.items():
+        driver, verifier, checker = suite[:3]
+        row = indexed[name]
+        if (row.get("driver") != driver
+                or row.get("driver_sha256") != runtime_hashes[driver]
+                or row.get("verifier_sha256") != runtime_hashes[verifier]
+                or row.get("integrity_sha256") != runtime_hashes[checker]):
+            raise ValueError(name + " evidence driver bindings differ")
+        _validate_evidence_suite(
+            name, reports[f"release/{name}-verification.json"],
+            reports[f"release/{name}-integrity.json"], row,
+            expected["source_revision"], expected["binary_sha256"])
+    drivers = {
+        "managed": runtime_hashes["test-landlock-managed.py"],
+        "external_effects": runtime_hashes["test-external-effect-recovery.py"],
+        "external_effects_verifier": runtime_hashes["verify-external-effect-recovery.py"],
+        "external_effects_integrity": runtime_hashes["test-external-effect-integrity.py"],
+    }
+    vertical = validate_vertical_slice(
+        release, reports["release/managed.json"],
+        reports["release/external-effects-verification.json"],
+        reports["release/external-effects-integrity.json"],
+        expected["binary_sha256"], drivers)
+    if reports["vertical-slice.json"] != vertical:
+        raise ValueError("vertical-slice claim differs from detailed reports")
+
+
+def validate_landlock_controller_result(exit_code, output, expected,
+                                        input_hashes, runtime_hashes):
+    """Independently derive qualification from the bound controller evidence."""
+    if type(exit_code) is not int or exit_code != 0:
+        raise ValueError("hosted Landlock controller did not exit successfully")
+    expected_keys = {"schema", "nonce", "source_revision", "source_manifest_sha256",
+                     "binary_sha256", "image_ref", "minimum_landlock_abi", "source_disk"}
+    if not isinstance(expected, dict) or set(expected) != expected_keys:
+        raise ValueError("hosted Landlock expectation schema differs")
+    required_inputs = set(QUALIFICATION_FILES) | {"expected.json"}
+    if (not isinstance(input_hashes, dict) or set(input_hashes) != required_inputs
+            or not all(_digest_value(value) for value in input_hashes.values())):
+        raise ValueError("hosted Landlock input hash inventory differs")
+    expected_raw = (json.dumps(expected, sort_keys=True) + "\n").encode()
+    if hashlib.sha256(expected_raw).hexdigest() != input_hashes["expected.json"]:
+        raise ValueError("hosted Landlock expectation hash differs")
+    if (not isinstance(runtime_hashes, dict)
+            or set(runtime_hashes) != RUNTIME_DRIVER_FILES
+            or not all(_digest_value(value) for value in runtime_hashes.values())):
+        raise ValueError("pinned runtime driver hash inventory differs")
+    output = Path(output)
+    controller = _read_output_json(output, "result.json", 1024 * 1024)
+    controller_inputs = {name: input_hashes[name] for name in
+                         ("guest.py", "landlock.py", "vertical_slice.py",
+                          "expected.json")}
+    cleanup = (controller.get("child_cleanup"), controller.get("qmp_cleanup"),
+               controller.get("overlay_cleanup"))
+    if (controller.get("schema") != 1 or controller.get("passed") is not True
+            or controller.get("guest_booted") is not True
             or controller.get("qualification_qualified") is not True
-            or controller.get("source_revision") != source_revision
-            or controller.get("binary_sha256") != binary_sha256):
-        raise ValueError("hosted Landlock qualification did not pass")
+            or controller.get("os_qualified") is not False
+            or controller.get("release_qualified") is not False
+            or controller.get("source_revision") != expected["source_revision"]
+            or controller.get("binary_sha256") != expected["binary_sha256"]
+            or controller.get("inputs") != controller_inputs
+            or controller.get("source_disk") != expected["source_disk"]
+            or controller.get("exit_code") != 0
+            or not isinstance(cleanup[0], dict)
+            or cleanup[0].get("exit_proven") is not True
+            or cleanup[0].get("errors") != []
+            or any(not isinstance(item, dict) or item.get("removed") is not True
+                   or item.get("errors") != [] for item in cleanup[1:])):
+        raise ValueError("hosted Landlock controller result differs")
     validate_qmp_topology_record(controller.get("block_topology"))
+    report_raw = _read_output_file(output, "report.json", MAX_REPORT_BYTES)
+    report = unique_json(report_raw)
+    if report_raw != (json.dumps(report, sort_keys=True) + "\n").encode():
+        raise ValueError("hosted Landlock relay report is not canonical")
+    expanded = validate_guest_report(
+        report, expected, input_hashes["expected.json"], input_hashes["guest.py"],
+        input_hashes["landlock.py"], input_hashes["vertical_slice.py"])
+    if set(expanded) != REQUIRED_PUBLIC_REPORTS:
+        raise ValueError("required hosted Landlock public report inventory differs")
+    public_reports = {name: hashlib.sha256(raw).hexdigest()
+                      for name, raw in expanded.items()}
+    if (controller.get("landlock_abi") != report.get("landlock_abi")
+            or controller.get("public_reports") != public_reports):
+        raise ValueError("hosted Landlock controller claims differ from relay evidence")
+    summary = _read_output_json(output, "evidence/summary.json")
+    if summary != report["summary"] or summary.get("public_reports") != public_reports:
+        raise ValueError("hosted Landlock retained summary differs")
+    _required_evidence_inventory(output, expanded)
+    _validate_public_landlock_reports(
+        expanded, expected, runtime_hashes, report["landlock_abi"])
+    return {"landlock_abi": report["landlock_abi"],
+            "public_reports": public_reports}
 
 
 def retain_deferred_landlock_output(output, evidence):
@@ -303,6 +672,9 @@ def run_landlock(root, group, podman, image_id, atomic_disk, storage, containers
             raise ValueError("qualification expectation exceeded its bound")
         (inputs / "expected.json").write_bytes(raw)
         (inputs / "expected.json").chmod(0o644)
+        input_hashes = {name: sha256(inputs / name)
+                        for name in (*files, "expected.json")}
+        runtime_hashes = _runtime_driver_hashes(source)
         output = storage / "landlock-output"
         output.mkdir(mode=0o700)
         os.chown(output, 10001, 10001)
@@ -321,27 +693,26 @@ def run_landlock(root, group, podman, image_id, atomic_disk, storage, containers
                             "--entrypoint=/usr/bin/python3", image_id, "/inputs/boot.py"]
         result.update(source_revision=pin, source_disk=source_disk,
                       binary_sha256=binary_hash, image_ref=image_ref,
-                      inputs={name: sha256(inputs / name) for name in (*files, "expected.json")})
+                      inputs=input_hashes, runtime_driver_hashes=runtime_hashes)
         shutil.copyfile(inputs / "expected.json", evidence / "expected.json")
         (evidence / "source-manifest.json").write_text(
             json.dumps(source_disk["source_manifest"], indent=2) + "\n")
         (evidence / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         status = run("landlock-qualification", command, TIMEOUT_SECONDS, check=False)
         result["container_exit_code"] = status.returncode
-        if not (output / "result.json").is_file():
-            raise ValueError("hosted qualification controller produced no result")
-        controller = json.loads((output / "result.json").read_text())
-        validate_landlock_controller_result(
-            status.returncode, controller, pin, binary_hash)
+        proof = validate_landlock_controller_result(
+            status.returncode, output, expected, input_hashes, runtime_hashes)
         if sha256(disk) != source_disk["sha256"]:
             raise ValueError("read-only qualification source disk changed")
         if sha256(atomic_disk) != atomic_record["disk_sha256"]:
             raise ValueError("read-only installed Atomic disk changed during qualification")
+        if _runtime_driver_hashes(source) != runtime_hashes:
+            raise ValueError("runtime qualification drivers changed during qualification")
         retained = _copy_bounded_output(output, evidence / "guest")
         if retained["cleanup_residue"]:
             raise ValueError("qualified controller left private cleanup residue")
-        result.update(passed=True, qualified=True, landlock_abi=controller["landlock_abi"],
-                      public_reports=controller["public_reports"],
+        result.update(passed=True, qualified=True, landlock_abi=proof["landlock_abi"],
+                      public_reports=proof["public_reports"],
                       retained_bytes=retained["bytes"])
         return result
     except Exception as error:
