@@ -45,12 +45,12 @@ authenticates those API records and the retained desktop OCI before extracting
 anything. It also rechecks the discovery summary, input bindings, complete
 closure manifest, Fedora key and gVisor's signed repository metadata.
 
-The current source selector is generic development-image run `46264979084`,
-artifact `15312650031`. Its producer-bound controller inputs report the same
+The current source selector is generic development-image run `46297906894`,
+artifact `15325470968`. Its producer-bound controller inputs report the same
 88,016-byte raw inventory hash, canonical inventory hash and 2,184 unique rows
 as the earlier retained inventory file. The lock records that older run only as
 the byte witness in `retained_from_run_id`; the selected producer and inventory
-run are both `46264979084`. Validation binds the current producer, manifest and
+run are both `46297906894`. Validation binds the current producer, manifest and
 controller-input digest to those exact inventory hashes before the workflow
 downloads any hosted artifact. This alignment makes no installation or
 qualification claim.

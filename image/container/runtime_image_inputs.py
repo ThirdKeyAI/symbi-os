@@ -35,7 +35,7 @@ SUMMARY_SCOPE = "Candidate signed package closure; not installed, compiled or qu
 GUEST_SCOPE = "Candidate RPM download and signature verification; no package install or build"
 EXPECTED_SOURCE_PACKAGE_PLAN = {
     "inventory": {
-        "run_id": 46264979084,
+        "run_id": 46297906894,
         "retained_from_run_id": 46107995231,
         "path": "docs/security/reports/P0-03-desktop/46107995231/install/installed-after-stdout.log",
         "bytes": 88016,
@@ -55,11 +55,11 @@ SOURCE_IMAGE_PRODUCER = {
     "repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
     "head_repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
     "workflow": {"id": 431169773, "path": ".github/workflows/desktop-image.yml"},
-    "run_id": 46264979084,
+    "run_id": 46297906894,
     "run_attempt": 1,
     "event": "workflow_dispatch",
-    "head_sha": "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
-    "head_branch": "card/P0-04-source-device-fix",
+    "head_sha": "eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c",
+    "head_branch": "p0-03-atomic-eae620c-current-v1",
     "status": "completed",
     "conclusion": "success",
 }
