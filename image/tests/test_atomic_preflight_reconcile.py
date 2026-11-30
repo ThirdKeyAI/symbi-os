@@ -50,6 +50,31 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def fixture_source_commit(root, tree):
+    """Create one deterministic producer commit without requiring checkout history."""
+    environment = {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+        "HOME": "/nonexistent",
+        "GIT_AUTHOR_NAME": "P0-03 fixture",
+        "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+        "GIT_AUTHOR_DATE": "@946684800 +0000",
+        "GIT_COMMITTER_NAME": "P0-03 fixture",
+        "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+        "GIT_COMMITTER_DATE": "@946684800 +0000",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_OPTIONAL_LOCKS": "0",
+    }
+    return subprocess.run(
+        ["/usr/bin/git", "-c", "commit.gpgsign=false", "-C", str(root),
+         "commit-tree", tree],
+        check=True, capture_output=True, text=True, timeout=5,
+        input="P0-03 fixture producer\n", env=environment).stdout.strip()
+
+
 class AtomicPreflightReconcileTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -58,9 +83,10 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         self.reconciler = subprocess.run(
             ["/usr/bin/git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True,
             capture_output=True, text=True, timeout=5).stdout.strip()
-        self.source = subprocess.run(
-            ["/usr/bin/git", "-C", str(ROOT), "rev-parse", "HEAD^"], check=True,
-            capture_output=True, text=True, timeout=5).stdout.strip()
+        reconciler_tree = subprocess.run(
+            ["/usr/bin/git", "-C", str(ROOT), "rev-parse", "HEAD^{tree}"],
+            check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+        self.source = fixture_source_commit(ROOT, reconciler_tree)
         self.source_ref = "p0-03-fixture-ref"
         self.run_id = 90000000001
         self.lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
@@ -232,11 +258,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         producer = candidate["reconciliation"]["producer"]
         self.assertEqual(producer["head_commit"], self.source)
         self.assertNotEqual(producer["head_commit"], identity["head_commit"])
-        reconciler_parent = subprocess.run(
-            ["/usr/bin/git", "-C", str(ROOT), "rev-parse",
-             identity["head_commit"] + "^"], check=True, capture_output=True,
-            text=True, timeout=5).stdout.strip()
-        self.assertEqual(producer["head_commit"], reconciler_parent)
+        self.assertEqual(producer["head_tree"], identity["head_tree"])
         self.assertEqual(
             producer["input_sha256"],
             {relative: identity["input_sha256"][relative]
