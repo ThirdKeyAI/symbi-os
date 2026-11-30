@@ -637,14 +637,14 @@ def main():
     qualification=os.environ.get('SYMBI_QUALIFICATION','')
     if (os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted'
             or os.environ.get('SYMBI_IMAGE_VARIANT')!='generic'
-            or qualification not in ('','landlock','update','containers','appliance')
+            or qualification not in ('','landlock','update','containers','appliance','preview')
             or os.geteuid()!=0):
         raise SystemExit('Use the disposable hosted generic Atomic install/boot unit')
     root=Path.cwd().resolve()
     process=Path('/sys/fs/cgroup')/Path(Path('/proc/self/cgroup').read_text().strip().split('::',1)[1]).relative_to('/')
     group=process.parent
     unit_prefix={'landlock':'symbi-landlock-','containers':'symbi-container-',
-                 'appliance':'symbi-appliance-'}.get(
+                 'appliance':'symbi-appliance-','preview':'symbi-preview-'}.get(
         qualification,'symbi-atomic-disk-')
     if (process.name!='supervisor' or not group.name.startswith(unit_prefix)
             or not group.name.endswith('.service') or (group/'cgroup.procs').read_text().strip()):
@@ -737,13 +737,16 @@ def main():
                              'authentication; native containment qualification remains open')
             save()
         else:
-            readiness=unique_json((root/'image/atomic/preflight.lock.json').read_bytes())
-            preflight_reports=validate_retained_preflight(
-                root, readiness, selected, manifest, expected)
-            current_controller=validate_controller_identity(
-                preflight_reports['inspect']['installed_files'][
-                    'atomic_update_controller'])
-            record['preflight']=readiness
+            readiness=None
+            current_controller=None
+            if qualification!='preview':
+                readiness=unique_json((root/'image/atomic/preflight.lock.json').read_bytes())
+                preflight_reports=validate_retained_preflight(
+                    root, readiness, selected, manifest, expected)
+                current_controller=validate_controller_identity(
+                    preflight_reports['inspect']['installed_files'][
+                        'atomic_update_controller'])
+                record['preflight']=readiness
             # The existing bounded prepare phase verifies the current GitHub artifact
             # metadata and streams its complete ZIP/manifest/OCI hashes again.
             prepared=unique_json((root/'.cache/atomic-image-evidence/prepare.json').read_bytes())
@@ -756,9 +759,10 @@ def main():
             if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size!=manifest['archive']['bytes']
                     or archive_sha!=manifest['archive']['sha256']):
                 raise ValueError('Verified development archive changed')
-            if qualification=='appliance':
+            if qualification in ('appliance','preview'):
                 record['production_oci_before']={'bytes':archive.stat().st_size,'sha256':archive_sha}
-            manifest_digest=readiness['manifest_digest']
+            if readiness is not None:
+                manifest_digest=readiness['manifest_digest']
         storage=root/'.cache/atomic-disk-storage';storage.mkdir(mode=0o700)
         info=storage.lstat()
         storage_identity=(info.st_dev,info.st_ino,stat.S_IFMT(info.st_mode),
@@ -774,7 +778,10 @@ def main():
         run('load-image',podman+['load','--input',str(archive)],
             LOAD_IMAGE_TIMEOUT_SECONDS)
         loaded=validate_loaded_image(unique_json(run('inspect-image',podman+['image','inspect',image_id]).stdout),image_id)
-        if loaded['Digest']!=manifest_digest: raise ValueError('Loaded OCI manifest changed')
+        if qualification=='preview':
+            manifest_digest=loaded['Digest']
+        elif loaded['Digest']!=manifest_digest:
+            raise ValueError('Loaded OCI manifest changed')
         record['loaded_image']={k:loaded[k] for k in ('Id','Digest','Architecture','Os')}
         print('Atomic install: verifying opaque OCI layout blobs',flush=True)
         record['oci']=unpack_oci(archive,storage/'oci',manifest_digest,image_id)
@@ -831,7 +838,11 @@ def main():
         record['disk']=identity
         installer_input=storage/'installer-input';installer_input.mkdir(mode=0o700)
         (installer_input/'signed').mkdir(mode=0o700)
-        if qualification=='appliance':
+        if qualification=='preview':
+            shutil.copyfile(root/'image/preview/install.py',installer_input/'install.py')
+            shutil.copyfile(root/'image/preview/contract.py',installer_input/'contract.py')
+            shutil.copyfile(root/'image/atomic/contract.py',installer_input/'atomic_contract.py')
+        elif qualification=='appliance':
             shutil.copyfile(root/'image/appliance/install.py',installer_input/'install.py')
             shutil.copyfile(root/'image/appliance/contract.py',installer_input/'contract.py')
             shutil.copyfile(root/'image/atomic/contract.py',installer_input/'atomic_contract.py')
@@ -859,6 +870,32 @@ def main():
         loops=unique_json(run('disk-loops-after-install',['losetup','--json','--list','--output','NAME,BACK-FILE','--associated',str(disk)]).stdout)
         if loops.get('loopdevices') not in (None,[]): raise ValueError('Installer left attached loop devices')
         record['installation_completed']=True;record['disk_sha256']=sha256(disk);save()
+        if qualification=='preview':
+            from image.preview.hosted import produce_preview, selected_source_binding
+            preview_source=selected_source_binding(
+                root,commit=record['source_commit'])
+            os.chmod(disk,0o444,follow_symlinks=False);disk_readonly=True
+            record['scope']=('HIGHLY EXPERIMENTAL offline desktop preview; no release, '
+                             'signature, security, containment, update, rollback, '
+                             'Landlock or container qualification')
+            record['preview']=produce_preview(
+                root,group,podman,image_id,disk,preview_source,manifest_digest,
+                record['disk_sha256'],containers,run)
+            if (archive.is_symlink() or not archive.is_file()
+                    or archive.stat().st_size!=record['production_oci_before']['bytes']
+                    or sha256(archive)!=record['production_oci_before']['sha256']):
+                raise ValueError('Retained production OCI changed during desktop preview')
+            record['guest_booted']=record['preview']['guest_booted'] is True
+            record['graphical_desktop_observed']=(
+                record['preview']['sddm_active'] is True
+                and record['preview']['hyprland_uid_1000'] is True)
+            record['artifact_retained']=True
+            record['os_qualified']=False
+            record['release_qualified']=False
+            record['signature_qualified']=False
+            record['passed']=(record['guest_booted']
+                              and record['graphical_desktop_observed'])
+            return
         if qualification=='appliance':
             from image.appliance.hosted import produce_appliance, source_tree
             appliance_source_binding={

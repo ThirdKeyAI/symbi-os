@@ -1,0 +1,25 @@
+[Unit]
+Description=HIGHLY EXPERIMENTAL desktop-preview provisioner
+ConditionPathExists=!/etc/initrd-release
+Before=display-manager.service sddm.service
+After=local-fs.target systemd-udev-trigger.service
+OnFailure=poweroff.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ImportCredential=symbi-preview-provision.py
+ImportCredential=symbi-preview-expected.json
+ExecStart=/usr/bin/python3 %d/symbi-preview-provision.py %d/symbi-preview-expected.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=LANG=C.UTF-8
+UMask=0077
+PrivateTmp=yes
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=64
+TimeoutStartSec=120
+TimeoutStopSec=15
+StandardOutput=journal+console
+StandardError=journal+console

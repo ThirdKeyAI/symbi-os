@@ -1,0 +1,111 @@
+"""Provision one locked, disposable UID-1000 desktop-preview account."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+
+
+USERNAME = "symbi-preview"
+SDDM_CONFIGURATION = """# HIGHLY EXPERIMENTAL disposable desktop preview only.
+# The locked account has no password, key, or administrative group.
+[Autologin]
+User=symbi-preview
+Session=symbi.desktop
+Relogin=true
+"""
+
+
+def digest(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def unique_json(raw):
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("Duplicate JSON key")
+            value[key] = item
+        return value
+    value = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(value, dict):
+        raise ValueError("Expected one JSON object")
+    return value
+
+
+def run(command):
+    result = subprocess.run(
+        command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        timeout=30, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
+    )
+    if len(result.stdout.encode()) > 64 * 1024 or len(result.stderr.encode()) > 64 * 1024:
+        raise ValueError("Preview provisioning output exceeded its bound")
+    result.check_returncode()
+
+
+def main():
+    expected_path = Path(sys.argv[1]) if len(sys.argv) == 2 else Path("/")
+    product = Path("/sys/class/dmi/id/product_name").read_text().strip()
+    if (os.geteuid() != 0 or product != "Symbi-Desktop-Preview"
+            or Path("/run/.containerenv").exists() or len(sys.argv) != 2
+            or sorted(path.name for path in Path("/sys/class/net").iterdir()) != ["lo"]):
+        raise SystemExit("Use only the offline disposable desktop-preview guest")
+    info = expected_path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or expected_path.is_symlink()
+            or info.st_uid != 0 or not 0 < info.st_size <= 128 * 1024):
+        raise ValueError("Invalid desktop-preview invocation binding")
+    expected = unique_json(expected_path.read_bytes())
+    if (not re.fullmatch(r"[0-9a-f]{32}", expected.get("nonce", ""))
+            or expected.get("username") != USERNAME
+            or not isinstance(expected.get("source_binding"), dict)
+            or expected.get("sddm_config_sha256") != hashlib.sha256(
+                SDDM_CONFIGURATION.encode()).hexdigest()):
+        raise ValueError("Incomplete desktop-preview invocation binding")
+    for path in (
+        Path("/usr/bin/sddm"), Path("/usr/lib/systemd/system/sddm.service"),
+        Path("/usr/share/wayland-sessions/symbi.desktop"),
+        Path("/usr/lib/symbi/hyprland/bin/Hyprland"),
+    ):
+        if not path.is_file():
+            raise ValueError("Required preview desktop entry is absent")
+    try:
+        pwd.getpwnam(USERNAME)
+    except KeyError:
+        pass
+    else:
+        raise ValueError("Desktop-preview account already exists")
+    if any(entry.pw_uid == 1000 for entry in pwd.getpwall()):
+        raise ValueError("UID 1000 is already allocated")
+    run([
+        "/usr/sbin/useradd", "--uid", "1000", "--user-group", "--create-home",
+        "--shell", "/bin/bash", "--comment", "HIGHLY EXPERIMENTAL desktop preview",
+        USERNAME,
+    ])
+    run(["/usr/sbin/usermod", "--lock", USERNAME])
+    autologin = Path("/etc/sddm.conf.d/90-symbi-desktop-preview.conf")
+    autologin.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with autologin.open("x") as stream:
+        stream.write(SDDM_CONFIGURATION)
+    autologin.chmod(0o644)
+    run(["/usr/bin/systemctl", "set-default", "graphical.target"])
+    run(["/usr/bin/systemctl", "enable", "sddm.service"])
+    state = {
+        "schema": 1, "nonce": expected["nonce"],
+        "source_binding": expected["source_binding"],
+        "expected_sha256": digest(expected_path),
+        "autologin_sha256": digest(autologin),
+        "uid": 1000, "account_locked": True,
+    }
+    target = Path("/run/symbi-preview-provision.json")
+    target.write_text(json.dumps(state, sort_keys=True) + "\n")
+    target.chmod(0o600)
+
+
+if __name__ == "__main__":
+    main()
