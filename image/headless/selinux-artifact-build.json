@@ -20,7 +20,7 @@
     "sources": [
       {
         "path": "image/headless/selinux_artifact_build.py",
-        "sha256": "f668b533ce4b60eeaae61dcc739e04cfcfcaa57fa3fc083aae012a7197f051d4"
+        "sha256": "d208f0731f3457074eae9c92d71c532f41ff03704fab1f60f0adb6ced70281b1"
       },
       {
         "path": "image/headless/selinux_package_inputs.py",

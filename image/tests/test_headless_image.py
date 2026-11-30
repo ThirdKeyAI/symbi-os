@@ -45,6 +45,10 @@ class HeadlessRecipe(unittest.TestCase):
             "compatibility_verified": True,
             "os_qualified": False,
         }
+        for source, _target in self.recipe.CONSUMER_SOURCE_MOUNTS:
+            path = self.root / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture source\n")
 
     def test_committed_authenticated_candidate_cannot_render_before_compatibility(self):
         candidate = json.loads((HEADLESS / "base-images.json").read_text())
@@ -64,18 +68,48 @@ class HeadlessRecipe(unittest.TestCase):
         snippets = "\n".join(rendered["modules"][0]["snippets"])
         self.assertIn("image/headless/overlay", snippets)
         self.assertIn("image/headless/harden-image.sh", snippets)
-        self.assertIn(".cache/headless-selinux-selected", snippets)
-        self.assertIn("COPY image/atomic/selinux/ ", snippets)
+        self.assertIn("build-inputs/headless-selinux-selected", snippets)
+        for source, target in self.recipe.CONSUMER_SOURCE_MOUNTS:
+            self.assertIn(
+                "--mount=type=bind,source=" + source.as_posix()
+                + ",target=" + target.as_posix() + ",ro", snippets)
+        self.assertIn(
+            "--mount=type=tmpfs,target=/run/symbi-empty-repos", snippets)
+        self.assertNotIn("COPY image/atomic/selinux/ ", snippets)
+        self.assertNotIn("source=image,target=/run/symbi-src/image", snippets)
+        for source in ("symbi-atomic-update.c", "symbi-bootc-transition.c",
+                       "symbi_atomic_update.te", "symbi_atomic_update.fc",
+                       "build_artifact.py"):
+            self.assertIn("source=image/atomic/selinux/" + source,
+                          snippets)
+            self.assertNotIn("COPY image/atomic/selinux/" + source,
+                             snippets)
+            self.assertIn("-name " + source, snippets)
         self.assertIn("SYMBI_SELINUX_SELECTION_SHA256=", snippets)
         self.assertIn("SYMBI_SELINUX_CONTRACT_SHA256=" + "b" * 64,
                       snippets)
-        self.assertIn("bash /tmp/symbi-headless-harden-image.sh", snippets)
+        self.assertIn("bash /run/symbi-harden-image.sh", snippets)
         self.assertEqual(rendered["modules"][0]["snippets"][-1],
                          "RUN /usr/bin/bootc container lint")
         self.assertNotIn("image/overlay/", snippets)
         self.assertNotIn("image/harden-image.sh", snippets)
         for desktop in ("Hyprland", "walker", "elephant", "portal", "font", "media"):
             self.assertNotIn(desktop, snippets)
+
+    def test_recipe_rejects_missing_or_linked_consumer_source(self):
+        source = self.root / self.recipe.CONSUMER_SOURCE_MOUNTS[0][0]
+        source.unlink()
+        with mock.patch.object(
+                self.recipe.selinux_artifact_selection,
+                "validate_staged_output",
+                return_value=({"state": "selected"}, "b" * 64)):
+            with self.assertRaises((OSError, ValueError)):
+                self.recipe.render(self.config, "generic", self.root)
+            target = self.root / "linked-source"
+            target.write_text("fixture\n")
+            source.symlink_to(target)
+            with self.assertRaises((OSError, ValueError)):
+                self.recipe.render(self.config, "generic", self.root)
 
     def test_mutable_wrong_repository_or_changed_key_is_rejected(self):
         for image in ("ghcr.io/secureblue/securecore-main-hardened:latest",
@@ -915,14 +949,16 @@ class HeadlessPolicy(unittest.TestCase):
                       "IMAGE_ID:-} == securecore-main-hardened"):
             self.assertIn(field, script)
         for executable in ("bootc", "semodule", "sesearch", "matchpathcon",
-                           "sshd", "ssh-keygen"):
+                           "sshd", "ssh-keygen", "dnf5", "find", "stat"):
             self.assertIn(executable, script)
         self.assertIn("image.atomic.selinux.prebuilt", script)
+        self.assertIn("image.headless.selinux_artifact_build", script)
         self.assertIn("SYMBI_SELINUX_SELECTION_SHA256", script)
         self.assertIn("SYMBI_SELINUX_CONTRACT_SHA256", script)
-        self.assertIn("/tmp/symbi-atomic-update-prebuilt", script)
-        self.assertIn("/usr/bin/gcc /usr/bin/make", script)
-        self.assertIn("/usr/share/selinux/devel/Makefile", script)
+        self.assertIn("/run/symbi-artifacts", script)
+        self.assertIn("/run/symbi-empty-repos", script)
+        self.assertIn("--remove-final-image-build-inputs", script)
+        self.assertNotIn("/tmp/symbi-atomic-update-prebuilt", script)
         self.assertNotIn("sshd -T -f /etc/ssh/sshd_config", script)
         self.assertNotIn("sshd -t -f /etc/ssh/sshd_config", script)
 

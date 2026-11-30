@@ -25,7 +25,8 @@ main() {
     printf 'The selected Fedora CoreOS securecore family is required.\n' >&2
     return 1
   }
-  for executable in bootc python3 rpm semodule sesearch matchpathcon sshd ssh-keygen; do
+  for executable in bootc dnf5 find python3 rpm semodule sesearch stat \
+      matchpathcon sshd ssh-keygen; do
     command -v "$executable" >/dev/null
   done
   [[ ${SYMBI_SELINUX_SELECTION_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || {
@@ -36,6 +37,19 @@ main() {
     printf 'A reviewed headless SELinux install contract is required.\n' >&2
     return 1
   }
+  [[ -d /run/symbi-empty-repos && ! -L /run/symbi-empty-repos ]] || {
+    printf 'The empty offline DNF repository mount is required.\n' >&2
+    return 1
+  }
+  chmod 0700 /run/symbi-empty-repos
+  [[ $(stat -c '%u:%g:%a' /run/symbi-empty-repos) == 0:0:700 ]] || {
+    printf 'The offline DNF repository mount controls changed.\n' >&2
+    return 1
+  }
+  [[ -z $(find /run/symbi-empty-repos -mindepth 1 -print -quit) ]] || {
+    printf 'The offline DNF repository mount is not empty.\n' >&2
+    return 1
+  }
   reject_forbidden_desktop_executables
   for session_dir in /usr/share/wayland-sessions /usr/share/xsessions; do
     if [[ -e "$session_dir" || -L "$session_dir" ]]; then
@@ -44,20 +58,15 @@ main() {
       [[ -z "$session_entry" ]]
     fi
   done
-  PYTHONPATH=/tmp/symbi-prebuilt-installer /usr/bin/python3 \
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/run/symbi-src /usr/bin/python3 \
     -m image.atomic.selinux.prebuilt \
-    --source /tmp/symbi-atomic-update-prebuilt \
+    --source /run/symbi-artifacts \
     --release-profile headless \
     --selection-lock-sha256 "$SYMBI_SELINUX_SELECTION_SHA256" \
     --install-contract-sha256 "$SYMBI_SELINUX_CONTRACT_SHA256"
-  rm -rf /tmp/symbi-atomic-update-prebuilt /tmp/symbi-prebuilt-installer
-  for build_input in /usr/bin/gcc /usr/bin/make \
-      /usr/share/selinux/devel/Makefile; do
-    [[ ! -e "$build_input" && ! -L "$build_input" ]] || {
-      printf 'Disposable SELinux build input remains: %s\n' "$build_input" >&2
-      return 1
-    }
-  done
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/run/symbi-src /usr/bin/python3 \
+    -m image.headless.selinux_artifact_build \
+    --remove-final-image-build-inputs --repository /run/symbi-src
   ln -sfn /usr/lib/systemd/system/multi-user.target /etc/systemd/system/default.target
   # The image contains no host private key.  Native activation runs both sshd
   # configuration modes only after Fedora's sshd-keygen.target has generated

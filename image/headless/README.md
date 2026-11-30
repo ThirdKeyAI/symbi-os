@@ -136,15 +136,23 @@ target-base dependency closure must be rediscovered and signed independently.
 The desktop installer still compiles its small transition bridge and policy
 module inside desktop assembly. Headless assembly instead has a shared,
 compile-free installer and a profile-specific selector. Before recipe emission,
-the selector binds the staged bundle to every field in the selected lock and
-passes exact selection-lock and install-contract hashes into assembly. The
-installer accepts only the three descriptor-bound payload files and that
-canonical contract. It passes the already-open policy module
+the selector revalidates the producer package input, both complete pass reports,
+builder and pass receipts, timing, payload boundary and current execution,
+requirements and RPM-lock bindings. It then binds the staged bundle to every
+field in the selected lock and passes exact selection-lock and install-contract
+hashes into assembly. The installer accepts only the three descriptor-bound
+payload files and that canonical contract. It passes the already-open policy module
 to `semodule` through `/proc/self/fd`, compares the installed expanded policy
 with the reviewed result, and emits the existing controller-manifest schema.
-The hardener rejects `gcc`, `make` and the SELinux development makefile in the
-final image. This is preparation only: the committed artifact lock is pending,
-so the recipe remains closed and no installer has run.
+Assembly exposes only the exact current validation inputs, consumer modules and
+selected artifact bundle through read-only build mounts. The C, TE, FC and
+disposable builder sources are transient validation inputs and are never copied
+into a final layer. A networkless, plugin-free DNF5 transaction
+removes the five exact inherited build NEVRAs with automatic dependency removal
+disabled. The hardener requires the complete before/after RPM equation, retained
+inventory hashes, required runtime executables, exact forbidden package names,
+and the primary forbidden paths to pass. This is preparation only: the committed
+artifact lock is pending, so the recipe remains closed and no installer has run.
 
 `selinux-build-requirements.json` fixes the authenticated base index and
 `linux/amd64` child, complete base RPM inventory identity, source hashes,

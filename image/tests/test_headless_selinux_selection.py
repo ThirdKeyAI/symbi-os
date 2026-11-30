@@ -95,6 +95,16 @@ class SelectedArtifactFixture:
                 "image, OS or release qualification"),
         }
         self.manifest_raw = selection.canonical_bytes(self.manifest)
+        def exact_fixture_manifest(value, *, root):
+            if value != self.manifest:
+                raise ValueError("fixture consumer manifest changed")
+            return copy.deepcopy(value)
+
+        validator = mock.patch.object(
+            selection.artifact_build, "validate_consumer_manifest",
+            side_effect=exact_fixture_manifest)
+        self.exact_manifest_validator = validator.start()
+        self.addCleanup(validator.stop)
         self.archive = Path(self.temporary.name) / "candidate.zip"
         self.write_archive(self.archive)
         self.lock = self.make_lock(self.archive)
@@ -292,6 +302,16 @@ class HeadlessSelectionTests(SelectedArtifactFixture, unittest.TestCase):
                 self.repository, self.archive,
                 Path(self.temporary.name) / "lock-output")
 
+        for name in selection.INPUT_PATHS:
+            changed_lock = copy.deepcopy(self.lock)
+            changed_lock["inputs"][name]["path"] = "image/headless/wrong.json"
+            self.write_lock(changed_lock)
+            with self.subTest(input_name=name), self.assertRaisesRegex(
+                    ValueError, "input path changed"):
+                selection.stage_selected_archive(
+                    self.repository, self.archive,
+                    Path(self.temporary.name) / (name + "-path-output"))
+
     def test_existing_output_is_never_replaced(self):
         output = Path(self.temporary.name) / "existing"
         output.mkdir()
@@ -412,7 +432,6 @@ class PrebuiltInstallerTests(SelectedArtifactFixture, unittest.TestCase):
         manifest = installation / "usr/share/symbi-os/selinux/manifest.json"
         libexec.mkdir(parents=True)
         policy_dir.mkdir(parents=True)
-        manifest.parent.mkdir(parents=True)
         policy = policy_dir / "policy.45"
         policy.write_bytes(b"policy image\n")
         controller = libexec / "symbi-atomic-update-controller.py"
@@ -456,6 +475,34 @@ class PrebuiltInstallerTests(SelectedArtifactFixture, unittest.TestCase):
             "schema", "policy", "entrypoint", "bridge", "controller",
             "controller_context", "install_context", "policy_sources",
             "expanded_policy"})
+        self.assertEqual(stat.S_IMODE(manifest.parent.stat().st_mode), 0o755)
+
+    def test_manifest_parent_creation_rejects_symlink_components(self):
+        root = Path(self.temporary.name) / "manifest-parent"
+        target = root / "target"
+        target.mkdir(parents=True)
+        link = root / "linked"
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaises((OSError, ValueError)):
+            prebuilt._write_manifest(
+                link / "nested/manifest.json", {"schema": 1},
+                expected_uid=os.getuid(), expected_gid=os.getgid())
+        self.assertFalse((target / "nested/manifest.json").exists())
+
+    def test_manifest_parent_creation_ignores_restrictive_process_umask(self):
+        root = Path(self.temporary.name) / "restrictive-umask"
+        root.mkdir()
+        previous = os.umask(0o077)
+        try:
+            manifest = root / "new/parent/manifest.json"
+            prebuilt._write_manifest(
+                manifest, {"schema": 1}, expected_uid=os.getuid(),
+                expected_gid=os.getgid())
+        finally:
+            os.umask(previous)
+        self.assertEqual(stat.S_IMODE(manifest.parent.stat().st_mode), 0o755)
+        self.assertEqual(
+            stat.S_IMODE(manifest.parent.parent.stat().st_mode), 0o755)
 
     def test_installer_rechecks_held_source_identity_before_any_copy(self):
         installation = Path(self.temporary.name) / "mutated-install"

@@ -23,6 +23,7 @@ from image.atomic.selinux.policy import (
 )
 from image.headless import selinux_artifact_build as build
 from image.headless import selinux_package_inputs as package_inputs
+from image.headless import recipe as headless_recipe
 from image.tests import headless_selinux_historical as historical
 
 
@@ -831,6 +832,101 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
         directory.mkdir()
         return self.populate_pass(directory, name, marker)
 
+    def pass_receipt(self, builder, report, identities, pass_name, serial):
+        container_id = serial * 64
+        container_name = (
+            "symbi-selinux-pass-" + pass_name[-1] + "-" + serial * 16)
+        engine = builder["engine_context"]["engine"]
+        output = str(Path(builder["workspace"]) / pass_name)
+        process = {
+            "path": "/usr/bin/python3",
+            "args": ["-m", "image.headless.selinux_artifact_build",
+                     "--execute-pass", pass_name],
+            "entrypoint": ["/usr/bin/python3"],
+            "command": ["-m", "image.headless.selinux_artifact_build",
+                        "--execute-pass", pass_name],
+        }
+        common = {
+            "container_id": container_id,
+            "container_name": container_name,
+            "builder_image_id": builder["builder_image_id"],
+            "effective_process": process,
+            "user": "10001:10001", "working_directory": "/work/" + pass_name,
+            "network": "none", "read_only": True, "cpu_count": 1,
+            "pid_namespace": "private", "ipc_namespace": "private",
+            "uts_namespace": "private", "privileged": False,
+            "capabilities": "none", "no_new_privileges": True,
+            "selinux_labeling": "disabled", "log_driver": "none",
+            "healthcheck": "disabled", "tmpfs_bytes": 16777216,
+            "memory_bytes": 1073741824,
+            "memory_swap_bytes": 1073741824, "pids_limit": 64,
+            "oom_killed": False,
+        }
+        create = build._container_command_args(
+            self.repository, Path(builder["selected_intake"]), Path(output),
+            self.selection, pass_name, builder["builder_image_id"],
+            report["execution_id"], container_name, engine)
+        return {
+            "schema": 1, "profile": build.PASS_RECEIPT_PROFILE,
+            "pass": pass_name, "execution_id": report["execution_id"],
+            "container_name": container_name, "container_id": container_id,
+            "builder_image_id": builder["builder_image_id"],
+            "create": self.host_record(create),
+            "inspect_before": self.host_record(
+                [*engine, "container", "inspect", container_id]),
+            "start": self.host_record(
+                [*engine, "start", "--attach", container_id]),
+            "inspect_after": self.host_record(
+                [*engine, "container", "inspect", container_id]),
+            "remove": self.host_record(
+                [*engine, "rm", "--force", container_id]),
+            "observed_before": {**common, "exit_code": None},
+            "observed_after": {**common, "exit_code": 0},
+            "pass_result_sha256": sha(artifact.canonical_bytes(report)),
+            "artifacts": copy.deepcopy(identities),
+            "cleanup": {"container_removed": True,
+                        "all_containers_absent": True},
+            "selected_intake": builder["selected_intake"],
+            "output_directory": output,
+        }
+
+    def verified_manifest(self, root):
+        first = self.make_pass(root, "pass-a", "a" * 64)
+        second = self.make_pass(root, "pass-b", "b" * 64)
+        builder = self.builder_receipt()
+        intake_record = {
+            "selection_lock_sha256": package_inputs.REVIEWED_LOCK_SHA256,
+            "run": copy.deepcopy(self.lock["run"]),
+            "artifact": copy.deepcopy(self.lock["artifacts"]["candidate"]),
+            "producer_result_sha256":
+                self.lock["bindings"]["rpm_manifest_sha256"],
+            "package_count": self.lock["package_count"],
+            "package_bytes": self.lock["package_bytes"],
+        }
+        package_input = build.package_input_record(
+            self.repository, intake_record, builder)
+        requirements = json.loads(
+            (self.repository / package_inputs.REQUIREMENTS_PATH).read_text())
+        manifest = build.finalize_two_pass_build(
+            self.repository, first, second, self.selection, package_input,
+            requirements=requirements)
+        receipts = [
+            self.pass_receipt(builder, manifest["passes"][0],
+                              manifest["artifacts"], "pass-a", "c"),
+            self.pass_receipt(builder, manifest["passes"][1],
+                              manifest["artifacts"], "pass-b", "d"),
+        ]
+        timing = {
+            "timeout_seconds": 1800, "cleanup_reserve_seconds": 360,
+            "elapsed_milliseconds": 1000, "completed_before_deadline": True,
+        }
+        manifest["host_execution"] = build._validated_host_execution(
+            self.repository, self.selection, builder, receipts, package_input,
+            manifest["passes"],
+            [manifest["artifacts"], manifest["artifacts"]], timing)
+        manifest["byte_comparison"]["independent_builds_verified"] = True
+        return manifest
+
     def test_two_independent_passes_emit_only_verified_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -886,6 +982,135 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                     requirements=json.loads(
                         (self.repository /
                          package_inputs.REQUIREMENTS_PATH).read_text()))
+
+    def test_consumer_manifest_revalidates_complete_retained_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = self.verified_manifest(Path(directory))
+            self.assertEqual(
+                build.validate_consumer_manifest(
+                    manifest, root=self.repository), manifest)
+            mutations = {
+                "schema-type": lambda value: value.__setitem__("schema", True),
+                "producer-run": lambda value: value["package_input"][
+                    "producer_run"].__setitem__("id", 1),
+                "pass-command": lambda value: value["passes"][0][
+                    "commands"][0].__setitem__("exit_code", 1),
+                "pass-tools": lambda value: value["passes"][1][
+                    "tool_nevras"].__setitem__("python3", "changed-1.x86_64"),
+                "host-receipt": lambda value: value["host_execution"][
+                    "passes"][0]["cleanup"].__setitem__(
+                        "container_removed", False),
+                "payload-boundary": lambda value: value[
+                    "payload_boundary"]["inherited_build_only_nevras"].pop(),
+                "selection": lambda value: value["selection"][
+                    "build"].__setitem__("passes", 1),
+                "claim": lambda value: value.__setitem__("consumable", True),
+            }
+            for name, mutate in mutations.items():
+                changed = copy.deepcopy(manifest)
+                mutate(changed)
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    build.validate_consumer_manifest(
+                        changed, root=self.repository)
+
+    def test_final_image_removal_is_exact_offline_and_equation_checked(self):
+        requirements = json.loads(
+            (self.repository /
+             package_inputs.REQUIREMENTS_PATH).read_text())
+        contract = json.loads(
+            (self.repository / build.EXECUTION_CONTRACT_PATH).read_text())
+        trust = json.loads(
+            (self.repository / package_inputs.TRUST_PATH).read_text())
+        expected_inputs = {
+            *(Path(path) for path in artifact.SOURCE_PATHS),
+            *(Path(row["path"]) for row in contract["inputs"]["sources"]),
+            Path("image/atomic/selinux/prebuilt.py"),
+            package_inputs.LOCK_PATH,
+            package_inputs.REQUIREMENTS_PATH,
+            package_inputs.TRUST_PATH,
+            build.EXECUTION_CONTRACT_PATH,
+            Path(trust["key"]["path"]),
+        }
+        self.assertEqual(
+            set(headless_recipe.CONSUMER_REPOSITORY_INPUTS), expected_inputs)
+        inherited = requirements["inherited_removal_nevras"]
+        inherited_rows = [
+            {"name": nevra.rsplit("-", 2)[0], "nevra": nevra}
+            for nevra in inherited]
+        survivors = [
+            {"name": "bash", "nevra": "bash-5.3.0-2.fc45.x86_64"},
+            # This package is not the exact forbidden `gcc` package.  Exact
+            # NAME fields avoid the old unsafe NEVRA-prefix approximation.
+            {"name": "gcc-libs",
+             "nevra": "gcc-libs-16.2.1-3.fc45.x86_64"},
+        ]
+        before = [*reversed(inherited_rows), *reversed(survivors)]
+        after = list(reversed(survivors))
+        calls = []
+        query_count = [0]
+
+        def encoded(rows):
+            return ("".join(
+                row["name"] + "\t" + row["nevra"] + "\n" for row in rows)
+                    .encode("ascii"))
+
+        def runner(command, **kwargs):
+            calls.append(list(command))
+            if tuple(command) == build.FINAL_IMAGE_RPM_QUERY:
+                rows = before if query_count[0] == 0 else after
+                query_count[0] += 1
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=encoded(rows), stderr=b"")
+            return subprocess.CompletedProcess(
+                command, 0, stdout=b"", stderr=b"")
+
+        with tempfile.TemporaryDirectory() as directory:
+            mounted = Path(directory) / "mounted-repository"
+            for source in headless_recipe.CONSUMER_REPOSITORY_INPUTS:
+                candidate = self.repository / source
+                if not candidate.exists():
+                    candidate = ROOT / source
+                target = mounted / source
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(candidate, target)
+            imported = subprocess.run(
+                [sys.executable, "-c",
+                 "import image.atomic.selinux.prebuilt; "
+                 "import image.headless.selinux_artifact_build"],
+                cwd=directory, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=30, check=False,
+                env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+                     "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                     "PYTHONDONTWRITEBYTECODE": "1",
+                     "PYTHONPATH": str(mounted)})
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            result = build.remove_final_image_build_inputs(
+                mounted, runner=runner, path_exists=lambda _path: False,
+                runtime_usable=lambda _path: True)
+        expected_remove = [
+            build.FINAL_IMAGE_REMOVE_TOOL, "--assumeyes", "--cacheonly",
+            "--disable-plugin=*",
+            "--setopt=reposdir=" + build.FINAL_IMAGE_EMPTY_REPOS,
+            "remove", "--no-autoremove", "--", *inherited,
+        ]
+        self.assertEqual(calls, [list(build.FINAL_IMAGE_RPM_QUERY),
+                                 expected_remove,
+                                 list(build.FINAL_IMAGE_RPM_QUERY)])
+        self.assertEqual(result["removed_nevras"], inherited)
+        self.assertTrue(result["package_equation_verified"])
+        self.assertTrue(result["offline_transaction"])
+        self.assertRegex(result["before_inventory_sha256"], r"^[a-f0-9]{64}$")
+        self.assertRegex(result["after_inventory_sha256"], r"^[a-f0-9]{64}$")
+
+        query_count[0] = 0
+        calls.clear()
+        after.pop()
+        with self.assertRaisesRegex(ValueError, "before/after equation"):
+            build.remove_final_image_build_inputs(
+                self.repository, runner=runner,
+                path_exists=lambda _path: False,
+                runtime_usable=lambda _path: True)
 
     def test_host_controller_proves_fresh_passes_and_restores_private_store(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1740,13 +1965,23 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
         build.validate_final_image_absence([], [], self.lock, requirements)
         for nevra in [self.lock["packages"][0]["nevra"],
                       requirements["inherited_removal_nevras"][0]]:
+            name = next(
+                (row["name"] for row in self.lock["packages"]
+                 if row["nevra"] == nevra), nevra.rsplit("-", 2)[0])
             with self.subTest(nevra=nevra), self.assertRaises(ValueError):
                 build.validate_final_image_absence(
-                    [nevra], [], self.lock, requirements)
+                    [{"name": name, "nevra": nevra}], [], self.lock,
+                    requirements)
         with self.assertRaises(ValueError):
             build.validate_final_image_absence(
-                [self.lock["packages"][0]["name"] + "-999-1.x86_64"],
+                [{"name": self.lock["packages"][0]["name"],
+                  "nevra": self.lock["packages"][0]["name"]
+                  + "-999-1.x86_64"}],
                 [], self.lock, requirements)
+        build.validate_final_image_absence(
+            [{"name": "gcc-libs",
+              "nevra": "gcc-libs-16.2.1-3.fc45.x86_64"}],
+            [], self.lock, requirements)
         for path in requirements["primary_forbidden_paths"]:
             with self.subTest(path=path), self.assertRaises(ValueError):
                 build.validate_final_image_absence([], [path], self.lock,

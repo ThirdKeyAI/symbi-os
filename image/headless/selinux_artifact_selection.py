@@ -20,10 +20,17 @@ import zipfile
 
 from image.atomic.selinux import artifact
 from image.atomic.selinux.policy import validate_sesearch_evidence
+from image.headless import selinux_artifact_build as artifact_build
 
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = Path("image/headless/selinux-artifact.lock.json")
+STAGED_OUTPUT_PATH = Path("build-inputs/headless-selinux-selected")
+INPUT_PATHS = {
+    "execution_contract": Path("image/headless/selinux-artifact-build.json"),
+    "requirements": Path("image/headless/selinux-build-requirements.json"),
+    "rpm_lock": Path("image/headless/selinux-build-rpms.lock.json"),
+}
 PROFILE = "headless-selinux-artifact-selection"
 INSTALL_PROFILE = "symbi-atomic-update-prebuilt-install"
 PENDING_SCOPE = (
@@ -248,6 +255,8 @@ def validate_lock(lock, *, root):
     _exact(inputs, {"execution_contract", "requirements", "rpm_lock"},
            "headless artifact lock inputs")
     for name in sorted(inputs):
+        _require(inputs[name].get("path") == str(INPUT_PATHS[name]),
+                 "headless artifact input path changed")
         _hash_bound_input(root, inputs[name], "headless artifact " + name)
     if lock["state"] == "pending-selection":
         _require(lock["scope"] == PENDING_SCOPE and lock["selection"] is None
@@ -378,45 +387,18 @@ def _validate_candidate_manifest(raw, selected, *, root):
     manifest = _unique_json(raw, "candidate manifest", MAX_MANIFEST_BYTES)
     _require(raw == canonical_bytes(manifest),
              "selected candidate manifest is not canonical")
-    required = {
-        "schema", "profile", "selection_sha256", "selection",
-        "package_input", "passes", "host_execution", "artifacts",
-        "byte_comparison", "semantic_comparison", "payload_boundary",
-        "status", "selected", "consumable", "os_qualified",
-        "release_qualified", "scope",
-    }
-    _exact(manifest, required, "candidate manifest")
-    checked_selection = artifact.validate_selection(
-        manifest["selection"], root=root)
-    _require(type(manifest["schema"]) is int and manifest["schema"] == 1
-             and manifest["profile"] ==
-             "headless-selinux-offline-build-candidate"
-             and manifest["status"] == "verified-offline-build-candidate"
-             and manifest["scope"] == (
-                 "Two independent offline build observations with exact "
-                 "payload and expanded policy comparison; no selected output, "
-                 "image, OS or release qualification")
-             and manifest["selection_sha256"] ==
+    checked_manifest = artifact_build.validate_consumer_manifest(
+        manifest, root=root)
+    checked_selection = checked_manifest["selection"]
+    _require(checked_selection["source_sha256"] ==
+             selected["source_sha256"]
+             and checked_manifest["selection_sha256"] ==
              selected["candidate_selection_sha256"]
              == hashlib.sha256(artifact.canonical_bytes(
                  checked_selection)).hexdigest()
-             and manifest["artifacts"] == selected["artifacts"]
-             and manifest["byte_comparison"] == {
-                 "directories": 2, "byte_identical": True,
-                 "independent_builds_verified": True}
-             and manifest["semantic_comparison"] == {
-                 "modules": 2, "identical": True,
-                 "contract_verified": True}
-             and manifest["host_execution"].get("verified") is True
-             and manifest["selected"] is False
-             and manifest["consumable"] is False
-             and manifest["os_qualified"] is False
-             and manifest["release_qualified"] is False,
-             "selected candidate manifest claims changed")
-    _require(checked_selection["source_sha256"] ==
-             selected["source_sha256"],
+             and checked_manifest["artifacts"] == selected["artifacts"],
              "selected candidate source binding changed")
-    passes = manifest["passes"]
+    passes = checked_manifest["passes"]
     _require(isinstance(passes, list) and len(passes) == 2
              and [row.get("pass") for row in passes] == ["pass-a", "pass-b"]
              and all(row.get("selection_sha256") ==
@@ -434,7 +416,7 @@ def _validate_candidate_manifest(raw, selected, *, root):
                          "release_qualified": False,
                      } for row in passes),
              "selected candidate pass evidence changed")
-    return manifest, checked_selection
+    return checked_manifest, checked_selection
 
 
 def _payload_identity(raw, name):

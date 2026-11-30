@@ -267,6 +267,57 @@ def _open_parent(path):
         raise
 
 
+def _open_or_create_parent(path, *, expected_uid=0, expected_gid=0):
+    """Open an absolute parent, creating missing directories without symlinks."""
+    path = Path(path)
+    _require(path.is_absolute() and path.name not in ("", ".", ".."),
+             "prebuilt installation path is unsafe")
+    descriptor = os.open(
+        "/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        for part in path.parent.parts[1:]:
+            created = False
+            try:
+                observed = os.stat(part, dir_fd=descriptor,
+                                   follow_symlinks=False)
+            except FileNotFoundError:
+                os.mkdir(part, 0o755, dir_fd=descriptor)
+                os.fsync(descriptor)
+                observed = os.stat(part, dir_fd=descriptor,
+                                   follow_symlinks=False)
+                created = True
+            child = None
+            try:
+                child = os.open(
+                    part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                    | os.O_CLOEXEC, dir_fd=descriptor)
+                opened = os.fstat(child)
+                _require(_identity(observed) == _identity(opened)
+                         and stat.S_ISDIR(opened.st_mode),
+                         "prebuilt manifest parent changed while opening")
+                if created:
+                    _require(opened.st_uid == expected_uid
+                             and opened.st_gid == expected_gid,
+                             "prebuilt manifest parent owner changed")
+                    os.fchmod(child, 0o755)
+                    os.fsync(child)
+                    opened = os.fstat(child)
+                    _require(opened.st_uid == expected_uid
+                             and opened.st_gid == expected_gid
+                             and stat.S_IMODE(opened.st_mode) == 0o755,
+                             "prebuilt manifest parent controls changed")
+            except BaseException:
+                if child is not None:
+                    os.close(child)
+                raise
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
 def _rename_noreplace(old_name, new_name, directory):
     libc = ctypes.CDLL(None, use_errno=True)
     function = getattr(libc, "renameat2", None)
@@ -358,7 +409,8 @@ def _run(command, *, runner=subprocess.run, pass_fds=()):
 
 def _write_manifest(path, value, *, expected_uid=0, expected_gid=0):
     path = Path(path)
-    parent = _open_parent(path)
+    parent = _open_or_create_parent(
+        path, expected_uid=expected_uid, expected_gid=expected_gid)
     descriptor = None
     try:
         descriptor = os.open(
