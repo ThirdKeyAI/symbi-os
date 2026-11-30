@@ -45,9 +45,13 @@ def require_patch_path(root, value):
     relative = Path(value)
     if relative.is_absolute() or ".." in relative.parts:
         raise RuntimeError("Downstream patch must use a repository-relative path")
-    artifact = (root / relative).resolve(strict=True)
-    patch_root = (root / "image/toolchain/patches").resolve(strict=True)
-    if not artifact.is_relative_to(patch_root):
+    repository = Path(root).resolve(strict=True)
+    patch_root = repository / "image/toolchain/patches"
+    artifact_path = repository / relative
+    artifact = artifact_path.resolve(strict=True)
+    if (patch_root.resolve(strict=True) != patch_root
+            or artifact != artifact_path
+            or not artifact.is_relative_to(patch_root)):
         raise RuntimeError("Downstream patch must be inside the reviewed patch directory")
     return artifact
 

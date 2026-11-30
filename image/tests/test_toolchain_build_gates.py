@@ -54,6 +54,21 @@ class ToolchainBuildGateTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "hash mismatch"):
                 build.require_digest("0" * 64, "1" * 64, "Downstream patch")
 
+    def test_symlinked_patch_directory_cannot_escape_the_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            toolchain = root / "image/toolchain"
+            toolchain.mkdir(parents=True)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "fix.patch").write_bytes(b"unreviewed")
+            (toolchain / "patches").symlink_to(
+                outside, target_is_directory=True)
+
+            with self.assertRaisesRegex(RuntimeError, "reviewed patch directory"):
+                build.require_patch_path(
+                    root, "image/toolchain/patches/fix.patch")
+
     def test_all_rejections_still_execute_with_python_optimized(self):
         program = r'''
 import pathlib
@@ -82,6 +97,16 @@ with tempfile.TemporaryDirectory() as directory:
     root = pathlib.Path(directory)
     (root / "image/toolchain/patches").mkdir(parents=True)
     rejected(lambda: build.require_patch_path(root, "../escape.patch"))
+with tempfile.TemporaryDirectory() as directory:
+    root = pathlib.Path(directory)
+    toolchain = root / "image/toolchain"
+    toolchain.mkdir(parents=True)
+    outside = root / "outside"
+    outside.mkdir()
+    (outside / "fix.patch").write_bytes(b"unreviewed")
+    (toolchain / "patches").symlink_to(outside, target_is_directory=True)
+    rejected(lambda: build.require_patch_path(
+        root, "image/toolchain/patches/fix.patch"))
 '''
         environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
         result = subprocess.run(
