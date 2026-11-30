@@ -1,5 +1,11 @@
 # P0-07 headless SELinux package selection
 
+**Historical evidence:** this run selected inputs for launcher source hash
+`450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba`.
+The live requirements now bind the corrected launcher, and the live RPM and
+execution contracts are `pending-discovery`. This report and its record do not
+authorize the current production path.
+
 Hosted [run 46247006776](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46247006776)
 passed on 29 November 2026 at source commit
 `cc5bb05958cb27739668ae1669a845c5389dd470`. The manual
@@ -7,12 +13,12 @@ passed on 29 November 2026 at source commit
 GCC delta for the exact reviewed securecore child without installing a package.
 The selected RPM payload is 69,922,840 bytes. Every RPM has its filename,
 NEVRA, size, SHA-256, Fedora vendor, licence and full Fedora 45 signing-key
-fingerprint bound in `image/headless/selinux-build-rpms.lock.json`. Missing-key
+fingerprint bound in the historical selection. Missing-key
 and altered-RPM controls both rejected their inputs.
 
-The lock binds workflow `430800151`, job `141296309955`, run attempt 1, the
-source commit, current requirements and trust bytes, the complete discovery
-manifest, and both GitHub artifacts. The RPM candidate artifact
+The historical lock bound workflow `430800151`, job `141296309955`, run
+attempt 1, the source commit, then-current requirements and trust bytes, the
+complete discovery manifest, and both GitHub artifacts. The RPM candidate artifact
 `15304217892` has archive SHA-256
 `a4b8028fe3e01e827216f5f199efece1829ba5049450cf131fbd7bed9004fb7a`
 and expires at `2026-12-13T09:23:46Z`. The evidence artifact `15304821326`

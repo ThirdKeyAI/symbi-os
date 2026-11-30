@@ -40,6 +40,10 @@ BUILD_SCOPE = (
     "Two independent offline build observations with exact payload and expanded "
     "policy comparison; no selected output, image, OS or release qualification"
 )
+DISCOVERY_BUILD_SCOPE = (
+    "Dormant offline SELinux build contract awaiting fresh signed RPM "
+    "discovery and separate review; no build dispatch, selected output, image, "
+    "OS or release qualification")
 MAX_RESULT_BYTES = 1024 * 1024
 MAX_ARCHIVE_BYTES = 2 * 1024**3
 MAX_COMMAND_BYTES = 64 * 1024
@@ -853,9 +857,6 @@ def _build_only_names(lock, requirements):
 def load_execution_contract(root):
     """Bind the executor and semantic collector without changing RPM selection."""
     root = Path(root).resolve(strict=True)
-    lock = package_inputs.load_lock(root)
-    selection = package_inputs.build_selection(lock, root=root)
-    requirements, _ = package_inputs._current_inputs(root, lock)
     path = root / EXECUTION_CONTRACT_PATH
     descriptor, opened = _open_regular(path, MAX_RESULT_BYTES)
     try:
@@ -876,6 +877,14 @@ def load_execution_contract(root):
         os.close(descriptor)
     raw = b"".join(raw_chunks)
     contract = artifact.unique_json(raw)
+    if (isinstance(contract, dict)
+            and contract.get("state") == "pending-discovery"):
+        validate_execution_discovery_contract(root, contract, raw=raw)
+        raise ValueError(
+            "headless SELinux execution is pending discovery and review")
+    lock = package_inputs.load_lock(root)
+    selection = package_inputs.build_selection(lock, root=root)
+    requirements, _ = package_inputs._current_inputs(root, lock)
     _require(raw == artifact.canonical_bytes(contract)
              and set(contract) == {
                  "schema", "profile", "scope", "base", "inputs", "build",
@@ -942,6 +951,90 @@ def load_execution_contract(root):
                  "release_qualified": False,
              }, "headless SELinux execution output boundary changed")
     return copy.deepcopy(contract)
+
+
+def validate_execution_discovery_contract(root, contract, *, raw=None):
+    """Validate the dormant execution state without deriving a selection."""
+    root = Path(root).resolve(strict=True)
+    if raw is None:
+        path = root / EXECUTION_CONTRACT_PATH
+        descriptor, opened = _open_regular(path, MAX_RESULT_BYTES)
+        try:
+            chunks = []
+            count = 0
+            while True:
+                chunk = os.read(
+                    descriptor,
+                    min(COPY_BYTES, MAX_RESULT_BYTES + 1 - count))
+                if not chunk:
+                    break
+                count += len(chunk)
+                _require(count <= MAX_RESULT_BYTES,
+                         "SELinux execution contract is oversized")
+                chunks.append(chunk)
+            _require(count == opened.st_size
+                     and _identity(os.fstat(descriptor)) == _identity(opened),
+                     "SELinux execution contract changed while reading")
+        finally:
+            os.close(descriptor)
+        raw = b"".join(chunks)
+        contract = artifact.unique_json(raw)
+    discovery = package_inputs.load_discovery_contract(root)
+    _require(raw == artifact.canonical_bytes(contract)
+             and set(contract) == {
+                 "schema", "profile", "state", "scope", "inputs", "claims"}
+             and contract.get("schema") == 2
+             and contract.get("profile") == EXECUTION_PROFILE
+             and contract.get("state") == "pending-discovery"
+             and contract.get("scope") == DISCOVERY_BUILD_SCOPE,
+             "headless SELinux execution discovery state changed")
+    inputs = contract.get("inputs")
+    _require(isinstance(inputs, dict) and set(inputs) == {
+                 "selection_sha256", "rpm_lock", "requirements", "sources"}
+             and inputs.get("selection_sha256") is None
+             and inputs.get("rpm_lock") == {
+                 "path": str(package_inputs.LOCK_PATH),
+                 "sha256": package_inputs.DISCOVERY_LOCK_SHA256,
+             }
+             and inputs.get("requirements")
+             == discovery["bindings"]["requirements"]
+             and isinstance(inputs.get("sources"), list)
+             and 0 < len(inputs["sources"]) <= 16,
+             "headless SELinux discovery inputs contain a selection")
+    seen = set()
+    for row in inputs["sources"]:
+        _require(isinstance(row, dict) and set(row) == {"path", "sha256"}
+                 and isinstance(row.get("path"), str)
+                 and row["path"] not in seen
+                 and isinstance(row.get("sha256"), str)
+                 and HEX64.fullmatch(row["sha256"]),
+                 "headless SELinux discovery source binding is invalid")
+        relative = Path(row["path"])
+        _require(not relative.is_absolute() and ".." not in relative.parts
+                 and hash_direct_file(root / relative, 4 * 1024**2)
+                 == row["sha256"],
+                 "headless SELinux discovery source bytes changed")
+        seen.add(row["path"])
+    _require(seen == {
+                 "image/headless/selinux_artifact_build.py",
+                 "image/headless/selinux_package_inputs.py",
+                 "image/atomic/selinux/install.py",
+             }, "headless SELinux discovery source inventory changed")
+    claims = contract.get("claims")
+    _require(isinstance(claims, dict) and claims == {
+                 "build_executed": False,
+                 "artifacts_produced": False,
+                 "selected": False,
+                 "consumable": False,
+                 "os_qualified": False,
+                 "release_qualified": False,
+             }, "headless SELinux discovery contract made a claim")
+    return copy.deepcopy(contract)
+
+
+def load_execution_discovery_contract(root):
+    """Load and validate only the live dormant execution contract."""
+    return validate_execution_discovery_contract(root, None)
 
 
 def builder_reference(selection):

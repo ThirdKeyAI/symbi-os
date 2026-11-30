@@ -15,6 +15,10 @@ CURRENT_LAUNCHER_SHA256 = (
 LAUNCHER_PATH = Path("image/atomic/selinux/symbi-atomic-update.c")
 FIXTURE_PATH = Path(
     "image/tests/fixtures/headless-selinux/symbi-atomic-update.c")
+SELECTED_LOCK_FIXTURE = Path(
+    "image/tests/fixtures/headless-selinux/selected-rpms.lock.json")
+SELECTED_EXECUTION_FIXTURE = Path(
+    "image/tests/fixtures/headless-selinux/selected-artifact-build.json")
 
 
 def digest(path):
@@ -29,12 +33,11 @@ def materialize(destination, source_root):
     trust = json.loads(
         (source_root / package_inputs.TRUST_PATH).read_text())
     contract_path = Path("image/headless/selinux-artifact-build.json")
-    contract = json.loads((source_root / contract_path).read_text())
+    contract = json.loads(
+        (source_root / SELECTED_EXECUTION_FIXTURE).read_text())
     paths = {
         *(Path(value) for value in artifact.SOURCE_PATHS),
         *(Path(value["path"]) for value in contract["inputs"]["sources"]),
-        contract_path,
-        package_inputs.LOCK_PATH,
         package_inputs.REQUIREMENTS_PATH,
         package_inputs.TRUST_PATH,
         Path(trust["key"]["path"]),
@@ -49,4 +52,24 @@ def materialize(destination, source_root):
             or digest(fixture) != HISTORICAL_LAUNCHER_SHA256):
         raise ValueError("historical SELinux launcher fixture changed")
     shutil.copy2(fixture, destination / LAUNCHER_PATH)
+    requirements_path = destination / package_inputs.REQUIREMENTS_PATH
+    requirements = json.loads(requirements_path.read_text())
+    requirements["source_sha256"][str(LAUNCHER_PATH)] = (
+        HISTORICAL_LAUNCHER_SHA256)
+    requirements_path.write_text(
+        json.dumps(requirements, sort_keys=True, indent=2) + "\n")
+    if digest(requirements_path) != (
+            "83a27212212424e6c39615a727302d60febf0809aad4034b1ca5c7bcf49ffac7"):
+        raise ValueError("historical SELinux requirements changed")
+    lock_path = destination / package_inputs.LOCK_PATH
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source_root / SELECTED_LOCK_FIXTURE, lock_path)
+    if digest(lock_path) != package_inputs.REVIEWED_LOCK_SHA256:
+        raise ValueError("historical SELinux RPM lock changed")
+    for row in contract["inputs"]["sources"]:
+        row["sha256"] = digest(destination / row["path"])
+    execution_path = destination / contract_path
+    execution_path.parent.mkdir(parents=True, exist_ok=True)
+    execution_path.write_text(
+        json.dumps(contract, sort_keys=True, indent=2) + "\n")
     return destination

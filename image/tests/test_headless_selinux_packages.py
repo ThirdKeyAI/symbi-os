@@ -15,7 +15,6 @@ from unittest import mock
 import yaml
 
 from image.atomic.selinux import artifact
-from image.tests import headless_selinux_historical as historical
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,10 +41,7 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
         self.assertEqual(
             relative, "image/headless/selinux-build-requirements.json")
         requirements = json.loads((ROOT / relative).read_text())
-        with tempfile.TemporaryDirectory() as directory:
-            retained_root = historical.materialize(directory, ROOT)
-            artifact.validate_requirements(
-                requirements, root=retained_root)
+        artifact.validate_requirements(requirements, root=ROOT)
         self.assertEqual(self.resolver.package_specs(requirements), ["gcc"])
 
         trust = json.loads(

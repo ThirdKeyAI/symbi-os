@@ -130,7 +130,7 @@
     "image/atomic/selinux/artifact.py": "c87954d59c4cff2b9e6a6e71f390e3f23d89501d00afc17520490b55ccbac2e2",
     "image/atomic/selinux/build_artifact.py": "4d18383571b07d5a37843fdaff49a9b82ee7bf16eaec70d413ba430c4c3757b9",
     "image/atomic/selinux/policy.py": "8427d6a2da7184baa9aba4019b4db48caf6cc6c31a357ba5101e9633c217936c",
-    "image/atomic/selinux/symbi-atomic-update.c": "450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba",
+    "image/atomic/selinux/symbi-atomic-update.c": "8c234588d39024368690e526d1f67d897dbff91d04a6f1708a271d7e556bb79c",
     "image/atomic/selinux/symbi-bootc-transition.c": "3d5166ed9650640bb06b0dc0f03d14f4bd9e2e323da2bfde828effc642975656",
     "image/atomic/selinux/symbi_atomic_update.fc": "3118151ced94f8657e0a6f7757852776fadd9dc2f92ef9d18e255233cc22faa4",
     "image/atomic/selinux/symbi_atomic_update.te": "29bab4ac8b0861bb1bb38d14fc7dacbf0268de1df3fffc44228976a508bafbe8"

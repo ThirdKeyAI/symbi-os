@@ -1,4 +1,4 @@
-"""Validate the exact reviewed headless SELinux RPM selection."""
+"""Validate discovery state or an exact reviewed headless SELinux selection."""
 import copy
 import hashlib
 import json
@@ -12,9 +12,15 @@ PROFILE = "headless-selinux"
 SCOPE = ("Selected signed Fedora GCC delta for an offline disposable SELinux "
          "artifact build; no package installation, build execution, artifact "
          "production, image, OS or release qualification")
+DISCOVERY_SCOPE = (
+    "Pending signed Fedora GCC-delta discovery bound to the current SELinux "
+    "sources; no reviewed RPM selection, package installation, build "
+    "execution, artifact production, image, OS or release qualification")
 LOCK_PATH = Path("image/headless/selinux-build-rpms.lock.json")
 REQUIREMENTS_PATH = Path("image/headless/selinux-build-requirements.json")
 TRUST_PATH = Path("image/headless/fedora-package-trust.json")
+DISCOVERY_LOCK_SHA256 = (
+    "6bf517487252201e7ef715760cdab4f63302c7bbe630e25a19308b8253a13b1c")
 REVIEWED_LOCK_SHA256 = (
     "c0cf89f2ee43be9b3da6eb405b730e2ebd92121387a8d9e4d34176c14d873eb1")
 SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -122,13 +128,28 @@ def digest(path):
         os.close(descriptor)
 
 
-def load_lock(root):
-    """Load the committed lock only after its exact file bytes are reviewed."""
+def load_discovery_contract(root):
+    """Load only the exact dormant discovery contract from the live tree."""
     repository = Path(root).resolve(strict=True)
     raw = _read_regular(repository / LOCK_PATH)
-    if hashlib.sha256(raw).hexdigest() != REVIEWED_LOCK_SHA256:
+    if hashlib.sha256(raw).hexdigest() != DISCOVERY_LOCK_SHA256:
+        raise ValueError("headless SELinux discovery contract bytes changed")
+    return validate_discovery_contract(_json(raw), root=repository)
+
+
+def load_lock(root):
+    """Load an exact reviewed selection and refuse the dormant live state."""
+    repository = Path(root).resolve(strict=True)
+    raw = _read_regular(repository / LOCK_PATH)
+    observed = hashlib.sha256(raw).hexdigest()
+    value = _json(raw)
+    if observed == DISCOVERY_LOCK_SHA256:
+        validate_discovery_contract(value, root=repository)
+        raise ValueError(
+            "headless SELinux RPM selection is pending discovery and review")
+    if observed != REVIEWED_LOCK_SHA256:
         raise ValueError("headless SELinux RPM lock bytes changed")
-    return validate_lock(_json(raw), root=repository)
+    return validate_lock(value, root=repository)
 
 
 def _current_inputs(root, lock):
@@ -167,6 +188,59 @@ def _current_inputs(root, lock):
     if digest(key_path) != trust["key"]["sha256"]:
         raise ValueError("Fedora signing key bytes changed")
     return requirements, trust
+
+
+def validate_discovery_contract(contract, *, root):
+    """Validate the exact current-source state without selecting RPM bytes."""
+    _exact(contract, {
+        "schema", "profile", "state", "scope", "producer", "bindings",
+        "review", "claims",
+    }, "headless SELinux discovery contract")
+    if (hashlib.sha256(canonical_bytes(contract)).hexdigest()
+            != DISCOVERY_LOCK_SHA256
+            or type(contract["schema"]) is not int
+            or contract["schema"] != 2
+            or contract["profile"] != PROFILE
+            or contract["state"] != "pending-discovery"
+            or contract["scope"] != DISCOVERY_SCOPE):
+        raise ValueError("headless SELinux discovery state changed")
+    _exact(contract["producer"], {
+        "repository", "workflow", "event",
+    }, "headless SELinux discovery producer")
+    if (contract["producer"] != {
+            "repository": {
+                "id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
+            "workflow": {
+                "id": 430800151,
+                "path": ".github/workflows/fedora-packages.yml"},
+            "event": "workflow_dispatch"}):
+        raise ValueError("headless SELinux discovery producer changed")
+    _exact(contract["bindings"], {
+        "requirements", "package_trust",
+    }, "headless SELinux discovery bindings")
+    _current_inputs(root, contract)
+    _exact(contract["review"], {
+        "state", "run", "candidate_artifact", "evidence_artifact",
+        "rpm_manifest_sha256", "package_count", "package_bytes", "packages",
+    }, "headless SELinux pending review")
+    if contract["review"] != {
+            "state": "pending",
+            "run": None,
+            "candidate_artifact": None,
+            "evidence_artifact": None,
+            "rpm_manifest_sha256": None,
+            "package_count": 0,
+            "package_bytes": 0,
+            "packages": []}:
+        raise ValueError("headless SELinux pending review contains a selection")
+    _exact(contract["claims"], {
+        "selected", "rpm_signatures_verified", "installed",
+        "build_executed", "selinux_artifacts_produced", "qualified",
+        "os_qualified", "release_qualified",
+    }, "headless SELinux discovery claims")
+    if any(value is not False for value in contract["claims"].values()):
+        raise ValueError("headless SELinux discovery contract made a claim")
+    return copy.deepcopy(contract)
 
 
 def _validate_resources(resources):

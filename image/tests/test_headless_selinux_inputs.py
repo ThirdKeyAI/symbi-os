@@ -1,4 +1,4 @@
-"""Tests for the retained headless SELinux RPM selection."""
+"""Tests for dormant discovery and the retained historical RPM selection."""
 import copy
 import json
 from pathlib import Path
@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 class HeadlessSelinuxInputTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.lock = json.loads((ROOT / inputs.LOCK_PATH).read_text())
+        cls.lock = json.loads(
+            (ROOT / historical.SELECTED_LOCK_FIXTURE).read_text())
         cls.temporary = tempfile.TemporaryDirectory()
         cls.repository = historical.materialize(cls.temporary.name, ROOT)
 
@@ -25,21 +26,47 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.temporary.cleanup()
 
-    def test_live_root_refuses_retained_launcher_selection(self):
+    def test_live_root_is_current_source_pending_discovery(self):
         requirements = json.loads(
             (ROOT / inputs.REQUIREMENTS_PATH).read_text())
         self.assertEqual(
             requirements["source_sha256"][str(historical.LAUNCHER_PATH)],
-            historical.HISTORICAL_LAUNCHER_SHA256)
+            historical.CURRENT_LAUNCHER_SHA256)
         self.assertEqual(
             historical.digest(ROOT / historical.LAUNCHER_PATH),
             historical.CURRENT_LAUNCHER_SHA256)
+        contract = inputs.load_discovery_contract(ROOT)
+        self.assertEqual(contract["state"], "pending-discovery")
+        self.assertEqual(contract["review"]["packages"], [])
+        self.assertTrue(all(
+            value is False for value in contract["claims"].values()))
         with self.assertRaises(ValueError) as caught:
             inputs.load_lock(ROOT)
         self.assertEqual(
             str(caught.exception),
-            "SELinux artifact source bytes changed: "
-            + str(historical.LAUNCHER_PATH))
+            "headless SELinux RPM selection is pending discovery and review")
+
+    def test_pending_discovery_rejects_selection_and_claim_mutations(self):
+        contract = inputs.load_discovery_contract(ROOT)
+        cases = []
+        changed = copy.deepcopy(contract)
+        changed["state"] = "ready"
+        cases.append(changed)
+        changed = copy.deepcopy(contract)
+        changed["review"]["package_count"] = 1
+        cases.append(changed)
+        changed = copy.deepcopy(contract)
+        changed["review"]["packages"] = [{"name": "gcc"}]
+        cases.append(changed)
+        changed = copy.deepcopy(contract)
+        changed["claims"]["selected"] = True
+        cases.append(changed)
+        changed = copy.deepcopy(contract)
+        changed["bindings"]["requirements"]["sha256"] = "0" * 64
+        cases.append(changed)
+        for changed in cases:
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                inputs.validate_discovery_contract(changed, root=ROOT)
 
     def test_retained_lock_record_and_build_selection_are_bound(self):
         checked = inputs.load_lock(self.repository)
