@@ -1,4 +1,19 @@
-"""Copy bounded public evidence without trusting producer-created paths."""
+"""Copy bounded public evidence without trusting producer-created paths.
+
+The caller must select the public source path, an absent destination beneath a
+trusted parent, explicit byte/count/depth ceilings, and the retained modes.  The
+producer tree may be hostile: every component is opened relative to a held
+directory with ``O_NOFOLLOW``; links, special files, hard-linked files,
+cross-filesystem entries, identity changes, and limit overruns are rejected.
+Only bytes read from held regular-file descriptors are written.  A failed copy,
+including a late parent-path recheck or durability failure, removes the exact
+destination inode created by this call and never follows a replacement.
+
+``missing_ok`` is for failure evidence whose producer may not have reached the
+selected stage.  Callers must leave it false for evidence required by a passed
+stage.  Destination parents are trusted, root-owned locations; callers must not
+place retained output in a producer-writable directory.
+"""
 import hashlib
 import os
 from pathlib import Path
@@ -137,6 +152,39 @@ def _remove_tree(directory, ceiling):
             os.unlink(name, dir_fd=directory)
 
 
+def _cleanup_created_destination(
+        parent, name, expected, ceiling):
+    """Remove only the exact top-level destination created by this call."""
+    if expected is None:
+        raise ValueError("Retained evidence destination identity is missing")
+    try:
+        observed = _named_stat(parent, name)
+    except FileNotFoundError:
+        return
+    if _path_identity(observed) != expected:
+        raise ValueError(
+            "Retained evidence destination changed before failure cleanup")
+    if stat.S_ISDIR(observed.st_mode):
+        directory = os.open(name, _DIRECTORY_FLAGS, dir_fd=parent)
+        try:
+            if _path_identity(os.fstat(directory)) != expected:
+                raise ValueError(
+                    "Retained evidence destination changed before failure cleanup")
+            _remove_tree(directory, ceiling)
+            if _path_identity(_named_stat(parent, name)) != expected:
+                raise ValueError(
+                    "Retained evidence destination changed before failure cleanup")
+        finally:
+            os.close(directory)
+        os.rmdir(name, dir_fd=parent)
+    elif stat.S_ISREG(observed.st_mode):
+        os.unlink(name, dir_fd=parent)
+    else:
+        raise ValueError(
+            "Retained evidence destination changed before failure cleanup")
+    os.fsync(parent)
+
+
 def _validate_limits(limits):
     for name in (
             "max_files", "max_directories", "max_depth", "max_file_bytes",
@@ -159,8 +207,10 @@ def retain_bounded_path(
         directory_mode=0o700, missing_ok=False):
     """Copy one file or tree through held no-follow descriptors.
 
-    Producer modes are never inherited. The caller supplies the exact public
-    file and directory modes needed by the retained artifact.
+    The source may be producer controlled, but the destination parent must be
+    trusted and absent at entry. Producer modes are never inherited. The caller
+    supplies exact public modes and ceilings. ``missing_ok`` is appropriate
+    only before the caller's producing stage has passed.
     """
     source = _safe_absolute(source, "Evidence source")
     destination = _safe_absolute(destination, "Evidence destination")
@@ -272,6 +322,7 @@ def retain_bounded_path(
                     raise ValueError("Retained evidence bytes or mode changed")
                 counts["files"] += 1
                 counts["bytes"] += copied
+                return _path_identity(target_info)
             except BaseException:
                 if target_file is not None:
                     os.close(target_file)
@@ -383,9 +434,11 @@ def retain_bounded_path(
                         limits["max_files"] + limits["max_directories"],
                     ) != retained_names):
                 raise ValueError("Retained evidence directory changed")
+            return _path_identity(target_info)
 
+        destination_identity = None
         if stat.S_ISREG(source_observed.st_mode):
-            copy_file(
+            destination_identity = copy_file(
                 source_parent, source.name, source_observed,
                 destination_parent, destination.name)
         else:
@@ -416,7 +469,7 @@ def retain_bounded_path(
                         != _identity(target_opened)):
                     raise ValueError("Retained evidence directory changed")
                 counts["directories"] = 1
-                copy_directory(
+                destination_identity = copy_directory(
                     source_directory, source_parent, source.name,
                     source_observed, target_directory, destination_parent,
                     destination.name, 1)
@@ -437,10 +490,24 @@ def retain_bounded_path(
                     os.close(target_directory)
                 os.close(source_directory)
 
-        _recheck_directory_path(source.parent, source_parent_identity)
-        _recheck_directory_path(
-            destination.parent, destination_parent_identity)
-        os.fsync(destination_parent)
+        try:
+            _recheck_directory_path(source.parent, source_parent_identity)
+            _recheck_directory_path(
+                destination.parent, destination_parent_identity)
+            os.fsync(destination_parent)
+        except BaseException as error:
+            try:
+                _cleanup_created_destination(
+                    destination_parent, destination.name,
+                    destination_identity,
+                    limits["max_files"] + limits["max_directories"],
+                )
+            except BaseException as cleanup_error:
+                error.add_note(
+                    "Exact retained destination cleanup also failed: "
+                    + type(cleanup_error).__name__ + ": "
+                    + str(cleanup_error))
+            raise
         return counts
     finally:
         if destination_parent is not None:

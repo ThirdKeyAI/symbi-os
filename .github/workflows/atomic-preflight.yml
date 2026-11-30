@@ -12,6 +12,7 @@ on:
       - "image/keys/**"
       - "image/desktop/verify.py"
       - "image/desktop/controller_inputs.py"
+      - "image/evidence_retention.py"
       - "docs/security/reports/P0-03-desktop/**/controller-inputs.json"
       - "image/toolchain/reuse.py"
       - "image/launcher/probes/bounded_process.py"

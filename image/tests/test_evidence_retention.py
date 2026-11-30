@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from image import evidence_retention as retention
+from image.atomic import hosted as atomic_hosted
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -196,6 +197,114 @@ class BoundedEvidenceRetentionTests(unittest.TestCase):
                 self.retain(source, root / "retained-swap")
             self.assertFalse((root / "retained-swap").exists())
 
+    def test_late_parent_recheck_failure_removes_created_destination(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.log"
+            destination = root / "retained.log"
+            source.write_bytes(b"public evidence")
+
+            with mock.patch.object(
+                    retention, "_recheck_directory_path",
+                    side_effect=(None, ValueError("late parent change"))), \
+                    self.assertRaisesRegex(ValueError, "late parent change"):
+                self.retain(source, destination)
+
+            self.assertFalse(destination.exists())
+
+    def test_late_parent_recheck_removes_created_directory_tree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            destination = root / "retained"
+            (source / "nested").mkdir(parents=True)
+            (source / "nested/report.json").write_bytes(b'{"passed": false}\n')
+
+            with mock.patch.object(
+                    retention, "_recheck_directory_path",
+                    side_effect=(None, ValueError("late parent change"))), \
+                    self.assertRaisesRegex(ValueError, "late parent change"):
+                self.retain(source, destination)
+
+            self.assertFalse(destination.exists())
+
+    def test_late_parent_fsync_failure_removes_created_destination(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.log"
+            destination = root / "retained.log"
+            source.write_bytes(b"public evidence")
+            real_fsync = retention.os.fsync
+            calls = 0
+
+            def fail_parent_once(descriptor):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise OSError("late durability failure")
+                return real_fsync(descriptor)
+
+            with mock.patch.object(
+                    retention.os, "fsync", side_effect=fail_parent_once), \
+                    self.assertRaisesRegex(OSError, "late durability failure"):
+                self.retain(source, destination)
+
+            self.assertGreaterEqual(calls, 3)
+            self.assertFalse(destination.exists())
+
+    def test_atomic_required_evidence_treats_none_as_failure(self):
+        record = {"passed": True}
+        with mock.patch.object(
+                atomic_hosted, "retain_bounded_path", return_value=None) as retain:
+            result = atomic_hosted._retain_public_evidence(
+                record, "guest-report", Path("/source"), Path("/destination"),
+                required=True, max_files=1, max_directories=1, max_depth=1,
+                max_file_bytes=64, max_total_bytes=64)
+
+        self.assertIsNone(result)
+        self.assertFalse(record["passed"])
+        self.assertEqual(record["evidence_retention_errors"], [{
+            "name": "guest-report", "error": "ValueError"}])
+        self.assertFalse(retain.call_args.kwargs["missing_ok"])
+
+    def test_atomic_optional_evidence_may_be_absent_before_stage_passes(self):
+        record = {"passed": True}
+        with mock.patch.object(
+                atomic_hosted, "retain_bounded_path", return_value=None) as retain:
+            result = atomic_hosted._retain_public_evidence(
+                record, "guest-report", Path("/source"), Path("/destination"),
+                required=False, max_files=1, max_directories=1, max_depth=1,
+                max_file_bytes=64, max_total_bytes=64)
+
+        self.assertIsNone(result)
+        self.assertEqual(record, {"passed": True})
+        self.assertTrue(retain.call_args.kwargs["missing_ok"])
+
+    def test_atomic_stage_flags_precede_all_later_failure_paths(self):
+        source = (ROOT / "image/atomic/hosted.py").read_text()
+        signing_acceptance = source.index("record['source_authentication']=signed")
+        signing_required = source.index("signing_evidence_required=True")
+        update_path = source.index("if qualification=='update':", signing_required)
+        signing_retention = source.index(
+            "required=signing_evidence_required", update_path)
+        self.assertLess(signing_acceptance, signing_required)
+        self.assertLess(signing_required, update_path)
+        self.assertLess(update_path, signing_retention)
+
+        boot_acceptance = source.index(
+            "record['guest_booted']=True;record['boot_id']=report['boot_id']")
+        boot_required = source.index("boot_evidence_required=True")
+        container_blocker = source.index(
+            "if container_candidate is not None:", boot_required)
+        landlock_path = source.index("if qualification=='landlock':", boot_required)
+        boot_retention = source.index("required=boot_evidence_required", landlock_path)
+        self.assertLess(boot_acceptance, boot_required)
+        self.assertLess(boot_required, container_blocker)
+        self.assertLess(boot_required, landlock_path)
+        self.assertLess(landlock_path, boot_retention)
+        self.assertEqual(source.count("signing_evidence_required=True"), 1)
+        self.assertEqual(source.count("boot_evidence_required=True"), 1)
+
     def test_all_root_retention_sites_use_the_shared_helper(self):
         atomic = (ROOT / "image/atomic/hosted.py").read_text()
         launcher = (ROOT / "image/launcher/hosted_build.py").read_text()
@@ -206,6 +315,9 @@ class BoundedEvidenceRetentionTests(unittest.TestCase):
         self.assertNotIn("shutil.copytree(signing_output/'evidence'", atomic)
         self.assertNotIn("shutil.copyfile(path,evidence/('guest-'", atomic)
         self.assertNotIn("shutil.copyfile(path,evidence/('source-'", atomic)
+        self.assertIn("required=boot_evidence_required", atomic)
+        self.assertEqual(
+            atomic.count("required=signing_evidence_required"), 2)
         self.assertNotIn("shutil.copytree(output/", launcher)
         self.assertNotIn("shutil.copytree(source, evidence/name)", launcher)
         self.assertNotIn("shutil.copytree(output/'evidence'", runtime)
@@ -216,7 +328,8 @@ class BoundedEvidenceRetentionTests(unittest.TestCase):
             preflight,
         )
         for workflow in (
-                "atomic-boot.yml", "landlock-qualification.yml",
+                "atomic-boot.yml", "atomic-preflight.yml",
+                "landlock-qualification.yml",
                 "elephant-build.yml", "runtime-packages.yml"):
             text = (ROOT / ".github/workflows" / workflow).read_text()
             self.assertIn('"image/evidence_retention.py"', text)

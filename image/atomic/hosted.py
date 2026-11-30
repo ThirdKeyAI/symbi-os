@@ -600,6 +600,25 @@ def write_appliance_cleanup_receipt(root,source_binding):
     return receipt
 
 
+def _retain_public_evidence(
+        record,name,source,destination,*,required,**limits):
+    """Retain one selected public artifact and fail closed after its stage."""
+    if type(required) is not bool:
+        raise ValueError('Evidence requiredness must be explicit')
+    try:
+        retained=retain_bounded_path(
+            source,destination,file_mode=0o600,directory_mode=0o700,
+            missing_ok=not required,**limits)
+        if required and retained is None:
+            raise ValueError('Required public evidence was not retained')
+        return retained
+    except Exception as error:
+        record.setdefault('evidence_retention_errors',[]).append({
+            'name':name,'error':type(error).__name__})
+        record['passed']=False
+        return None
+
+
 def main():
     qualification=os.environ.get('SYMBI_QUALIFICATION','')
     if (os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted'
@@ -638,16 +657,9 @@ def main():
             'limits':limits,'commands':[],'qualification':qualification or None,
             'scope':'Offline development artifact authenticated with an ephemeral CI fixture key; no product/release qualification'}
     def save(): (evidence/'result.json').write_text(json.dumps(record,indent=2)+'\n')
-    def retain_public(name,source,destination,**limits):
-        try:
-            return retain_bounded_path(
-                source,destination,file_mode=0o600,directory_mode=0o700,
-                missing_ok=True,**limits)
-        except Exception as error:
-            record.setdefault('evidence_retention_errors',[]).append({
-                'name':name,'error':type(error).__name__})
-            record['passed']=False
-            return None
+    def retain_public(name,source,destination,*,required,**limits):
+        return _retain_public_evidence(
+            record,name,source,destination,required=required,**limits)
     def run(name,command,timeout=60,check=True):
         record['active_command']={'name':name,'command':command};save()
         if name=='signed-update-and-rollback':
@@ -663,6 +675,7 @@ def main():
         if check: result.check_returncode()
         return result
     podman=None;containers=[];storage=None;storage_identity=None;disk=None;identity=None;boot_output=None;runroot=None;disk_readonly=False;signing_output=None;appliance_source_binding=None
+    boot_evidence_required=False;signing_evidence_required=False
     container_candidate=None;manifest_digest=None
     try:
         if qualification=='containers':
@@ -780,6 +793,7 @@ def main():
         negative_signature_payloads(signing_output,signed)
         shutil.copyfile(signing_output/'signature-1',storage/'signed/signature-1')
         record['source_authentication']=signed
+        signing_evidence_required=True
         from image.signing import render as render_trust
         policy=render_trust(unique_json((root/'image/release-trust.json').read_bytes()),pins,root)['policy']
         policy_bytes=(json.dumps(policy,indent=2)+'\n').encode()
@@ -909,6 +923,7 @@ def main():
             raise ValueError('Hosted QEMU observation did not pass')
         if sha256(disk)!=record['disk_sha256']: raise ValueError('Read-only source disk changed during boot')
         record['guest_booted']=True;record['boot_id']=report['boot_id']
+        boot_evidence_required=True
         if container_candidate is not None:
             print('Container candidate boot passed; stopping before native-fedora-six-run-matrix',flush=True)
             stop_after_container_candidate_boot(record,report['container_candidate'])
@@ -934,6 +949,7 @@ def main():
             for name in ('result.json','report.json','prepare.log','serial.log','qemu.log'):
                 retain_public(
                     'guest-'+name,boot_output/name,evidence/('guest-'+name),
+                    required=boot_evidence_required,
                     max_files=1,max_directories=1,max_depth=1,
                     max_file_bytes=2*1024**2,max_total_bytes=2*1024**2)
         if signing_output is not None:
@@ -941,12 +957,14 @@ def main():
             # deleted inside the stopped signer and is never an upload input.
             retain_public(
                 'source-authentication',signing_output/'evidence',
-                evidence/'source-authentication',max_files=128,
+                evidence/'source-authentication',required=signing_evidence_required,
+                max_files=128,
                 max_directories=16,max_depth=4,max_file_bytes=2*1024**2,
                 max_total_bytes=16*1024**2)
             for name in ('good-public.asc','signature-1'):
                 retain_public(
                     'source-'+name,signing_output/name,evidence/('source-'+name),
+                    required=signing_evidence_required,
                     max_files=1,max_directories=1,max_depth=1,
                     max_file_bytes=65536,max_total_bytes=65536)
         stopped=all(v['removed'] and v['absent'] for v in record['cleanup'].values())
