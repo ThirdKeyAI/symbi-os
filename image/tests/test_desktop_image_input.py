@@ -165,22 +165,29 @@ class DesktopImageInput(unittest.TestCase):
 
         preflight = json.loads((root/"image/atomic/preflight.lock.json").read_text())
         next_gate = summary["next_gate"]
-        self.assertEqual(preflight["preflight_run"],
-                         next_gate["current_preflight_lock_run"])
+        self.assertEqual(preflight["preflight_run"], 46329031662)
         self.assertEqual(preflight["source_commit"],
-                         next_gate["current_preflight_lock_source_commit"])
-        self.assertEqual(preflight["preflight_run"], 46267437261)
-        self.assertEqual(preflight["source_commit"],
-                         "eec20a2fb400908af085eb3129b8897329477600")
+                         "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
+        reconciliation = json.loads((
+            root/"docs/security/reports/P0-03-atomic-preflight"
+            /f'{preflight["preflight_run"]}-reconciled.json').read_text())
+        self.assertNotEqual(reconciliation["image_binding"]["image_source_run"],
+                            selected["run_id"])
+        self.assertNotEqual(reconciliation["image_binding"]["image_artifact"],
+                            selected["artifact"])
+        self.assertEqual(next_gate["current_preflight_lock_run"],
+                         46329031662)
+        self.assertEqual(next_gate["current_preflight_lock_source_commit"],
+                         "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
         self.assertEqual(next_gate["preflight_evidence"],
                          "docs/security/reports/P0-03-atomic-preflight/"
-                         "46267437261-reconciled.json")
+                         "46329031662-reconciled.json")
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
-                      True)
+                      False)
         self.assertIs(next_gate["current_preflight_lock_matches_this_image"],
-                      True)
-        self.assertIs(next_gate["landlock_ready"], True)
+                      False)
+        self.assertIs(next_gate["landlock_ready"], False)
 
 
 

@@ -3,13 +3,14 @@ import base64
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import stat
 
 from image.atomic.contract import digest_value
 from image.boot.inputs import require_desktop_image
-from image.toolchain.reuse import exact_hash
+from image.toolchain.reuse import exact_hash, unique_json
 
 
 UPDATE_SOURCE = "/run/symbi-update/source"
@@ -176,7 +177,7 @@ def negative_signature_payloads(directory, authentication):
 def require_update_base(config, pins, current):
     """Validate the retained predecessor without making it a release fallback."""
     try:
-        require(type(config.get("schema")) is int and config["schema"] == 1
+        require(type(config.get("schema")) is int and config["schema"] == 2
                 and set(config) == {
             "schema", "manifest_digest", "preflight", "image", "scope"
         }, "unexpected update-base lock schema")
@@ -190,13 +191,18 @@ def require_update_base(config, pins, current):
         preflight = config["preflight"]
         require(set(preflight) == {
                     "run_id", "source_commit", "inspect_sha256",
-                    "prepare_sha256", "controller"
+                    "prepare_sha256", "evidence", "evidence_sha256",
+                    "controller"
                 }
                 and type(preflight.get("run_id")) is int
                 and preflight["run_id"] > 0
                 and exact_hash(preflight.get("source_commit"), 40)
                 and exact_hash(preflight.get("inspect_sha256"))
-                and exact_hash(preflight.get("prepare_sha256")),
+                and exact_hash(preflight.get("prepare_sha256"))
+                and exact_hash(preflight.get("evidence_sha256"))
+                and preflight.get("evidence")
+                    == "docs/security/reports/P0-03-atomic-preflight/"
+                    + str(preflight["run_id"]) + "/independent-check.json",
                 "invalid retained predecessor preflight identity")
         validate_controller_identity(preflight["controller"])
         require(selected["tested_commit"] != active["tested_commit"]
@@ -207,11 +213,122 @@ def require_update_base(config, pins, current):
                 "retained predecessor has the current image identity")
         require(selected.get("evidence")
                 == "docs/security/reports/P0-03-desktop/"
-                + str(selected["run_id"]) + "/independent-check.json",
+                + str(selected["run_id"]) + "/summary.json",
                 "retained predecessor evidence path changed")
         return selected
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("malformed update-base lock") from error
+
+
+def validate_retained_preflight_evidence(config, selected, raw):
+    """Bind the canonical predecessor review to its image and phase reports."""
+    try:
+        require(isinstance(raw, bytes) and 0 < len(raw) <= 65536,
+                "invalid retained predecessor review bytes")
+        preflight = config["preflight"]
+        require(hashlib.sha256(raw).hexdigest()
+                == preflight["evidence_sha256"],
+                "retained predecessor review bytes changed")
+        review = unique_json(raw)
+        reports = review["retained_reports"]
+        artifact = review["development_image_artifact"]
+        selected_artifact = selected["artifact"]
+        require(set(review) == {
+                    "schema", "passed", "workflow_run", "workflow",
+                    "source_commit", "variant", "image_source_commit",
+                    "manifest_digest", "desktop_images_lock_sha256",
+                    "retained_reports", "evidence_artifact",
+                    "development_image_artifact", "checks",
+                    "resource_observation", "os_qualified",
+                    "release_qualified", "scope",
+                }
+                and type(review.get("schema")) is int and review["schema"] == 1
+                and review.get("passed") is True
+                and review.get("workflow_run") == preflight["run_id"]
+                and review.get("workflow") == "Atomic image preflight"
+                and review.get("source_commit") == preflight["source_commit"]
+                and review.get("variant") == "generic"
+                and review.get("image_source_commit")
+                    == selected["tested_commit"]
+                and review.get("manifest_digest")
+                    == config["manifest_digest"]
+                and reports == {
+                    "inspect.json": preflight["inspect_sha256"],
+                    "prepare.json": preflight["prepare_sha256"],
+                }
+                and artifact == {
+                    "id": selected_artifact["id"],
+                    "name": selected_artifact["name"],
+                    "bytes": selected_artifact["bytes"],
+                    "sha256": selected_artifact["sha256"],
+                }
+                and review.get("os_qualified") is False
+                and review.get("release_qualified") is False
+                and review.get("scope") == (
+                    "Exact generic development-image preflight; no "
+                    "installation, boot, update, NVIDIA, desktop or "
+                    "release qualification"),
+                "retained predecessor review differs from the lock")
+        return review
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("malformed retained predecessor review") from error
+
+
+def load_retained_preflight_evidence(root, config, selected):
+    """Read the canonical review without following links or accepting races."""
+    root = Path(root).resolve()
+    directory = root / Path(config["preflight"]["evidence"]).parent
+    try:
+        before_directory = directory.lstat()
+        require(directory.resolve() == directory
+                and stat.S_ISDIR(before_directory.st_mode),
+                "retained predecessor review directory is unsafe")
+        directory_flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY
+        if hasattr(os, "O_NOFOLLOW"):
+            directory_flags |= os.O_NOFOLLOW
+        directory_descriptor = os.open(directory, directory_flags)
+        try:
+            opened_directory = os.fstat(directory_descriptor)
+            require(opened_directory.st_dev == before_directory.st_dev
+                    and opened_directory.st_ino == before_directory.st_ino
+                    and stat.S_ISDIR(opened_directory.st_mode),
+                    "retained predecessor review directory changed")
+            flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            descriptor = os.open(
+                "independent-check.json", flags, dir_fd=directory_descriptor)
+            try:
+                before = os.fstat(descriptor)
+                require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                        and 0 < before.st_size <= 65536,
+                        "retained predecessor review file is unsafe")
+                chunks = []
+                remaining = 65537
+                while remaining:
+                    chunk = os.read(descriptor, min(65536, remaining))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                raw = b"".join(chunks)
+                after = os.fstat(descriptor)
+                require(len(raw) == before.st_size
+                        and before.st_dev == after.st_dev
+                        and before.st_ino == after.st_ino
+                        and before.st_size == after.st_size
+                        and before.st_mode == after.st_mode
+                        and after.st_nlink == 1
+                        and before.st_mtime_ns == after.st_mtime_ns
+                        and before.st_ctime_ns == after.st_ctime_ns,
+                        "retained predecessor review changed while reading")
+            finally:
+                os.close(descriptor)
+        finally:
+            os.close(directory_descriptor)
+        return validate_retained_preflight_evidence(config, selected, raw)
+    except OSError as error:
+        raise ValueError("retained predecessor review is unavailable") from error
 
 
 def validate_artifact_metadata(config, metadata):

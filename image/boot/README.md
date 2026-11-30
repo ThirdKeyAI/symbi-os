@@ -21,14 +21,15 @@ zero swap. The 4.19/5.17 GB archives stay hosted; only bounded public logs and
 reports are retained. Existing live preflights are never cancelled by another run.
 Six acceptance tests refuse policy/package/kernel drift, missing observations,
 unsafe isolation, false qualification claims, wrong loaded images and local use.
-The current strict selector retains successful preflight run `46267437261` for
-the selected generic image manifest
-`sha256:9ef66e8dc92ba86e2656db503ce1974e9302e3370592f1081993db27a90c4421`.
+The selected current generic image is retained run `46297906894`. Successful
+preflight run `46329031662` instead binds predecessor image run `46296722813` and
+manifest
+`sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221`.
 It binds the exact evidence artifact and bytes, source commit, complete desktop
-image lock, kernel observation and current verifier inputs. Any selected image
-or verifier-input change requires another retained preflight and lock review.
-This result still performs no installation or boot and makes no OS or release
-qualification claim.
+image lock, kernel observation and verifier inputs for that predecessor. It
+intentionally does not satisfy the current selector; a fresh exact preflight and
+lock review are required for run `46297906894`. This retained result still performs
+no installation or boot and makes no OS or release qualification claim.
 
 The retained package identities select bootc 1.17.1 and the exact secureblue kernel
 7.3.4-300.secureblue.1.fc45.x86_64. Configuration observation does not establish

@@ -331,8 +331,8 @@ def _retained_image_file_count(root, selected, manifest):
     return len(prepared['payload']) + len(prepared['overlay'])
 
 
-def validate_retained_preflight(root, readiness, selected, manifest, expected):
-    """Authenticate the retained generic preflight against the current image lock."""
+def _validate_retained_readiness(readiness):
+    """Validate the compact selector before using it to locate retained bytes."""
     readiness_keys = {'schema', 'variant', 'preflight_run', 'source_commit',
                       'inspect_sha256', 'prepare_sha256',
                       'independent_check_sha256', 'manifest_digest',
@@ -358,40 +358,62 @@ def validate_retained_preflight(root, readiness, selected, manifest, expected):
             or not isinstance(readiness.get('manifest_digest'), str)
             or re.fullmatch(r'sha256:[0-9a-f]{64}', readiness['manifest_digest']) is None):
         raise ValueError('Unknown preflight readiness binding')
-    previous = root / 'docs/security/reports/P0-03-atomic-preflight' / str(
-        readiness['preflight_run'])
-    try:
-        previous_info = previous.lstat()
-    except OSError as error:
-        raise ValueError('Missing preflight evidence directory') from error
-    if (previous.resolve() != previous
-            or not stat.S_ISDIR(previous_info.st_mode)):
-        raise ValueError('Linked preflight evidence')
+
+
+def validate_retained_preflight(root, readiness, selected, manifest, expected,
+                                candidate_bytes=None):
+    """Authenticate retained reports, or an uncommitted byte-exact candidate."""
+    _validate_retained_readiness(readiness)
     reports = {}
     current_lock = sha256(root / 'image/desktop-images.lock.json')
-    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
-    try:
-        directory = os.open(previous, flags)
-    except OSError as error:
-        raise ValueError('Preflight evidence directory is not direct') from error
-    try:
-        opened_info = os.fstat(directory)
-        if (opened_info.st_dev != previous_info.st_dev
-                or opened_info.st_ino != previous_info.st_ino
-                or not stat.S_ISDIR(opened_info.st_mode)):
-            raise ValueError('Preflight evidence directory changed while opening')
-        for name in ('inspect', 'prepare', 'independent_check'):
-            raw = _read_retained_report(directory, name.replace('_', '-') + '.json')
-            if hashlib.sha256(raw).hexdigest() != readiness[name + '_sha256']:
-                raise ValueError('Preflight evidence bytes changed')
-            item = unique_json(raw)
-            _validate_retained_json(item)
-            reports[name] = item
-            if name != 'independent_check':
-                _validate_retained_envelope(item, name, readiness, selected, manifest,
-                                            expected, current_lock)
-    finally:
-        os.close(directory)
+    if candidate_bytes is None:
+        previous = root / 'docs/security/reports/P0-03-atomic-preflight' / str(
+            readiness['preflight_run'])
+        try:
+            previous_info = previous.lstat()
+        except OSError as error:
+            raise ValueError('Missing preflight evidence directory') from error
+        if (previous.resolve() != previous
+                or not stat.S_ISDIR(previous_info.st_mode)):
+            raise ValueError('Linked preflight evidence')
+        flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+        try:
+            directory = os.open(previous, flags)
+        except OSError as error:
+            raise ValueError('Preflight evidence directory is not direct') from error
+        try:
+            opened_info = os.fstat(directory)
+            if (opened_info.st_dev != previous_info.st_dev
+                    or opened_info.st_ino != previous_info.st_ino
+                    or not stat.S_ISDIR(opened_info.st_mode)):
+                raise ValueError('Preflight evidence directory changed while opening')
+            report_bytes = {
+                name: _read_retained_report(
+                    directory, name.replace('_', '-') + '.json')
+                for name in ('inspect', 'prepare', 'independent_check')
+            }
+        finally:
+            os.close(directory)
+    else:
+        if (not isinstance(candidate_bytes, dict)
+                or set(candidate_bytes) != {'inspect', 'prepare',
+                                             'independent_check'}):
+            raise ValueError('Incomplete preflight candidate report set')
+        report_bytes = candidate_bytes
+
+    for name in ('inspect', 'prepare', 'independent_check'):
+        raw = report_bytes[name]
+        if (not isinstance(raw, bytes)
+                or not 0 < len(raw) <= RETAINED_REPORT_MAX_BYTES):
+            raise ValueError('Preflight candidate report is not bounded bytes')
+        if hashlib.sha256(raw).hexdigest() != readiness[name + '_sha256']:
+            raise ValueError('Preflight evidence bytes changed')
+        item = unique_json(raw)
+        _validate_retained_json(item)
+        reports[name] = item
+        if name != 'independent_check':
+            _validate_retained_envelope(item, name, readiness, selected, manifest,
+                                        expected, current_lock)
     _validate_retained_reconciliation(reports['independent_check'], readiness,
                                       selected, current_lock, reports)
     artifact = reports['prepare'].get('artifact', {})

@@ -8,6 +8,7 @@ import stat
 
 
 MAX_BYTES = 256 * 1024
+MAX_CONTEXT_FILE_BYTES = 4 * 1024 * 1024
 MAX_PACKAGES = 100_000
 PACKAGE_NAMES = (
     "bootc", "kernel-core", "sddm", "sddm-wayland-sway", "waybar",
@@ -70,6 +71,46 @@ def unique_json(raw):
 
 def _sha256(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def _current_context_sha256(root, relative):
+    """Hash one direct, stable, bounded checkout source without following links."""
+    path = root / relative
+    try:
+        if path.resolve(strict=True) != path:
+            raise ValueError("Current controller source is unavailable: " + relative)
+        descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    except (OSError, RuntimeError) as error:
+        raise ValueError(
+            "Current controller source is unavailable: " + relative) from error
+    try:
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or not 0 < before.st_size <= MAX_CONTEXT_FILE_BYTES):
+            raise ValueError("Current controller source is unavailable: " + relative)
+        checksum = hashlib.sha256()
+        remaining = before.st_size
+        while remaining:
+            chunk = os.read(descriptor, min(64 * 1024, remaining))
+            if not chunk:
+                raise ValueError(
+                    "Current controller source changed while reading: " + relative)
+            checksum.update(chunk)
+            remaining -= len(chunk)
+        if os.read(descriptor, 1):
+            raise ValueError(
+                "Current controller source changed while reading: " + relative)
+        after = os.fstat(descriptor)
+        identity = lambda item: (
+            item.st_dev, item.st_ino, item.st_mode, item.st_nlink,
+            item.st_size, item.st_mtime_ns, item.st_ctime_ns,
+        )
+        if identity(before) != identity(after):
+            raise ValueError(
+                "Current controller source changed while reading: " + relative)
+        return checksum.hexdigest()
+    finally:
+        os.close(descriptor)
 
 
 def _package_rows(rows):
@@ -190,6 +231,22 @@ def validate_controller_inputs(value):
                 raise ValueError("Named package identity changed")
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Malformed controller inputs") from error
+    return value
+
+
+def validate_current_context(root, value):
+    """Require selected image-owned controller sources to equal this checkout."""
+    value = validate_controller_inputs(value)
+    context = value["context"]
+    if set(context) != CONTEXT_PATH_SET:
+        raise ValueError("Current controller source context is incomplete")
+    try:
+        root = Path(root).resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise ValueError("Current controller source root is unavailable") from error
+    for relative in CONTEXT_PATHS:
+        if _current_context_sha256(root, relative) != context[relative]["sha256"]:
+            raise ValueError("Current controller source differs: " + relative)
     return value
 
 

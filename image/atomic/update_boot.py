@@ -68,13 +68,18 @@ TRANSITION_SOURCE_JOURNAL_COMMAND = [
     "--output-fields=MESSAGE,__CURSOR,__MONOTONIC_TIMESTAMP,_COMM,_PID,"
     "_TRANSPORT,_SYSTEMD_UNIT,_SYSTEMD_INVOCATION_ID", "--lines=25",
 ]
+TRANSITION_AVC_EXECUTABLE_TARGET_PATTERN = (
+    r"(?:/usr/libexec/symbi-atomic-update(?:-controller\.py)?|"
+    r"/usr/bin/python3(?:\.[0-9]+)?)"
+)
 TRANSITION_AVC_JOURNAL_COMMAND = [
     "/usr/bin/journalctl", "--boot=0", "--no-pager", "--quiet",
     "--output=json",
     "--output-fields=MESSAGE,__CURSOR,__MONOTONIC_TIMESTAMP,_TRANSPORT,"
     "_AUDIT_ID",
     "--lines=33",
-    "--grep=avc:[[:space:]]+denied.*(?:path|name)=\"/usr/libexec/symbi-atomic-update\"",
+    "--grep=avc:[[:space:]]+denied.*[[:space:]]path=\""
+    + TRANSITION_AVC_EXECUTABLE_TARGET_PATTERN + "\"",
     "_TRANSPORT=audit", "+", "_TRANSPORT=kernel",
 ]
 TRANSITION_AVC_MAX_BYTES = 64 * 1024
@@ -156,6 +161,23 @@ _SENSITIVE_ASSIGNMENT = re.compile(
     r"(?i)(?<![A-Za-z0-9_.-])(" + _SENSITIVE_KEY
     + r")(\s*[:=]\s*|\s+)(.*)$"
 )
+
+
+def _valid_transition_avc_executable_target(
+        field, value):
+    """Accept only an exact absolute launcher, controller, or Python path."""
+    return (field == "path" and isinstance(value, str)
+            and (value in {CONTROLLER_ENTRYPOINT, CONTROLLER_PATH}
+                 or re.fullmatch(r"/usr/bin/python3(?:\.[0-9]+)?", value)
+                    is not None))
+
+
+def _valid_transition_avc_target_source(
+        value, source_context, pre_probe_source_context):
+    """Bind each exact executable path to the domain that can access it."""
+    if value == CONTROLLER_ENTRYPOINT:
+        return source_context == pre_probe_source_context
+    return source_context == CONTROLLER_CONTEXT
 
 
 def sha256(path):
@@ -975,8 +997,8 @@ def validate_transition_failure_report(report, runner_hash):
                 or not isinstance(record.get("comm"), str)
                 or re.fullmatch(r"[A-Za-z0-9_.()\-]{1,64}", record["comm"]) is None
                 or not isinstance(record.get("path_field"), str)
-                or record["path_field"] not in {"path", "name"}
-                or record.get("path") != CONTROLLER_ENTRYPOINT
+                or not _valid_transition_avc_executable_target(
+                    record.get("path_field"), record.get("path"))
                 or not isinstance(record.get("source_context"), str)
                 or _SELINUX_CONTEXT.fullmatch(record["source_context"]) is None
                 or not isinstance(record.get("target_context"), str)
@@ -992,8 +1014,8 @@ def validate_transition_failure_report(report, runner_hash):
                 or not isinstance(record.get("cursor_sha256"), str)
                 or re.fullmatch(r"[a-f0-9]{64}", record["cursor_sha256"]) is None):
             raise ValueError("transition AVC record is incomplete")
-    allowed_sources = {probe["source_context"], probe["requested_context"]}
-    if any(record["source_context"] not in allowed_sources
+    if any(not _valid_transition_avc_target_source(
+            record["path"], record["source_context"], probe["source_context"])
            for record in avc["records"]):
         raise ValueError("transition AVC source does not bind the requested transition")
     if (len({record["audit_serial"] for record in avc["records"]})
