@@ -16,7 +16,7 @@ import sys
 from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                                       CHILD_RESULT_STATES,
                                       FAILURE_ERROR_CLASSES, FAILURE_LOG_BOUNDS,
-                                      FAILURE_REJECTION_REASONS, FAILURE_STATUS_SENTINELS,
+                                      FAILURE_REJECTION_REASONS,
                                       PRODUCER_CONTAINER_NAME,
                                       PRODUCER_COMMAND_TIMEOUT_SECONDS,
                                       PRODUCER_INITIALIZATION_FAILURE_TYPES,
@@ -28,6 +28,7 @@ from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                                       build_manifest,
                                       classify_failure_resource_receipt,
                                       controller_failure_record, failure_record, sha256,
+                                      failure_log_payload, failure_status_sentinels,
                                       producer_failure_type_matches,
                                       provision_qemu_arguments, unique_json,
                                       validate_guest_report, validate_reboot_report,
@@ -432,36 +433,12 @@ def _failure_input(path, maximum):
         return None, "changed"
 
 
-FAILURE_CONSOLE_PREFIX = re.compile(
-    rb"\A\[[ ]*[0-9]{1,10}\.[0-9]{6}\][ ]+"
-    rb"(?:symbi-appliance-provision|symbi-appliance-verify)"
-    rb"\[[1-9][0-9]{0,9}\]:[ ]+"
-)
-
-
-def _failure_log_payload(candidate):
-    """Remove only the reviewed journald console envelope, never arbitrary text."""
-    match = FAILURE_CONSOLE_PREFIX.match(candidate)
-    return candidate[match.end():] if match is not None else candidate
-
-
 def _failure_log(path, maximum):
     raw, refused = _failure_input(path, maximum)
     if refused is not None:
         return None, refused
-    status_prefix = b"SYMBI_APPLIANCE_STATUS:"
-    observed = []
     lines = raw.splitlines()
-    for line in lines:
-        candidate = _failure_log_payload(line.strip())
-        if not candidate.startswith(status_prefix):
-            continue
-        try:
-            sentinel = candidate[len(status_prefix):].decode("ascii")
-        except UnicodeError:
-            continue
-        if sentinel in FAILURE_STATUS_SENTINELS:
-            observed.append(sentinel)
+    observed = failure_status_sentinels(raw)
     error_prefixes = {
         "CalledProcessError": b"subprocess.CalledProcessError",
         "JSONDecodeError": b"json.decoder.JSONDecodeError",
@@ -476,14 +453,14 @@ def _failure_log(path, maximum):
         raise ValueError("Incomplete appliance failure error-class allowlist")
     observed_errors = set()
     for line in lines:
-        candidate = _failure_log_payload(line.strip())
+        candidate = failure_log_payload(line.strip())
         for name, prefix in error_prefixes.items():
             if candidate == prefix or candidate.startswith(prefix + b":"):
                 observed_errors.add(name)
     errors = sorted(observed_errors)
     return {
         "bytes": len(raw), "authority": "untrusted-log-observation",
-        "observed_sentinels": sorted(set(observed)),
+        "observed_sentinels": list(observed),
         "observed_error_classes": errors,
     }, None
 
