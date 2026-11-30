@@ -56,6 +56,10 @@ FAILURE_LOG_BOUNDS = {
         "reboot-serial.log": 4 * 1024**2,
     },
 }
+PRODUCER_PARENT_LOG_BOUNDS = {
+    "stdout": 1024**2,
+    "stderr": 1024**2,
+}
 FAILURE_REJECTION_REASONS = frozenset({
     "empty", "missing", "oversized", "unsafe", "unreadable", "changed",
 })
@@ -93,6 +97,7 @@ CHILD_RESULT_STATES = frozenset({
     "resource-receipt-rejected", "resource-receipt-one-page-peak",
 })
 PRODUCER_CONTAINER_NAME = "symbi-interactive-appliance-producer"
+PRODUCER_PARENT_COMMAND_NAME = "interactive-appliance-producer"
 PRODUCER_ATTEMPT_STAGES = frozenset({
     "producer", "artifact-validation", "reboot-preparation", "reboot",
     "retention", "cleanup",
@@ -370,6 +375,62 @@ def _validate_producer_initialization(value, source):
     )
 
 
+def _validate_log_observation(item, maximum):
+    return (
+        isinstance(item, dict)
+        and set(item) == {
+            "bytes", "authority", "observed_sentinels",
+            "observed_error_classes",
+        }
+        and type(item.get("bytes")) is int
+        and 0 < item["bytes"] <= maximum
+        and item.get("authority") == "untrusted-log-observation"
+        and isinstance(item.get("observed_sentinels"), list)
+        and all(isinstance(value, str) for value in item["observed_sentinels"])
+        and item["observed_sentinels"] == sorted(set(item["observed_sentinels"]))
+        and all(value in FAILURE_STATUS_SENTINELS
+                for value in item["observed_sentinels"])
+        and isinstance(item.get("observed_error_classes"), list)
+        and all(isinstance(value, str)
+                for value in item["observed_error_classes"])
+        and item["observed_error_classes"] == sorted(
+            set(item["observed_error_classes"]))
+        and all(value in FAILURE_ERROR_CLASSES
+                for value in item["observed_error_classes"])
+    )
+
+
+def _validate_log_inventory(logs, rejected, allowed):
+    return (
+        isinstance(logs, dict)
+        and all(name in allowed for name in logs)
+        and isinstance(rejected, dict)
+        and all(name in allowed for name in rejected)
+        and all(isinstance(reason, str) and reason in FAILURE_REJECTION_REASONS
+                for reason in rejected.values())
+        and not set(logs).intersection(rejected)
+        and set(logs).union(rejected) == set(allowed)
+        and all(_validate_log_observation(item, allowed[name])
+                for name, item in logs.items())
+    )
+
+
+def _validate_producer_parent_diagnostic(value, source, producer_container):
+    """Validate fixed parent-log observations against their controller binding."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {
+            "authority", "source_binding", "producer_container", "logs", "rejected",
+        }
+        and value.get("authority") == "controller-bound-parent-log-observation"
+        and value.get("source_binding") == source
+        and value.get("producer_container") == producer_container
+        and _validate_log_inventory(
+            value.get("logs"), value.get("rejected"), PRODUCER_PARENT_LOG_BOUNDS,
+        )
+    )
+
+
 def _validate_failure_diagnostics(value):
     if (not isinstance(value, dict)
             or any(phase not in FAILURE_LOG_BOUNDS for phase in value)):
@@ -393,38 +454,8 @@ def _validate_failure_diagnostics(value):
             return False
         allowed = FAILURE_LOG_BOUNDS[phase]
         logs, rejected = diagnostic["logs"], diagnostic["rejected"]
-        if (not isinstance(logs, dict) or any(name not in allowed for name in logs)
-                or not isinstance(rejected, dict) or any(name not in allowed for name in rejected)
-                or any(not isinstance(reason, str)
-                       or reason not in FAILURE_REJECTION_REASONS
-                       for reason in rejected.values())
-                or set(logs).intersection(rejected)
-                or set(logs).union(rejected) != set(allowed)):
+        if not _validate_log_inventory(logs, rejected, allowed):
             return False
-        for name, item in logs.items():
-            if (not isinstance(item, dict)
-                    or set(item) != {
-                        "bytes", "authority", "observed_sentinels",
-                        "observed_error_classes",
-                    }
-                    or type(item["bytes"]) is not int
-                    or not 0 < item["bytes"] <= allowed[name]
-                    or item["authority"] != "untrusted-log-observation"
-                    or not isinstance(item["observed_sentinels"], list)
-                    or any(not isinstance(value, str)
-                           for value in item["observed_sentinels"])
-                    or item["observed_sentinels"] != sorted(
-                        set(item["observed_sentinels"]))
-                    or any(value not in FAILURE_STATUS_SENTINELS
-                           for value in item["observed_sentinels"])
-                    or not isinstance(item["observed_error_classes"], list)
-                    or any(not isinstance(value, str)
-                           for value in item["observed_error_classes"])
-                    or item["observed_error_classes"] != sorted(
-                        set(item["observed_error_classes"]))
-                    or any(value not in FAILURE_ERROR_CLASSES
-                           for value in item["observed_error_classes"])):
-                return False
         guest_report = diagnostic["guest_report"]
         if phase == "reboot":
             if guest_report is not None:
@@ -510,7 +541,8 @@ def producer_failure_type_matches(status, failure_type):
 
 def controller_failure_record(source_binding, stage, error_type, cleanup, resources,
                               diagnostics=None, child_results=None,
-                              producer_container=None, producer_initialization=None):
+                              producer_container=None, producer_initialization=None,
+                              producer_parent_diagnostic=None):
     """Return a bounded, path-free failure receipt for the hosted controller."""
     source = validate_source_binding(source_binding)
     if stage not in CONTROLLER_STAGES:
@@ -542,11 +574,17 @@ def controller_failure_record(source_binding, stage, error_type, cleanup, resour
     if (producer_initialization is not None
             and not _validate_producer_initialization(producer_initialization, source)):
         raise ValueError("Invalid appliance producer initialization diagnostic")
+    if (producer_parent_diagnostic is not None
+            and not _validate_producer_parent_diagnostic(
+                producer_parent_diagnostic, source, producer_container,
+            )):
+        raise ValueError("Invalid appliance producer parent diagnostic")
     external_invalidation = (
         stage == "cleanup" and error_type == "AtomicControllerFailure")
     if external_invalidation:
         if (resources or diagnostics or child_results or producer_container is not None
-                or producer_initialization is not None):
+                or producer_initialization is not None
+                or producer_parent_diagnostic is not None):
             raise ValueError("External appliance invalidation retained child state")
     elif stage in PRODUCER_ATTEMPT_STAGES:
         if set(child_results) != set(FAILURE_LOG_BOUNDS):
@@ -557,10 +595,19 @@ def controller_failure_record(source_binding, stage, error_type, cleanup, resour
             if (stage != "producer" or error_type != "CalledProcessError"
                     or child_results != {"producer": "missing", "reboot": "missing"}
                     or resources or diagnostics
-                    or producer_container["State"]["ExitCode"] == 0):
+                    or producer_container["State"]["ExitCode"] == 0
+                    or producer_parent_diagnostic is not None):
                 raise ValueError("Unexpected appliance producer initialization diagnostic")
+        if producer_parent_diagnostic is not None:
+            if (stage != "producer" or error_type != "CalledProcessError"
+                    or child_results != {"producer": "missing", "reboot": "missing"}
+                    or resources or diagnostics
+                    or producer_container["State"]["ExitCode"] == 0
+                    or producer_initialization is not None):
+                raise ValueError("Unexpected appliance producer parent diagnostic")
     elif (child_results not in ({}, {"producer": "missing", "reboot": "missing"})
-          or producer_container is not None or producer_initialization is not None):
+          or producer_container is not None or producer_initialization is not None
+          or producer_parent_diagnostic is not None):
         raise ValueError("Unexpected pre-producer appliance child state")
     result = failure_record(source, error_type)
     result.update({
@@ -574,6 +621,8 @@ def controller_failure_record(source_binding, stage, error_type, cleanup, resour
     })
     if producer_initialization is not None:
         result["producer_initialization"] = producer_initialization
+    if producer_parent_diagnostic is not None:
+        result["producer_parent_diagnostic"] = producer_parent_diagnostic
     return result
 
 

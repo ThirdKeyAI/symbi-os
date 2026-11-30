@@ -21,6 +21,8 @@ from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                                       PRODUCER_COMMAND_TIMEOUT_SECONDS,
                                       PRODUCER_INITIALIZATION_FAILURE_TYPES,
                                       PRODUCER_INITIALIZATION_PHASES,
+                                      PRODUCER_PARENT_LOG_BOUNDS,
+                                      PRODUCER_PARENT_COMMAND_NAME,
                                       REBOOT_COMMAND_TIMEOUT_SECONDS,
                                       RETENTION_DAYS, SDDM_CONFIGURATION, SCOPE,
                                       build_manifest,
@@ -111,7 +113,7 @@ OUTER_FAILURE_COMMAND_STAGES = {
     "sign-source": "source-authentication",
     "install": "installation",
     "disk-loops-after-install": "installation-validation",
-    "interactive-appliance-producer": "producer",
+    PRODUCER_PARENT_COMMAND_NAME: "producer",
     "interactive-appliance-reboot": "reboot",
 }
 OUTER_FAILURE_STAGES = frozenset({
@@ -565,13 +567,13 @@ def _failure_diagnostic(output, phase, source):
     return diagnostic, receipt, state
 
 
-def _producer_initialization_diagnostic(output, source):
+def _producer_initialization_observation(output, source):
     """Bind one fixed untrusted early-child marker to the controller source."""
     raw, refused = _failure_input(
         output / "initialization-failure.json", 4096,
     )
     if refused is not None:
-        return None
+        return None, refused
     value = unique_json(raw)
     if (set(value) != {"schema", "phase", "failure_type"}
             or type(value.get("schema")) is not int or value["schema"] != 1
@@ -586,6 +588,34 @@ def _producer_initialization_diagnostic(output, source):
         "failure_type": value["failure_type"],
         "bytes": len(raw),
         "source_binding": source,
+    }, None
+
+
+def _producer_initialization_diagnostic(output, source):
+    """Return the fixed marker observation while preserving the legacy helper API."""
+    diagnostic, _refused = _producer_initialization_observation(output, source)
+    return diagnostic
+
+
+def _producer_parent_diagnostic(root, source, producer_container):
+    """Classify fixed parent logs without retaining raw or unrecognized text."""
+    directory = root / ".cache/atomic-disk-evidence"
+    logs, rejected = {}, {}
+    for channel, maximum in PRODUCER_PARENT_LOG_BOUNDS.items():
+        item, refused = _failure_log(
+            directory / f"{PRODUCER_PARENT_COMMAND_NAME}-{channel}.log",
+            maximum,
+        )
+        if refused is None:
+            logs[channel] = item
+        else:
+            rejected[channel] = refused
+    return {
+        "authority": "controller-bound-parent-log-observation",
+        "source_binding": source,
+        "producer_container": producer_container,
+        "logs": logs,
+        "rejected": rejected,
     }
 
 
@@ -1102,6 +1132,7 @@ def validate_retained_evidence(root, expected_expiry=None):
             result.get("cleanup"), result.get("resources"), result.get("diagnostics"),
             result.get("child_results"), result.get("producer_container"),
             result.get("producer_initialization"),
+            result.get("producer_parent_diagnostic"),
         )
         if uncaptured_inner_failure:
             exact = _uncaptured_inner_failure_record(
@@ -1445,7 +1476,7 @@ def _produce_appliance(root, group, podman, image_id, disk, source, containers, 
         "--entrypoint=/usr/bin/python3", image_id, "/inputs/producer.py"]
     progress["stage"] = "producer"
     try:
-        run("interactive-appliance-producer", producer_command,
+        run(PRODUCER_PARENT_COMMAND_NAME, producer_command,
             PRODUCER_COMMAND_TIMEOUT_SECONDS)
         progress["stage"] = "artifact-validation"
         producer = unique_json((output / "result.json").read_bytes())
@@ -1562,6 +1593,8 @@ def produce_appliance(root, group, podman, image_id, disk, source_binding, conta
         resources, diagnostics, child_results = {}, {}, {}
         producer_container = None
         producer_initialization = None
+        producer_parent_diagnostic = None
+        producer_initialization_refused = None
         producer_state_required = PRODUCER_CONTAINER_NAME in containers
         producer_state_failed = False
         if producer_state_required:
@@ -1590,12 +1623,31 @@ def produce_appliance(root, group, podman, image_id, disk, source_binding, conta
         if (producer_state_required
                 and child_results.get("producer") == "missing"):
             try:
-                producer_initialization = _producer_initialization_diagnostic(
+                producer_initialization, producer_initialization_refused = \
+                    _producer_initialization_observation(
                     stage / "output", source,
                 )
             except (OSError, ValueError, TypeError, UnicodeError,
                     json.JSONDecodeError):
                 producer_initialization = None
+                producer_initialization_refused = "unreadable"
+        if (producer_container is not None
+                and progress["stage"] == "producer"
+                and isinstance(error, subprocess.CalledProcessError)
+                and type(error.returncode) is int
+                and error.returncode == producer_container["State"]["ExitCode"]
+                and producer_container["State"]["ExitCode"] != 0
+                and child_results == {"producer": "missing", "reboot": "missing"}
+                and not resources
+                and not diagnostics
+                and producer_initialization is None
+                and producer_initialization_refused == "missing"):
+            try:
+                producer_parent_diagnostic = _producer_parent_diagnostic(
+                    root, source, producer_container,
+                )
+            except (OSError, ValueError, TypeError, UnicodeError):
+                producer_parent_diagnostic = None
         cleanup = {
             "stage_directory_removed": _remove_local_output(stage),
             "user_artifact_absent": _remove_local_output(artifact_output),
@@ -1617,6 +1669,7 @@ def produce_appliance(root, group, podman, image_id, disk, source_binding, conta
             source, progress["stage"], type(error).__name__, cleanup, resources,
             diagnostics, child_results, producer_container,
             producer_initialization,
+            producer_parent_diagnostic,
         )
         _write_controller_record(evidence, failure)
         raise
@@ -1687,6 +1740,7 @@ def finalize_failed_appliance_evidence(root, capture_failure=None):
             result.get("cleanup"), result.get("resources"), result.get("diagnostics"),
             result.get("child_results"), result.get("producer_container"),
             result.get("producer_initialization"),
+            result.get("producer_parent_diagnostic"),
         )
     except (TypeError, UnicodeError, ValueError):
         exact = None
