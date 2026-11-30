@@ -13,7 +13,7 @@ are complete. Generic and NVIDIA development OCI images now build with maintaine
 Hyprland, Walker, the restricted Elephant application provider, Symbiont 3.0
 and its sandbox supervisor, plus the patched Hyprland portal and share picker.
 Their installed-file, package, loader, CLI and configuration checks pass; see
-the currently selected [generic evidence](docs/security/reports/P0-04-image/46107995231/summary.json)
+the currently selected [generic evidence](docs/security/reports/P0-03-desktop/46297906894/summary.json)
 and [NVIDIA evidence](docs/security/reports/P0-03-desktop/45908299514/independent-check.json).
 Actual image boot, desktop interaction, Fedora sandbox qualification and signed
 updates/rollback remain open. No OS release has been published. The desktop

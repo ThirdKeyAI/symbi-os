@@ -13,7 +13,7 @@ HEAVY = {
     "fedora-packages.yml", "font-intake.yml", "graphics-cloud-boot.yml",
     "graphics-preflight.yml", "hyprland-build.yml",
     "gvisor-intake.yml", "hyprland-runtime-packages.yml", "hyprland-runtime.yml",
-    "image-tools.yml",
+    "headless-base.yml", "image-tools.yml",
     "kitty-bundle.yml", "launcher-packages.yml", "portal-build.yml",
     "portal-consent.yml", "portal-packages.yml", "portal-runtime.yml",
     "runtime-packages.yml", "walker-build.yml", "walker-packages.yml",
@@ -45,7 +45,8 @@ class WorkflowScopeTests(unittest.TestCase):
                 covered.add(name)
                 self.assertEqual(document["jobs"][next(iter(document["jobs"]))]["if"],
                                  expected)
-        self.assertEqual(len(covered), 24)
+        self.assertEqual(len(covered), 25)
+        self.assertIn("headless-base.yml", covered)
 
     def test_workspace_checks_cover_main_integration_and_pull_requests(self):
         document = yaml.safe_load(
@@ -79,7 +80,11 @@ class WorkflowScopeTests(unittest.TestCase):
         for event in ("push", "pull_request"):
             self.assertTrue(required <= set(triggers[event]["paths"]))
         self.assertEqual(triggers["push"]["branches"], ["main"])
-        self.assertNotIn("if", document["jobs"]["verify"])
+        self.assertEqual(
+            document["jobs"]["verify"]["if"],
+            "github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name == github.repository",
+        )
 
     def test_headless_compatibility_resources_are_explicit_and_bounded(self):
         workflow = yaml.safe_load(
