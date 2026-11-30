@@ -11,6 +11,57 @@ from bootstrap_cosign import bootstrap
 from artifact import retain_compiled_tool
 
 
+EXPECTED_CGROUP_LIMITS = {
+    "memory.max": "4294967296",
+    "memory.swap.max": "0",
+    "cpu.max": "200000 100000",
+    "pids.max": "256",
+}
+
+
+def require_build_profile(config):
+    if config.get("schema") != 1 or config.get("profile") != "dev":
+        raise RuntimeError("BlueBuild configuration must use schema 1 and profile dev")
+
+
+def require_cgroup_limits(limits):
+    if limits != EXPECTED_CGROUP_LIMITS:
+        raise RuntimeError(
+            f"Hosted cgroup limits do not match the reviewed limits: {limits!r}"
+        )
+
+
+def require_source_state(actual_revision, expected_revision, status):
+    if actual_revision != expected_revision:
+        raise RuntimeError(
+            f"BlueBuild source revision mismatch: expected {expected_revision}, "
+            f"found {actual_revision}"
+        )
+    if status:
+        raise RuntimeError("BlueBuild source checkout is dirty")
+
+
+def require_patch_path(root, value):
+    relative = Path(value)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise RuntimeError("Downstream patch must use a repository-relative path")
+    artifact = (root / relative).resolve(strict=True)
+    patch_root = (root / "image/toolchain/patches").resolve(strict=True)
+    if not artifact.is_relative_to(patch_root):
+        raise RuntimeError("Downstream patch must be inside the reviewed patch directory")
+    return artifact
+
+
+def require_digest(actual, expected, label):
+    if actual != expected:
+        raise RuntimeError(f"{label} hash mismatch")
+
+
+def require_unchanged_lock(original, current, phase):
+    if current != original:
+        raise RuntimeError(f"Cargo.lock changed during {phase}")
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("Refusing local compilation")
@@ -18,13 +69,12 @@ def main():
     evidence = root / ".cache/image-tool-evidence"
     evidence.mkdir(parents=True, exist_ok=True)
     config = json.loads((root / "image/toolchain/bluebuild.json").read_text())
-    assert config["schema"] == 1 and config["profile"] == "dev"
+    require_build_profile(config)
     cgroup = Path("/sys/fs/cgroup") / Path(Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
     limits = {name: (cgroup / name).read_text().strip() for name in
               ("memory.max", "memory.swap.max", "cpu.max", "pids.max")}
     (evidence / "cgroup-limits.json").write_text(json.dumps(limits, indent=2) + "\n")
-    assert limits == {"memory.max": "4294967296", "memory.swap.max": "0",
-                      "cpu.max": "200000 100000", "pids.max": "256"}, limits
+    require_cgroup_limits(limits)
     try:
         run_build(root, evidence)
     finally:
@@ -38,6 +88,7 @@ def main():
 
 def run_build(root, evidence):
     config = json.loads((root / "image/toolchain/bluebuild.json").read_text())
+    require_build_profile(config)
     cosign = bootstrap(root, evidence)
     os.environ["PATH"] = str(cosign.parent) + os.pathsep + os.environ["PATH"]
     source = root / ".cache/bluebuild-source"
@@ -45,8 +96,11 @@ def run_build(root, evidence):
     def output(*command):
         return subprocess.check_output(command, cwd=source, text=True).strip()
 
-    assert output("git", "rev-parse", "HEAD") == config["revision"]
-    assert not output("git", "status", "--porcelain", "--untracked-files=all")
+    require_source_state(
+        output("git", "rev-parse", "HEAD"),
+        config["revision"],
+        output("git", "status", "--porcelain", "--untracked-files=all"),
+    )
     lock = (source / "Cargo.lock").read_bytes()
     record = {"source_revision": config["revision"], "source_clean_before_build": True,
               "cargo_lock_sha256": hashlib.sha256(lock).hexdigest(), "rust": config["rust"],
@@ -56,12 +110,9 @@ def run_build(root, evidence):
     path = evidence / "source-build.json"
     record["patches"] = []
     for patch in config.get("patches", []):
-        relative = Path(patch["path"])
-        assert not relative.is_absolute() and ".." not in relative.parts
-        artifact = (root / relative).resolve(strict=True)
-        assert artifact.is_relative_to(root / "image/toolchain/patches")
+        artifact = require_patch_path(root, patch["path"])
         digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-        assert digest == patch["sha256"], "Downstream patch hash mismatch"
+        require_digest(digest, patch["sha256"], "Downstream patch")
         subprocess.run(["git", "apply", "--check", str(artifact)], cwd=source, check=True)
         subprocess.run(["git", "apply", str(artifact)], cwd=source, check=True)
         record["patches"].append({"path": patch["path"], "sha256": digest})
@@ -78,7 +129,7 @@ def run_build(root, evidence):
     record["command"] = command
     path.write_text(json.dumps(record, indent=2) + "\n")
     subprocess.run(command, cwd=source, check=True)
-    assert (source / "Cargo.lock").read_bytes() == lock, "Cargo.lock changed"
+    require_unchanged_lock(lock, (source / "Cargo.lock").read_bytes(), "build")
     record["build_passed"] = True
     path.write_text(json.dumps(record, indent=2) + "\n")
     binary = root / ".cache/bluebuild-target/debug/bluebuild"
@@ -102,7 +153,7 @@ def run_build(root, evidence):
     test_env = dict(os.environ, CARGO_PROFILE_TEST_DEBUG="0", CARGO_PROFILE_TEST_INCREMENTAL="false",
                     CARGO_PROFILE_TEST_CODEGEN_UNITS="1")
     subprocess.run(test_command, cwd=source, env=test_env, check=True)
-    assert (source / "Cargo.lock").read_bytes() == lock, "Cargo.lock changed during tests"
+    require_unchanged_lock(lock, (source / "Cargo.lock").read_bytes(), "tests")
     record["upstream_unit_tests_passed"] = True
     path.write_text(json.dumps(record, indent=2) + "\n")
 
