@@ -58,7 +58,7 @@ def serve(path, collector, expected_requests=2, required_peer_uid=None):
         identity = (bound.st_dev, bound.st_ino)
         os.chmod(path, 0o666)
         server.listen(1)
-        server.settimeout(5400)
+        server.settimeout(6000)
         for _ in range(expected_requests):
             connection, _ = server.accept()
             with connection:

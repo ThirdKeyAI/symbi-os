@@ -16,6 +16,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 
 try:
     from vertical_slice import validate_vertical_slice
@@ -87,13 +88,21 @@ def validate_os_release(release):
 def read_bootc_status(path):
     """Read one output-only response from the fixed root status service."""
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    deadline = time.monotonic() + 120
     client.settimeout(120)
     try:
         client.connect(str(path))
         client.shutdown(socket.SHUT_WR)
         chunks = []
         total = 0
-        while chunk := client.recv(16 * 1024):
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("fixed bootc status response exceeded its deadline")
+            client.settimeout(remaining)
+            chunk = client.recv(16 * 1024)
+            if not chunk:
+                break
             total += len(chunk)
             if total > MAX_STATUS_BYTES:
                 raise ValueError("bootc status response exceeded its bound")

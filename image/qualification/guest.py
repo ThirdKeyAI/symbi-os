@@ -30,7 +30,7 @@ SOURCE_RECORD = Path("/run/symbi-qualification/source-device.json")
 SOURCE_DEVICE_LINK = "/dev/disk/by-id/virtio-SYMBIQUAL"
 SOURCE_SERIAL = "SYMBIQUAL"
 ROOT_SERIAL = "SYMBIROOT"
-DRIVER_TIMEOUT_SECONDS = 5400
+DRIVER_TIMEOUT_SECONDS = 6240
 DRIVER_KILL_TIMEOUT_SECONDS = 15
 FAILURE_RUNNER = "qualification-runner-failed"
 

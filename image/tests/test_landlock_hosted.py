@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -397,7 +398,7 @@ class HostedLandlock(unittest.TestCase):
         self.assertNotIn("ImportCredential", orchestrator)
         self.assertNotIn("l.service", orchestrator.get("Requires", []))
         self.assertEqual(orchestrator["MemorySwapMax"], ["0"])
-        self.assertEqual(orchestrator["TimeoutStartSec"], ["6420"])
+        self.assertEqual(orchestrator["TimeoutStartSec"], ["7260"])
         self.assertNotIn("--no-block", " ".join(orchestrator["ExecStart"]))
         self.assertNotIn("/bin/sh", " ".join(orchestrator["ExecStart"]))
         contract = (ROOT / "image/atomic/contract.py").read_text()
@@ -2329,8 +2330,15 @@ class HostedLandlock(unittest.TestCase):
                         self.landlock_cgroup, self.landlock_image)
 
     def test_landlock_deadlines_remain_nested_and_bounded(self):
-        self.assertEqual(TIMEOUT_SECONDS, 6780)
+        self.assertEqual(TIMEOUT_SECONDS, 7620)
+        self.assertEqual(QEMU_TIMEOUT_SECONDS, 7440)
+        self.assertEqual(DRIVER_TIMEOUT_SECONDS, 6240)
         boot = (ROOT / "image/qualification/boot.py").read_text()
+        guest = (ROOT / "image/qualification/guest.py").read_text()
+        driver = (ROOT / "image/qualification/landlock.py").read_text()
+        status_server = (ROOT / "image/qualification/status_server.py").read_text()
+        atomic_hosted = (ROOT / "image/atomic/hosted.py").read_text()
+        landlock_hosted = (ROOT / "image/qualification/hosted.py").read_text()
         runner = settings("l.service")
         relay = settings("r.service")
         orchestrator = settings("o.service")
@@ -2341,33 +2349,285 @@ class HostedLandlock(unittest.TestCase):
         status = settings("q.service")
         fstab = (ROOT / "image/qualification/fstab.extra").read_text()
         wrapper = (ROOT / "scripts/check-landlock-qualification.sh").read_text()
+        preflight_wrapper = (ROOT / "scripts/check-atomic-image.sh").read_text()
         container_wrapper = (ROOT / "scripts/check-container-qualification.sh").read_text()
-        atomic = (ROOT / "image/atomic/hosted.py").read_text()
+        documentation = (ROOT / "image/qualification/README.md").read_text()
+        atomic = atomic_hosted
         workflow = (ROOT / ".github/workflows/landlock-qualification.yml").read_text()
         self.assertIn("time.monotonic() - started >= QEMU_TIMEOUT_SECONDS", boot)
+
+        def function(tree, name):
+            return next(
+                node for node in ast.walk(tree)
+                if isinstance(node, ast.FunctionDef) and node.name == name)
+
+        def call_timeout(node, attribute):
+            call = next(
+                item for item in ast.walk(node)
+                if (isinstance(item, ast.Call)
+                    and isinstance(item.func, ast.Attribute)
+                    and item.func.attr == attribute))
+            return ast.literal_eval(next(
+                keyword.value for keyword in call.keywords
+                if keyword.arg == "timeout"))
+
+        driver_tree = ast.parse(driver)
+        command_timeout = call_timeout(
+            function(driver_tree, "command_output"), "check_output")
+        host_details = function(driver_tree, "host_details")
+        host_command_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "command_output"
+            for node in ast.walk(host_details))
+        container_check_timeout = call_timeout(host_details, "run")
+        source_validator = function(driver_tree, "validate_source")
+        source_command_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "command_output"
+            for node in ast.walk(source_validator))
+        status_client = function(driver_tree, "read_bootc_status")
+        status_operation_timeout = ast.literal_eval(next(
+            node.args[0] for node in ast.walk(status_client)
+            if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "settimeout")))
+        self.assertIn("deadline = time.monotonic() + 120", driver)
+        driver_main = function(driver_tree, "main")
+        source_validation_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "validate_source"
+            for node in ast.walk(driver_main))
+        status_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "read_bootc_status"
+            for node in ast.walk(driver_main))
+        native_driver_timeouts = [
+            ast.literal_eval(node.args[2]) for node in ast.walk(driver_main)
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "run_driver")
+        ]
+        self.assertEqual((command_timeout, host_command_calls,
+                          container_check_timeout, source_command_calls,
+                          source_validation_calls, status_operation_timeout,
+                          status_calls, native_driver_timeouts),
+                         (30, 2, 10, 2, 2, 120, 2, [180, 5400]))
+        bounded_driver_budget = (
+            command_timeout * (host_command_calls
+                               + source_command_calls * source_validation_calls)
+            + container_check_timeout
+            + status_operation_timeout * status_calls
+            + sum(native_driver_timeouts))
+        self.assertEqual(bounded_driver_budget, 6010)
+        driver_local_work_margin = DRIVER_TIMEOUT_SECONDS - bounded_driver_budget
+        self.assertEqual(driver_local_work_margin, 230)
+        self.assertGreaterEqual(driver_local_work_margin, 180)
+
+        status_tree = ast.parse(status_server)
+        status_accept_timeout = ast.literal_eval(next(
+            node.args[0] for node in ast.walk(function(status_tree, "serve"))
+            if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "settimeout")))
+        between_status_requests = (
+            sum(native_driver_timeouts) + source_command_calls * command_timeout)
+        self.assertEqual((status_accept_timeout, between_status_requests),
+                         (6000, 5640))
+        self.assertGreaterEqual(
+            status_accept_timeout - between_status_requests,
+            driver_local_work_margin)
+
+        guest_tree = ast.parse(guest)
+        guest_main = function(guest_tree, "main")
+        manager_timeout = call_timeout(guest_main, "run")
+        wait_socket = function(guest_tree, "wait_status_socket")
+        socket_wait_timeout = ast.literal_eval(next(
+            node.right for node in ast.walk(wait_socket)
+            if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+                and isinstance(node.right, ast.Constant))))
         runner_timeout = int(runner["TimeoutStartSec"][0])
         relay_timeout = int(relay["TimeoutStartSec"][0])
         orchestrator_timeout = int(orchestrator["TimeoutStartSec"][0])
         runner_margin = (runner_timeout - DRIVER_TIMEOUT_SECONDS
-                         - DRIVER_KILL_TIMEOUT_SECONDS)
-        self.assertGreaterEqual(runner_margin, 120)
+                         - DRIVER_KILL_TIMEOUT_SECONDS
+                         - manager_timeout - socket_wait_timeout)
+        self.assertEqual((manager_timeout, socket_wait_timeout, runner_margin),
+                         (20, 30, 115))
+        self.assertGreaterEqual(runner_margin, 90)
         units = (diagnostic, mount, prepare, activation, status, runner, relay)
         activation_budget = sum(int(unit["TimeoutStartSec"][0]) for unit in units)
         stop_budget = sum(int(unit["TimeoutStopSec"][0]) for unit in units)
         device_budget = int(fstab.split("x-systemd.device-timeout=", 1)[1].split("s", 1)[0])
         orchestrator_margin = (orchestrator_timeout - activation_budget
                                - stop_budget - device_budget)
+        self.assertEqual((activation_budget, stop_budget, device_budget,
+                          orchestrator_margin), (6975, 100, 30, 155))
         self.assertGreaterEqual(orchestrator_margin, 120)
         self.assertGreaterEqual(QEMU_TIMEOUT_SECONDS - orchestrator_timeout, 120)
         self.assertGreaterEqual(TIMEOUT_SECONDS - QEMU_TIMEOUT_SECONDS, 120)
         self.assertEqual(status["RuntimeMaxSec"], ["115min"])
-        self.assertIn("RuntimeMaxSec=145min", wrapper)
+        self.assertGreaterEqual(
+            int(status["RuntimeMaxSec"][0].removesuffix("min")) * 60
+            - runner_timeout, 120)
+
+        def run_timeouts(source, default_timeout):
+            calls = {}
+            for node in ast.walk(ast.parse(source)):
+                if (not isinstance(node, ast.Call)
+                        or not isinstance(node.func, ast.Name)
+                        or node.func.id != "run" or not node.args
+                        or not isinstance(node.args[0], ast.Constant)
+                        or not isinstance(node.args[0].value, str)):
+                    continue
+                timeout = default_timeout
+                if len(node.args) >= 3:
+                    try:
+                        timeout = ast.literal_eval(node.args[2])
+                    except (ValueError, TypeError):
+                        continue
+                if type(timeout) is int:
+                    calls[node.args[0].value] = timeout
+            return calls
+
+        atomic_tree = ast.parse(atomic_hosted)
+        landlock_tree = ast.parse(landlock_hosted)
+        shared_runner = next(
+            node for node in ast.walk(atomic_tree)
+            if (isinstance(node, ast.FunctionDef) and node.name == "run"
+                and [argument.arg for argument in node.args.args]
+                == ["name", "command", "timeout", "check"])
+        )
+        shared_timeout = ast.literal_eval(shared_runner.args.defaults[0])
+        self.assertEqual(shared_timeout, 60)
+        git_function = next(
+            node for node in ast.walk(landlock_tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_git")
+        git_subprocess = next(
+            node for node in ast.walk(git_function)
+            if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "check_output"))
+        git_timeout = ast.literal_eval(next(
+            keyword.value for keyword in git_subprocess.keywords
+            if keyword.arg == "timeout"))
+        source_validator = next(
+            node for node in ast.walk(landlock_tree)
+            if (isinstance(node, ast.FunctionDef)
+                and node.name == "validate_source_checkout"))
+        source_git_calls = [
+            node for node in ast.walk(source_validator)
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "_git")
+        ]
+        self.assertEqual((git_timeout, len(source_git_calls)), (120, 4))
+        source_checkout_budget = git_timeout * len(source_git_calls)
+        atomic_timeouts = run_timeouts(atomic_hosted, shared_timeout)
+        landlock_timeouts = run_timeouts(landlock_hosted, shared_timeout)
+        predecessor_timeouts = {
+            name: atomic_timeouts[name]
+            for name in (
+                "load-image", "inspect-image", "sign-source", "install",
+                "disk-loops-after-install", "boot",
+            )
+        }
+        predecessor_timeouts.update({
+            name: landlock_timeouts[name]
+            for name in (
+                "landlock-source-filesystem",
+                "landlock-source-filesystem-identity",
+            )
+        })
+        self.assertEqual(predecessor_timeouts, {
+            "load-image": 1800,
+            "inspect-image": 60,
+            "sign-source": 480,
+            "install": 2400,
+            "disk-loops-after-install": 60,
+            "boot": 960,
+            "landlock-source-filesystem": 600,
+            "landlock-source-filesystem-identity": 30,
+        })
+        predecessor_budget = (
+            sum(predecessor_timeouts.values()) + source_checkout_budget)
+        self.assertEqual(predecessor_budget, 6870)
+        cleanup_timeouts = {
+            name: atomic_timeouts[name]
+            for name in (
+                "disk-loops-cleanup", "disk-loops-absent", "remove-image",
+                "image-absent",
+            )
+        }
+        self.assertEqual(cleanup_timeouts, {
+            "disk-loops-cleanup": 60,
+            "disk-loops-absent": 60,
+            "remove-image": 300,
+            "image-absent": 60,
+        })
+        atomic_containers = re.findall(
+            r"container='([^']+)';containers\.append\(container\)", atomic_hosted)
+        self.assertEqual(atomic_containers, [
+            "symbi-atomic-signer", "symbi-atomic-installer", "symbi-atomic-qemu",
+        ])
+        self.assertIn('name = "symbi-landlock-qemu"', landlock_hosted)
+        self.assertIn("containers.append(name)", landlock_hosted)
+        container_cleanup_budget = (
+            (len(atomic_containers) + 1) * 2 * shared_timeout)
+        supporting_cleanup_budget = (
+            container_cleanup_budget + sum(cleanup_timeouts.values()))
+        self.assertEqual(supporting_cleanup_budget, 960)
+
+        unit_match = re.search(r"RuntimeMaxSec=([0-9]+)min", wrapper)
+        selected_step_match = re.search(
+            r"(?m)^      - name: Run the selected fail-closed native gate\n"
+            r"        timeout-minutes: ([0-9]+)$", workflow)
+        job_match = re.search(
+            r"(?m)^    timeout-minutes: ([0-9]+)$", workflow)
+        self.assertIsNotNone(unit_match)
+        self.assertIsNotNone(selected_step_match)
+        self.assertIsNotNone(job_match)
+        unit_minutes = int(unit_match.group(1))
+        selected_step_minutes = int(selected_step_match.group(1))
+        job_minutes = int(job_match.group(1))
+        self.assertEqual((unit_minutes, selected_step_minutes, job_minutes),
+                         (300, 315, 360))
+        unit_local_work_margin = (
+            unit_minutes * 60 - predecessor_budget
+            - TIMEOUT_SECONDS - supporting_cleanup_budget)
+        self.assertEqual(unit_local_work_margin, 2550)
+        self.assertGreaterEqual(unit_local_work_margin, 40 * 60)
+        self.assertGreaterEqual(
+            selected_step_minutes * 60 - unit_minutes * 60, 15 * 60)
+        preflight_match = re.search(
+            r"(?s)prepare\).*?RuntimeMaxSec=([0-9]+)min",
+            preflight_wrapper)
+        self.assertIsNotNone(preflight_match)
+        preflight_minutes = int(preflight_match.group(1))
+        transfer_timeouts = [int(value) for value in re.findall(
+            r"(?m)^\s+timeout ([0-9]+) gh api ", workflow)]
+        self.assertEqual(transfer_timeouts, [30, 900])
+        workflow_predecessor_budget = (
+            preflight_minutes * 60 + sum(transfer_timeouts))
+        job_local_work_margin = (
+            job_minutes * 60 - selected_step_minutes * 60
+            - workflow_predecessor_budget)
+        self.assertEqual(job_local_work_margin, 870)
+        self.assertGreaterEqual(
+            job_local_work_margin, 10 * 60)
         self.assertIn("MemoryHigh=4G", wrapper)
         self.assertIn("MemoryMax=5G", wrapper)
         self.assertIn("MemoryMax=4G", container_wrapper)
         self.assertIn("LANDLOCK_PARENT_LIMITS = {'memory.high':'4294967296','memory.max':'5368709120'", atomic)
         self.assertIn("LANDLOCK_PARENT_LIMITS if qualification=='landlock'", atomic)
-        self.assertIn("timeout-minutes: 300", workflow)
+        self.assertIn("timeout-minutes: 360", workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertNotIn("card/P0-04-source-device-fix", workflow)
+        for current_bound in (
+                "6,010 seconds", "6,240-second", "6,420-second",
+                "6,000-second", "7,260-second", "7,440-second",
+                "7,620-second"):
+            self.assertIn(current_bound, documentation)
+        self.assertNotIn("5,520-second", documentation)
+        self.assertNotIn("5,700-second", documentation)
+        self.assertIn("require manual dispatch", documentation)
 
     def test_bounded_public_report_is_authenticated_and_expanded(self):
         report = self.report()

@@ -234,9 +234,13 @@ real-root udev trigger, and only after that service completes starts the
 complete Landlock chain. The controller is credential-free, invokes no shell,
 retains an empty capability set and has no writable sysfs path. It does not
 retrigger device events. The Landlock runner is a bounded oneshot: its result is
-ignored only long enough to start the fixed report relay. The controller's
-5,520-second bound remains inside the 5,700-second QEMU bound, and any service
-activation failure terminates the disposable guest with
+ignored only long enough to start the fixed report relay. The guest driver's
+6,010 seconds of explicit subprocess and socket allowances remain inside its
+6,240-second bound and the 6,420-second service wrapper. The 6,000-second
+between-request status timeout remains inside the status service's 115-minute
+runtime. The guest orchestrator's 7,260-second bound remains inside the
+7,440-second QEMU bound, which remains inside the dedicated host runner's
+7,620-second bound. Any service activation failure terminates the guest with
 `FailureAction=poweroff-force`.
 
 The source fstab entry is required by and ordered before `m.service`, rather
@@ -273,9 +277,11 @@ key-like names, malformed compression and mismatched hashes before writing the
 artifact directory. It opens every retained path component with `O_NOFOLLOW`, so
 a report cannot disguise a private path behind a parent symlink. Raw stdout and
 stderr from the outer qualification wrapper never cross the guest channel; only
-their byte counts and hashes do. Automatic execution is limited to `main`, with
-manual dispatch available for a review branch, and stale runs are canceled. The
-workflow uses an ephemeral CI fixture signature for the local install source, so
+their byte counts and hashes do. Matching-path pushes to `main` and the
+configured `card/P0-04-hosted-fix` branch pattern execute automatically. Other
+review branches, including `card/P0-04-source-device-fix`, require manual
+dispatch; stale runs are canceled. The workflow uses an ephemeral CI fixture
+signature for the local install source, so
 even a passing run is native development-image qualification, not release-signature
 or OS-release approval.
 
