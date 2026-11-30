@@ -2627,7 +2627,8 @@ class HostedLandlock(unittest.TestCase):
             self.assertIn(current_bound, documentation)
         self.assertNotIn("5,520-second", documentation)
         self.assertNotIn("5,700-second", documentation)
-        self.assertIn("require manual dispatch", documentation)
+        self.assertIn(
+            "require manual dispatch", " ".join(documentation.split()))
 
     def test_bounded_public_report_is_authenticated_and_expanded(self):
         report = self.report()

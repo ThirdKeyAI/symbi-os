@@ -30,7 +30,10 @@ are not a qualification of Symbiont, Fedora or any sandbox.
    `/run/symbi-qualification/status.sock`. The root `q.service` accepts exactly
    two connections and can execute only `/usr/bin/bootc status --json`; it has a
    private PID/mount/network namespace, only `CAP_SYS_ADMIN`, bounded output and
-   no request protocol. It never grants sudo or root execution to the runtime.
+   no request protocol. A client outside that private PID namespace has PID 0 in
+   the collector's `SO_PEERCRED` view, while its UID and GID remain available;
+   the fixed-output socket authorizes the non-root client by UID. It never grants
+   sudo or root execution to the runtime.
    The collector accepts OSTree; composefs needs separate digest semantics
    qualification before support is added.
 5. Run the driver below using the authenticated binary digest and expected ABI

@@ -62,9 +62,11 @@ def serve(path, collector, expected_requests=2, required_peer_uid=None):
         for _ in range(expected_requests):
             connection, _ = server.accept()
             with connection:
-                pid, uid, gid = struct.unpack("3i", connection.getsockopt(
-                    socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
-                require(pid > 0 and gid >= 0, "invalid status client credentials")
+                pid, uid, gid = struct.unpack("=iII", connection.getsockopt(
+                    socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("=iII")))
+                # A peer outside this service's private PID namespace is
+                # represented by PID 0; its UID and GID remain authoritative.
+                require(pid >= 0, "invalid status client credentials")
                 if required_peer_uid is None:
                     require(uid != 0, "root may not be the qualification client")
                 else:

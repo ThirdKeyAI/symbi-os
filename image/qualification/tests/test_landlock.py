@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -82,6 +83,43 @@ class Qualification(unittest.TestCase):
             self.assertFalse(thread.is_alive())
             self.assertEqual(errors, [])
             self.assertFalse(path.exists())
+
+    def test_status_socket_handles_private_pid_namespace_peer_boundary(self):
+        report = {"apiVersion": "org.containers.bootc/v1", "kind": "BootcHost"}
+        raw = (json.dumps(report) + "\n").encode()
+        cases = ((0, 10001, None),
+                 (-1, 10001, "invalid status client credentials"),
+                 (0, 0, "root may not be the qualification client"))
+        for pid, uid, error_message in cases:
+            with self.subTest(pid=pid, uid=uid), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "status.sock"
+                errors = []
+
+                def server():
+                    try:
+                        self.status.serve(path, lambda: raw, expected_requests=1)
+                    except Exception as error:
+                        errors.append(error)
+
+                with mock.patch.object(
+                        self.status.struct, "unpack",
+                        return_value=(pid, uid, 10001)):
+                    thread = threading.Thread(target=server)
+                    thread.start()
+                    deadline = time.monotonic() + 2
+                    while not path.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if error_message is None:
+                        self.assertEqual(self.module.read_bootc_status(path), report)
+                    else:
+                        with self.assertRaises(ConnectionError):
+                            self.module.read_bootc_status(path)
+                    thread.join(timeout=2)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual(len(errors), 0 if error_message is None else 1)
+                if errors:
+                    self.assertEqual(str(errors[0]), error_message)
+                self.assertFalse(path.exists())
 
     def test_status_socket_rejects_input_invalid_json_duplicates_and_oversize(self):
         cases = [b"{}{}", b'{"kind":"a","kind":"b"}', b"x" * (128 * 1024 + 1)]
