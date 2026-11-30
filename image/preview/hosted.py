@@ -11,12 +11,14 @@ import sys
 
 from image.boot.inputs import require_desktop_image
 from image.preview.contract import (
-    ARTIFACT_NAME, FAILURE_CLASSES, FAILURE_STAGES, GUEST_BOOT_TIMEOUT_SECONDS,
-    HOST_BOOT_BUDGET_SECONDS, PRODUCER_TIMEOUT_SECONDS, SCOPE,
-    SDDM_CONFIGURATION, VIRTUAL_DISK_BYTES, build_failure_receipt,
+    ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, FAILURE_CLASSES, FAILURE_STAGES,
+    GUEST_BOOT_TIMEOUT_SECONDS, HOST_BOOT_BUDGET_SECONDS,
+    PRODUCER_TIMEOUT_SECONDS, SCOPE, SDDM_CONFIGURATION, VIRTUAL_DISK_BYTES,
+    build_failure_receipt,
     build_success_receipt,
     qualification_claims, unique_json, validate_artifact, validate_receipt,
-    validate_shutdown_evidence, validate_source_binding,
+    validate_failure_checkpoint, validate_shutdown_evidence,
+    validate_source_binding,
 )
 from image.preview.producer import LIMITS
 from image.toolchain.reuse import digest
@@ -71,6 +73,109 @@ def _direct_regular(path, maximum):
     return info
 
 
+def _read_direct_regular(path, maximum, *, uid, gid, mode):
+    """Read one bounded regular file once through an identity-bound descriptor."""
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOFOLLOW
+    descriptor = os.open(path, flags)
+    try:
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or before.st_uid != uid or before.st_gid != gid
+                or stat.S_IMODE(before.st_mode) != mode
+                or not 0 < before.st_size <= maximum):
+            raise ValueError("Unsafe desktop-preview file")
+        chunks = []
+        remaining = before.st_size
+        while remaining:
+            chunk = os.read(descriptor, min(remaining, 64 * 1024))
+            if not chunk:
+                raise ValueError("Desktop-preview file changed while reading")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        if os.read(descriptor, 1):
+            raise ValueError("Desktop-preview file exceeded its bound")
+        after = os.fstat(descriptor)
+        identity = lambda item: (
+            item.st_dev, item.st_ino, item.st_mode, item.st_nlink,
+            item.st_uid, item.st_gid, item.st_size, item.st_mtime_ns,
+            item.st_ctime_ns,
+        )
+        if identity(after) != identity(before):
+            raise ValueError("Desktop-preview file changed while reading")
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
+
+
+def _file_identity(info):
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+        info.st_uid, info.st_gid, info.st_size, info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def _path_identity(info):
+    return (
+        info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode),
+        stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid, info.st_nlink,
+    )
+
+
+def _write_safe_failure_receipt(root, receipt):
+    """Create one root-authored receipt without following workspace paths."""
+    raw = (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    if not 0 < len(raw) <= 128 * 1024:
+        raise ValueError("Desktop-preview safe failure exceeded its bound")
+    target = root / SAFE_FAILURE
+    parent = target.parent
+    before = parent.lstat()
+    if parent.is_symlink() or not stat.S_ISDIR(before.st_mode):
+        raise ValueError("Unsafe desktop-preview safe-failure directory")
+    directory = os.open(
+        parent, os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW,
+    )
+    descriptor = None
+    try:
+        if (_path_identity(os.fstat(directory)) != _path_identity(before)
+                or _path_identity(parent.lstat()) != _path_identity(before)):
+            raise ValueError("Desktop-preview safe-failure directory changed")
+        descriptor = os.open(
+            target.name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o600, dir_fd=directory,
+        )
+        os.fchmod(descriptor, 0o600)
+        created = os.fstat(descriptor)
+        if (not stat.S_ISREG(created.st_mode) or created.st_nlink != 1
+                or created.st_size != 0 or stat.S_IMODE(created.st_mode) != 0o600
+                or created.st_uid != os.geteuid()
+                or created.st_gid != os.getegid()):
+            raise ValueError("Unsafe desktop-preview safe failure")
+        written = 0
+        while written < len(raw):
+            count = os.write(descriptor, raw[written:])
+            if count <= 0:
+                raise OSError("Desktop-preview safe-failure write made no progress")
+            written += count
+        os.fsync(descriptor)
+        current = os.fstat(descriptor)
+        named = os.stat(target.name, dir_fd=directory, follow_symlinks=False)
+        if (_file_identity(current) != _file_identity(named)
+                or not stat.S_ISREG(current.st_mode) or current.st_nlink != 1
+                or stat.S_IMODE(current.st_mode) != 0o600
+                or current.st_uid != os.geteuid()
+                or current.st_gid != os.getegid()
+                or current.st_size != len(raw)
+                or _path_identity(parent.lstat()) != _path_identity(before)):
+            raise ValueError("Desktop-preview safe failure changed")
+        os.fsync(directory)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(directory)
+
+
 def _validate_resources(result):
     final = result.get("cgroup_final")
     keys = set(LIMITS) | {"memory.peak", "memory.events", "cpu.stat"}
@@ -116,22 +221,25 @@ def _validate_producer_success(result, source, installed_raw_sha256, manifest_di
     return result
 
 
-def _retain_safe_failure(root, output, source):
-    failure = {"stage": "guest-boot", "error_class": "UnknownFailure"}
+def _retain_safe_failure(root, output, source, nonce, expected_sha256,
+                         run_id, run_attempt):
+    """Retain only a producer-authored checkpoint bound to this invocation."""
     try:
-        result_path = output / "result.json"
-        _direct_regular(result_path, 256 * 1024)
-        result = unique_json(result_path.read_bytes())
-        stage = result.get("failure_stage")
-        error_class = result.get("failure_class")
-        if (result.get("source_binding") == source and stage in FAILURE_STAGES
-                and error_class in FAILURE_CLASSES):
-            failure = {"stage": stage, "error_class": error_class}
+        checkpoint_path = output / FAILURE_CHECKPOINT_NAME
+        checkpoint = validate_failure_checkpoint(
+            unique_json(_read_direct_regular(
+                checkpoint_path, 64 * 1024, uid=10001, gid=10001, mode=0o600,
+            )), source, nonce,
+            expected_sha256,
+        )
     except (OSError, ValueError, TypeError):
-        pass
-    target = root / SAFE_FAILURE
-    target.write_text(json.dumps(failure, sort_keys=True) + "\n")
-    target.chmod(0o600)
+        return False
+    receipt = build_failure_receipt(
+        source, checkpoint["failure_stage"], checkpoint["failure_class"],
+        run_id=run_id, run_attempt=run_attempt,
+    )
+    _write_safe_failure_receipt(root, receipt)
+    return True
 
 
 def produce_preview(root, group, podman, image_id, disk, source, manifest_digest,
@@ -172,10 +280,19 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
         "--env=LANG=C.UTF-8", "--env=PYTHONDONTWRITEBYTECODE=1",
         "--entrypoint=/usr/bin/python3", image_id, "/inputs/producer.py",
     ]
+    expected_sha256 = digest(inputs / "expected.json")
     try:
         run("desktop-preview-producer", command, PRODUCER_TIMEOUT_SECONDS)
     except Exception:
-        _retain_safe_failure(root, output, source)
+        try:
+            _retain_safe_failure(
+                root, output, source, expected["nonce"], expected_sha256,
+                int(os.environ["GITHUB_RUN_ID"]),
+                int(os.environ["GITHUB_RUN_ATTEMPT"]),
+            )
+        except (OSError, ValueError, TypeError):
+            # Failure evidence must never replace the primary producer error.
+            pass
         raise
     result_path = output / "result.json"
     _direct_regular(result_path, 256 * 1024)
@@ -209,20 +326,33 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
     }
 
 
-def _failure_from_atomic(root, record):
+def _failure_from_atomic(root, record, source, run_id, run_attempt):
     safe = root / SAFE_FAILURE
-    if safe.is_file() and not safe.is_symlink() and safe.stat().st_size <= 4096:
-        try:
-            value = unique_json(safe.read_bytes())
-            if (set(value) == {"stage", "error_class"}
-                    and value["stage"] in FAILURE_STAGES
-                    and value["error_class"] in FAILURE_CLASSES):
-                return value
-        except (OSError, ValueError, TypeError):
-            pass
+    try:
+        receipt = validate_receipt(unique_json(_read_direct_regular(
+            safe, 128 * 1024, uid=os.geteuid(), gid=os.getegid(), mode=0o600,
+        )))
+        if (receipt.get("preview_passed") is False
+                and receipt.get("source_binding") == source
+                and receipt.get("workflow") == {
+                    "run_id": run_id, "run_attempt": run_attempt,
+                }):
+            return receipt["failure"]
+    except (OSError, ValueError, TypeError):
+        pass
     stage = "initialization"
     active = record.get("active_command") if isinstance(record, dict) else None
     name = active.get("name") if isinstance(active, dict) else None
+    if name is None and isinstance(record, dict):
+        commands = record.get("commands")
+        if isinstance(commands, list):
+            for item in reversed(commands):
+                if (isinstance(item, dict)
+                        and item.get("name") == "desktop-preview-producer"
+                        and type(item.get("exit_code")) is int
+                        and item["exit_code"] != 0):
+                    name = item["name"]
+                    break
     stage = {
         "load-image": "image-load", "sign-source": "source-authentication",
         "install": "installation", "desktop-preview-producer": "guest-boot",
@@ -288,7 +418,7 @@ def finalize(root):
         )
     else:
         _remove_artifact(artifact_directory)
-        failure = _failure_from_atomic(root, record)
+        failure = _failure_from_atomic(root, record, source, run_id, run_attempt)
         receipt = build_failure_receipt(
             source, failure["stage"], failure["error_class"],
             run_id=run_id, run_attempt=run_attempt,

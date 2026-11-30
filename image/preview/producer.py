@@ -13,15 +13,17 @@ import time
 
 try:
     from .contract import (
-        ARTIFACT_NAME, GUEST_BOOT_TIMEOUT_SECONDS, HOST_BOOT_BUDGET_SECONDS,
-        SCOPE, VIRTUAL_DISK_BYTES, exact_hex, qemu_arguments,
+        ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, GUEST_BOOT_TIMEOUT_SECONDS,
+        HOST_BOOT_BUDGET_SECONDS, SCOPE, VIRTUAL_DISK_BYTES,
+        build_failure_checkpoint, exact_hex, qemu_arguments,
         qualification_claims, unique_json, validate_guest_report,
         validate_shutdown_evidence, validate_source_binding,
     )
 except ImportError:
     from contract import (
-        ARTIFACT_NAME, GUEST_BOOT_TIMEOUT_SECONDS, HOST_BOOT_BUDGET_SECONDS,
-        SCOPE, VIRTUAL_DISK_BYTES, exact_hex, qemu_arguments,
+        ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, GUEST_BOOT_TIMEOUT_SECONDS,
+        HOST_BOOT_BUDGET_SECONDS, SCOPE, VIRTUAL_DISK_BYTES,
+        build_failure_checkpoint, exact_hex, qemu_arguments,
         qualification_claims, unique_json, validate_guest_report,
         validate_shutdown_evidence, validate_source_binding,
     )
@@ -40,6 +42,87 @@ QMP_SOCKET_MODE = 0o700
 QMP_CREDENTIALS = struct.Struct("=iII")
 FATAL_QMP_EVENTS = {"GUEST_PANICKED", "RESET", "STOP", "WATCHDOG"}
 MAX_COMMAND_LOG_BYTES = 4 * 1024**2
+
+
+def canonical_failure_class(error):
+    """Reduce private exception detail to the reviewed public-safe classes."""
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "TimeoutExpired"
+    if isinstance(error, subprocess.CalledProcessError):
+        return "CalledProcessError"
+    if isinstance(error, json.JSONDecodeError):
+        return "JSONDecodeError"
+    if isinstance(error, FileNotFoundError):
+        return "FileNotFoundError"
+    if isinstance(error, TimeoutError):
+        return "TimeoutError"
+    if isinstance(error, MemoryError):
+        return "MemoryError"
+    if isinstance(error, OSError):
+        return "OSError"
+    if isinstance(error, (EOFError, RuntimeError)):
+        return "RuntimeError"
+    if isinstance(error, ValueError):
+        return "ValueError"
+    return "UnknownFailure"
+
+
+def write_failure_checkpoint(output, checkpoint):
+    """Durably create one compact checkpoint before fallible cleanup begins."""
+    output = Path(output)
+    raw = (json.dumps(checkpoint, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    if not 0 < len(raw) <= 64 * 1024:
+        raise ValueError("Desktop-preview failure checkpoint exceeded its bound")
+    parent = output.lstat()
+    if (output.is_symlink() or not stat.S_ISDIR(parent.st_mode)
+            or stat.S_IMODE(parent.st_mode) != 0o700
+            or parent.st_uid != os.geteuid() or parent.st_gid != os.getegid()):
+        raise ValueError("Unsafe desktop-preview checkpoint directory")
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(output, flags)
+    descriptor = None
+    try:
+        opened = os.fstat(directory)
+        current = output.lstat()
+        if (path_identity(opened) != path_identity(parent)
+                or path_identity(current) != path_identity(parent)):
+            raise ValueError("Desktop-preview checkpoint directory changed")
+        descriptor = os.open(
+            FAILURE_CHECKPOINT_NAME,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o600, dir_fd=directory,
+        )
+        os.fchmod(descriptor, 0o600)
+        created = os.fstat(descriptor)
+        checkpoint_identity = path_identity(created)
+        if (not stat.S_ISREG(created.st_mode) or created.st_nlink != 1
+                or created.st_size != 0 or stat.S_IMODE(created.st_mode) != 0o600
+                or created.st_uid != os.geteuid()
+                or created.st_gid != os.getegid()):
+            raise ValueError("Unsafe desktop-preview failure checkpoint")
+        written = 0
+        while written < len(raw):
+            count = os.write(descriptor, raw[written:])
+            if count <= 0:
+                raise OSError("Desktop-preview checkpoint write made no progress")
+            written += count
+        os.fsync(descriptor)
+        info = os.fstat(descriptor)
+        named = os.stat(
+            FAILURE_CHECKPOINT_NAME, dir_fd=directory, follow_symlinks=False,
+        )
+        if (path_identity(info) != checkpoint_identity
+                or path_identity(named) != checkpoint_identity
+                or not stat.S_ISREG(info.st_mode)
+                or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_uid != os.geteuid() or info.st_gid != os.getegid()
+                or info.st_nlink != 1 or info.st_size != len(raw)):
+            raise ValueError("Desktop-preview failure checkpoint changed")
+        os.fsync(directory)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(directory)
 
 
 def digest(path):
@@ -411,20 +494,12 @@ def main():
             or not exact_hex(expected["oci_manifest_digest"][7:], 64)
             or not exact_hex(expected.get("sddm_config_sha256"), 64)):
         raise ValueError("Desktop-preview expected input is incomplete")
+    expected_sha256 = digest(inputs / "expected.json")
     raw = inputs / "atomic.raw"
-    bounded_regular(raw, VIRTUAL_DISK_BYTES)
-    if raw.stat().st_size != VIRTUAL_DISK_BYTES or digest(raw) != expected["installed_raw_sha256"]:
-        raise ValueError("Installed preview disk changed")
-    for name in ("contract.py", "p.service", "v.service", "provision.py", "verify.py"):
-        bounded_regular(inputs / name, 256 * 1024)
     work, private, public = output / "work", output / "private", output / "public"
-    for path in (work, private, public):
-        path.mkdir(mode=0o700)
-    private_identity = path_identity(private.lstat())
+    private_identity = None
     qmp_path = private / "qmp.sock"
-    if qmp_path.exists() or qmp_path.is_symlink():
-        raise ValueError("Desktop-preview QMP path already exists")
-    stage = "guest-preparation"
+    stage = "source-intake"
     child = None
     qmp_socket_identity = None
     result = {
@@ -432,6 +507,18 @@ def main():
         "qualification": qualification_claims(), "scope": SCOPE,
     }
     try:
+        bounded_regular(raw, VIRTUAL_DISK_BYTES)
+        if (raw.stat().st_size != VIRTUAL_DISK_BYTES
+                or digest(raw) != expected["installed_raw_sha256"]):
+            raise ValueError("Installed preview disk changed")
+        for name in ("contract.py", "p.service", "v.service", "provision.py", "verify.py"):
+            bounded_regular(inputs / name, 256 * 1024)
+        for path in (work, private, public):
+            path.mkdir(mode=0o700)
+        private_identity = path_identity(private.lstat())
+        if qmp_path.exists() or qmp_path.is_symlink():
+            raise ValueError("Desktop-preview QMP path already exists")
+        stage = "guest-preparation"
         run([
             "/usr/bin/qemu-img", "convert", "-f", "raw", "-O", "qcow2",
             str(raw), str(work / "preview.qcow2"),
@@ -513,10 +600,18 @@ def main():
             "shutdown": shutdown, "scope": SCOPE,
         }
     except Exception as error:
+        failure_class = canonical_failure_class(error)
         result.update({
             "failure_stage": stage,
-            "failure_class": type(error).__name__,
+            "failure_class": failure_class,
         })
+        try:
+            write_failure_checkpoint(output, build_failure_checkpoint(
+                source, expected["nonce"], expected_sha256, stage, failure_class,
+            ))
+        except Exception:
+            # A diagnostic must never replace the primary production failure.
+            pass
         raise
     finally:
         if child is not None and child.poll() is None:
@@ -527,7 +622,8 @@ def main():
                 child.kill()
                 child.wait(timeout=10)
             result["preview_passed"] = False
-        if child is not None and child.poll() is not None:
+        if (child is not None and child.poll() is not None
+                and private_identity is not None):
             try:
                 unlink_exact_qmp(
                     qmp_path, private_identity, os.geteuid(), os.getegid(),

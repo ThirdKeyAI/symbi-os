@@ -243,6 +243,194 @@ class DesktopPreviewContractTests(unittest.TestCase):
         self.assertNotIn("command", encoded)
         self.assertNotIn("traceback", encoded.lower())
 
+    def test_producer_failure_classes_are_canonical(self):
+        from image.preview.producer import canonical_failure_class
+
+        cases = (
+            (EOFError("QMP closed"), "RuntimeError"),
+            (BrokenPipeError("QMP write closed"), "OSError"),
+            (subprocess.TimeoutExpired(["fixed"], 1), "TimeoutExpired"),
+            (TypeError("private detail"), "UnknownFailure"),
+        )
+        for error, expected in cases:
+            with self.subTest(error=type(error).__name__):
+                self.assertEqual(canonical_failure_class(error), expected)
+
+    def test_bound_failure_checkpoint_is_durably_retained(self):
+        from image.preview import hosted, producer
+        from image.preview.contract import (
+            build_failure_checkpoint, build_failure_receipt,
+        )
+
+        nonce = "2" * 32
+        expected_sha256 = "3" * 64
+        checkpoint = build_failure_checkpoint(
+            self.source(), nonce, expected_sha256, "guest-boot", "RuntimeError",
+        )
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / ".cache").mkdir()
+            output = root / "output"
+            output.mkdir(mode=0o700)
+            producer.write_failure_checkpoint(output, checkpoint)
+            path = output / "failure.json"
+            self.assertEqual(json.loads(path.read_text()), checkpoint)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            with mock.patch.object(
+                    hosted, "_read_direct_regular", return_value=path.read_bytes()):
+                self.assertTrue(hosted._retain_safe_failure(
+                    root, output, self.source(), nonce, expected_sha256, 7, 2,
+                ))
+            retained = json.loads((root / hosted.SAFE_FAILURE).read_text())
+            self.assertEqual(retained, build_failure_receipt(
+                self.source(), "guest-boot", "RuntimeError",
+                run_id=7, run_attempt=2,
+            ))
+            info = (root / hosted.SAFE_FAILURE).stat()
+            self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
+            self.assertEqual((info.st_uid, info.st_gid, info.st_nlink),
+                             (os.geteuid(), os.getegid(), 1))
+
+    def test_malformed_or_unbound_failure_checkpoint_is_not_retained(self):
+        from image.preview import hosted
+        from image.preview.contract import build_failure_checkpoint
+
+        nonce = "2" * 32
+        expected_sha256 = "3" * 64
+        valid = build_failure_checkpoint(
+            self.source(), nonce, expected_sha256, "guest-boot", "RuntimeError",
+        )
+        mutations = (
+            {**valid, "extra": True},
+            {**valid, "schema": True},
+            {**valid, "nonce": "4" * 32},
+            {**valid, "expected_sha256": "5" * 64},
+            {**valid, "source_binding": {
+                **valid["source_binding"], "source_commit": "6" * 40,
+            }},
+        )
+        for index, checkpoint in enumerate(mutations):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                (root / ".cache").mkdir()
+                output = root / "output"
+                output.mkdir(mode=0o700)
+                path = output / "failure.json"
+                path.write_text(json.dumps(checkpoint) + "\n")
+                with mock.patch.object(
+                        hosted, "_read_direct_regular", return_value=path.read_bytes()):
+                    self.assertFalse(hosted._retain_safe_failure(
+                        root, output, self.source(), nonce, expected_sha256, 7, 2,
+                    ))
+                self.assertFalse((root / hosted.SAFE_FAILURE).exists())
+
+    def test_failure_checkpoint_wrong_mode_or_owner_is_not_retained(self):
+        from image.preview import hosted
+
+        cases = (
+            (0o640, os.geteuid(), os.getegid()),
+            (0o600, os.geteuid() + 1, os.getegid()),
+            (0o600, os.geteuid(), os.getegid() + 1),
+        )
+        for index, (mode, uid, gid) in enumerate(cases):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as raw:
+                path = Path(raw) / "failure.json"
+                path.write_bytes(b"{}\n")
+                path.chmod(mode)
+                with self.assertRaises(ValueError):
+                    hosted._read_direct_regular(
+                        path, 64 * 1024, uid=uid, gid=gid, mode=0o600,
+                    )
+
+    def test_absent_checkpoint_preserves_outer_command_failure(self):
+        from image.preview import hosted
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / ".cache").mkdir()
+            output = root / "output"
+            output.mkdir(mode=0o700)
+            self.assertFalse(hosted._retain_safe_failure(
+                root, output, self.source(), "2" * 32, "3" * 64, 7, 2,
+            ))
+            self.assertFalse((root / hosted.SAFE_FAILURE).exists())
+            self.assertEqual(hosted._failure_from_atomic(root, {
+                "active_command": {
+                    "name": "desktop-preview-producer", "command": ["private"],
+                },
+                "failure": "TimeoutExpired: private detail",
+            }, self.source(), 7, 2), {
+                "stage": "guest-boot", "error_class": "TimeoutExpired",
+            })
+            self.assertEqual(hosted._failure_from_atomic(root, {
+                "commands": [{
+                    "name": "desktop-preview-producer", "exit_code": 125,
+                }],
+                "failure": "CalledProcessError: private detail",
+            }, self.source(), 7, 2), {
+                "stage": "guest-boot", "error_class": "CalledProcessError",
+            })
+
+    def test_safe_failure_rejects_symlink_without_changing_target(self):
+        from image.preview import hosted
+        from image.preview.contract import build_failure_receipt
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / ".cache").mkdir()
+            victim = root / "victim"
+            victim.write_text("unchanged\n")
+            victim.chmod(0o644)
+            (root / hosted.SAFE_FAILURE).symlink_to(victim)
+            with self.assertRaises(FileExistsError):
+                hosted._write_safe_failure_receipt(root, build_failure_receipt(
+                    self.source(), "guest-boot", "RuntimeError",
+                    run_id=7, run_attempt=2,
+                ))
+            self.assertEqual(victim.read_text(), "unchanged\n")
+            self.assertEqual(stat.S_IMODE(victim.stat().st_mode), 0o644)
+
+    def test_safe_failure_requires_exact_source_workflow_and_owner(self):
+        from image.preview import hosted
+        from image.preview.contract import build_failure_receipt
+
+        cases = (
+            (self.source(), 8, 2, os.geteuid(), os.getegid()),
+            ({**self.source(), "source_commit": "6" * 40}, 7, 2,
+             os.geteuid(), os.getegid()),
+            (self.source(), 7, 2, os.geteuid() + 1, os.getegid()),
+            (self.source(), 7, 2, os.geteuid(), os.getegid() + 1),
+        )
+        for index, (source, run_id, run_attempt, expected_uid, expected_gid) in enumerate(cases):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                (root / ".cache").mkdir()
+                hosted._write_safe_failure_receipt(root, build_failure_receipt(
+                    source, "guest-report", "ValueError",
+                    run_id=run_id, run_attempt=run_attempt,
+                ))
+                with (mock.patch.object(hosted.os, "geteuid", return_value=expected_uid),
+                      mock.patch.object(hosted.os, "getegid", return_value=expected_gid)):
+                    self.assertEqual(hosted._failure_from_atomic(
+                        root, {"failure": "TimeoutExpired: private"},
+                        self.source(), 7, 2,
+                    ), {"stage": "initialization", "error_class": "TimeoutExpired"})
+
+    def test_safe_failure_accepts_only_the_bound_root_authored_receipt(self):
+        from image.preview import hosted
+        from image.preview.contract import build_failure_receipt
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / ".cache").mkdir()
+            hosted._write_safe_failure_receipt(root, build_failure_receipt(
+                self.source(), "guest-report", "ValueError",
+                run_id=7, run_attempt=2,
+            ))
+            self.assertEqual(hosted._failure_from_atomic(
+                root, {}, self.source(), 7, 2,
+            ), {"stage": "guest-report", "error_class": "ValueError"})
+
 
 class DesktopPreviewCommandLogTests(unittest.TestCase):
     def test_silent_success_retains_an_empty_command_log_only(self):

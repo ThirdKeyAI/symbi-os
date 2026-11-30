@@ -38,6 +38,7 @@ FAILURE_CLASSES = {
     "OSError", "RuntimeError", "TimeoutError", "TimeoutExpired", "ValueError",
     "UnknownFailure",
 }
+FAILURE_CHECKPOINT_NAME = "failure.json"
 SDDM_CONFIGURATION = """# HIGHLY EXPERIMENTAL disposable desktop preview only.
 # The locked account has no password, key, or administrative group.
 [Autologin]
@@ -70,6 +71,37 @@ def exact_hex(value, length):
 
 def qualification_claims():
     return {name: False for name in QUALIFICATION_FLAGS}
+
+
+def build_failure_checkpoint(source, nonce, expected_sha256, stage, error_class):
+    """Build one source-bound, content-free producer failure checkpoint."""
+    if (not exact_hex(nonce, 32) or not exact_hex(expected_sha256, 64)
+            or stage not in FAILURE_STAGES or error_class not in FAILURE_CLASSES):
+        raise ValueError("Invalid desktop-preview failure checkpoint")
+    return {
+        "schema": 1,
+        "source_binding": validate_source_binding(source),
+        "nonce": nonce,
+        "expected_sha256": expected_sha256,
+        "failure_stage": stage,
+        "failure_class": error_class,
+    }
+
+
+def validate_failure_checkpoint(value, source, nonce, expected_sha256):
+    """Accept only the exact checkpoint for this producer invocation."""
+    if (not isinstance(value, dict) or set(value) != {
+            "schema", "source_binding", "nonce", "expected_sha256",
+            "failure_stage", "failure_class",
+    } or type(value.get("schema")) is not int):
+        raise ValueError("Malformed desktop-preview failure checkpoint")
+    expected = build_failure_checkpoint(
+        source, nonce, expected_sha256,
+        value.get("failure_stage"), value.get("failure_class"),
+    )
+    if value != expected:
+        raise ValueError("Unbound desktop-preview failure checkpoint")
+    return value
 
 
 def validate_shutdown_evidence(value):
