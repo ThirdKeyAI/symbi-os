@@ -23,6 +23,7 @@ from image.atomic.selinux.policy import (
 )
 from image.headless import selinux_artifact_build as build
 from image.headless import selinux_package_inputs as package_inputs
+from image.tests import headless_selinux_historical as historical
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,8 +57,15 @@ def semantics():
 class HeadlessSelinuxBuildTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.lock = package_inputs.load_lock(ROOT)
-        cls.selection = package_inputs.build_selection(cls.lock, root=ROOT)
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.repository = historical.materialize(cls.temporary.name, ROOT)
+        cls.lock = package_inputs.load_lock(cls.repository)
+        cls.selection = package_inputs.build_selection(
+            cls.lock, root=cls.repository)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temporary.cleanup()
 
     def fake_bundle(self, root):
         packages = []
@@ -90,6 +98,19 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
             "sha256": build.hash_direct_file(archive, archive.stat().st_size),
         }
         return archive, binding, packages, result_raw
+
+    def test_live_source_mismatch_precedes_archive_materialization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            destination = temporary / "materialized"
+            with self.assertRaises(ValueError) as caught:
+                build.consume_selected_archive(
+                    ROOT, temporary / "absent.zip", {}, {}, destination)
+            self.assertEqual(
+                str(caught.exception),
+                "SELinux artifact source bytes changed: "
+                + str(historical.LAUNCHER_PATH))
+            self.assertFalse(destination.exists())
 
     def tool_nevras(self):
         return {
@@ -197,7 +218,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 *engine, "image", "exists",
                 build.builder_reference(self.selection)], exit_code=1),
             "build": self.host_record(build._builder_command_args(
-                ROOT, selected, self.selection, engine)),
+                self.repository, selected, self.selection, engine)),
             "builder_inspect": self.host_record([
                 *engine, "image", "inspect",
                 build.builder_reference(self.selection)]),
@@ -419,7 +440,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                         build, "_validate_producer_result",
                         return_value={}):
                 record = build.snapshot_selected_intake(
-                    ROOT, intake, destination)
+                    self.repository, intake, destination)
             self.assertEqual(record["package_count"], 2)
             self.assertEqual(
                 stat.S_IMODE(destination.stat().st_mode), 0o555)
@@ -486,7 +507,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                         build.os, "fsync", side_effect=fsync):
                 with self.assertRaisesRegex(ValueError, "final snapshot"):
                     build.snapshot_selected_intake(
-                        ROOT, intake, destination)
+                        self.repository, intake, destination)
             self.assertFalse(destination.exists())
             self.assertFalse(any(
                 path.name.startswith(".headless-selinux-snapshot-")
@@ -564,10 +585,11 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
             with mock.patch.object(
                     build, "validate_selected_intake", return_value={}):
                 builder = build.builder_command(
-                    ROOT, root / "intake", self.selection,
+                    self.repository, root / "intake", self.selection,
                     engine="/usr/bin/podman")
                 command = build.container_command(
-                    ROOT, root / "intake", root / "output", self.selection,
+                    self.repository, root / "intake", root / "output",
+                    self.selection,
                     "pass-a", "sha256:" + "1" * 64,
                     "a" * 64, "symbi-selinux-pass-a-" + "a" * 16,
                     engine="/usr/bin/podman")
@@ -603,7 +625,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
             self.assertIn(str(root / "intake") + ":/inputs/packages:ro", rendered)
             self.assertIn(str(root / "output") + ":/work/pass-a:rw", rendered)
             self.assertIn("--workdir=/work/pass-a", command)
-            self.assertIn(str(ROOT) + ":/repository:ro", rendered)
+            self.assertIn(
+                str(self.repository) + ":/repository:ro", rendered)
 
     def test_pass_execution_enforces_uid_limits_commands_and_semantics(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -635,7 +658,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 return mock.Mock(returncode=0, stdout=b"", stderr=b"")
 
             report = build.execute_build_pass(
-                ROOT, output, self.selection, "pass-a",
+                self.repository, output, self.selection, "pass-a",
                 runner=runner,
                 policy_deriver=lambda _path: (semantics(), []),
                 tool_observer=lambda _selection: self.tool_nevras(),
@@ -659,7 +682,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 arguments[field] = value
                 with self.subTest(field=field), self.assertRaises(ValueError):
                     build.execute_build_pass(
-                        ROOT, root / ("bad-" + field), self.selection,
+                        self.repository, root / ("bad-" + field),
+                        self.selection,
                         "pass-b", runner=runner,
                         policy_deriver=lambda _path: (semantics(), []),
                         tool_observer=lambda _selection: self.tool_nevras(),
@@ -671,7 +695,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
             changed["memory.swap.max"] = "1"
             with self.assertRaises(ValueError):
                 build.execute_build_pass(
-                    ROOT, root / "bad-limits", self.selection, "pass-b",
+                    self.repository, root / "bad-limits", self.selection,
+                    "pass-b",
                     runner=runner,
                     policy_deriver=lambda _path: (semantics(), []),
                     tool_observer=lambda _selection: self.tool_nevras(),
@@ -799,12 +824,13 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 "package_bytes": self.lock["package_bytes"],
             }
             package_input = build.package_input_record(
-                ROOT, intake_record, self.builder_receipt())
+                self.repository, intake_record, self.builder_receipt())
             manifest = build.finalize_two_pass_build(
-                ROOT, first, second, self.selection,
+                self.repository, first, second, self.selection,
                 package_input,
                 requirements=json.loads(
-                    (ROOT / package_inputs.REQUIREMENTS_PATH).read_text()))
+                    (self.repository /
+                     package_inputs.REQUIREMENTS_PATH).read_text()))
             self.assertTrue(manifest["byte_comparison"]["byte_identical"])
             self.assertFalse(
                 manifest["byte_comparison"]["independent_builds_verified"])
@@ -821,18 +847,21 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 manifest["payload_boundary"]["final_image_absence_verified"])
             with self.assertRaises(TypeError):
                 build.finalize_two_pass_build(
-                    ROOT, first, second, self.selection, package_input,
+                    self.repository, first, second, self.selection,
+                    package_input,
                     requirements=json.loads(
-                        (ROOT / package_inputs.REQUIREMENTS_PATH).read_text()),
+                        (self.repository /
+                         package_inputs.REQUIREMENTS_PATH).read_text()),
                     host_evidence=object())
 
             (second / "payload/symbi-atomic-update").write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 build.finalize_two_pass_build(
-                    ROOT, first, second, self.selection,
+                    self.repository, first, second, self.selection,
                     manifest["package_input"],
                     requirements=json.loads(
-                        (ROOT / package_inputs.REQUIREMENTS_PATH).read_text()))
+                        (self.repository /
+                         package_inputs.REQUIREMENTS_PATH).read_text()))
 
     def test_host_controller_proves_fresh_passes_and_restores_private_store(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1047,7 +1076,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                         build, "_remove_intake_snapshot",
                         side_effect=fake_snapshot_remove):
                 manifest = build._run_two_pass_build(
-                    ROOT, intake, workspace, storage, intake_record,
+                    self.repository, intake, workspace, storage, intake_record,
                     runner=fake_runner, storage_observer=observe,
                     repository_device_observer=lambda _path:
                     storage.stat().st_dev + 1)
@@ -1314,7 +1343,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                     lambda *_args, **_kwargs: self.fail(
                         "Podman info must not run with changed configuration"),
                     storage, ["/usr/bin/podman"], setup, observation,
-                    workspace, cwd=ROOT, environment=environment,
+                    workspace, cwd=self.repository, environment=environment,
                     deadline=build.time.monotonic() + 600)
             paths["storage_config"].write_bytes(original)
             storage.chmod(0o750)
@@ -1326,7 +1355,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                     lambda *_args, **_kwargs: self.fail(
                         "Podman info must not run after storage mode changes"),
                     storage, ["/usr/bin/podman"], setup, observation,
-                    workspace, cwd=ROOT, environment=environment,
+                    workspace, cwd=self.repository, environment=environment,
                     deadline=build.time.monotonic() + 600)
             storage.chmod(0o700)
             hook = paths["hooks"] / "host.json"
@@ -1369,7 +1398,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
         mutations.append(changed)
         for changed in mutations:
             with self.subTest(changed=changed), self.assertRaises(ValueError):
-                build._validate_builder_receipt(ROOT, changed, self.selection)
+                build._validate_builder_receipt(
+                    self.repository, changed, self.selection)
 
     def test_controller_rejects_workspace_outside_capped_storage(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1390,7 +1420,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                     build, "validate_selected_intake", return_value={}):
                 with self.assertRaisesRegex(ValueError, "outside private storage"):
                     build._run_two_pass_build(
-                        ROOT, intake, workspace, storage, {},
+                        self.repository, intake, workspace, storage, {},
                         runner=lambda *_args, **_kwargs: self.fail(
                             "engine must not run for an uncapped workspace"),
                         storage_observer=observe,
@@ -1400,7 +1430,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 reserved_workspace.mkdir(mode=0o700)
                 with self.assertRaisesRegex(ValueError, "aliases"):
                     build._run_two_pass_build(
-                        ROOT, intake, reserved_workspace, storage, {},
+                        self.repository, intake, reserved_workspace, storage,
+                        {},
                         runner=lambda *_args, **_kwargs: self.fail(
                             "engine must not run on repository filesystem"),
                         storage_observer=observe,
@@ -1430,11 +1461,11 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
     def test_production_controller_rejects_injected_runner_evidence(self):
         with self.assertRaises(TypeError):
             build.run_two_pass_build(
-                ROOT, Path("/intake"), Path("/store/workspace"),
+                self.repository, Path("/intake"), Path("/store/workspace"),
                 Path("/store"), {}, runner=lambda *_args, **_kwargs: None)
         with self.assertRaises(TypeError):
             build.run_two_pass_build(
-                ROOT, Path("/intake"), Path("/store/workspace"),
+                self.repository, Path("/intake"), Path("/store/workspace"),
                 Path("/store"), {}, engine="/tmp/fake-podman")
 
     def test_failed_builder_restores_store_and_removes_intake_snapshot(self):
@@ -1521,7 +1552,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                         side_effect=remove_snapshot):
                 with self.assertRaisesRegex(ValueError, "container command failed"):
                     build._run_two_pass_build(
-                        ROOT, intake, workspace, storage, {}, runner=runner,
+                        self.repository, intake, workspace, storage, {},
+                        runner=runner,
                         storage_observer=observe,
                         repository_device_observer=lambda _path:
                         storage.stat().st_dev + 1)
@@ -1572,7 +1604,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                         build, "_require_deadline", side_effect=deadline):
                 with self.assertRaisesRegex(ValueError, "total deadline"):
                     build._run_two_pass_build(
-                        ROOT, intake, workspace, storage, {},
+                        self.repository, intake, workspace, storage, {},
                         runner=lambda *_args, **_kwargs: self.fail(
                             "engine must not run after deadline exhaustion"),
                         storage_observer=observe,
@@ -1669,7 +1701,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                         side_effect=remove_snapshot):
                 with self.assertRaisesRegex(ValueError, "private storage"):
                     build._run_two_pass_build(
-                        ROOT, intake, workspace, storage, {}, runner=runner,
+                        self.repository, intake, workspace, storage, {},
+                        runner=runner,
                         storage_observer=observe,
                         repository_device_observer=lambda _path:
                         storage.stat().st_dev + 1)
@@ -1678,7 +1711,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
 
     def test_final_image_absence_gate_rejects_every_build_input(self):
         requirements = json.loads(
-            (ROOT / package_inputs.REQUIREMENTS_PATH).read_text())
+            (self.repository /
+             package_inputs.REQUIREMENTS_PATH).read_text())
         build.validate_final_image_absence([], [], self.lock, requirements)
         for nevra in [self.lock["packages"][0]["nevra"],
                       requirements["inherited_removal_nevras"][0]]:

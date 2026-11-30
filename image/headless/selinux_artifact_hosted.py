@@ -438,6 +438,7 @@ def run_hosted(root):
     _require(root == Path.cwd().absolute() and not Path.cwd().is_symlink(),
              "hosted SELinux repository root must be direct")
     identity = _hosted_identity(root)
+    package_inputs.load_lock(root)
     started = time.monotonic()
     work_deadline = started + WORK_DEADLINE_SECONDS
     outer_deadline = started + PRIMARY_RUNTIME_SECONDS

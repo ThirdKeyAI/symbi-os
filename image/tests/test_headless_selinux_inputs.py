@@ -8,6 +8,7 @@ import unittest
 
 from image.atomic.selinux import artifact
 from image.headless import selinux_package_inputs as inputs
+from image.tests import headless_selinux_historical as historical
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,10 +18,33 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.lock = json.loads((ROOT / inputs.LOCK_PATH).read_text())
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.repository = historical.materialize(cls.temporary.name, ROOT)
 
-    def test_committed_lock_record_and_build_selection_are_bound(self):
-        checked = inputs.load_lock(ROOT)
-        selection = inputs.build_selection(checked, root=ROOT)
+    @classmethod
+    def tearDownClass(cls):
+        cls.temporary.cleanup()
+
+    def test_live_root_refuses_retained_launcher_selection(self):
+        requirements = json.loads(
+            (ROOT / inputs.REQUIREMENTS_PATH).read_text())
+        self.assertEqual(
+            requirements["source_sha256"][str(historical.LAUNCHER_PATH)],
+            historical.HISTORICAL_LAUNCHER_SHA256)
+        self.assertEqual(
+            historical.digest(ROOT / historical.LAUNCHER_PATH),
+            historical.CURRENT_LAUNCHER_SHA256)
+        with self.assertRaises(ValueError) as caught:
+            inputs.load_lock(ROOT)
+        self.assertEqual(
+            str(caught.exception),
+            "SELinux artifact source bytes changed: "
+            + str(historical.LAUNCHER_PATH))
+
+    def test_retained_lock_record_and_build_selection_are_bound(self):
+        checked = inputs.load_lock(self.repository)
+        selection = inputs.build_selection(
+            checked, root=self.repository)
         record_path = (ROOT / "docs/security/reports/"
                        "P0-07-headless-selinux-packages/46247006776/record.json")
         record = json.loads(record_path.read_text())
@@ -52,7 +76,7 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
                 changed = copy.deepcopy(self.lock)
                 changed[field] = value
                 with self.assertRaises(ValueError):
-                    inputs.validate_lock(changed, root=ROOT)
+                    inputs.validate_lock(changed, root=self.repository)
         nested = [
             ("run", "id", 1),
             ("workflow", "id", 1),
@@ -68,23 +92,24 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
                 changed = copy.deepcopy(self.lock)
                 changed[outer][inner] = value
                 with self.assertRaises(ValueError):
-                    inputs.validate_lock(changed, root=ROOT)
+                    inputs.validate_lock(changed, root=self.repository)
         for artifact_name in ("candidate", "evidence"):
             for field in ("id", "name", "bytes", "sha256", "expires_at"):
                 with self.subTest(artifact=artifact_name, field=field):
                     changed = copy.deepcopy(self.lock)
                     changed["artifacts"][artifact_name][field] = None
                     with self.assertRaises(ValueError):
-                        inputs.validate_lock(changed, root=ROOT)
+                        inputs.validate_lock(
+                            changed, root=self.repository)
         for field in ("filename", "bytes", "sha256", "nevra",
                       "signature_verified", "key_fingerprint"):
             with self.subTest(package_field=field):
                 changed = copy.deepcopy(self.lock)
                 changed["packages"][0][field] = None
                 with self.assertRaises(ValueError):
-                    inputs.validate_lock(changed, root=ROOT)
+                    inputs.validate_lock(changed, root=self.repository)
 
-    def test_current_selinux_source_bytes_remain_bound(self):
+    def test_retained_selinux_source_bytes_remain_bound(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)
             paths = list(artifact.SOURCE_PATHS) + [
@@ -92,7 +117,7 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
                 self.lock["key"]["path"],
             ]
             for relative in paths:
-                source = ROOT / relative
+                source = self.repository / relative
                 destination = target / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, destination)

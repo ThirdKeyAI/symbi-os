@@ -11,6 +11,7 @@ import yaml
 from image.headless import selinux_artifact_build as build
 from image.headless import selinux_artifact_hosted as hosted
 from image.headless import verify_base
+from image.tests import headless_selinux_historical as historical
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,6 +80,9 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
             steps[0]["uses"])
         self.assertEqual(steps[0]["with"], {"persist-credentials": False})
         download = steps[1]["run"]
+        self.assertLess(
+            download.index("selinux_package_inputs.load_lock(Path.cwd())"),
+            download.index("gh api"))
         for value in (
                 "actions/runs/${selected[1]}/attempts/${selected[2]}",
                 "actions/artifacts/${selected[3]}",
@@ -97,6 +101,34 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
         self.assertEqual(
             uploads[1]["with"]["name"],
             "headless-selinux-artifact-candidates")
+
+    def test_live_source_mismatch_precedes_storage_and_archive_consumption(self):
+        identity = {
+            "source_commit": "a" * 40,
+            "run_id": "1", "run_attempt": "1",
+            "limits": copy.deepcopy(hosted.OUTER_LIMITS),
+            "cgroup": Path("/unreachable"),
+        }
+        with mock.patch.object(
+                hosted, "_hosted_identity", return_value=identity), \
+                mock.patch.object(
+                    verify_base, "privatize_mount_namespace") as namespace, \
+                mock.patch.object(
+                    verify_base, "host_storage_tool_identities") as tools, \
+                mock.patch.object(
+                    verify_base, "create_storage") as storage, \
+                mock.patch.object(
+                    build, "consume_selected_archive") as consume:
+            with self.assertRaises(ValueError) as caught:
+                hosted.run_hosted(ROOT)
+        self.assertEqual(
+            str(caught.exception),
+            "SELinux artifact source bytes changed: "
+            + str(historical.LAUNCHER_PATH))
+        namespace.assert_not_called()
+        tools.assert_not_called()
+        storage.assert_not_called()
+        consume.assert_not_called()
 
     def test_wrapper_has_one_cpu_zero_swap_private_mount_and_cleanup_audit(self):
         script = (

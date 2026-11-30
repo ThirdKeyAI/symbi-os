@@ -8,6 +8,17 @@ Compatibility remains false, so the recipe refuses to render. No recipe
 output, build context, converter-produced Ignition result, image, boot, OS
 signature or release exists.
 
+**The retained P0-07 SELinux package/build selection is currently stale and
+ineligible for dispatch.** Its unchanged requirements, RPM lock and execution
+contract bind the 2,040-byte launcher at
+`450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba`.
+The integrated tree contains the corrected launcher at
+`8c234588d39024368690e526d1f67d897dbff91d04a6f1708a271d7e556bb79c`.
+The manual workflow and hosted controller reject that exact mismatch before an
+artifact API request, mount setup, storage allocation or archive consumption.
+A fresh package discovery and reviewed selection bound to the integrated source
+are required before the offline artifact observation may run.
+
 The planned headless profile runs the Symbiont runtime and governed workers on a
 signed Fedora Atomic server without carrying the desktop environment. It uses
 secureblue's maintained `securecore-main-hardened` family as a new, exact,
@@ -152,8 +163,9 @@ host reserve. Success is published only after normal restoration of the bound
 persistent-storage path, backing removal, unchanged resource limits, zero swap
 and zero OOM events.
 
-The manual-only `headless-selinux-artifact.yml` observation workflow now wires
-those reviewed package bytes to the offline two-pass controller. Before either
+The manual-only `headless-selinux-artifact.yml` observation workflow is wired
+to the offline two-pass controller, but its retained package/build selection is
+stale as described above and cannot presently be dispatched. Before either
 pass it revalidates the producer run and artifact API records, ZIP digest,
 secureblue signature, signed index-to-child relationship and private-store base
 identity. The enclosing unit permits one CPU, caps memory at 4 GiB, disables
