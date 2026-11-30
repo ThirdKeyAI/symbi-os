@@ -39,6 +39,7 @@ QMP_EXIT_GRACE_SECONDS = 30
 QMP_SOCKET_MODE = 0o700
 QMP_CREDENTIALS = struct.Struct("=iII")
 FATAL_QMP_EVENTS = {"GUEST_PANICKED", "RESET", "STOP", "WATCHDOG"}
+MAX_COMMAND_LOG_BYTES = 4 * 1024**2
 
 
 def digest(path):
@@ -303,14 +304,76 @@ def observe_guest_shutdown(child, qmp_path, directory_identity, deadline,
 
 
 def run(command, log, timeout):
-    with log.open("x") as stream:
-        subprocess.run(
-            command, stdin=subprocess.DEVNULL, stdout=stream,
-            stderr=subprocess.STDOUT, check=True, timeout=timeout,
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
-                 "HOME": "/output"},
-        )
-    bounded_regular(log, 4 * 1024**2)
+    """Run one fixed command with a new, identity-bound bounded log."""
+    log = Path(log)
+    try:
+        parent = log.parent.lstat()
+    except OSError as error:
+        raise ValueError("Desktop-preview command log parent is unavailable") from error
+    if not stat.S_ISDIR(parent.st_mode):
+        raise ValueError("Desktop-preview command log parent is unsafe")
+    parent_identity = path_identity(parent)
+    directory_flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        directory = os.open(log.parent, directory_flags)
+    except OSError as error:
+        raise ValueError("Desktop-preview command log parent is unsafe") from error
+    try:
+        try:
+            opened_parent = os.fstat(directory)
+            current_parent = log.parent.lstat()
+        except OSError as error:
+            raise ValueError("Desktop-preview command log parent changed") from error
+        if (path_identity(opened_parent) != parent_identity
+                or path_identity(current_parent) != parent_identity):
+            raise ValueError("Desktop-preview command log parent changed")
+        flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                 | os.O_NOFOLLOW)
+        descriptor = os.open(log.name, flags, 0o600, dir_fd=directory)
+        try:
+            os.fchmod(descriptor, 0o600)
+            created = os.fstat(descriptor)
+            if (not stat.S_ISREG(created.st_mode) or created.st_nlink != 1
+                    or created.st_size != 0 or stat.S_IMODE(created.st_mode) != 0o600
+                    or created.st_uid != os.geteuid()
+                    or created.st_gid != os.getegid()):
+                raise ValueError("Desktop-preview command log was not created safely")
+            log_identity = path_identity(created)
+            with os.fdopen(descriptor, "wb", closefd=False) as stream:
+                try:
+                    subprocess.run(
+                        command, stdin=subprocess.DEVNULL, stdout=stream,
+                        stderr=subprocess.STDOUT, check=True, timeout=timeout,
+                        env={
+                            "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                            "LANG": "C.UTF-8", "HOME": "/output",
+                        },
+                    )
+                finally:
+                    stream.flush()
+                    try:
+                        before = os.fstat(descriptor)
+                        named = os.stat(
+                            log.name, dir_fd=directory, follow_symlinks=False)
+                        after = os.fstat(descriptor)
+                        final_parent = log.parent.lstat()
+                    except OSError as error:
+                        raise ValueError("Desktop-preview command log changed") from error
+                    if (path_identity(os.fstat(directory)) != parent_identity
+                            or path_identity(final_parent) != parent_identity):
+                        raise ValueError("Desktop-preview command log parent changed")
+                    if (path_identity(before) != log_identity
+                            or path_identity(named) != log_identity
+                            or path_identity(after) != log_identity
+                            or not stat.S_ISREG(after.st_mode) or after.st_nlink != 1
+                            or not 0 <= after.st_size <= MAX_COMMAND_LOG_BYTES
+                            or before.st_size != named.st_size
+                            or named.st_size != after.st_size):
+                        raise ValueError("Desktop-preview command log changed")
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory)
 
 
 def main():

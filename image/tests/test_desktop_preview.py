@@ -6,6 +6,9 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -201,6 +204,140 @@ class DesktopPreviewContractTests(unittest.TestCase):
         encoded = json.dumps(receipt)
         self.assertNotIn("command", encoded)
         self.assertNotIn("traceback", encoded.lower())
+
+
+class DesktopPreviewCommandLogTests(unittest.TestCase):
+    def test_silent_success_retains_an_empty_command_log_only(self):
+        from image.preview import producer
+
+        with tempfile.TemporaryDirectory() as raw:
+            log = Path(raw) / "command.log"
+            producer.run([sys.executable, "-c", "pass"], log, 5)
+            self.assertEqual(log.read_bytes(), b"")
+            info = log.stat()
+            self.assertTrue(stat.S_ISREG(info.st_mode))
+            self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
+            self.assertEqual((info.st_uid, info.st_gid, info.st_nlink),
+                             (os.geteuid(), os.getegid(), 1))
+            with self.assertRaises(ValueError):
+                producer.bounded_regular(log, producer.MAX_COMMAND_LOG_BYTES)
+
+    def test_silent_nonzero_and_timeout_exceptions_propagate(self):
+        from image.preview import producer
+
+        cases = (
+            (
+                [sys.executable, "-c", "import sys; sys.exit(7)"], 5,
+                subprocess.CalledProcessError,
+            ),
+            (
+                [sys.executable, "-c", "import time; time.sleep(30)"], 0.05,
+                subprocess.TimeoutExpired,
+            ),
+        )
+        for index, (command, timeout, exception) in enumerate(cases):
+            with (self.subTest(exception=exception.__name__),
+                  tempfile.TemporaryDirectory() as raw):
+                log = Path(raw) / f"command-{index}.log"
+                with self.assertRaises(exception) as raised:
+                    producer.run(command, log, timeout)
+                if exception is subprocess.CalledProcessError:
+                    self.assertEqual(raised.exception.returncode, 7)
+                self.assertEqual(log.read_bytes(), b"")
+
+    def test_command_log_accepts_its_ceiling_and_rejects_oversize(self):
+        from image.preview import producer
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            exact = root / "exact.log"
+            producer.run([
+                sys.executable, "-c",
+                f"import os; os.ftruncate(1, {producer.MAX_COMMAND_LOG_BYTES})",
+            ], exact, 5)
+            self.assertEqual(exact.stat().st_size, producer.MAX_COMMAND_LOG_BYTES)
+
+            oversized = root / "oversized.log"
+            with self.assertRaisesRegex(ValueError, "command log changed"):
+                producer.run([
+                    sys.executable, "-c",
+                    f"import os; os.ftruncate(1, {producer.MAX_COMMAND_LOG_BYTES + 1})",
+                ], oversized, 5)
+            self.assertEqual(
+                oversized.stat().st_size, producer.MAX_COMMAND_LOG_BYTES + 1)
+
+    def test_command_log_path_replacement_is_rejected_and_preserved(self):
+        from image.preview import producer
+
+        with tempfile.TemporaryDirectory() as raw:
+            log = Path(raw) / "command.log"
+            script = (
+                "from pathlib import Path; import sys; "
+                "path = Path(sys.argv[1]); path.unlink(); "
+                "path.write_bytes(b'foreign replacement')"
+            )
+            with self.assertRaisesRegex(ValueError, "command log changed"):
+                producer.run([sys.executable, "-c", script, str(log)], log, 5)
+            self.assertEqual(log.read_bytes(), b"foreign replacement")
+
+    def test_command_log_metadata_mutation_is_rejected(self):
+        from image.preview import producer
+
+        with tempfile.TemporaryDirectory() as raw:
+            log = Path(raw) / "command.log"
+            script = (
+                "from pathlib import Path; import sys; "
+                "Path(sys.argv[1]).chmod(0o640)"
+            )
+            with self.assertRaisesRegex(ValueError, "command log changed"):
+                producer.run([sys.executable, "-c", script, str(log)], log, 5)
+            self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o640)
+
+    def test_log_tamper_supersedes_the_child_exit_exception(self):
+        from image.preview import producer
+
+        with tempfile.TemporaryDirectory() as raw:
+            log = Path(raw) / "command.log"
+            script = (
+                "from pathlib import Path; import sys; "
+                "path = Path(sys.argv[1]); path.unlink(); "
+                "path.write_bytes(b'foreign after failure'); sys.exit(7)"
+            )
+            with self.assertRaisesRegex(ValueError, "command log changed"):
+                producer.run([sys.executable, "-c", script, str(log)], log, 5)
+            self.assertEqual(log.read_bytes(), b"foreign after failure")
+
+    def test_command_log_parent_replacement_is_rejected_and_preserved(self):
+        from image.preview import producer
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            parent = root / "logs"
+            parent.mkdir()
+            moved = root / "original-logs"
+            log = parent / "command.log"
+            script = (
+                "from pathlib import Path; import sys; "
+                "parent, moved = map(Path, sys.argv[1:]); "
+                "parent.rename(moved); parent.mkdir(); "
+                "(parent / 'command.log').write_bytes(b'foreign parent')"
+            )
+            with self.assertRaisesRegex(ValueError, "command log parent changed"):
+                producer.run([
+                    sys.executable, "-c", script, str(parent), str(moved),
+                ], log, 5)
+            self.assertEqual(log.read_bytes(), b"foreign parent")
+            self.assertEqual((moved / "command.log").read_bytes(), b"")
+
+    def test_preexisting_command_log_is_never_replaced(self):
+        from image.preview import producer
+
+        with tempfile.TemporaryDirectory() as raw:
+            log = Path(raw) / "command.log"
+            log.write_bytes(b"foreign")
+            with self.assertRaises(FileExistsError):
+                producer.run([sys.executable, "-c", "pass"], log, 5)
+            self.assertEqual(log.read_bytes(), b"foreign")
 
 
 class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
