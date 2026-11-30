@@ -2470,8 +2470,31 @@ class HostedLandlock(unittest.TestCase):
             - runner_timeout, 120)
 
         def run_timeouts(source, default_timeout):
+            tree = ast.parse(source)
+            constants = {}
+
+            def integer_expression(node):
+                if (isinstance(node, ast.Constant)
+                        and type(node.value) is int):
+                    return node.value
+                if isinstance(node, ast.Name):
+                    return constants[node.id]
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+                    return integer_expression(node.left) * integer_expression(node.right)
+                raise ValueError("not a fixed integer expression")
+
+            for statement in tree.body:
+                if (not isinstance(statement, ast.Assign)
+                        or len(statement.targets) != 1
+                        or not isinstance(statement.targets[0], ast.Name)):
+                    continue
+                try:
+                    constants[statement.targets[0].id] = integer_expression(
+                        statement.value)
+                except (KeyError, ValueError):
+                    continue
             calls = {}
-            for node in ast.walk(ast.parse(source)):
+            for node in ast.walk(tree):
                 if (not isinstance(node, ast.Call)
                         or not isinstance(node.func, ast.Name)
                         or node.func.id != "run" or not node.args
@@ -2481,8 +2504,8 @@ class HostedLandlock(unittest.TestCase):
                 timeout = default_timeout
                 if len(node.args) >= 3:
                     try:
-                        timeout = ast.literal_eval(node.args[2])
-                    except (ValueError, TypeError):
+                        timeout = integer_expression(node.args[2])
+                    except (KeyError, ValueError):
                         continue
                 if type(timeout) is int:
                     calls[node.args[0].value] = timeout
