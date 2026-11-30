@@ -12,7 +12,8 @@ from image.appliance.contract import (PRODUCER_COMMAND_TIMEOUT_SECONDS,
                                       REBOOT_COMMAND_TIMEOUT_SECONDS)
 from image.atomic.contract import (create_disk,require_disk,sha256,unique_json,
                                    unpack_oci,validate_report,installer_mounts,
-                                   directory_source,installer_policy)
+                                   directory_source,installer_policy,
+                                   publish_controller_inputs)
 from image.atomic.update_contract import (negative_signature_payloads,
                                           validate_controller_identity)
 from image.atomic.update_process import TIMEOUT_SECONDS,run_update_controller
@@ -792,6 +793,8 @@ def main():
         shutil.copyfile(root/'image/launcher/probes/bounded_process.py',signer_input/'bounded_process.py')
         shutil.copyfile(storage/'signed/manifest.json',signer_input/'manifest.json')
         (signer_input/'sign.json').write_text(json.dumps({'manifest_digest':manifest_digest})+'\n')
+        publish_controller_inputs(signer_input,(
+            'sign.py','contract.py','bounded_process.py','manifest.json','sign.json'))
         signing_output=storage/'signer-output';signing_output.mkdir(mode=0o700);os.chown(signing_output,10001,10001)
         container='symbi-atomic-signer';containers.append(container)
         common=['--pull=never','--network=none','--pid=private',
@@ -953,6 +956,9 @@ def main():
         raw=(json.dumps(expected,sort_keys=True)+'\n').encode()
         if len(raw)>128*1024: raise ValueError('Boot observation input is too large')
         (boot_input/'expected.json').write_bytes(raw);(boot_input/'expected.json').chmod(0o644)
+        publish_controller_inputs(boot_input,(
+            'boot.py','contract.py','guest.py','o.service','s.service',
+            'atomic.raw','expected.json'))
         boot_output=storage/'boot-output';boot_output.mkdir(mode=0o700)
         os.chown(boot_output,10001,10001)
         # The source disk becomes read-only; QEMU writes only a new qcow2 overlay.

@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from image.boot.inputs import require_desktop_image
+from image.atomic.contract import publish_controller_inputs
 from image.preview.contract import (
     ARTIFACT_NAME, FAILURE_CHECKPOINT_NAME, FAILURE_CLASSES, FAILURE_STAGES,
     GUEST_BOOT_TIMEOUT_SECONDS, HOST_BOOT_BUDGET_SECONDS,
@@ -28,6 +29,24 @@ PRODUCER_NAME = "symbi-desktop-preview-producer"
 SAFE_FAILURE = ".cache/desktop-preview-safe-failure.json"
 ARTIFACT_DIRECTORY = ".cache/desktop-preview-artifact"
 EVIDENCE_DIRECTORY = ".cache/desktop-preview-evidence"
+ATOMIC_FAILURE_OPERATIONS = {
+    "load-image": (0, "image-load"),
+    "inspect-image": (0, "image-load"),
+    "sign-source": (0, "source-authentication"),
+    "install": (0, "installation"),
+    "disk-loops-after-install": (0, "installation"),
+    "desktop-preview-producer": (0, "guest-boot"),
+    "cleanup-symbi-atomic-signer": (0, "cleanup"),
+    "absent-symbi-atomic-signer": (1, "cleanup"),
+    "cleanup-symbi-atomic-installer": (0, "cleanup"),
+    "absent-symbi-atomic-installer": (1, "cleanup"),
+    "cleanup-symbi-desktop-preview-producer": (0, "cleanup"),
+    "absent-symbi-desktop-preview-producer": (1, "cleanup"),
+    "disk-loops-cleanup": (0, "cleanup"),
+    "disk-loops-absent": (0, "cleanup"),
+    "remove-image": (0, "cleanup"),
+    "image-absent": (1, "cleanup"),
+}
 
 
 def _display_runtime_absent(run_id, run_attempt, runtime_root=Path("/run")):
@@ -308,6 +327,10 @@ def produce_preview(root, group, podman, image_id, disk, source, manifest_digest
     }
     (inputs / "expected.json").write_text(json.dumps(expected, sort_keys=True) + "\n")
     (inputs / "expected.json").chmod(0o644)
+    publish_controller_inputs(inputs, (
+        "contract.py", "producer.py", "provision.py", "verify.py",
+        "guest_report.py", "p.service", "v.service", "expected.json",
+    ))
     display, x_socket, authority = _hosted_display()
     output = storage / "preview-output"
     output.mkdir(mode=0o700)
@@ -400,22 +423,24 @@ def _failure_from_atomic(root, record, source, run_id, run_attempt):
     except (OSError, ValueError, TypeError):
         pass
     stage = "initialization"
-    active = record.get("active_command") if isinstance(record, dict) else None
-    name = active.get("name") if isinstance(active, dict) else None
-    if name is None and isinstance(record, dict):
+    if isinstance(record, dict):
         commands = record.get("commands")
         if isinstance(commands, list):
-            for item in reversed(commands):
-                if (isinstance(item, dict)
-                        and item.get("name") == "desktop-preview-producer"
-                        and type(item.get("exit_code")) is int
-                        and item["exit_code"] != 0):
-                    name = item["name"]
+            for item in commands:
+                if not isinstance(item, dict):
+                    continue
+                operation = ATOMIC_FAILURE_OPERATIONS.get(item.get("name"))
+                exit_code = item.get("exit_code")
+                if (operation is not None and type(exit_code) is int
+                        and exit_code != operation[0]):
+                    stage = operation[1]
                     break
-    stage = {
-        "load-image": "image-load", "sign-source": "source-authentication",
-        "install": "installation", "desktop-preview-producer": "guest-boot",
-    }.get(name, stage)
+        if stage == "initialization":
+            active = record.get("active_command")
+            operation = (ATOMIC_FAILURE_OPERATIONS.get(active.get("name"))
+                         if isinstance(active, dict) else None)
+            if operation is not None:
+                stage = operation[1]
     error_class = "UnknownFailure"
     failure = record.get("failure") if isinstance(record, dict) else None
     candidate = failure.split(":", 1)[0] if isinstance(failure, str) else None

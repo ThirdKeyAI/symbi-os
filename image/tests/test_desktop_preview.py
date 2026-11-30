@@ -689,6 +689,67 @@ class DesktopPreviewContractTests(unittest.TestCase):
                 },
             })
 
+    def test_atomic_command_failures_map_to_closed_preview_stages(self):
+        from image.preview import hosted
+
+        cases = (
+            ("load-image", 125, "image-load"),
+            ("inspect-image", 125, "image-load"),
+            ("sign-source", 125, "source-authentication"),
+            ("install", 125, "installation"),
+            ("disk-loops-after-install", 1, "installation"),
+            ("desktop-preview-producer", 125, "guest-boot"),
+            ("cleanup-symbi-atomic-signer", 1, "cleanup"),
+            ("absent-symbi-atomic-signer", 0, "cleanup"),
+            ("remove-image", 1, "cleanup"),
+            ("image-absent", 0, "cleanup"),
+        )
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / ".cache").mkdir()
+            for name, exit_code, stage in cases:
+                with self.subTest(name=name):
+                    result = hosted._failure_from_atomic(root, {
+                        "commands": [{"name": name, "exit_code": exit_code}],
+                        "failure": "CalledProcessError: private detail",
+                    }, self.source(), 7, 2)
+                    self.assertEqual(result["stage"], stage)
+                    self.assertEqual(result["error_class"], "CalledProcessError")
+
+    def test_expected_absence_status_and_unknown_commands_are_not_published(self):
+        from image.preview import hosted
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / ".cache").mkdir()
+            result = hosted._failure_from_atomic(root, {
+                "commands": [
+                    {"name": "absent-symbi-atomic-signer", "exit_code": 1},
+                    {"name": "private-command", "exit_code": 42},
+                    {"name": "install", "exit_code": 125},
+                ],
+                "failure": "CalledProcessError: private detail",
+            }, self.source(), 7, 2)
+            self.assertEqual(result["stage"], "installation")
+            self.assertNotIn("private-command", json.dumps(result))
+
+    def test_allowlisted_active_command_maps_without_copying_argv(self):
+        from image.preview import hosted
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / ".cache").mkdir()
+            result = hosted._failure_from_atomic(root, {
+                "active_command": {
+                    "name": "sign-source", "command": ["private", "argv"],
+                },
+                "failure": "OSError: private detail",
+            }, self.source(), 7, 2)
+            self.assertEqual(result["stage"], "source-authentication")
+            encoded = json.dumps(result)
+            self.assertNotIn("argv", encoded)
+            self.assertNotIn("private detail", encoded)
+
     def test_safe_failure_rejects_symlink_without_changing_target(self):
         from image.preview import hosted
         from image.preview.contract import build_failure_receipt

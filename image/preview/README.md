@@ -72,6 +72,16 @@ unit named `v.service` into this disposable image. The persistent preview-only
 want is an accepted limitation of this **HIGHLY EXPERIMENTAL** handoff and is not
 permitted in a release or qualification artifact.
 
+The outer hosted service uses `UMask=0077`. Worker-readable inputs do not rely on
+the service default: the controller inventories direct regular files, verifies
+their owner and link count, publishes only those files as `0644`, validates the
+exact directory and file modes, and bind-mounts them read-only. Signer, preview,
+and later boot inputs use this boundary; output directories and the per-run
+Xauthority remain private.
+Compact failures map only a fixed allowlist of controller operations to the closed
+failure-stage vocabulary and never retain argv, paths, environment values, or log
+text.
+
 Both transient units power the guest off if systemd reports a service failure, so
 missing credentials and early verifier failures do not consume the full deadline.
 The host still requires a bound validated-success frame; a failure-triggered

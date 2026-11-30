@@ -39,6 +39,46 @@ def private_directory(path):
         raise ValueError('A canonical private directory owned by the controller is required')
 
 
+def publish_controller_inputs(directory,names):
+    """Publish only an exact set of controller-owned regular worker inputs."""
+    directory=Path(directory)
+    if (not isinstance(names,(tuple,list)) or not names
+            or any(not isinstance(name,str) or Path(name).name!=name or not name
+                   for name in names)
+            or len(set(names))!=len(names)):
+        raise ValueError('An exact controller input inventory is required')
+    before=directory.lstat()
+    owner=(os.geteuid(),os.getegid())
+    if (not directory.is_absolute() or not stat.S_ISDIR(before.st_mode)
+            or (before.st_uid,before.st_gid)!=owner or before.st_nlink<2
+            or stat.S_IMODE(before.st_mode) not in (0o700,0o755)):
+        raise ValueError('Controller input directory is unsafe')
+    entries={item.name for item in directory.iterdir()}
+    if entries!=set(names):
+        raise ValueError('Controller input inventory changed')
+    for name in names:
+        path=directory/name
+        info=path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
+                or (info.st_uid,info.st_gid)!=owner
+                or stat.S_IMODE(info.st_mode) not in (0o600,0o644)):
+            raise ValueError('Controller input is unsafe')
+        os.chmod(path,0o644,follow_symlinks=False)
+        final=path.lstat()
+        if ((final.st_dev,final.st_ino)!=(info.st_dev,info.st_ino)
+                or not stat.S_ISREG(final.st_mode) or final.st_nlink!=1
+                or (final.st_uid,final.st_gid)!=owner
+                or stat.S_IMODE(final.st_mode)!=0o644):
+            raise ValueError('Controller input changed while publishing')
+    os.chmod(directory,0o755,follow_symlinks=False)
+    final=directory.lstat()
+    if ((final.st_dev,final.st_ino)!=(before.st_dev,before.st_ino)
+            or not stat.S_ISDIR(final.st_mode) or final.st_nlink<2
+            or (final.st_uid,final.st_gid)!=owner
+            or stat.S_IMODE(final.st_mode)!=0o755):
+        raise ValueError('Controller input directory changed while publishing')
+
+
 def disk_identity(path,mode=0o600):
     info=path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid()
