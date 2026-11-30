@@ -166,12 +166,13 @@ class HeadlessSelinuxArtifactTests(unittest.TestCase):
         self.assertEqual(raw, artifact.canonical_bytes(requirements))
         self.assertEqual(
             requirements["source_sha256"][str(historical.LAUNCHER_PATH)],
-            historical.HISTORICAL_LAUNCHER_SHA256)
+            historical.CURRENT_LAUNCHER_SHA256)
         self.assertEqual(
             historical.digest(root / historical.LAUNCHER_PATH),
             historical.CURRENT_LAUNCHER_SHA256)
-        with self.assertRaisesRegex(ValueError, "source bytes changed"):
-            artifact.validate_requirements(requirements, root=root)
+        self.assertEqual(
+            artifact.validate_requirements(requirements, root=root),
+            requirements)
         repository = "ghcr.io/secureblue/securecore-main-hardened@sha256:"
         self.assertEqual(
             requirements["base"],
@@ -185,21 +186,15 @@ class HeadlessSelinuxArtifactTests(unittest.TestCase):
                     "e0383c1c154202d6d0f2aa24dbe311a2909729423741c0d6ec751873051de8e9"}})
         self.assertEqual(requirements["packages"], ["gcc"])
         self.assertIs(requirements["os_qualified"], False)
-        with tempfile.TemporaryDirectory() as directory:
-            retained_root = historical.materialize(directory, root)
-            self.assertEqual(
-                artifact.validate_requirements(
-                    requirements, root=retained_root), requirements)
-            for field, replacement in (
-                    ("packages", ["gcc", "clang"]),
-                    ("inherited_removal_nevras", []),
-                    ("primary_forbidden_paths", []),
-                    ("os_qualified", True)):
-                changed = copy.deepcopy(requirements)
-                changed[field] = replacement
-                with self.subTest(field=field), self.assertRaises(ValueError):
-                    artifact.validate_requirements(
-                        changed, root=retained_root)
+        for field, replacement in (
+                ("packages", ["gcc", "clang"]),
+                ("inherited_removal_nevras", []),
+                ("primary_forbidden_paths", []),
+                ("os_qualified", True)):
+            changed = copy.deepcopy(requirements)
+            changed[field] = replacement
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                artifact.validate_requirements(changed, root=root)
 
     def test_candidate_comparison_and_expected_boundary_fail_closed(self):
         mutations = (

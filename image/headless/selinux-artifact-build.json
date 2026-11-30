@@ -1,112 +1,4 @@
 {
-  "base": {
-    "child": "ghcr.io/secureblue/securecore-main-hardened@sha256:d5cef9d4a169c069a2effb58d82153b9015f229cb263012bdb8c472783d2a4a3",
-    "index": "ghcr.io/secureblue/securecore-main-hardened@sha256:38214cd70e29fcf865fb39adf97501ac1c7c29617843333152252815091f76b7",
-    "rpm_inventory": {
-      "count": 692,
-      "sha256": "e0383c1c154202d6d0f2aa24dbe311a2909729423741c0d6ec751873051de8e9"
-    }
-  },
-  "build": {
-    "commands": {
-      "bridge": [
-        "/usr/bin/gcc",
-        "-std=c17",
-        "-O2",
-        "-fPIE",
-        "-pie",
-        "-fno-ident",
-        "-Werror",
-        "-Wall",
-        "-Wextra",
-        "-Wl,-z,relro,-z,now",
-        "-Wl,--build-id=none",
-        "-o",
-        "symbi-bootc-transition",
-        "/inputs/selinux/symbi-bootc-transition.c"
-      ],
-      "entrypoint": [
-        "/usr/bin/gcc",
-        "-std=c17",
-        "-O2",
-        "-fPIE",
-        "-pie",
-        "-fno-ident",
-        "-Werror",
-        "-Wall",
-        "-Wextra",
-        "-Wl,-z,relro,-z,now",
-        "-Wl,--build-id=none",
-        "-o",
-        "symbi-atomic-update",
-        "/inputs/selinux/symbi-atomic-update.c"
-      ],
-      "normalize": [
-        [
-          "/usr/bin/chmod",
-          "0755",
-          "symbi-atomic-update",
-          "symbi-bootc-transition"
-        ],
-        [
-          "/usr/bin/chmod",
-          "0644",
-          "symbi_atomic_update.pp"
-        ]
-      ],
-      "policy": [
-        "/usr/bin/make",
-        "-f",
-        "/usr/share/selinux/devel/Makefile",
-        "symbi_atomic_update.pp"
-      ],
-      "stage_policy_sources": [
-        [
-          "/usr/bin/install",
-          "-m",
-          "0600",
-          "--",
-          "/inputs/selinux/symbi_atomic_update.te",
-          "symbi_atomic_update.te"
-        ],
-        [
-          "/usr/bin/install",
-          "-m",
-          "0600",
-          "--",
-          "/inputs/selinux/symbi_atomic_update.fc",
-          "symbi_atomic_update.fc"
-        ]
-      ]
-    },
-    "environment": {
-      "HOME": "/nonexistent",
-      "LANG": "C.UTF-8",
-      "LC_ALL": "C.UTF-8",
-      "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
-      "SOURCE_DATE_EPOCH": "0",
-      "TZ": "UTC"
-    },
-    "gid": 10001,
-    "input_mount": {
-      "path": "/inputs/selinux",
-      "read_only": true
-    },
-    "limits": {
-      "cpu.max": "100000 100000",
-      "memory.max": "1073741824",
-      "memory.swap.max": "0",
-      "pids.max": "64"
-    },
-    "network": "none",
-    "passes": 2,
-    "uid": 10001,
-    "umask": "0077",
-    "working_directories": [
-      "/work/pass-a",
-      "/work/pass-b"
-    ]
-  },
   "claims": {
     "artifacts_produced": false,
     "build_executed": false,
@@ -118,21 +10,21 @@
   "inputs": {
     "requirements": {
       "path": "image/headless/selinux-build-requirements.json",
-      "sha256": "83a27212212424e6c39615a727302d60febf0809aad4034b1ca5c7bcf49ffac7"
+      "sha256": "3e35889bba4768229168664748fa2e907a9b2c15d499f87310c0846f32def9db"
     },
     "rpm_lock": {
       "path": "image/headless/selinux-build-rpms.lock.json",
-      "sha256": "c0cf89f2ee43be9b3da6eb405b730e2ebd92121387a8d9e4d34176c14d873eb1"
+      "sha256": "6bf517487252201e7ef715760cdab4f63302c7bbe630e25a19308b8253a13b1c"
     },
-    "selection_sha256": "ae9fe1cff9b424d9f850f92bdce211965e196918d8a2b08c478ab64cb6b7f3a8",
+    "selection_sha256": null,
     "sources": [
       {
         "path": "image/headless/selinux_artifact_build.py",
-        "sha256": "e884ee39a438d62d8d09fee1c9b60ff3a868e3b17079314d2c115e2b29b938f2"
+        "sha256": "f668b533ce4b60eeaae61dcc739e04cfcfcaa57fa3fc083aae012a7197f051d4"
       },
       {
         "path": "image/headless/selinux_package_inputs.py",
-        "sha256": "954a2c3aff8206a0828be9c78d6e5c3029205e3f59a46d0c98f2c62339e3fc30"
+        "sha256": "4982e5bcdb9d4e5f18b1e87bf011f341ba0d7412e5c290eecca805b621a338f5"
       },
       {
         "path": "image/atomic/selinux/install.py",
@@ -140,75 +32,8 @@
       }
     ]
   },
-  "outputs": {
-    "artifact_modes": {
-      "symbi-atomic-update": "0755",
-      "symbi-bootc-transition": "0755",
-      "symbi_atomic_update.pp": "0644"
-    },
-    "artifact_names": [
-      "symbi-atomic-update",
-      "symbi-bootc-transition",
-      "symbi_atomic_update.pp"
-    ],
-    "build_only_names": [
-      "binutils",
-      "checkpolicy",
-      "cpp",
-      "elfutils-debuginfod-client",
-      "gcc",
-      "glibc-devel",
-      "kernel-headers",
-      "libatomic",
-      "libmpc",
-      "libxcrypt-devel",
-      "m4",
-      "make",
-      "policycoreutils-devel",
-      "selinux-policy-devel"
-    ],
-    "build_only_nevras": [
-      "binutils-2.47-1.fc45.x86_64",
-      "checkpolicy-3.11-2.fc45.x86_64",
-      "cpp-16.2.1-3.fc45.x86_64",
-      "elfutils-debuginfod-client-0.197-1.fc45.x86_64",
-      "gcc-16.2.1-3.fc45.x86_64",
-      "glibc-devel-2.44-2.fc45.x86_64",
-      "kernel-headers-7.3.3-300.fc45.x86_64",
-      "libatomic-16.2.1-3.fc45.x86_64",
-      "libmpc-1.4.1-2.fc45.x86_64",
-      "libxcrypt-devel-4.5.2-4.fc45.x86_64",
-      "m4-1.4.21-3.fc45.x86_64",
-      "make-1:4.4.1-13.fc45.x86_64",
-      "policycoreutils-devel-3.11-2.fc45.x86_64",
-      "selinux-policy-devel-45.24-1.fc45.noarch"
-    ],
-    "primary_forbidden_paths": [
-      "/usr/bin/gcc",
-      "/usr/bin/make",
-      "/usr/share/selinux/devel/Makefile"
-    ]
-  },
   "profile": "headless-selinux-artifact-execution",
-  "schema": 1,
-  "scope": "Two independent offline build observations with exact payload and expanded policy comparison; no selected output, image, OS or release qualification",
-  "semantic": {
-    "max_bytes": 268435456,
-    "max_directories": 512,
-    "max_files": 4096,
-    "module_priority": "400",
-    "policy_glob": "etc/selinux/targeted/policy/policy.*",
-    "private_root": ".expanded-policy",
-    "sources": [
-      {
-        "path": "/etc/selinux",
-        "target": "etc/selinux"
-      },
-      {
-        "path": "/var/lib/selinux",
-        "target": "var/lib/selinux"
-      }
-    ],
-    "store_path": ".expanded-policy/var/lib/selinux"
-  }
+  "schema": 2,
+  "scope": "Dormant offline SELinux build contract awaiting fresh signed RPM discovery and separate review; no build dispatch, selected output, image, OS or release qualification",
+  "state": "pending-discovery"
 }

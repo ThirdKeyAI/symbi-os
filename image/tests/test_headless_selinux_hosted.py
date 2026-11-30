@@ -102,7 +102,7 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
             uploads[1]["with"]["name"],
             "headless-selinux-artifact-candidates")
 
-    def test_live_source_mismatch_precedes_storage_and_archive_consumption(self):
+    def test_pending_discovery_precedes_storage_and_archive_consumption(self):
         identity = {
             "source_commit": "a" * 40,
             "run_id": "1", "run_attempt": "1",
@@ -123,8 +123,7 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
                 hosted.run_hosted(ROOT)
         self.assertEqual(
             str(caught.exception),
-            "SELinux artifact source bytes changed: "
-            + str(historical.LAUNCHER_PATH))
+            "headless SELinux RPM selection is pending discovery and review")
         namespace.assert_not_called()
         tools.assert_not_called()
         storage.assert_not_called()

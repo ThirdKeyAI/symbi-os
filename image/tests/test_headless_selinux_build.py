@@ -99,7 +99,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
         }
         return archive, binding, packages, result_raw
 
-    def test_live_source_mismatch_precedes_archive_materialization(self):
+    def test_pending_discovery_precedes_archive_materialization(self):
         with tempfile.TemporaryDirectory() as directory:
             temporary = Path(directory)
             destination = temporary / "materialized"
@@ -108,9 +108,33 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                     ROOT, temporary / "absent.zip", {}, {}, destination)
             self.assertEqual(
                 str(caught.exception),
-                "SELinux artifact source bytes changed: "
-                + str(historical.LAUNCHER_PATH))
+                "headless SELinux RPM selection is pending discovery and "
+                "review")
             self.assertFalse(destination.exists())
+
+    def test_live_execution_contract_is_dormant_and_unselected(self):
+        contract = build.load_execution_discovery_contract(ROOT)
+        self.assertEqual(contract["state"], "pending-discovery")
+        self.assertIsNone(contract["inputs"]["selection_sha256"])
+        self.assertTrue(all(
+            value is False for value in contract["claims"].values()))
+        with self.assertRaisesRegex(
+                ValueError, "execution is pending discovery and review"):
+            build.load_execution_contract(ROOT)
+        mutations = []
+        changed = copy.deepcopy(contract)
+        changed["inputs"]["selection_sha256"] = "0" * 64
+        mutations.append(changed)
+        changed = copy.deepcopy(contract)
+        changed["claims"]["build_executed"] = True
+        mutations.append(changed)
+        changed = copy.deepcopy(contract)
+        changed["state"] = "ready"
+        mutations.append(changed)
+        for changed in mutations:
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                build.validate_execution_discovery_contract(
+                    ROOT, changed, raw=artifact.canonical_bytes(changed))
 
     def tool_nevras(self):
         return {
