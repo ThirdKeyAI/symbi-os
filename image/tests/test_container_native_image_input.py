@@ -638,6 +638,13 @@ class ContainerNativeImageInput(unittest.TestCase):
         self.assertIn('actions/runs/${values[0]}/attempts/${values[1]}',
                       transfer)
         self.assertIn(".cache/container-runtime-native-evidence", workflow)
+        self.assertIn("SYMBI_GITHUB_TOKEN: ${{ github.token }}", workflow)
+        self.assertIn("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN", transfer)
+        self.assertIn("python3 -m image.container.transfer", transfer)
+        self.assertIn('--expected-sha256 "$expected_sha256"', transfer)
+        self.assertLess(
+            transfer.index("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN"),
+            transfer.index("python3 -m image.container.native_image_inputs"))
         documentation = (ROOT / "image/container/README.md").read_text()
         self.assertIn("artifact metadata does not expose the run attempt", documentation)
         self.assertLess(

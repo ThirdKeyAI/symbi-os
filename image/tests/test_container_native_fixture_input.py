@@ -582,7 +582,9 @@ class NativeFixtureInput(unittest.TestCase):
             values = inputs.prepare_transfer(
                 root, self.consumer,
                 available_bytes=inputs.PRE_TRANSFER_REQUIRED_BYTES + 1)
-            self.assertEqual(values, (456, 1, 789))
+            self.assertEqual(values, (
+                456, 1, 789, metadata["size_in_bytes"],
+                metadata["digest"].removeprefix("sha256:")))
             inputs.record_transfer_metadata(root, self.consumer)
             inputs.record_transfer_complete(
                 root, self.consumer,
@@ -662,6 +664,13 @@ class NativeFixtureInput(unittest.TestCase):
         self.assertIn("check-container-fixture-native-transfer.sh", workflow)
         self.assertIn("check-container-fixture-native-input.sh", workflow)
         self.assertIn(".cache/container-fixture-native-evidence", workflow)
+        self.assertIn("SYMBI_GITHUB_TOKEN: ${{ github.token }}", workflow)
+        self.assertIn("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN", transfer)
+        self.assertIn("python3 -m image.container.transfer", transfer)
+        self.assertIn('--expected-sha256 "$expected_sha256"', transfer)
+        self.assertLess(
+            transfer.index("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN"),
+            transfer.index("python3 -m image.container.native_fixture_inputs"))
         self.assertLess(
             workflow.index("Validate and download the exact retained native fixture image"),
             workflow.index("Validate the generated Fedora runtime contract"))

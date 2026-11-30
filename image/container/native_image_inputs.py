@@ -421,6 +421,8 @@ def prepare_transfer(root, environment=os.environ, available_bytes=None):
             selection["producer"]["run_id"],
             selection["producer"]["run_attempt"],
             selection["artifact"]["id"],
+            selection["artifact"]["bytes"],
+            selection["artifact"]["sha256"],
         )
     except Exception as error:
         record["failure"] = type(error).__name__ + ": " + str(error)
