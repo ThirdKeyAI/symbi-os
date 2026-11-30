@@ -54,6 +54,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 GIT = Path("/usr/bin/git")
 _RENAME_NOREPLACE = 1
 EXECUTED_VALIDATOR_MODULES = (
+    ("image.appliance.contract", "image/appliance/contract.py"),
     ("image.atomic.preflight_reconcile",
      "image/atomic/preflight_reconcile.py"),
     ("image.atomic.hosted", "image/atomic/hosted.py"),
@@ -72,6 +73,7 @@ EXECUTED_VALIDATOR_MODULES = (
     ("image.toolchain.reuse", "image/toolchain/reuse.py"),
 )
 VALIDATOR_PATHS = (
+    "image/appliance/contract.py",
     "image/atomic/preflight_reconcile.py",
     "image/atomic/hosted.py",
     "image/atomic/contract.py",

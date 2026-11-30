@@ -14,6 +14,38 @@ selected current image run `46297906894`, so the pre-download gate fails closed.
 A fresh exact preflight must be reviewed and selected before this manual workflow
 can run; hosted runtime evidence remains outstanding.
 
+No downloadable appliance has passed validation yet. Hosted run `46167625881` at
+source commit `42db24b80ac04741fdced8dbce38e72ef45c7962` timed out while selecting the
+graphical target and retained only bounded failure artifact `15272582324`
+(`sha256:196e758ee3708a3cf88561470d6ce51caf5aca7371b64307b0849052b7a1984a`).
+It published no qcow2. Its all-false receipt records zero swap and zero OOM kills
+and confirms that cleanup removed every incomplete public output.
+
+Hosted run `46171450135` at source commit
+`c75f6ff00acd48d4c7fa1e622b9922d64320eedd` failed closed in the producer after
+29 minutes 45 seconds and retained bounded failure artifact `15275305675`
+(`sha256:058812eb90c73dbf0b7c7de362d55e3208b031c042f4b35613191112c290f11c`).
+It published no qcow2 and every qualification claim remained false. The outer
+unit used zero swap and systemd classified it as an ordinary process exit, not an
+outer OOM kill. Its reported peak was exactly one 4 KiB page above the 5 GiB
+limit. That accounting value alone is not an OOM determination: two earlier runs
+reported the same one-page difference, and run `46167625881` retained zero inner
+OOM, OOM-kill, and OOM-group-kill counters. Run `46171450135` retained no child
+resource receipt, and the old path did not distinguish a missing, unreadable, or
+invalid child result from a receipt rejected by its strict 4 GiB peak check.
+Inner or descendant OOM behavior in this run therefore remains indeterminate.
+
+Hosted run `46181581789` at source commit
+`3682a0662ef26f9074ed206f4e07ea64dfd139de` reached a terminal outer-unit failure
+after 42 minutes 45 seconds, but the wrapper could not retain its exact systemd and
+cgroup record. It removed every uploadable appliance output, published no qcow2, and
+produced no evidence artifact. That run supports neither an OOM nor a no-OOM conclusion.
+The current wrapper classifies capture failures with a fixed enum. After a terminal
+failure, it may retain one result-only receipt only after stop/reset reports the unit
+absent and the expected cgroup path is gone. That receipt states
+`systemd_evidence_available=false`, the bounded `capture_failure` reason, and
+`oom_status=unknown`.
+
 The producer consumes the exact retained generic OCI selected by
 `image/desktop-images.lock.json`; the OCI bytes remain read-only and unchanged. The
 controller requires at least 60 GiB free after preparation, then installs a separate
@@ -27,13 +59,15 @@ Before any download, the workflow invokes the same retained-preflight validator 
 the controller and requires a preflight selected by the current strict lock. It also
 requires the 60 GiB controller floor plus the exact 4,178,128,877-byte retained ZIP
 and a 1 GiB preparation margin after a matching preflight is selected. The nine
-workflow steps have hard limits of 5, 1, 2, 20, 20,
-130, 10, 10, and 30 minutes: 228 minutes total inside a 240-minute job, leaving 12
+workflow steps have hard limits of 5, 1, 2, 20, 20, 215, 10, 10, and 30 minutes:
+313 minutes total inside a 360-minute job, leaving 47
 minutes of outer margin. The download's 30-second metadata and 900-second archive caps leave
 4.5 minutes in its 20-minute step for hashing and wrapper work. The 20-minute
 prepare step contains a 15-minute unit, and the
-130-minute controller step contains a 115-minute unit, leaving bounded cleanup and
-evidence time before the evidence upload, final public validation, and download upload.
+215-minute controller step contains a 200-minute unit. Its nested command maxima
+total 168 minutes, leaving 32 minutes for controller work and cleanup. The wrapper
+waits at most 202 minutes, leaving 13 minutes in the step before the evidence upload,
+final public validation, and download upload.
 
 The fixture creates `symbi-test` only on the appliance disk. The account is locked,
 has no password, SSH key, or `wheel` membership, and enters `symbi.desktop` through a
@@ -41,19 +75,34 @@ clearly labelled SDDM autologin drop-in. The guest must observe SDDM, Hyprland,
 Waybar, the Hyprland portal payload, and the complete first-login seed. Walker must
 also be launched through a 512 MiB, zero-swap, one-CPU, 64-task transient user unit,
 observed as `/usr/bin/walker`, receive an exact successful `systemctl stop`, and be
-absent after that stop within fixed deadlines. Before the base image's background
-updater can open an rpm-ostree transaction, the provisioning unit removes both
-temporary boot wants in one bounded transaction. The guest then proves that neither
-want nor any provisioning script or unit was persisted. The six provisioning
-command deadlines total 300 seconds. Local work has a 30-second reserve and the
-360-second unit deadline retains another 30-second margin. Provisioning, the
+absent after that stop within fixed deadlines. QEMU supplies one binary systemd
+credential whose exact drop-in starts the two fixture units only for the first boot.
+The installer writes no fixture `systemd.wants` kernel argument, so provisioning
+does not stage an `rpm-ostree` deployment to remove one. Persistent default-target
+and display-manager selection uses client-side unit-file
+operations only: `systemctl --root=/ --no-reload --quiet set-default
+graphical.target` and `systemctl --root=/ --no-reload --quiet enable --force
+sddm.service`. This boot already selects the graphical target through its bootc
+kernel argument, and the ephemeral verifier unit directly wants and follows SDDM,
+so no live-manager reload is required. Verification requires exact root-owned
+aliases from `/etc/systemd/system` to the corresponding direct, root-owned,
+non-writable regular units under `/usr/lib/systemd/system`. Symlinked or writable
+directory ancestors, relative or chained aliases, broken links, vendor-unit
+symlinks, and same-basename shadows are rejected. The guest then proves that
+the exact root-owned drop-in is loaded from
+`/run/systemd/generator.early/graphical.target.d/symbi-appliance.conf`, that no
+other loaded drop-in names either fixture unit, and that no fixture unit, target
+link, target drop-in, or credential was written to a persistent systemd or
+credential-store root. The five provisioning
+command deadlines total 60 seconds. Local work has a 30-second reserve and the
+120-second unit deadline retains another 30-second margin. Provisioning, the
 420-second verifier, 180 seconds of boot and success-only shutdown work, and a
-240-second controller margin close exactly inside the first boot's 1,200-second deadline.
-The verifier's monotonic application budget is 390 seconds: 260 for the graphical
-session and portal, 45 for the exact fixed-command inventory, 70 for Walker's
+480-second controller margin close exactly inside the first boot's 1,200-second deadline.
+The verifier's monotonic application budget is 400 seconds: 260 for the graphical
+session and portal, 55 for the exact fixed-command inventory, 70 for Walker's
 launch and cleanup lifecycle, and 15 for local validation and report emission.
 Every verifier subprocess has an explicit deadline clamped to that outer budget,
-both graphical polls have finite attempt counts, and the unit retains 30 seconds
+both graphical polls have finite attempt counts, and the unit retains 20 seconds
 of service margin. Only the verifier unit's successful completion requests poweroff.
 A verifier failure or timeout leaves QEMU running until the host rejects it at the
 1,200-second controller deadline, including when the report channel received every
@@ -65,7 +114,9 @@ successful shutdown are counted once in the 180-second orchestration allocation.
 The producer compresses the provisioned disk with qcow2 compressed clusters. A
 second isolated container mounts those exact bytes read-only, creates a fresh
 overlay, boots with a virtio display, keyboard, and pointer, and requires a nonblank
-QMP screenshot. Hashes before and after that boot must match. Both hosted boots use
+QMP screenshot. That screenshot proves display output during an independent boot;
+the first-boot guest report separately proves the graphical desktop components and
+session. Hashes before and after that boot must match. Both hosted boots use
 TCG multi-thread execution with an explicit two-CPU, one-socket, two-core topology
 and have no NIC. Each container has an exact 4 GiB memory limit, zero swap, two CPUs,
 and 64 tasks. The exact 5 GiB outer transient unit leaves 1 GiB for
@@ -82,24 +133,105 @@ and enforces a 32 MiB aggregate ceiling before enabling upload. The outer produc
 runs in a named retained oneshot. Its numeric terminal status and resource facts are
 captured while the unit is still loaded and synced to the evidence filesystem. The
 wrapper then stops and resets the unit, requires both `LoadState=not-found` and the
-captured control-group path to be gone, and validates the final evidence inventory
-and contents only after no unit descendant can still write them. A collection,
-cleanup, swap, OOM, or final-validation failure removes the evidence and public
-output and emits no upload marker.
-A failed run instead can retain exactly the all-false controller receipt and
-fixed-field systemd record only when the source-bound appliance controller created
-evidence and the wrapper then sanitized and validated that exact pair. Earlier
-preparation failures, failed sanitization, failed evidence validation, and failed
-outer-unit collection produce no `interactive-appliance-evidence` artifact; their
-workflow logs remain available. Immediately before the successful download upload,
+expected control-group path to be gone, and validates the final evidence inventory
+and contents only after no unit descendant can still write them. A failed full
+capture, cleanup, swap, local outer-unit OOM, or final validation removes all prior
+evidence and public output. The only capture-failure artifact is the result-only
+terminal-failure receipt described below; it makes no outer-unit systemd or cgroup
+claim and no OOM claim.
+A failed run can retain exactly one all-false receipt plus the fixed-field systemd
+record. When the appliance controller produced a receipt, the wrapper removes every
+other output and validates that source-bound inner receipt. When the outer unit
+started, reached a terminal failure, and produced a valid systemd record but no inner
+evidence path, the wrapper can instead create a content-free outer receipt with a
+fixed stage, failed-command class, cleanup result, and
+`inner_evidence_available=false`.
+If that terminal failure cannot be fully captured because systemd has already
+cleared `ControlGroup`, the wrapper may preserve the sanitized inner controller
+receipt only after consuming its exact source-bound, one-use cleanup receipt. The
+result-only record is marked `systemd_evidence_available=false`,
+`capture_failure=control-group-empty`, and `oom_status=unknown`; bounded child
+resource, diagnostic, result-state, and container-status fields remain diagnostic
+only. It contains no raw log, systemd record, qcow2, screenshot, or no-OOM claim.
+The wrapper still requires successful stop/reset and confirmed absence of the unit
+and expected cgroup before upload. A missing or invalid cleanup receipt, or any other
+retainable capture-failure reason, deletes every inner, staging, public, and marker
+output and retains only the content-free unknown-status outer receipt.
+Failures before the unit starts or reaches an observed terminal failure, and any
+failed cleanup or evidence validation, produce no
+`interactive-appliance-evidence` artifact; their workflow logs remain available. An
+explicitly mismatched control-group path is not eligible for this fallback because
+absence of the expected path would not prove that the observed path is gone.
+Immediately before the successful download upload,
 a separate validator accepts only the qcow2, manifest, and screenshot, rehashes all
-three, scans them for credential markers, and cross-checks them against the
-seven-day evidence. The manifest expiry comes from the hosted workflow clock rather
+three, and cross-checks them against the seven-day evidence. The retained evidence
+inventory is separately bounded and scanned for credential-like markers. Guest
+checks prove that the fixture credentials and provisioning files are absent from
+their enumerated persistent paths; compressed qcow2 bytes are not treated as a
+searchable filesystem. The manifest expiry comes from the hosted workflow clock rather
 than its own contents. A mismatch at this later check blocks the download. The
 bounded evidence may already have uploaded and remains a record of the earlier
 controller result; it is not proof that the rejected public bytes were delivered.
 After the two-day artifact expires, the longer-lived evidence can still establish
 what the independent reboot observed, but it cannot rehash the absent qcow2 bytes.
+
+Exact-head run `46202937297` at `6bb26428f928968160b9c95ef85fdc2faaa45f47`
+failed in the appliance producer and retained only an all-false, content-free outer
+receipt because systemd had already cleared `ControlGroup`. It published no qcow2
+and made no boot, systemd, cgroup, OOM, OS, signature, or release claim. The current
+diagnostic change preserves the sanitized inner result for that one capture reason
+only when the exact cleanup receipt is consumed and final unit/cgroup absence is
+proven.
+
+Exact-head run `46307941383` at
+`ca0bcc33d3c1ef2a8dc62c4a4a4d1e8cda0eacd3` failed before the named producer
+created its child result. Its retained all-false receipt records container exit 1,
+`OOMKilled=false`, both child results missing, and complete local cleanup. Because
+the outer unit's control group had already disappeared, outer OOM status remains
+unknown. It published no qcow2. A missing child result must therefore remain
+diagnosable without retaining the child's traceback. The producer now writes one
+exclusive, 4 KiB-bounded marker for failures in the identity, cgroup-path, resource,
+process, mount, network, or source-input checks. The marker contains only a fixed
+phase and exception class. The controller binds that untrusted observation to its
+exact source record and may retain it only after inspecting the named container and
+proving the first remove-and-absence cleanup. Unsafe, malformed, or unbounded markers,
+failed container inspection, and failed cleanup retain no such diagnostic.
+An identity mismatch may intentionally leave no marker: the marker writer requires
+the output directory to be owned by the producer's observed effective identity, so
+an unexpected identity cannot write through the expected producer-owned output.
+The controller then retains only the fixed missing-child state and its independently
+observed container and cleanup receipts.
+
+The diagnostic retry keeps the 5 GiB outer limit, 4 GiB child limits, and zero-swap
+policy unchanged. Failure evidence assigns each child result one fixed state:
+missing, unreadable, invalid schema, rejected resource receipt, accepted receipt,
+or the exact one-page peak case. That last state is diagnostic only; successful
+receipts still reject every peak above 4 GiB. Before resetting the outer unit, the
+wrapper captures the exact bounded `cgroup.events` bytes before and after the
+`memory.events` and `memory.events.local` reads. Both cgroup snapshots must be
+identical, empty, and unfrozen. Hierarchical memory events may diagnose a child OOM,
+but any local outer-unit OOM counter remains non-uploadable.
+Before its existing explicit container removal and absence check, the controller
+requires the named producer container to be exited and retains only its numeric
+`State.ExitCode` and boolean `State.OOMKilled`. The diagnostic receipt is written
+only after the first successful producer remove-and-absence check; the outer
+controller repeats that cleanup before the unit can finish. Any failed full capture
+removes all existing evidence; only the result-only fallback described above may
+replace it. Any validation, cleanup, or absence-check failure removes the evidence
+and cannot authorize an upload. Only after every outer cleanup completes does the
+controller mint a source-bound, one-use cleanup receipt; the wrapper consumes it
+before adopting inner evidence. A missing or malformed receipt blocks adoption of a
+pre-existing inner receipt. The full-capture outer fallback remains limited to a terminal failed unit
+that created no inner evidence path and whose wrapper-level capture and cleanup both
+succeed. When the observed capture failure is an empty `ControlGroup`, a valid
+source-bound cleanup receipt permits only the sanitized result-only inner diagnostic
+described above; missing or invalid receipt bytes fall back to the content-free
+unknown-status receipt. Other capture-unavailable fallbacks discard every existing
+inner, staging, and public byte. Raw inspect output, logs, systemd records, and
+arbitrary paths are not retained. The cleanup probe distinguishes unavailable, empty,
+expected and mismatched control-group results. Any parsed nonempty path other than
+the exact unit path blocks fallback even when terminal failure was already observed;
+an explicit control-group mismatch remains artifact-free.
 
 ## Download and inspect a successful run
 
@@ -263,15 +395,32 @@ pre-download gate fails closed before capacity checking or download. Do not run 
 `HIGHLY EXPERIMENTAL interactive appliance` workflow until a fresh exact preflight
 for the selected image has been reviewed and selected. Ordinary pushes and pull
 requests never schedule it. A controller failure before the evidence
-upload can retain only the bounded controller and systemd files with all success and
-qualification claims false after the wrapper validates both records. The controller
-record contains a fixed stage, source commit/tree, local cleanup, exact cgroup
-receipts, and any source-bound child-result diagnostic. At most the approved QEMU and
-serial log tails are embedded; host paths, URLs, credentials, control characters,
-and key material are redacted, while links, special files, and oversized inputs are
-rejected. An earlier preparation failure,
-an outer-unit collection or OOM failure, or any failure to sanitize or validate the
-pair retains no appliance evidence artifact. A later public revalidation failure
+upload can retain only a bounded all-false receipt and the systemd record after the
+wrapper validates both files. If the appliance controller produced the receipt, it
+contains a fixed stage, source commit/tree, local cleanup, exact cgroup
+receipts, and any source-bound child-result diagnostic. That diagnostic is limited to
+the child-result type, a fixed producer phase and process status, byte counts for the
+approved QEMU and serial logs, explicitly untrusted allowlisted observations of
+lifecycle sentinels and traceback classes from bare output or the exact fixed
+systemd console identifiers, and bounded guest-report state/size
+metadata. Log-derived observations are diagnostic hints only and cannot satisfy a
+gate or qualification claim. No private-input digest, log text, result message, or
+arbitrary excerpt is retained. Missing, empty, linked,
+hard-linked, special, unreadable, changing, and oversized inputs receive fixed refusal
+states. If the terminal outer unit produced no inner evidence, the wrapper may instead
+create the content-free outer receipt described above. If full systemd/cgroup capture
+is unavailable because `ControlGroup` is empty, an exact consumed cleanup receipt may
+retain only the sanitized inner `result.json`; it is marked
+`systemd_evidence_available=false`, `capture_failure=control-group-empty`, and
+`oom_status=unknown`. Without that receipt, or for another retainable capture reason,
+the wrapper removes every inner, stage, public, and marker output and retains the
+content-free outer result. Both paths require successful stop/reset and confirmed
+unit and cgroup absence. Neither carries a raw log, systemd result, outer-unit cgroup
+receipt, or no-OOM claim. The sanitized inner result may retain its already bounded
+child-resource cgroup diagnostics, which cannot satisfy the outer-unit gate. A failure before unit start
+or before a terminal failure is observed, a local outer-unit OOM, or any failure to
+clean up or validate the allowed inventory retains no appliance evidence artifact.
+A later public revalidation failure
 blocks the qcow2 while the already uploaded diagnostic evidence can remain. The
 qcow2 upload is the final,
 success-gated workflow step, so an earlier failure cannot publish it. Artifact

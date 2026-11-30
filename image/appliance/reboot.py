@@ -177,7 +177,7 @@ def main():
             raise ValueError("Retained display evidence changed after capture")
         result = {
             "schema": 1, "passed": True, "guest_booted": True,
-            "graphical_desktop_observed": True, "artifact_retained": True,
+            "nonblank_display_observed": True, "artifact_retained": True,
             "independent_reboot_passed": True, "os_qualified": False,
             "release_qualified": False, "signature_qualified": False,
             "source_binding": source, "artifact_before": before, "artifact_after": after,

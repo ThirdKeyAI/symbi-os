@@ -5,8 +5,11 @@ import subprocess
 import time
 
 
+MAX_TIMEOUT_SECONDS = 70 * 60
+
+
 def run_bounded(command, stdout_path, stderr_path, timeout=30, max_bytes=65536):
-    if not 0 < timeout <= 3600 or not 0 < max_bytes <= 1024**2:
+    if not 0 < timeout <= MAX_TIMEOUT_SECONDS or not 0 < max_bytes <= 1024**2:
         raise ValueError('Invalid process evidence limits')
     captured = {'stdout': bytearray(), 'stderr': bytearray()}
     with stdout_path.open('xb') as stdout, stderr_path.open('xb') as stderr:
