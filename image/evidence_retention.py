@@ -16,7 +16,8 @@ place retained output in a producer-writable directory.
 """
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import stat
 
 
@@ -201,16 +202,84 @@ def _validate_limits(limits):
         raise ValueError("Per-file evidence ceiling exceeds total ceiling")
 
 
+def _validate_selection(excluded, allowed, expected, limits):
+    if (not isinstance(excluded, (tuple, list, set, frozenset))
+            or any(not isinstance(name, str)
+                   or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) is None
+                   for name in excluded)
+            or len(set(excluded)) != len(excluded)):
+        raise ValueError("Evidence exclusion policy is invalid")
+    excluded = frozenset(excluded)
+    if allowed is None:
+        validated_allowed = None
+    else:
+        if not isinstance(allowed, (tuple, list, set, frozenset)):
+            raise ValueError("Evidence public-path policy is invalid")
+        validated_allowed = frozenset(allowed)
+        for relative in validated_allowed:
+            path = PurePosixPath(relative) if isinstance(relative, str) else None
+            if (path is None or path.is_absolute() or not path.parts
+                    or any(part in ("", ".", "..") for part in path.parts)
+                    or path.parts[0] in excluded):
+                raise ValueError("Evidence public-path policy is invalid")
+    if expected is None:
+        return excluded, validated_allowed, None
+    if not isinstance(expected, dict):
+        raise ValueError("Evidence retained-byte bindings are invalid")
+    validated = {}
+    total = 0
+    for relative, binding in expected.items():
+        path = PurePosixPath(relative) if isinstance(relative, str) else None
+        if (path is None or path.is_absolute()
+                or not path.parts
+                or any(part in ("", ".", "..") for part in path.parts)
+                or path.parts[0] in excluded
+                or (validated_allowed is not None
+                    and relative not in validated_allowed)
+                or not isinstance(binding, dict)
+                or set(binding) != {"bytes", "sha256"}
+                or type(binding["bytes"]) is not int
+                or not 0 <= binding["bytes"] <= limits["max_file_bytes"]
+                or not isinstance(binding["sha256"], str)
+                or re.fullmatch(r"[a-f0-9]{64}", binding["sha256"]) is None):
+            raise ValueError("Evidence retained-byte bindings are invalid")
+        total += binding["bytes"]
+        validated[relative] = dict(binding)
+    if total > limits["max_total_bytes"]:
+        raise ValueError("Evidence retained-byte bindings exceed their bound")
+    return excluded, validated_allowed, validated
+
+
+def _residue(info):
+    kind = ("regular" if stat.S_ISREG(info.st_mode) else
+            "socket" if stat.S_ISSOCK(info.st_mode) else
+            "directory" if stat.S_ISDIR(info.st_mode) else "unexpected")
+    return {
+        "type": kind,
+        "device": info.st_dev,
+        "inode": info.st_ino,
+        "mode": stat.S_IMODE(info.st_mode),
+        "uid": info.st_uid,
+        "gid": info.st_gid,
+        "links": info.st_nlink,
+        "bytes": info.st_size,
+    }
+
+
 def retain_bounded_path(
         source, destination, *, max_files, max_directories, max_depth,
         max_file_bytes, max_total_bytes, file_mode=0o600,
-        directory_mode=0o700, missing_ok=False):
+        directory_mode=0o700, missing_ok=False, exclude_top_level=(),
+        allowed_files=None, expected_files=None):
     """Copy one file or tree through held no-follow descriptors.
 
     The source may be producer controlled, but the destination parent must be
     trusted and absent at entry. Producer modes are never inherited. The caller
     supplies exact public modes and ceilings. ``missing_ok`` is appropriate
-    only before the caller's producing stage has passed.
+    only before the caller's producing stage has passed. A directory caller may
+    provide fixed top-level exclusions, an allowed public-file set, and exact
+    byte/hash bindings. Excluded inode metadata is rechecked and returned; any
+    path outside an allowlist or any binding difference fails before commit.
     """
     source = _safe_absolute(source, "Evidence source")
     destination = _safe_absolute(destination, "Evidence destination")
@@ -226,6 +295,8 @@ def retain_bounded_path(
         "directory_mode": directory_mode,
     }
     _validate_limits(limits)
+    excluded, allowed, expected = _validate_selection(
+        exclude_top_level, allowed_files, expected_files, limits)
     if type(missing_ok) is not bool:
         raise ValueError("Evidence missing-file policy is invalid")
 
@@ -256,10 +327,12 @@ def retain_bounded_path(
             raise ValueError("Evidence destination must start absent")
 
         counts = {"directories": 0, "files": 0, "bytes": 0}
+        copied_files = {}
+        excluded_entries = {}
         source_device = source_observed.st_dev
 
         def copy_file(source_directory, source_name, observed,
-                      target_directory, target_name):
+                      target_directory, target_name, relative):
             if (not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1
                     or observed.st_dev != source_device):
                 raise ValueError("Evidence contains a link or special file")
@@ -322,6 +395,10 @@ def retain_bounded_path(
                     raise ValueError("Retained evidence bytes or mode changed")
                 counts["files"] += 1
                 counts["bytes"] += copied
+                copied_files[relative] = {
+                    "bytes": copied,
+                    "sha256": retained_digest,
+                }
                 return _path_identity(target_info)
             except BaseException:
                 if target_file is not None:
@@ -337,7 +414,8 @@ def retain_bounded_path(
 
         def copy_directory(source_directory, source_parent_directory,
                            source_name, observed, target_directory,
-                           target_parent_directory, target_name, depth):
+                           target_parent_directory, target_name, depth,
+                           prefix):
             if depth > limits["max_depth"]:
                 raise ValueError("Evidence exceeds its depth ceiling")
             opened = os.fstat(source_directory)
@@ -352,6 +430,23 @@ def retain_bounded_path(
             retained_names = []
             for name in entries:
                 child_observed = _named_stat(source_directory, name)
+                relative = name if not prefix else prefix + "/" + name
+                if depth == 1 and name in excluded:
+                    excluded_entries[name] = {
+                        "identity": _identity(child_observed),
+                        "metadata": _residue(child_observed),
+                    }
+                    continue
+                if allowed is not None:
+                    if stat.S_ISDIR(child_observed.st_mode):
+                        prefix_value = relative + "/"
+                        if not any(item.startswith(prefix_value)
+                                   for item in allowed):
+                            raise ValueError(
+                                "Evidence contains an unexpected directory")
+                    elif relative not in allowed:
+                        raise ValueError(
+                            "Evidence contains an unexpected public file")
                 if child_observed.st_dev != source_device:
                     raise ValueError("Evidence crosses its source filesystem")
                 if stat.S_ISDIR(child_observed.st_mode):
@@ -387,7 +482,7 @@ def retain_bounded_path(
                         copy_directory(
                             source_child, source_directory, name,
                             child_observed, target_child, target_directory,
-                            name, depth + 1)
+                            name, depth + 1, relative)
                         os.fsync(target_child)
                     except BaseException:
                         if target_child is not None:
@@ -409,7 +504,7 @@ def retain_bounded_path(
                 elif stat.S_ISREG(child_observed.st_mode):
                     copy_file(
                         source_directory, name, child_observed,
-                        target_directory, name)
+                        target_directory, name, relative)
                     retained_names.append(name)
                 else:
                     raise ValueError("Evidence contains a link or special file")
@@ -422,6 +517,12 @@ def retain_bounded_path(
                         limits["max_files"] + limits["max_directories"],
                     ) != entries):
                 raise ValueError("Evidence directory changed while copying")
+            if depth == 1:
+                for name, retained in excluded_entries.items():
+                    if (_identity(_named_stat(source_directory, name))
+                            != retained["identity"]):
+                        raise ValueError(
+                            "Excluded evidence changed while retaining")
             target_info = os.fstat(target_directory)
             if (not stat.S_ISDIR(target_info.st_mode)
                     or stat.S_IMODE(target_info.st_mode)
@@ -438,9 +539,12 @@ def retain_bounded_path(
 
         destination_identity = None
         if stat.S_ISREG(source_observed.st_mode):
+            if excluded or allowed is not None or expected is not None:
+                raise ValueError(
+                    "Evidence selection requires a directory source")
             destination_identity = copy_file(
                 source_parent, source.name, source_observed,
-                destination_parent, destination.name)
+                destination_parent, destination.name, source.name)
         else:
             if source_observed.st_dev != source_device:
                 raise ValueError("Evidence source device changed")
@@ -472,7 +576,10 @@ def retain_bounded_path(
                 destination_identity = copy_directory(
                     source_directory, source_parent, source.name,
                     source_observed, target_directory, destination_parent,
-                    destination.name, 1)
+                    destination.name, 1, "")
+                if expected is not None and copied_files != expected:
+                    raise ValueError(
+                        "Retained evidence differs from validated bytes")
                 os.fsync(target_directory)
             except BaseException:
                 if target_directory is not None:
@@ -508,6 +615,12 @@ def retain_bounded_path(
                     + type(cleanup_error).__name__ + ": "
                     + str(cleanup_error))
             raise
+        if excluded:
+            counts["excluded"] = {
+                name: value["metadata"]
+                for name, value in excluded_entries.items()
+            }
+            counts["retained_files"] = copied_files
         return counts
     finally:
         if destination_parent is not None:

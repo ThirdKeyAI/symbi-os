@@ -293,6 +293,30 @@ signature for the local install source, so
 even a passing run is native development-image qualification, not release-signature
 or OS-release approval.
 
+The outer host does not promote the guest's `qualified` boolean by itself. It
+revalidates the canonical relay envelope against the exact expected, runner,
+driver and vertical-slice hashes; the source revision, installed binary and
+source-disk identity; the guest source device and mount; and the independently
+observed QMP boot topology. It then requires the exact 28-file public inventory,
+compares every expanded byte with the retained evidence tree, validates both
+bootc deployments and the pinned platform/release driver hashes, and rechecks
+all nine release cases. The independent evidence counts are fixed at 19 broker,
+11 lifecycle and five external-effect cases, including their integrity
+challenges. The outer host reconstructs the Cedar and journal-before-effect
+vertical-slice claim from those detailed reports. Missing, extra, altered or
+internally mismatched reports fail before evidence is marked qualified. These
+checks authenticate and cross-check the reported run; a fresh native run is
+still required and static tests do not supply runtime qualification.
+
+The validated candidate remains `passed: false` and `qualified: false` while
+the outer container exists. The root parent must first record exact removal and
+absence of `symbi-landlock-qemu`. It then retains only the fixed public path
+allowlist through held, no-follow descriptors, excludes and rechecks the three
+fixed private names, and compares every retained byte count and SHA-256 digest
+with the pre-retention validation. A link, hard link, unexpected path, mutation,
+private cleanup residue or retention error leaves both claims false. Only that
+root-parent step can finalize the native qualification claim.
+
 The unprivileged runner retains `PrivateDevices=yes` and never sees the virtio
 report device. It atomically writes one canonical, bounded report into a new
 UID-owned spool directory. After that oneshot has stopped, a separate root relay

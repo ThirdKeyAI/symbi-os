@@ -22,7 +22,11 @@ import unittest
 from unittest import mock
 import zlib
 
-from image.atomic.hosted import LANDLOCK_PARENT_LIMITS, run_hosted_command
+from image.atomic.hosted import (LANDLOCK_PARENT_LIMITS,
+                                 _landlock_promotion_ready,
+                                 _retain_public_evidence,
+                                 run_hosted_command)
+from image import evidence_retention as retention
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification import landlock as landlock_driver
 from image.qualification.boot import (FW_CFG_FILE_SLOTS,
@@ -61,6 +65,9 @@ from image.qualification.report_relay import (FAILURE_INVALID_REPORT,
                                               relay_once,
                                               validate_report as validate_relay_report)
 from image.qualification.hosted import (QUALIFICATION_FILES,
+                                        SUCCESS_RETAINED_PATHS,
+                                        _binding,
+                                        _retain_bounded_output,
                                         retain_deferred_landlock_output,
                                         validate_landlock_controller_result,
                                         validate_source_checkout)
@@ -207,6 +214,245 @@ class HostedLandlock(unittest.TestCase):
         expected = self.expected()
         return build_bindings(expected, "f" * 64, "1" * 64,
                               "2" * 64, "3" * 64)
+
+    def outer_runtime_driver_hashes(self):
+        names = (
+            "test-landlock-platform.py", "test-landlock-release.py",
+            "test-landlock-onboarding.py", "test-filesystem-grants.py",
+            "test-source-broker.py", "test-git-source.py",
+            "test-landlock-managed.py", "test-intake-actions.py",
+            "test-containment-evidence.py", "verify-containment-evidence.py",
+            "test-containment-evidence-integrity.py",
+            "test-containment-lifecycle.py", "verify-containment-lifecycle.py",
+            "test-containment-lifecycle-integrity.py",
+            "test-external-effect-recovery.py",
+            "verify-external-effect-recovery.py",
+            "test-external-effect-integrity.py",
+        )
+        return {name: hashlib.sha256(name.encode()).hexdigest() for name in names}
+
+    def outer_topology(self):
+        return validate_qmp_block_topology([
+            {"device": "symbi-atomic-root", "qdev": ROOT_BACKEND_QDEV,
+             "inserted": {"file": "/output/guest.qcow2", "drv": "qcow2",
+                          "ro": False, "backing_file": "/inputs/atomic.raw"}},
+            {"device": "symbi-qualification-source",
+             "qdev": SOURCE_BACKEND_QDEV,
+             "inserted": {"file": "/inputs/source.raw", "drv": "raw",
+                          "ro": True}},
+        ], 1, -1)
+
+    def outer_landlock_fixture(self, directory, artifact_mutator=None):
+        output = Path(directory) / "output"
+        evidence = output / "evidence"
+        output.mkdir(mode=0o700)
+        evidence.mkdir(mode=0o700)
+        for name in ("prepare-overlay.log", "progress.jsonl", "qemu.log",
+                     "serial.log"):
+            (output / name).write_bytes(b"")
+            (output / name).chmod(0o600)
+        expected = {"schema": 1, **self.expected(), "minimum_landlock_abi": 6}
+        expected["source_disk"] = {
+            "bytes": 2 * 1024**3, "sha256": "9" * 64,
+            **expected["source_disk"],
+        }
+        input_hashes = {name: hashlib.sha256(name.encode()).hexdigest()
+                        for name in {*QUALIFICATION_FILES, "expected.json"}}
+        expected_raw = (json.dumps(expected, sort_keys=True) + "\n").encode()
+        input_hashes["expected.json"] = hashlib.sha256(expected_raw).hexdigest()
+        runtime = self.outer_runtime_driver_hashes()
+        binary = expected["binary_sha256"]
+
+        def encoded(value):
+            return (json.dumps(value, indent=2) + "\n").encode()
+
+        image_ref = expected["image_ref"]
+        bootc = {"status": {"booted": {"incompatible": False,
+                 "ostree": {"checksum": "e" * 64}, "image": {
+                 "imageDigest": image_ref.split("@", 1)[1],
+                 "image": {"image": image_ref, "transport": "registry",
+                           "signature": "containerPolicy"}}}}}
+        direct = {
+            "onboarding": {"success": True, "sha256": binary,
+                           "checks": [f"check-{number}" for number in range(13)]},
+            "files": {"passed": True, "binary_sha256": binary,
+                      "driver_sha256": runtime["test-filesystem-grants.py"],
+                      "cases": [{"name": name, "passed": True} for name in
+                                ("granted", "undeclared", "parser", "oversize",
+                                 "existing", "symlink", "nested", "descendant",
+                                 "substitution", "no_read_root", "no_write_root")]},
+            "source": {"passed": True, "binary_sha256": binary,
+                       "driver_sha256": runtime["test-source-broker.py"],
+                       "cases": [{"name": name, "passed": True} for name in
+                                 ("read", "list", "grep", "traversal", "symlink",
+                                  "hardlink", "no_ceiling", "denied", "scratch")],
+                       "remaining_workers": [], "remaining_leases": []},
+            "git": {"passed": True, "binary_sha256": binary,
+                    "driver_sha256": runtime["test-git-source.py"],
+                    "cases": [{"name": name, "passed": True} for name in
+                              ("log", "diff", "snapshot", "capacity", "crash")],
+                    "remaining_workers": [], "remaining_leases": []},
+            "managed": {"passed": True, "binary_sha256": binary,
+                        "driver_sha256": runtime["test-landlock-managed.py"],
+                        "cases": [{"name": name, "passed": True, "exit_code": 0,
+                                   "provider_requests": [{}, {}],
+                                   "journal": {"sha256": digit * 64,
+                                               "public_key": key * 64}}
+                                  for name, digit, key in
+                                  (("allowed", "1", "2"),
+                                   ("denied", "3", "4"))]},
+            "actions": {"status": "completed", "binary_sha256": binary,
+                        "driver_sha256": runtime["test-intake-actions.py"],
+                        "synthetic_provider": True,
+                        "checks": [f"action-{number}" for number in range(8)],
+                        "runs": [{"name": name} for name in
+                                 ("acceptance", "approved", "denied", "unattended",
+                                  "pending", "crashed", "recovered")],
+                        "proxy_errors": []},
+        }
+        manifests = {name: hashlib.sha256((name + "-manifest").encode()).hexdigest()
+                     for name in ("broker", "lifecycle", "external-effects")}
+        verification = {
+            "broker": {"passed": True, "complete_suite": True, "cases": 19,
+                       "runtime_source": expected["source_revision"],
+                       "binary_sha256": binary, "manifest_sha256": manifests["broker"]},
+            "lifecycle": {"passed": True, "complete_suite": True, "cases": 11,
+                          "runs": 15, "provider_requests": 12,
+                          "binary_sha256": binary,
+                          "manifest_sha256": manifests["lifecycle"]},
+            "external-effects": {"passed": True, "complete_suite": True,
+                                 "cases": 5, "receiver_effects": 5,
+                                 "binary_sha256": binary,
+                                 "manifest_sha256": manifests["external-effects"]},
+        }
+        integrity = {
+            "broker": {"passed": True, "original_cases": 19,
+                       "rejected": ["changed_signature", "forged_receiver_hash",
+                                    "missing_trial", "false_success",
+                                    "incomplete_journal"]},
+            "lifecycle": {"passed": True, "original_cases": 11,
+                          "rejected": ["missing_case", "substituted_effect",
+                                       "substituted_approval", "incomplete_journal"],
+                          "optimization_refused": True},
+            "external-effects": {"passed": True, "original_cases": 5,
+                                 "rejected": ["missing_case", "receiver_substitution",
+                                              "approval_substitution",
+                                              "resolution_substitution",
+                                              "resolution_signature"],
+                                 "optimization_refused": True},
+        }
+        driver_names = {
+            "onboarding": "test-landlock-onboarding.py",
+            "files": "test-filesystem-grants.py",
+            "source": "test-source-broker.py", "git": "test-git-source.py",
+            "managed": "test-landlock-managed.py", "actions": "test-intake-actions.py",
+        }
+        evidence_names = {
+            "broker": ("test-containment-evidence.py", "verify-containment-evidence.py",
+                       "test-containment-evidence-integrity.py"),
+            "lifecycle": ("test-containment-lifecycle.py",
+                          "verify-containment-lifecycle.py",
+                          "test-containment-lifecycle-integrity.py"),
+            "external-effects": ("test-external-effect-recovery.py",
+                                 "verify-external-effect-recovery.py",
+                                 "test-external-effect-integrity.py"),
+        }
+        artifacts = {
+            "bootc-before.json": encoded(bootc), "bootc-after.json": encoded(bootc),
+            "platform.json": encoded({
+                "passed": True, "qualified": True, "expected": "usable",
+                "binary_sha256": binary, "landlock_abi": 6,
+                "cleanup_confirmed": True, "binary_unchanged": True,
+                "policy_unchanged": True,
+                "driver_sha256": runtime["test-landlock-platform.py"],
+                "machine": "x86_64",
+                "distribution": ('ID=secureblue\nID_LIKE=fedora\nVERSION_ID=45\n'
+                                 'VARIANT_ID=sericea-main-hardened\n'
+                                 'IMAGE_ID=sericea-main-hardened\n')}),
+            "platform.log": b"platform fixture\n",
+            "release-driver.log": b"release fixture\n",
+        }
+        rows = []
+        for name, detail in direct.items():
+            raw = encoded(detail)
+            artifacts[f"release/{name}.json"] = raw
+            artifacts[f"release/{name}.log"] = (name + " fixture\n").encode()
+            driver = driver_names[name]
+            rows.append({"name": name, "driver": driver,
+                         "driver_sha256": runtime[driver], "passed": True,
+                         "exit_code": 0,
+                         "report_sha256": hashlib.sha256(raw).hexdigest()})
+        for name, (driver, verifier, checker) in evidence_names.items():
+            artifacts[f"release/{name}.log"] = (name + " fixture\n").encode()
+            artifacts[f"release/{name}-verification.json"] = encoded(verification[name])
+            artifacts[f"release/{name}-integrity.json"] = encoded(integrity[name])
+            rows.append({"name": name, "driver": driver,
+                         "driver_sha256": runtime[driver],
+                         "verifier_sha256": runtime[verifier],
+                         "integrity_sha256": runtime[checker],
+                         "passed": True, "exit_code": 0,
+                         "verification_exit_code": 0, "integrity_exit_code": 0,
+                         "manifest_sha256": manifests[name]})
+        release = {"passed": True, "profile": "full-linux", "dirty": False,
+                   "sha": expected["source_revision"], "binary_sha256": binary,
+                   "binary_unchanged": True,
+                   "driver_sha256": runtime["test-landlock-release.py"],
+                   "cases": rows}
+        artifacts["release/qualification.json"] = encoded(release)
+        vertical = landlock_driver.validate_vertical_slice(
+            release, direct["managed"], verification["external-effects"],
+            integrity["external-effects"], binary,
+            {"managed": runtime["test-landlock-managed.py"],
+             "external_effects": runtime["test-external-effect-recovery.py"],
+             "external_effects_verifier": runtime["verify-external-effect-recovery.py"],
+             "external_effects_integrity": runtime["test-external-effect-integrity.py"]})
+        artifacts["vertical-slice.json"] = encoded(vertical)
+        if artifact_mutator is not None:
+            artifact_mutator(artifacts)
+
+        report = self.report()
+        report.update(expected_sha256=input_hashes["expected.json"],
+                      runner_sha256=input_hashes["guest.py"],
+                      driver_sha256=input_hashes["landlock.py"],
+                      validator_sha256=input_hashes["vertical_slice.py"])
+        report["summary"] = {"passed": True, "qualified": True,
+                             "public_reports": {name: hashlib.sha256(raw).hexdigest()
+                                                for name, raw in artifacts.items()}}
+        report["artifacts"] = {}
+        for name, raw in artifacts.items():
+            compressed = zlib.compress(raw, level=9)
+            report["artifacts"][name] = {
+                "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                "zlib_bytes": len(compressed),
+                "zlib_base64": base64.b64encode(compressed).decode()}
+            target = evidence / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.parent.chmod(0o700)
+            target.write_bytes(raw)
+            target.chmod(0o600)
+        summary_path = evidence / "summary.json"
+        summary_path.write_text(json.dumps(report["summary"], indent=2) + "\n")
+        summary_path.chmod(0o600)
+        report_path = output / "report.json"
+        report_path.write_text(json.dumps(report, sort_keys=True) + "\n")
+        report_path.chmod(0o600)
+        controller = {
+            "schema": 1, "passed": True, "guest_booted": True,
+            "qualification_qualified": True, "os_qualified": False,
+            "release_qualified": False, "source_revision": expected["source_revision"],
+            "binary_sha256": binary, "landlock_abi": 6,
+            "inputs": {name: input_hashes[name] for name in
+                       ("guest.py", "landlock.py", "vertical_slice.py", "expected.json")},
+            "source_disk": expected["source_disk"], "block_topology": self.outer_topology(),
+            "exit_code": 0, "public_reports": report["summary"]["public_reports"],
+            "child_cleanup": {"exit_proven": True, "errors": []},
+            "qmp_cleanup": {"removed": True, "errors": []},
+            "overlay_cleanup": {"removed": True, "errors": []},
+        }
+        result_path = output / "result.json"
+        result_path.write_text(json.dumps(controller, indent=2) + "\n")
+        result_path.chmod(0o600)
+        return output, expected, input_hashes, runtime
 
     def block_identity_fixture(self):
         row = lambda name, serial, major_minor, read_only: {
@@ -1741,36 +1987,123 @@ class HostedLandlock(unittest.TestCase):
             retain_qmp_topology_failure({}, caught.exception)
 
     def test_host_acceptance_requires_exact_qmp_boot_topology(self):
-        source_revision = "a" * 40
-        binary_sha256 = "b" * 64
-        topology = validate_qmp_block_topology([
-            {"device": "symbi-atomic-root", "qdev": ROOT_BACKEND_QDEV,
-             "inserted": {"file": "/output/guest.qcow2", "drv": "qcow2",
-                          "ro": False, "backing_file": "/inputs/atomic.raw"}},
-            {"device": "symbi-qualification-source",
-             "qdev": SOURCE_BACKEND_QDEV,
-             "inserted": {"file": "/inputs/source.raw", "drv": "raw",
-                          "ro": True}},
-        ], 1, -1)
-        controller = {"passed": True, "qualification_qualified": True,
-                      "source_revision": source_revision,
-                      "binary_sha256": binary_sha256,
-                      "block_topology": topology}
-        self.assertIsNone(validate_landlock_controller_result(
-            0, controller, source_revision, binary_sha256))
-        mutations = (
-            ("exit", 1, controller),
-            ("bool exit", False, controller),
-            ("missing topology", 0, {key: value for key, value in controller.items()
-                                     if key != "block_topology"}),
-            ("wrong topology", 0, {**controller, "block_topology": {
-                **topology, "strict_boot": False}}),
-            ("unqualified", 0, {**controller, "qualification_qualified": False}),
-        )
-        for name, exit_code, changed in mutations:
-            with self.subTest(name=name), self.assertRaises(ValueError):
+        with tempfile.TemporaryDirectory() as directory:
+            output, expected, inputs, runtime = self.outer_landlock_fixture(directory)
+            proof = validate_landlock_controller_result(
+                0, output, expected, inputs, runtime)
+            self.assertEqual(proof["landlock_abi"], 6)
+            self.assertEqual(set(proof["public_reports"]),
+                             set(json.loads((output / "result.json").read_text())[
+                                 "public_reports"]))
+            self.assertEqual(set(proof["retention_bindings"]),
+                             set(SUCCESS_RETAINED_PATHS))
+            for name, binding in proof["retention_bindings"].items():
+                self.assertEqual(binding, _binding((output / name).read_bytes()))
+            controller = json.loads((output / "result.json").read_text())
+            cases = (
+                ("exit", 1, controller),
+                ("bool exit", False, controller),
+                ("missing topology", 0,
+                 {key: value for key, value in controller.items()
+                  if key != "block_topology"}),
+                ("wrong topology", 0, {**controller, "block_topology": {
+                    **controller["block_topology"], "strict_boot": False}}),
+                ("unqualified", 0, {**controller,
+                                    "qualification_qualified": False}),
+            )
+            for name, exit_code, changed in cases:
+                with self.subTest(name=name):
+                    (output / "result.json").write_text(
+                        json.dumps(changed, indent=2) + "\n")
+                    with self.assertRaises(ValueError):
+                        validate_landlock_controller_result(
+                            exit_code, output, expected, inputs, runtime)
+            (output / "result.json").write_text(
+                json.dumps(controller, indent=2) + "\n")
+
+    def test_outer_landlock_proof_rejects_forged_summary_without_reports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, expected, inputs, runtime = self.outer_landlock_fixture(directory)
+            shutil.rmtree(output / "evidence")
+            (output / "report.json").unlink()
+            controller = json.loads((output / "result.json").read_text())
+            controller.update(passed=True, qualification_qualified=True)
+            (output / "result.json").write_text(
+                json.dumps(controller, indent=2) + "\n")
+            with self.assertRaises(ValueError):
                 validate_landlock_controller_result(
-                    exit_code, changed, source_revision, binary_sha256)
+                    0, output, expected, inputs, runtime)
+
+    def test_outer_landlock_proof_rejects_altered_omitted_and_extra_reports(self):
+        def omitted(artifacts):
+            artifacts.pop("release/managed.json")
+
+        def extra(artifacts):
+            artifacts["release/unexpected.json"] = b'{"passed":true}\n'
+
+        for name, mutator in (("omitted", omitted), ("extra", extra)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                output, expected, inputs, runtime = self.outer_landlock_fixture(
+                    directory, mutator)
+                with self.assertRaises(ValueError):
+                    validate_landlock_controller_result(
+                        0, output, expected, inputs, runtime)
+        with tempfile.TemporaryDirectory() as directory:
+            output, expected, inputs, runtime = self.outer_landlock_fixture(directory)
+            (output / "evidence/platform.json").write_bytes(b'{"passed":false}\n')
+            with self.assertRaises(ValueError):
+                validate_landlock_controller_result(
+                    0, output, expected, inputs, runtime)
+
+    def test_outer_landlock_proof_rederives_source_drivers_and_test_counts(self):
+        def changed_release(field, value):
+            def mutate(artifacts):
+                release = json.loads(artifacts["release/qualification.json"])
+                if field == "source":
+                    release["sha"] = value
+                elif field == "driver":
+                    release["cases"][0]["driver_sha256"] = value
+                artifacts["release/qualification.json"] = (
+                    json.dumps(release, indent=2) + "\n").encode()
+            return mutate
+
+        def changed_count(artifacts):
+            path = "release/external-effects-verification.json"
+            report = json.loads(artifacts[path])
+            report["cases"] = 4
+            artifacts[path] = (json.dumps(report, indent=2) + "\n").encode()
+
+        for name, mutator in (
+                ("source", changed_release("source", "0" * 40)),
+                ("driver", changed_release("driver", "0" * 64)),
+                ("count", changed_count)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                output, expected, inputs, runtime = self.outer_landlock_fixture(
+                    directory, mutator)
+                with self.assertRaises(ValueError):
+                    validate_landlock_controller_result(
+                        0, output, expected, inputs, runtime)
+
+    def test_outer_landlock_proof_binds_controller_inputs_and_report_claims(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, expected, inputs, runtime = self.outer_landlock_fixture(directory)
+            controller = json.loads((output / "result.json").read_text())
+            mutations = {
+                "input": {**controller, "inputs": {
+                    **controller["inputs"], "guest.py": "0" * 64}},
+                "source disk": {**controller, "source_disk": {
+                    **controller["source_disk"], "uuid": "changed"}},
+                "ABI": {**controller, "landlock_abi": 7},
+                "public report": {**controller, "public_reports": {
+                    **controller["public_reports"], "platform.json": "0" * 64}},
+            }
+            for name, changed in mutations.items():
+                with self.subTest(name=name):
+                    (output / "result.json").write_text(
+                        json.dumps(changed, indent=2) + "\n")
+                    with self.assertRaises(ValueError):
+                        validate_landlock_controller_result(
+                            0, output, expected, inputs, runtime)
 
     def test_unique_json_rejects_constants_and_duplicate_keys(self):
         for constant in ("NaN", "Infinity", "-Infinity"):
@@ -1974,6 +2307,7 @@ class HostedLandlock(unittest.TestCase):
             evidence.mkdir(mode=0o700)
             (evidence / "result.json").write_text(json.dumps({
                 "passed": False,
+                "qualified": False,
                 "retention_deferred_until_outer_container_absence": True,
             }))
             (source / "result.json").write_text('{"passed":false}\n')
@@ -1984,7 +2318,10 @@ class HostedLandlock(unittest.TestCase):
             (source / "report.raw").write_bytes(b'{"unexpected_private":"secret"}\n')
             with socket.socket(socket.AF_UNIX) as channel:
                 channel.bind(str(source / "qmp.sock"))
-                retained = retain_deferred_landlock_output(source, evidence)
+                retained = retain_deferred_landlock_output(
+                    source, evidence, {
+                        "symbi-landlock-qemu": {
+                            "removed": True, "absent": True}})
             self.assertTrue(retained["attempted"])
             self.assertEqual(retained["bytes"], expected_bytes)
             self.assertEqual(set(retained["cleanup_residue"]),
@@ -1995,9 +2332,291 @@ class HostedLandlock(unittest.TestCase):
             self.assertFalse((destination / "qmp.sock").exists())
             self.assertFalse((destination / "report.raw").exists())
             outer = json.loads((evidence / "result.json").read_text())
+            self.assertFalse(outer["passed"])
+            self.assertFalse(outer["qualified"])
             self.assertTrue(outer["outer_container_absence_proven"])
             self.assertFalse(
                 outer["retention_deferred_until_outer_container_absence"])
+
+    def test_landlock_retention_rejects_linked_source_and_destination_paths(self):
+        def source_final(root):
+            outside = root / "outside.json"
+            outside.write_bytes(b'{}\n')
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").symlink_to(outside)
+            return source, root / "retained", outside
+
+        def source_parent(root):
+            source = root / "real-source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b'{}\n')
+            linked = root / "linked-source"
+            linked.symlink_to(source, target_is_directory=True)
+            return linked, root / "retained", None
+
+        def destination_final(root):
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b'{}\n')
+            outside = root / "outside"
+            outside.write_bytes(b"unchanged")
+            target = root / "retained"
+            target.symlink_to(outside)
+            return source, target, outside
+
+        def destination_parent(root):
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b'{}\n')
+            real = root / "real-parent"
+            real.mkdir()
+            linked = root / "linked-parent"
+            linked.symlink_to(real, target_is_directory=True)
+            return source, linked / "retained", None
+
+        for label, prepare in (("source final", source_final),
+                               ("source parent", source_parent),
+                               ("destination final", destination_final),
+                               ("destination parent", destination_parent)):
+            with self.subTest(label=label), \
+                    tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, destination, outside = prepare(root)
+                original = outside.read_bytes() if outside is not None else None
+                with self.assertRaises((OSError, ValueError)):
+                    _retain_bounded_output(source, destination)
+                if outside is not None:
+                    self.assertEqual(outside.read_bytes(), original)
+                if label != "destination final":
+                    self.assertFalse(destination.exists())
+
+    def test_landlock_retention_rejects_hardlink_and_public_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            result = source / "result.json"
+            result.write_bytes(b'{}\n')
+            os.link(result, root / "second-link")
+            with self.assertRaises(ValueError):
+                _retain_bounded_output(source, root / "retained")
+            self.assertFalse((root / "retained").exists())
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            changing = source / "result.json"
+            changing.write_bytes(b"original")
+            real_read = retention.os.read
+            changed = False
+
+            def append_after_read(descriptor, maximum):
+                nonlocal changed
+                raw = real_read(descriptor, maximum)
+                if raw and not changed:
+                    changed = True
+                    with changing.open("ab") as stream:
+                        stream.write(b"changed")
+                return raw
+
+            with mock.patch.object(
+                    retention.os, "read", side_effect=append_after_read), \
+                    self.assertRaises(ValueError):
+                _retain_bounded_output(source, root / "retained")
+            self.assertFalse((root / "retained").exists())
+
+    def test_landlock_retention_rechecks_excluded_private_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b"public")
+            private = source / "guest.qcow2"
+            private.write_bytes(b"private")
+            real_read = retention.os.read
+            changed = False
+
+            def mutate_private_after_public_read(descriptor, maximum):
+                nonlocal changed
+                raw = real_read(descriptor, maximum)
+                if raw and not changed:
+                    changed = True
+                    with private.open("ab") as stream:
+                        stream.write(b"changed")
+                return raw
+
+            with mock.patch.object(
+                    retention.os, "read",
+                    side_effect=mutate_private_after_public_read), \
+                    self.assertRaisesRegex(ValueError, "Excluded evidence changed"):
+                _retain_bounded_output(source, root / "retained")
+            self.assertFalse((root / "retained").exists())
+
+    def test_landlock_retention_binding_matches_exact_retained_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            result = source / "result.json"
+            original = b'{"passed":false}\n'
+            result.write_bytes(original)
+            expected = {"result.json": _binding(original)}
+            retained = _retain_bounded_output(
+                source, root / "retained", expected)
+            self.assertEqual(retained["public_files"], expected)
+            self.assertEqual((root / "retained/result.json").read_bytes(),
+                             original)
+
+            result.write_bytes(b'{"passed":true}\n')
+            with self.assertRaisesRegex(
+                    ValueError, "differs from validated bytes"):
+                _retain_bounded_output(source, root / "changed", expected)
+            self.assertFalse((root / "changed").exists())
+
+    def test_wrapper_late_parent_failure_removes_exact_retained_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b'{}\n')
+            with mock.patch.object(
+                    retention, "_recheck_directory_path",
+                    side_effect=(None, ValueError("late parent change"))), \
+                    self.assertRaisesRegex(ValueError, "late parent change"):
+                _retain_bounded_output(source, root / "retained")
+            self.assertFalse((root / "retained").exists())
+
+    def test_failure_retention_rejects_unexpected_public_filename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": False, "qualified": False,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            (source / "result.json").write_bytes(b'{}\n')
+            (source / "private-copy.txt").write_bytes(b"must not upload")
+            with self.assertRaisesRegex(ValueError, "unexpected public file"):
+                retain_deferred_landlock_output(source, evidence, {
+                    "symbi-landlock-qemu": {
+                        "removed": True, "absent": True}})
+            self.assertFalse((evidence / "guest").exists())
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertFalse(observed["passed"])
+            self.assertFalse(observed["qualified"])
+
+    def test_outer_absence_precedes_any_landlock_retention(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": True, "qualified": True,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            with mock.patch(
+                    "image.qualification.hosted._retain_bounded_output") as copy, \
+                    self.assertRaisesRegex(ValueError, "absence is not proven"):
+                retain_deferred_landlock_output(source, evidence, {
+                    "symbi-landlock-qemu": {
+                        "removed": True, "absent": False}})
+            copy.assert_not_called()
+            self.assertFalse((evidence / "guest").exists())
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertFalse(observed["passed"])
+            self.assertFalse(observed["qualified"])
+
+    def test_retention_failure_cannot_leave_a_qualified_claim(self):
+        empty = _binding(b"")
+        bindings = {name: dict(empty) for name in SUCCESS_RETAINED_PATHS}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": False, "qualified": False,
+                "candidate_validated": True,
+                "retention_bindings": bindings,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            with mock.patch(
+                    "image.qualification.hosted._retain_bounded_output",
+                    side_effect=ValueError("retention failed")), \
+                    self.assertRaisesRegex(ValueError, "retention failed"):
+                retain_deferred_landlock_output(source, evidence, {
+                    "symbi-landlock-qemu": {
+                        "removed": True, "absent": True}})
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertFalse(observed["passed"])
+            self.assertFalse(observed["qualified"])
+            self.assertIn("retention failed", observed["retention_failure"])
+
+    def test_qualification_is_finalized_only_after_bound_retention(self):
+        empty = _binding(b"")
+        bindings = {name: dict(empty) for name in SUCCESS_RETAINED_PATHS}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": False, "qualified": False,
+                "candidate_validated": True,
+                "retention_bindings": bindings,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            retained = {"bytes": 0, "cleanup_residue": {},
+                        "public_files": bindings}
+            with mock.patch(
+                    "image.qualification.hosted._retain_bounded_output",
+                    return_value=retained):
+                finalized = retain_deferred_landlock_output(
+                    source, evidence, {"symbi-landlock-qemu": {
+                        "removed": True, "absent": True}})
+            self.assertTrue(finalized["passed"])
+            self.assertTrue(finalized["qualified"])
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertTrue(observed["passed"])
+            self.assertTrue(observed["qualified"])
+            self.assertTrue(observed["outer_container_absence_proven"])
+
+    def test_required_outer_evidence_failure_blocks_landlock_promotion(self):
+        finalized = {"candidate_validated": True, "passed": True,
+                     "qualified": True}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record = {"passed": False}
+            with mock.patch(
+                    "image.atomic.hosted.retain_bounded_path",
+                    side_effect=ValueError("retention failed")):
+                retained = _retain_public_evidence(
+                    record, "guest-result", root / "source",
+                    root / "retained", required=True,
+                    max_files=1, max_directories=1, max_depth=1,
+                    max_file_bytes=1024, max_total_bytes=1024)
+            self.assertIsNone(retained)
+            self.assertEqual(record["evidence_retention_errors"], [{
+                "name": "guest-result", "error": "ValueError"}])
+            self.assertFalse(_landlock_promotion_ready(
+                record, True, True, finalized))
+
+        self.assertTrue(_landlock_promotion_ready(
+            {"passed": False}, True, True, finalized))
+        self.assertFalse(_landlock_promotion_ready(
+            {"passed": False}, False, True, finalized))
+        self.assertFalse(_landlock_promotion_ready(
+            {"passed": False, "failure": "earlier failure"},
+            True, True, finalized))
 
     def test_progress_evidence_is_bounded(self):
 

@@ -619,6 +619,20 @@ def _retain_public_evidence(
         return None
 
 
+def _landlock_promotion_ready(record,stopped,candidate_validated,finalized):
+    """Do not let the pending Landlock state erase any aggregate failure."""
+    return (
+        stopped is True
+        and candidate_validated is True
+        and isinstance(finalized,dict)
+        and finalized.get('candidate_validated') is True
+        and finalized.get('passed') is True
+        and finalized.get('qualified') is True
+        and not record.get('failure')
+        and not record.get('evidence_retention_errors')
+    )
+
+
 def main():
     qualification=os.environ.get('SYMBI_QUALIFICATION','')
     if (os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted'
@@ -676,6 +690,7 @@ def main():
         return result
     podman=None;containers=[];storage=None;storage_identity=None;disk=None;identity=None;boot_output=None;runroot=None;disk_readonly=False;signing_output=None;appliance_source_binding=None
     boot_evidence_required=False;signing_evidence_required=False
+    landlock_candidate_validated=False
     container_candidate=None;manifest_digest=None
     try:
         if qualification=='containers':
@@ -932,8 +947,14 @@ def main():
             print('Landlock qualification: starting the second offline installed-image boot',flush=True)
             record['landlock']=run_landlock(root,group,podman,image_id,disk,storage,containers,
                                             run,expected,record)
-            record['landlock_qualified']=record['landlock']['qualified'] is True
-        record['passed']=True
+            landlock_candidate_validated=(
+                record['landlock'].get('candidate_validated') is True
+                and record['landlock'].get('passed') is False
+                and record['landlock'].get('qualified') is False)
+            if not landlock_candidate_validated:
+                raise ValueError('Landlock candidate did not remain fail closed before retention')
+            record['landlock_qualified']=False
+        record['passed']=qualification!='landlock'
     except Exception as error:
         record['failure']=type(error).__name__+': '+str(error)
         raise
@@ -974,7 +995,17 @@ def main():
             from image.qualification.hosted import retain_deferred_landlock_output
             try:
                 record['landlock_outer_retention']=retain_deferred_landlock_output(
-                    storage/'landlock-output',landlock_evidence)
+                    storage/'landlock-output',landlock_evidence,record['cleanup'])
+                finalized=record['landlock_outer_retention']
+                if _landlock_promotion_ready(
+                        record,stopped,landlock_candidate_validated,finalized):
+                    record['landlock']=unique_json(
+                        (landlock_evidence/'result.json').read_bytes())
+                    record['landlock_qualified']=True
+                    record['passed']=True
+                else:
+                    record['landlock_qualified']=False
+                    record['passed']=False
             except (OSError,ValueError) as error:
                 record['landlock_outer_retention_error']=type(error).__name__+': '+str(error)
                 record['passed']=False
