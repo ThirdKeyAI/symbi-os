@@ -23,6 +23,7 @@ from unittest import mock
 import zlib
 
 from image.atomic.hosted import LANDLOCK_PARENT_LIMITS, run_hosted_command
+from image import evidence_retention as retention
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification import landlock as landlock_driver
 from image.qualification.boot import (FW_CFG_FILE_SLOTS,
@@ -61,6 +62,9 @@ from image.qualification.report_relay import (FAILURE_INVALID_REPORT,
                                               relay_once,
                                               validate_report as validate_relay_report)
 from image.qualification.hosted import (QUALIFICATION_FILES,
+                                        SUCCESS_RETAINED_PATHS,
+                                        _binding,
+                                        _retain_bounded_output,
                                         retain_deferred_landlock_output,
                                         validate_landlock_controller_result,
                                         validate_source_checkout)
@@ -240,6 +244,10 @@ class HostedLandlock(unittest.TestCase):
         evidence = output / "evidence"
         output.mkdir(mode=0o700)
         evidence.mkdir(mode=0o700)
+        for name in ("prepare-overlay.log", "progress.jsonl", "qemu.log",
+                     "serial.log"):
+            (output / name).write_bytes(b"")
+            (output / name).chmod(0o600)
         expected = {"schema": 1, **self.expected(), "minimum_landlock_abi": 6}
         expected["source_disk"] = {
             "bytes": 2 * 1024**3, "sha256": "9" * 64,
@@ -1984,6 +1992,10 @@ class HostedLandlock(unittest.TestCase):
             self.assertEqual(set(proof["public_reports"]),
                              set(json.loads((output / "result.json").read_text())[
                                  "public_reports"]))
+            self.assertEqual(set(proof["retention_bindings"]),
+                             set(SUCCESS_RETAINED_PATHS))
+            for name, binding in proof["retention_bindings"].items():
+                self.assertEqual(binding, _binding((output / name).read_bytes()))
             controller = json.loads((output / "result.json").read_text())
             cases = (
                 ("exit", 1, controller),
@@ -2292,6 +2304,7 @@ class HostedLandlock(unittest.TestCase):
             evidence.mkdir(mode=0o700)
             (evidence / "result.json").write_text(json.dumps({
                 "passed": False,
+                "qualified": False,
                 "retention_deferred_until_outer_container_absence": True,
             }))
             (source / "result.json").write_text('{"passed":false}\n')
@@ -2302,7 +2315,10 @@ class HostedLandlock(unittest.TestCase):
             (source / "report.raw").write_bytes(b'{"unexpected_private":"secret"}\n')
             with socket.socket(socket.AF_UNIX) as channel:
                 channel.bind(str(source / "qmp.sock"))
-                retained = retain_deferred_landlock_output(source, evidence)
+                retained = retain_deferred_landlock_output(
+                    source, evidence, {
+                        "symbi-landlock-qemu": {
+                            "removed": True, "absent": True}})
             self.assertTrue(retained["attempted"])
             self.assertEqual(retained["bytes"], expected_bytes)
             self.assertEqual(set(retained["cleanup_residue"]),
@@ -2313,9 +2329,263 @@ class HostedLandlock(unittest.TestCase):
             self.assertFalse((destination / "qmp.sock").exists())
             self.assertFalse((destination / "report.raw").exists())
             outer = json.loads((evidence / "result.json").read_text())
+            self.assertFalse(outer["passed"])
+            self.assertFalse(outer["qualified"])
             self.assertTrue(outer["outer_container_absence_proven"])
             self.assertFalse(
                 outer["retention_deferred_until_outer_container_absence"])
+
+    def test_landlock_retention_rejects_linked_source_and_destination_paths(self):
+        def source_final(root):
+            outside = root / "outside.json"
+            outside.write_bytes(b'{}\n')
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").symlink_to(outside)
+            return source, root / "retained", outside
+
+        def source_parent(root):
+            source = root / "real-source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b'{}\n')
+            linked = root / "linked-source"
+            linked.symlink_to(source, target_is_directory=True)
+            return linked, root / "retained", None
+
+        def destination_final(root):
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b'{}\n')
+            outside = root / "outside"
+            outside.write_bytes(b"unchanged")
+            target = root / "retained"
+            target.symlink_to(outside)
+            return source, target, outside
+
+        def destination_parent(root):
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b'{}\n')
+            real = root / "real-parent"
+            real.mkdir()
+            linked = root / "linked-parent"
+            linked.symlink_to(real, target_is_directory=True)
+            return source, linked / "retained", None
+
+        for label, prepare in (("source final", source_final),
+                               ("source parent", source_parent),
+                               ("destination final", destination_final),
+                               ("destination parent", destination_parent)):
+            with self.subTest(label=label), \
+                    tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, destination, outside = prepare(root)
+                original = outside.read_bytes() if outside is not None else None
+                with self.assertRaises((OSError, ValueError)):
+                    _retain_bounded_output(source, destination)
+                if outside is not None:
+                    self.assertEqual(outside.read_bytes(), original)
+                if label != "destination final":
+                    self.assertFalse(destination.exists())
+
+    def test_landlock_retention_rejects_hardlink_and_public_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            result = source / "result.json"
+            result.write_bytes(b'{}\n')
+            os.link(result, root / "second-link")
+            with self.assertRaises(ValueError):
+                _retain_bounded_output(source, root / "retained")
+            self.assertFalse((root / "retained").exists())
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            changing = source / "result.json"
+            changing.write_bytes(b"original")
+            real_read = retention.os.read
+            changed = False
+
+            def append_after_read(descriptor, maximum):
+                nonlocal changed
+                raw = real_read(descriptor, maximum)
+                if raw and not changed:
+                    changed = True
+                    with changing.open("ab") as stream:
+                        stream.write(b"changed")
+                return raw
+
+            with mock.patch.object(
+                    retention.os, "read", side_effect=append_after_read), \
+                    self.assertRaises(ValueError):
+                _retain_bounded_output(source, root / "retained")
+            self.assertFalse((root / "retained").exists())
+
+    def test_landlock_retention_rechecks_excluded_private_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b"public")
+            private = source / "guest.qcow2"
+            private.write_bytes(b"private")
+            real_read = retention.os.read
+            changed = False
+
+            def mutate_private_after_public_read(descriptor, maximum):
+                nonlocal changed
+                raw = real_read(descriptor, maximum)
+                if raw and not changed:
+                    changed = True
+                    with private.open("ab") as stream:
+                        stream.write(b"changed")
+                return raw
+
+            with mock.patch.object(
+                    retention.os, "read",
+                    side_effect=mutate_private_after_public_read), \
+                    self.assertRaisesRegex(ValueError, "Excluded evidence changed"):
+                _retain_bounded_output(source, root / "retained")
+            self.assertFalse((root / "retained").exists())
+
+    def test_landlock_retention_binding_matches_exact_retained_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            result = source / "result.json"
+            original = b'{"passed":false}\n'
+            result.write_bytes(original)
+            expected = {"result.json": _binding(original)}
+            retained = _retain_bounded_output(
+                source, root / "retained", expected)
+            self.assertEqual(retained["public_files"], expected)
+            self.assertEqual((root / "retained/result.json").read_bytes(),
+                             original)
+
+            result.write_bytes(b'{"passed":true}\n')
+            with self.assertRaisesRegex(
+                    ValueError, "differs from validated bytes"):
+                _retain_bounded_output(source, root / "changed", expected)
+            self.assertFalse((root / "changed").exists())
+
+    def test_wrapper_late_parent_failure_removes_exact_retained_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "result.json").write_bytes(b'{}\n')
+            with mock.patch.object(
+                    retention, "_recheck_directory_path",
+                    side_effect=(None, ValueError("late parent change"))), \
+                    self.assertRaisesRegex(ValueError, "late parent change"):
+                _retain_bounded_output(source, root / "retained")
+            self.assertFalse((root / "retained").exists())
+
+    def test_failure_retention_rejects_unexpected_public_filename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": False, "qualified": False,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            (source / "result.json").write_bytes(b'{}\n')
+            (source / "private-copy.txt").write_bytes(b"must not upload")
+            with self.assertRaisesRegex(ValueError, "unexpected public file"):
+                retain_deferred_landlock_output(source, evidence, {
+                    "symbi-landlock-qemu": {
+                        "removed": True, "absent": True}})
+            self.assertFalse((evidence / "guest").exists())
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertFalse(observed["passed"])
+            self.assertFalse(observed["qualified"])
+
+    def test_outer_absence_precedes_any_landlock_retention(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": True, "qualified": True,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            with mock.patch(
+                    "image.qualification.hosted._retain_bounded_output") as copy, \
+                    self.assertRaisesRegex(ValueError, "absence is not proven"):
+                retain_deferred_landlock_output(source, evidence, {
+                    "symbi-landlock-qemu": {
+                        "removed": True, "absent": False}})
+            copy.assert_not_called()
+            self.assertFalse((evidence / "guest").exists())
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertFalse(observed["passed"])
+            self.assertFalse(observed["qualified"])
+
+    def test_retention_failure_cannot_leave_a_qualified_claim(self):
+        empty = _binding(b"")
+        bindings = {name: dict(empty) for name in SUCCESS_RETAINED_PATHS}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": False, "qualified": False,
+                "candidate_validated": True,
+                "retention_bindings": bindings,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            with mock.patch(
+                    "image.qualification.hosted._retain_bounded_output",
+                    side_effect=ValueError("retention failed")), \
+                    self.assertRaisesRegex(ValueError, "retention failed"):
+                retain_deferred_landlock_output(source, evidence, {
+                    "symbi-landlock-qemu": {
+                        "removed": True, "absent": True}})
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertFalse(observed["passed"])
+            self.assertFalse(observed["qualified"])
+            self.assertIn("retention failed", observed["retention_failure"])
+
+    def test_qualification_is_finalized_only_after_bound_retention(self):
+        empty = _binding(b"")
+        bindings = {name: dict(empty) for name in SUCCESS_RETAINED_PATHS}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": False, "qualified": False,
+                "candidate_validated": True,
+                "retention_bindings": bindings,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            retained = {"bytes": 0, "cleanup_residue": {},
+                        "public_files": bindings}
+            with mock.patch(
+                    "image.qualification.hosted._retain_bounded_output",
+                    return_value=retained):
+                finalized = retain_deferred_landlock_output(
+                    source, evidence, {"symbi-landlock-qemu": {
+                        "removed": True, "absent": True}})
+            self.assertTrue(finalized["passed"])
+            self.assertTrue(finalized["qualified"])
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertTrue(observed["passed"])
+            self.assertTrue(observed["qualified"])
+            self.assertTrue(observed["outer_container_absence_proven"])
 
     def test_progress_evidence_is_bounded(self):
 

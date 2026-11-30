@@ -308,6 +308,15 @@ internally mismatched reports fail before evidence is marked qualified. These
 checks authenticate and cross-check the reported run; a fresh native run is
 still required and static tests do not supply runtime qualification.
 
+The validated candidate remains `passed: false` and `qualified: false` while
+the outer container exists. The root parent must first record exact removal and
+absence of `symbi-landlock-qemu`. It then retains only the fixed public path
+allowlist through held, no-follow descriptors, excludes and rechecks the three
+fixed private names, and compares every retained byte count and SHA-256 digest
+with the pre-retention validation. A link, hard link, unexpected path, mutation,
+private cleanup residue or retention error leaves both claims false. Only that
+root-parent step can finalize the native qualification claim.
+
 The unprivileged runner retains `PrivateDevices=yes` and never sees the virtio
 report device. It atomically writes one canonical, bounded report into a new
 UID-owned spool directory. After that oneshot has stopped, a separate root relay

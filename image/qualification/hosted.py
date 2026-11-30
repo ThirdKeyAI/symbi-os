@@ -12,6 +12,7 @@ import subprocess
 import tomllib
 import uuid
 
+from image.evidence_retention import retain_bounded_path
 from image.qualification.hosted_process import TIMEOUT_SECONDS
 from image.qualification.boot import (unique_json, validate_guest_report,
                                       validate_qmp_topology_record)
@@ -91,6 +92,21 @@ REQUIRED_PUBLIC_REPORTS = frozenset({
       for suffix in ("json", "log")),
     *(f"release/{name}{suffix}" for name in EVIDENCE_SUITES
       for suffix in (".log", "-verification.json", "-integrity.json")),
+})
+RETAINED_TOP_FILES = {
+    "prepare-overlay.log": 20 * 1024 * 1024,
+    "progress.jsonl": 1024 * 1024,
+    "qemu.log": 20 * 1024 * 1024,
+    "report.json": MAX_REPORT_BYTES,
+    "result.json": 1024 * 1024,
+    "serial.log": 20 * 1024 * 1024,
+}
+PRIVATE_OUTPUT_NAMES = frozenset({"guest.qcow2", "qmp.sock", "report.raw"})
+MAX_RETAINED_BYTES = 40 * 1024 * 1024
+SUCCESS_RETAINED_PATHS = frozenset({
+    *RETAINED_TOP_FILES,
+    "evidence/summary.json",
+    *("evidence/" + name for name in REQUIRED_PUBLIC_REPORTS),
 })
 
 
@@ -240,50 +256,59 @@ def prepare_source_disk(source, expected_revision, storage, run):
     return disk, result
 
 
-def _copy_bounded_output(source, destination):
-    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+def _retained_maximum(relative):
+    if relative in RETAINED_TOP_FILES:
+        return RETAINED_TOP_FILES[relative]
+    if relative.startswith("evidence/"):
+        return MAX_ARTIFACT_BYTES
+    raise ValueError("unexpected retained Landlock evidence path")
+
+
+def _binding(raw):
+    return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def _validate_retention_bindings(bindings, *, exact=None):
+    if (not isinstance(bindings, dict)
+            or exact is not None and set(bindings) != set(exact)):
+        raise ValueError("Landlock retained-byte binding inventory differs")
     total = 0
-    residue = {}
-    for path in sorted(source.rglob("*")):
-        relative = path.relative_to(source)
-        info = path.lstat()
-        if relative.parts[0] in {"guest.qcow2", "qmp.sock", "report.raw"}:
-            if len(relative.parts) == 1:
-                kind = ("regular" if stat.S_ISREG(info.st_mode) else
-                        "socket" if stat.S_ISSOCK(info.st_mode) else
-                        "directory" if stat.S_ISDIR(info.st_mode) else "unexpected")
-                residue[relative.name] = {
-                    "type": kind, "device": info.st_dev, "inode": info.st_ino,
-                    "mode": stat.S_IMODE(info.st_mode), "uid": info.st_uid,
-                    "gid": info.st_gid, "links": info.st_nlink,
-                    "bytes": info.st_size,
-                }
-            continue
-        if stat.S_ISDIR(info.st_mode):
-            (destination / relative).mkdir(mode=0o700, exist_ok=True)
-            continue
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 20 * 1024 * 1024):
-            raise ValueError("unsafe hosted qualification output")
-        total += info.st_size
-        if total > 40 * 1024 * 1024:
-            raise ValueError("hosted qualification output exceeded its retained bound")
-        target = destination / relative
-        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-    return {"bytes": total, "cleanup_residue": residue}
+    for relative, binding in bindings.items():
+        path = PurePosixPath(relative)
+        maximum = _retained_maximum(relative)
+        if (path.is_absolute() or not path.parts
+                or any(part in ("", ".", "..") for part in path.parts)
+                or not isinstance(binding, dict)
+                or set(binding) != {"bytes", "sha256"}
+                or type(binding["bytes"]) is not int
+                or not 0 <= binding["bytes"] <= maximum
+                or not _digest_value(binding["sha256"])):
+            raise ValueError("Landlock retained-byte binding differs")
+        total += binding["bytes"]
+    if total > MAX_RETAINED_BYTES:
+        raise ValueError("Landlock retained-byte bindings exceed their bound")
+    return total
 
 
-def _controller_exit_proven(output):
-    path = Path(output) / "result.json"
-    try:
-        info = path.lstat()
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or info.st_size > 1024 * 1024):
-            return False
-        result = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return False
-    return result.get("child_cleanup", {}).get("exit_proven") is True
+def _retain_bounded_output(source, destination, expected_bindings=None):
+    """Retain fixed public paths through descriptors after outer absence."""
+    source, destination = Path(source), Path(destination)
+    expected = None
+    if expected_bindings is not None:
+        expected = dict(expected_bindings)
+        _validate_retention_bindings(expected)
+    retained = retain_bounded_path(
+        source, destination,
+        max_files=128, max_directories=16, max_depth=4,
+        max_file_bytes=20 * 1024 * 1024,
+        max_total_bytes=MAX_RETAINED_BYTES,
+        file_mode=0o600, directory_mode=0o700,
+        exclude_top_level=PRIVATE_OUTPUT_NAMES,
+        allowed_files=SUCCESS_RETAINED_PATHS,
+        expected_files=expected)
+    return {"bytes": retained["bytes"],
+            "cleanup_residue": retained["excluded"],
+            "public_files": retained["retained_files"]}
 
 
 def _digest_value(value, length=64):
@@ -291,7 +316,7 @@ def _digest_value(value, length=64):
             and re.fullmatch(rf"[a-f0-9]{{{length}}}", value) is not None)
 
 
-def _read_output_file(root, relative, maximum):
+def _read_output_file(root, relative, maximum, *, allow_empty=False):
     """Read one stable regular output without following an untrusted link."""
     root = Path(root)
     relative = PurePosixPath(relative)
@@ -321,7 +346,8 @@ def _read_output_file(root, relative, maximum):
                     raise ValueError("unsafe hosted qualification output directory")
         before = os.fstat(descriptor)
         if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
-                or before.st_mode & 0o022 or not 0 < before.st_size <= maximum):
+                or before.st_mode & 0o022 or before.st_size > maximum
+                or before.st_size == 0 and not allow_empty):
             raise ValueError("unsafe hosted qualification output file")
         chunks = []
         total = 0
@@ -398,9 +424,14 @@ def _required_evidence_inventory(output, expanded):
                             if PurePosixPath(name).parent != PurePosixPath(".")}
     if files != expected_files or directories != expected_directories:
         raise ValueError("hosted qualification evidence inventory differs")
+    retained = {}
     for name, raw in expanded.items():
-        if _read_output_file(output, "evidence/" + name, MAX_ARTIFACT_BYTES) != raw:
+        observed = _read_output_file(
+            output, "evidence/" + name, MAX_ARTIFACT_BYTES)
+        if observed != raw:
             raise ValueError("expanded hosted qualification report differs")
+        retained["evidence/" + name] = observed
+    return retained
 
 
 def _case_rows(report, expected_names, label):
@@ -569,7 +600,8 @@ def validate_landlock_controller_result(exit_code, output, expected,
             or not all(_digest_value(value) for value in runtime_hashes.values())):
         raise ValueError("pinned runtime driver hash inventory differs")
     output = Path(output)
-    controller = _read_output_json(output, "result.json", 1024 * 1024)
+    controller_raw = _read_output_file(output, "result.json", 1024 * 1024)
+    controller = unique_json(controller_raw)
     controller_inputs = {name: input_hashes[name] for name in
                          ("guest.py", "landlock.py", "vertical_slice.py",
                           "expected.json")}
@@ -606,32 +638,145 @@ def validate_landlock_controller_result(exit_code, output, expected,
     if (controller.get("landlock_abi") != report.get("landlock_abi")
             or controller.get("public_reports") != public_reports):
         raise ValueError("hosted Landlock controller claims differ from relay evidence")
-    summary = _read_output_json(output, "evidence/summary.json")
+    summary_raw = _read_output_file(
+        output, "evidence/summary.json", MAX_ARTIFACT_BYTES)
+    summary = unique_json(summary_raw)
     if summary != report["summary"] or summary.get("public_reports") != public_reports:
         raise ValueError("hosted Landlock retained summary differs")
-    _required_evidence_inventory(output, expanded)
+    retained = _required_evidence_inventory(output, expanded)
     _validate_public_landlock_reports(
         expanded, expected, runtime_hashes, report["landlock_abi"])
+    retained.update({
+        "result.json": controller_raw,
+        "report.json": report_raw,
+        "evidence/summary.json": summary_raw,
+    })
+    for name in set(RETAINED_TOP_FILES) - {"result.json", "report.json"}:
+        retained[name] = _read_output_file(
+            output, name, RETAINED_TOP_FILES[name], allow_empty=True)
+    if set(retained) != SUCCESS_RETAINED_PATHS:
+        raise ValueError("validated Landlock retained-byte inventory differs")
+    retention_bindings = {name: _binding(raw)
+                          for name, raw in retained.items()}
+    _validate_retention_bindings(
+        retention_bindings, exact=SUCCESS_RETAINED_PATHS)
     return {"landlock_abi": report["landlock_abi"],
-            "public_reports": public_reports}
+            "public_reports": public_reports,
+            "retention_bindings": retention_bindings}
 
 
-def retain_deferred_landlock_output(output, evidence):
-    """Retain regular evidence only after the root parent proved container absence."""
+def _write_landlock_result(path, result):
+    path = Path(path)
+    raw = (json.dumps(result, indent=2) + "\n").encode()
+    if len(raw) > 1024 * 1024:
+        raise ValueError("Landlock parent result exceeded its bound")
+    parent = os.open(
+        path.parent,
+        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    temporary = "." + path.name + "." + uuid.uuid4().hex + ".tmp"
+    descriptor = None
+    try:
+        parent_info = os.fstat(parent)
+        if (not stat.S_ISDIR(parent_info.st_mode)
+                or parent_info.st_uid != os.geteuid()
+                or parent_info.st_mode & 0o022):
+            raise ValueError("unsafe Landlock parent result directory")
+        existing = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if (not stat.S_ISREG(existing.st_mode) or existing.st_nlink != 1
+                or existing.st_uid != os.geteuid()):
+            raise ValueError("unsafe Landlock parent result path")
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            | os.O_CLOEXEC,
+            0o600, dir_fd=parent)
+        view = memoryview(raw)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise OSError("Landlock result write made no progress")
+            view = view[written:]
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+        os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+        os.fsync(parent)
+    except BaseException:
+        if descriptor is not None:
+            os.close(descriptor)
+        try:
+            os.unlink(temporary, dir_fd=parent)
+        except FileNotFoundError:
+            pass
+        raise
+    finally:
+        os.close(parent)
+
+
+def retain_deferred_landlock_output(output, evidence, outer_cleanup):
+    """Finalize a candidate only after absence and exact-byte retention."""
     output, evidence = Path(output), Path(evidence)
     result_path = evidence / "result.json"
-    result = json.loads(result_path.read_text())
+    result = unique_json(result_path.read_bytes())
     if result.get("retention_deferred_until_outer_container_absence") is not True:
+        if (result.get("passed") is not False
+                or result.get("qualified") is not False):
+            result["passed"] = False
+            result["qualified"] = False
+            _write_landlock_result(result_path, result)
+            raise ValueError(
+                "Landlock qualification lacks a pending retention gate")
         return {"attempted": False}
-    if not output.is_dir() or (evidence / "guest").exists():
-        raise ValueError("deferred Landlock evidence boundary changed")
-    retained = _copy_bounded_output(output, evidence / "guest")
-    result.update(retained_bytes=retained["bytes"],
-                  outer_cleanup_residue=retained["cleanup_residue"],
-                  outer_container_absence_proven=True,
-                  retention_deferred_until_outer_container_absence=False)
-    result_path.write_text(json.dumps(result, indent=2) + "\n")
-    return {"attempted": True, **retained}
+    premature_claim = (result.get("passed") is not False
+                       or result.get("qualified") is not False)
+    result["passed"] = False
+    result["qualified"] = False
+    _write_landlock_result(result_path, result)
+    try:
+        cleanup = (outer_cleanup.get("symbi-landlock-qemu")
+                   if isinstance(outer_cleanup, dict) else None)
+        if cleanup != {"removed": True, "absent": True}:
+            raise ValueError("outer Landlock container absence is not proven")
+        if premature_claim:
+            raise ValueError("Landlock qualification was claimed before retention")
+        if not output.is_dir() or (evidence / "guest").exists():
+            raise ValueError("deferred Landlock evidence boundary changed")
+        candidate = result.get("candidate_validated") is True
+        expected = result.get("retention_bindings") if candidate else None
+        if candidate:
+            _validate_retention_bindings(
+                expected, exact=SUCCESS_RETAINED_PATHS)
+        elif "retention_bindings" in result:
+            raise ValueError("unvalidated Landlock result has retained-byte claims")
+        retained = _retain_bounded_output(
+            output, evidence / "guest", expected)
+        result.update(
+            retained_bytes=retained["bytes"],
+            retained_public_files=retained["public_files"],
+            outer_cleanup_residue=retained["cleanup_residue"],
+            outer_container_absence_proven=True,
+            retention_deferred_until_outer_container_absence=False,
+        )
+        if candidate:
+            if retained["public_files"] != expected:
+                raise ValueError(
+                    "retained Landlock bytes differ from validated bytes")
+            if retained["cleanup_residue"]:
+                raise ValueError(
+                    "qualified controller left private cleanup residue")
+            result["passed"] = True
+            result["qualified"] = True
+        result.pop("retention_failure", None)
+        _write_landlock_result(result_path, result)
+        return {"attempted": True, "candidate_validated": candidate,
+                "passed": result["passed"], "qualified": result["qualified"],
+                **retained}
+    except Exception as error:
+        result["passed"] = False
+        result["qualified"] = False
+        result["retention_failure"] = type(error).__name__ + ": " + str(error)
+        _write_landlock_result(result_path, result)
+        raise
 
 
 def run_landlock(root, group, podman, image_id, atomic_disk, storage, containers,
@@ -708,26 +853,18 @@ def run_landlock(root, group, podman, image_id, atomic_disk, storage, containers
             raise ValueError("read-only installed Atomic disk changed during qualification")
         if _runtime_driver_hashes(source) != runtime_hashes:
             raise ValueError("runtime qualification drivers changed during qualification")
-        retained = _copy_bounded_output(output, evidence / "guest")
-        if retained["cleanup_residue"]:
-            raise ValueError("qualified controller left private cleanup residue")
-        result.update(passed=True, qualified=True, landlock_abi=proof["landlock_abi"],
+        result.update(candidate_validated=True,
+                      landlock_abi=proof["landlock_abi"],
                       public_reports=proof["public_reports"],
-                      retained_bytes=retained["bytes"])
+                      retention_bindings=proof["retention_bindings"],
+                      retention_deferred_until_outer_container_absence=True)
         return result
     except Exception as error:
         result["failure"] = type(error).__name__ + ": " + str(error)
         raise
     finally:
-        if output is not None and output.is_dir() and not (evidence / "guest").exists():
-            if not _controller_exit_proven(output):
-                result["retention_deferred_until_outer_container_absence"] = True
-            else:
-                try:
-                    retained = _copy_bounded_output(output, evidence / "guest")
-                    result["retained_bytes"] = retained["bytes"]
-                    if retained["cleanup_residue"]:
-                        result["outer_cleanup_residue"] = retained["cleanup_residue"]
-                except Exception as error:
-                    result["retention_failure"] = type(error).__name__ + ": " + str(error)
-        (evidence / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+        if output is not None and output.is_dir():
+            result["retention_deferred_until_outer_container_absence"] = True
+        result["passed"] = False
+        result["qualified"] = False
+        _write_landlock_result(evidence / "result.json", result)
