@@ -1,0 +1,22 @@
+name: HIGHLY EXPERIMENTAL desktop preview
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: desktop-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  registration-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Refuse unsupported default-branch execution
+        shell: bash
+        run: |
+          echo 'The desktop preview controller is not present on this revision.' >&2
+          echo 'Select a reviewed preview branch that contains the full controller.' >&2
+          exit 1
