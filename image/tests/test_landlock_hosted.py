@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -60,9 +61,17 @@ from image.qualification.guest import (DRIVER_KILL_TIMEOUT_SECONDS,
                                        DRIVER_TIMEOUT_SECONDS,
                                        collect_public_artifacts,
                                        execute_driver)
-from image.qualification.report_relay import (FAILURE_INVALID_REPORT,
+from image.qualification import report_relay
+from image.qualification.report_relay import (FAILURE_DIAGNOSTIC_PAIRS,
+                                              FAILURE_INVALID_REPORT,
                                               FAILURE_MISSING_REPORT,
+                                              FAILURE_RUNNER,
+                                              INVALID_REPORT_DIAGNOSTICS,
+                                              MISSING_REPORT_DIAGNOSTIC,
+                                              RelayDiagnosticError,
                                               build_bindings,
+                                              failure_report,
+                                              read_report,
                                               relay_once,
                                               validate_report as validate_relay_report)
 from image.qualification.hosted import (QUALIFICATION_FILES,
@@ -2572,6 +2581,49 @@ class HostedLandlock(unittest.TestCase):
             self.assertFalse(observed["passed"])
             self.assertFalse(observed["qualified"])
 
+    def test_closed_relay_failure_is_retained_only_after_outer_absence(self):
+        bindings = self.relay_bindings()
+        relayed = []
+        report = relay_once(
+            bindings,
+            reader=mock.Mock(side_effect=RelayDiagnosticError(
+                "success", "source-mount", "untrusted mount detail")),
+            opener=lambda: 7,
+            writer=lambda _descriptor, raw: relayed.append(raw),
+            closer=lambda _descriptor: None)
+        self.assertEqual(
+            (report["failure"], report["failure_stage"], report["failure_code"]),
+            (FAILURE_INVALID_REPORT, "success", "source-mount"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            evidence = root / "evidence"
+            source.mkdir()
+            evidence.mkdir(mode=0o700)
+            (source / "report.json").write_bytes(relayed[0])
+            (evidence / "result.json").write_text(json.dumps({
+                "passed": False, "qualified": False,
+                "retention_deferred_until_outer_container_absence": True,
+            }))
+            with self.assertRaisesRegex(ValueError, "absence is not proven"):
+                retain_deferred_landlock_output(source, evidence, {
+                    "symbi-landlock-qemu": {
+                        "removed": True, "absent": False}})
+            self.assertFalse((evidence / "guest").exists())
+
+            retained = retain_deferred_landlock_output(source, evidence, {
+                "symbi-landlock-qemu": {"removed": True, "absent": True}})
+            self.assertTrue(retained["attempted"])
+            self.assertFalse(retained["passed"])
+            retained_raw = (evidence / "guest" / "report.json").read_bytes()
+            self.assertEqual(retained_raw, relayed[0])
+            self.assertEqual(validate_relay_report(retained_raw, bindings), report)
+            observed = json.loads((evidence / "result.json").read_text())
+            self.assertTrue(observed["outer_container_absence_proven"])
+            self.assertFalse(observed["passed"])
+            self.assertFalse(observed["qualified"])
+
     def test_retention_failure_cannot_leave_a_qualified_claim(self):
         empty = _binding(b"")
         bindings = {name: dict(empty) for name in SUCCESS_RETAINED_PATHS}
@@ -3421,9 +3473,11 @@ class HostedLandlock(unittest.TestCase):
     def test_relay_synthesizes_exact_failure_when_spool_is_missing_or_invalid(self):
         bindings = self.relay_bindings()
         written = []
-        for error, expected_failure in (
-                (FileNotFoundError("missing"), FAILURE_MISSING_REPORT),
-                (ValueError("unsafe"), FAILURE_INVALID_REPORT)):
+        for error, expected_failure, expected_pair in (
+                (FileNotFoundError("missing"), FAILURE_MISSING_REPORT,
+                 MISSING_REPORT_DIAGNOSTIC),
+                (RelayDiagnosticError("spool", "file-metadata", "unsafe"),
+                 FAILURE_INVALID_REPORT, ("spool", "file-metadata"))):
             with self.subTest(error=type(error).__name__):
                 report = relay_once(bindings, reader=mock.Mock(side_effect=error),
                                     opener=lambda: 7,
@@ -3431,11 +3485,244 @@ class HostedLandlock(unittest.TestCase):
                                         (descriptor, validate_relay_report(raw, bindings))),
                                     closer=lambda _descriptor: None)
                 self.assertEqual(set(report),
-                                 set(bindings["base"]) | {"passed", "qualified", "failure"})
+                                 set(bindings["base"]) | {
+                                     "passed", "qualified", "failure",
+                                     "failure_stage", "failure_code"})
                 self.assertEqual(report["failure"], expected_failure)
+                self.assertEqual(
+                    (report["failure_stage"], report["failure_code"]),
+                    expected_pair)
                 self.assertFalse(report["passed"])
         self.assertEqual([item[1]["failure"] for item in written],
                          [FAILURE_MISSING_REPORT, FAILURE_INVALID_REPORT])
+
+    def test_relay_failure_diagnostic_vocabulary_is_closed(self):
+        self.assertEqual(FAILURE_DIAGNOSTIC_PAIRS, frozenset({
+            ("spool", "runtime-open"),
+            ("spool", "runtime-metadata"),
+            ("spool", "directory-open"),
+            ("spool", "directory-metadata"),
+            ("spool", "report-missing"),
+            ("spool", "file-metadata"),
+            ("spool", "file-changed"),
+            ("spool", "read-io"),
+            ("syntax", "size"),
+            ("syntax", "json"),
+            ("syntax", "duplicate-key"),
+            ("syntax", "noncanonical"),
+            ("binding", "base"),
+            ("success", "schema"),
+            ("success", "result"),
+            ("success", "abi"),
+            ("success", "source-device"),
+            ("success", "source-mount"),
+            ("success", "public-schema"),
+            ("success", "artifact-path"),
+            ("success", "artifact-schema"),
+            ("success", "artifact-encoding"),
+            ("success", "artifact-size"),
+            ("success", "driver-metadata"),
+            ("success", "driver-result"),
+            ("failure", "schema"),
+            ("relay", "internal"),
+        }))
+        self.assertEqual(
+            INVALID_REPORT_DIAGNOSTICS,
+            FAILURE_DIAGNOSTIC_PAIRS - {MISSING_REPORT_DIAGNOSTIC})
+
+    def test_relay_maps_every_report_predicate_to_one_closed_diagnostic(self):
+        bindings = self.relay_bindings()
+
+        def canonical(value):
+            return (json.dumps(value, sort_keys=True) + "\n").encode()
+
+        def observed(raw):
+            writes = []
+            result = relay_once(
+                bindings, reader=lambda: raw, opener=lambda: 7,
+                writer=lambda _descriptor, value: writes.append(value),
+                closer=lambda _descriptor: None)
+            self.assertEqual(len(writes), 1)
+            self.assertEqual(validate_relay_report(writes[0], bindings), result)
+            self.assertEqual(result["failure"], FAILURE_INVALID_REPORT)
+            return result["failure_stage"], result["failure_code"]
+
+        duplicate = canonical(self.report()).replace(
+            b'{"artifacts":', b'{"schema":1,"artifacts":', 1)
+        noncanonical = json.dumps(self.report()).encode() + b"\n"
+        bound = self.report()
+        bound["nonce"] = "0" * 32
+        runner = {**bindings["base"], "passed": False, "qualified": False,
+                  "failure": FAILURE_RUNNER, "unexpected": False}
+        fixed = (
+            (b"", ("syntax", "size")),
+            (b"\xff\n", ("syntax", "json")),
+            (duplicate, ("syntax", "duplicate-key")),
+            (noncanonical, ("syntax", "noncanonical")),
+            (canonical(bound), ("binding", "base")),
+            (canonical(runner), ("failure", "schema")),
+        )
+        for raw, pair in fixed:
+            with self.subTest(pair=pair):
+                self.assertEqual(observed(raw), pair)
+
+        cases = []
+
+        def changed(pair, mutate):
+            value = self.report()
+            mutate(value)
+            cases.append((pair, canonical(value)))
+
+        changed(("success", "schema"),
+                lambda value: value.__setitem__("unexpected", False))
+        changed(("success", "result"),
+                lambda value: value.__setitem__("qualified", False))
+        changed(("success", "abi"),
+                lambda value: value.__setitem__("landlock_abi", 5))
+        changed(("success", "source-device"),
+                lambda value: value["source_device"].__setitem__("sysfs_name", 7))
+        changed(("success", "source-mount"),
+                lambda value: value["source_mount_observation"].__setitem__(
+                    "selected_match_count", 2))
+        changed(("success", "public-schema"),
+                lambda value: value["summary"].__setitem__("qualified", False))
+
+        def unsafe_path(value):
+            item = value["artifacts"].pop("platform.json")
+            digest = value["summary"]["public_reports"].pop("platform.json")
+            value["artifacts"]["../private"] = item
+            value["summary"]["public_reports"]["../private"] = digest
+
+        changed(("success", "artifact-path"), unsafe_path)
+        changed(("success", "artifact-schema"),
+                lambda value: value["artifacts"]["platform.json"].__setitem__(
+                    "private", "secret"))
+        changed(("success", "artifact-encoding"),
+                lambda value: value["artifacts"]["platform.json"].__setitem__(
+                    "zlib_base64", "!"))
+        changed(("success", "artifact-size"),
+                lambda value: value["artifacts"]["platform.json"].__setitem__(
+                    "zlib_bytes", 0))
+        changed(("success", "driver-metadata"),
+                lambda value: value.__setitem__("driver_stdout_bytes", -1))
+        changed(("success", "driver-result"),
+                lambda value: value.__setitem__("driver_exit_code", 1))
+        for pair, raw in cases:
+            with self.subTest(pair=pair):
+                self.assertEqual(observed(raw), pair)
+
+    def test_relay_rejects_diagnostics_on_wrong_failure_kinds_and_pairings(self):
+        bindings = self.relay_bindings()
+        ordinary = {**bindings["base"], "passed": False, "qualified": False,
+                    "failure": FAILURE_RUNNER}
+        missing = failure_report(
+            bindings, FAILURE_MISSING_REPORT, *MISSING_REPORT_DIAGNOSTIC)
+        invalid = failure_report(
+            bindings, FAILURE_INVALID_REPORT, "syntax", "json")
+        for accepted in (ordinary, missing, invalid):
+            raw = (json.dumps(accepted, sort_keys=True) + "\n").encode()
+            self.assertEqual(validate_relay_report(raw, bindings), accepted)
+
+        for synthesized in (missing, invalid):
+            raw = (json.dumps(synthesized, sort_keys=True) + "\n").encode()
+            written = []
+            observed = relay_once(
+                bindings, reader=lambda: raw, opener=lambda: 7,
+                writer=lambda _descriptor, value: written.append(value),
+                closer=lambda _descriptor: None)
+            self.assertEqual(
+                (observed["failure"], observed["failure_stage"],
+                 observed["failure_code"]),
+                (FAILURE_INVALID_REPORT, "failure", "schema"))
+            self.assertEqual(validate_relay_report(written[0], bindings), observed)
+
+        mutations = []
+        mutations.append({**ordinary, "failure_stage": "relay",
+                          "failure_code": "internal"})
+        mutations.append({key: value for key, value in missing.items()
+                          if key not in {"failure_stage", "failure_code"}})
+        mutations.append({**missing, "failure_stage": "relay",
+                          "failure_code": "internal"})
+        mutations.append({**invalid, "failure_stage": "spool",
+                          "failure_code": "report-missing"})
+        mutations.append({**invalid, "failure_stage": "syntax",
+                          "failure_code": "base"})
+        mutations.append({**invalid, "private": "secret"})
+        for index, value in enumerate(mutations):
+            raw = (json.dumps(value, sort_keys=True) + "\n").encode()
+            with self.subTest(index=index), self.assertRaisesRegex(
+                    RelayDiagnosticError, "failure schema") as caught:
+                validate_relay_report(raw, bindings)
+            self.assertEqual(
+                (caught.exception.failure_stage, caught.exception.failure_code),
+                ("failure", "schema"))
+
+    def test_report_spool_filesystem_predicates_are_distinct(self):
+        def info(mode, uid, gid, *, inode=1, size=0):
+            return mock.Mock(
+                st_dev=1, st_ino=inode, st_mode=mode, st_uid=uid, st_gid=gid,
+                st_nlink=1, st_size=size, st_mtime_ns=1, st_ctime_ns=1)
+
+        runtime = info(stat.S_IFDIR | 0o755, 0, 0)
+        directory = info(stat.S_IFDIR | 0o711, report_relay.UID, report_relay.UID)
+        before = info(stat.S_IFREG | 0o644, report_relay.UID, report_relay.UID,
+                      inode=3, size=3)
+        changed = info(stat.S_IFREG | 0o644, report_relay.UID, report_relay.UID,
+                       inode=4, size=3)
+        secret = "/private/runner/token-value"
+        cases = (
+            (("spool", "runtime-open"), [PermissionError(secret)], [], [], []),
+            (("spool", "runtime-metadata"), [10], [OSError(secret)], [], []),
+            (("spool", "directory-open"), [10, PermissionError(secret)],
+             [runtime], [], []),
+            (("spool", "directory-metadata"), [10, 11],
+             [runtime, OSError(secret)], [], []),
+            (("spool", "report-missing"), [10, 11, FileNotFoundError(secret)],
+             [runtime, directory], [], []),
+            (("spool", "file-metadata"), [10, 11, 12],
+             [runtime, directory, OSError(secret)], [], []),
+            (("spool", "read-io"), [10, 11, 12],
+             [runtime, directory, before], [OSError(secret)], []),
+            (("spool", "file-changed"), [10, 11, 12],
+             [runtime, directory, before, changed], [b"{}\n", b""], [before]),
+        )
+        for pair, opens, fstats, reads, stats in cases:
+            with self.subTest(pair=pair), \
+                    mock.patch.object(report_relay.os, "open", side_effect=opens), \
+                    mock.patch.object(report_relay.os, "fstat", side_effect=fstats), \
+                    mock.patch.object(report_relay.os, "read", side_effect=reads), \
+                    mock.patch.object(report_relay.os, "stat", side_effect=stats), \
+                    mock.patch.object(report_relay.os, "close"), \
+                    self.assertRaises(RelayDiagnosticError) as caught:
+                read_report()
+            self.assertEqual(
+                (caught.exception.failure_stage, caught.exception.failure_code), pair)
+
+    def test_relay_round_trip_retains_only_fixed_diagnostic_not_secret_detail(self):
+        bindings = self.relay_bindings()
+        secret = "/run/private/key.pem token=do-not-retain"
+        for error, pair in (
+                (RelayDiagnosticError("spool", "read-io", secret),
+                 ("spool", "read-io")),
+                (RuntimeError(secret), ("relay", "internal"))):
+            written = []
+            report = relay_once(
+                bindings, reader=mock.Mock(side_effect=error), opener=lambda: 7,
+                writer=lambda _descriptor, raw: written.append(raw),
+                closer=lambda _descriptor: None)
+            with self.subTest(pair=pair):
+                self.assertEqual(len(written), 1)
+                self.assertNotIn(secret.encode(), written[0])
+                self.assertNotIn(b"key.pem", written[0])
+                self.assertEqual(validate_relay_report(written[0], bindings), report)
+                self.assertEqual(
+                    (report["failure"], report["failure_stage"],
+                     report["failure_code"]),
+                    (FAILURE_INVALID_REPORT, *pair))
+                self.assertFalse(report["passed"])
+                self.assertFalse(report["qualified"])
+                self.assertFalse(report["os_qualified"])
+                self.assertFalse(report["release_qualified"])
 
     def test_driver_timeout_is_bounded_and_becomes_a_fixed_failure(self):
         child = mock.Mock(pid=123, returncode=-signal.SIGKILL)

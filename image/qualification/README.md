@@ -371,6 +371,16 @@ character-device target of that fixed udev link, and applies a 15-second
 nonblocking write deadline. Poweroff is attached to the relay, so both passing
 and failing reports can reach the outer validator before the disposable VM exits.
 
+Synthetic relay failures retain only `failure_stage` and `failure_code` from a
+fixed ASCII vocabulary. The stages are `spool`, `syntax`, `binding`, `success`,
+`failure` and `relay`; each accepts only its reviewed code pairs. A missing spool
+file remains distinct from an invalid report. The runner's own fixed failure has
+no relay diagnostic, and diagnostics on that failure kind, unknown or mismatched
+pairs, extra fields, exception text, errno values, paths and guest bytes are
+rejected. The outer parent still proves container absence before retaining a
+failed relay envelope. These fields locate the failed predicate class for the
+next disposable run; they do not relax validation or make a qualification claim.
+
 ## Upstream references
 
 - [Pinned platform diagnostic](https://github.com/ThirdKeyAI/Symbiont/blob/deddb9e997244d2289c217ad76b8fde0e9b0339b/scripts/test-landlock-platform.py)
