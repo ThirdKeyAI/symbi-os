@@ -11,15 +11,15 @@
   "inputs": {
     "execution_contract": {
       "path": "image/headless/selinux-artifact-build.json",
-      "sha256": "ed0caed1841125a47badbba45172de90abfb4b7e3213f0f227d87bbadc8b5d71"
+      "sha256": "dd39686a0ea56f8a96622d3f75c0002341f5dd15d0cebee875d87723050fb375"
     },
     "requirements": {
       "path": "image/headless/selinux-build-requirements.json",
-      "sha256": "3e35889bba4768229168664748fa2e907a9b2c15d499f87310c0846f32def9db"
+      "sha256": "e6bc4af38d9704e912b0f4ec2d1faba938084aa83b7b3025a6440cba7f0608e0"
     },
     "rpm_lock": {
       "path": "image/headless/selinux-build-rpms.lock.json",
-      "sha256": "6bf517487252201e7ef715760cdab4f63302c7bbe630e25a19308b8253a13b1c"
+      "sha256": "4500f6d1be57df2a6dbe0474d4ebd4ab2dc531b80c38b4909769f9b3f216f182"
     }
   },
   "profile": "headless-selinux-artifact-selection",

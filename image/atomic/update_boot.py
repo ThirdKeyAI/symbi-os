@@ -22,6 +22,7 @@ NEGATIVE_CASES = ("unsigned", "wrong-key", "wrong-reference", "altered-signature
 NEGATIVE_UPDATE_SOURCE = "/run/symbi-update-negative/source"
 POSITIVE_OVERLAY_CASE = "valid-signature"
 CONTROLLER_ENTRYPOINT = "/usr/libexec/symbi-atomic-update"
+CONTROLLER_INTERPRETER = "/usr/libexec/symbi-atomic-python3"
 CONTROLLER_BRIDGE = "/usr/libexec/symbi-bootc-transition"
 CONTROLLER_PATH = "/usr/libexec/symbi-atomic-update-controller.py"
 CONTROLLER_MANIFEST = (
@@ -29,6 +30,8 @@ CONTROLLER_MANIFEST = (
 CONTROLLER_CONTEXT = "system_u:system_r:symbi_atomic_update_t:s0"
 CONTROLLER_ENTRYPOINT_CONTEXT = (
     "system_u:object_r:symbi_atomic_update_exec_t:s0")
+CONTROLLER_INTERPRETER_CONTEXT = (
+    "system_u:object_r:symbi_atomic_python_exec_t:s0")
 CONTROLLER_BRIDGE_CONTEXT = (
     "system_u:object_r:symbi_bootc_transition_exec_t:s0")
 INSTALL_CONTEXT = "system_u:system_r:install_t:s0"
@@ -70,7 +73,7 @@ TRANSITION_SOURCE_JOURNAL_COMMAND = [
 ]
 TRANSITION_AVC_EXECUTABLE_TARGET_PATTERN = (
     r"(?:/usr/libexec/symbi-atomic-update(?:-controller\.py)?|"
-    r"/usr/bin/python3(?:\.[0-9]+)?)"
+    r"/usr/libexec/symbi-atomic-python3)"
 )
 TRANSITION_AVC_JOURNAL_COMMAND = [
     "/usr/bin/journalctl", "--boot=0", "--no-pager", "--quiet",
@@ -167,9 +170,8 @@ def _valid_transition_avc_executable_target(
         field, value):
     """Accept only an exact absolute launcher, controller, or Python path."""
     return (field == "path" and isinstance(value, str)
-            and (value in {CONTROLLER_ENTRYPOINT, CONTROLLER_PATH}
-                 or re.fullmatch(r"/usr/bin/python3(?:\.[0-9]+)?", value)
-                    is not None))
+            and value in {
+                CONTROLLER_ENTRYPOINT, CONTROLLER_INTERPRETER, CONTROLLER_PATH})
 
 
 def _valid_transition_avc_target_source(
@@ -1236,7 +1238,8 @@ def validate_status_observations(report, expected_count):
 def _validate_controller_identity(value):
     required = {
         "schema", "policy", "entrypoint", "entrypoint_sha256",
-        "entrypoint_selinux_label", "bridge", "bridge_sha256",
+        "entrypoint_selinux_label", "interpreter", "interpreter_sha256",
+        "interpreter_selinux_label", "bridge", "bridge_sha256",
         "bridge_selinux_label", "controller", "controller_sha256",
         "manifest", "manifest_sha256", "controller_context",
         "install_context", "policy_sources", "expanded_policy",
@@ -1254,12 +1257,15 @@ def _validate_controller_identity(value):
             ],
         },
         "required": {
+            "controller_interpreter_execute": True,
+            "controller_interpreter_execute_no_trans": True,
             "init_entrypoint": True, "init_transition": True,
             "bridge_entrypoint": True, "bridge_transition": True,
             "bridge_type_transition": True,
             "install_sigchld": True,
         },
         "forbidden": {
+            "controller_generic_bin_execute": False,
             "shared_install_type_transition": False,
             "generic_install_transition": False,
             "controller_forbidden_process_permissions": False,
@@ -1268,11 +1274,14 @@ def _validate_controller_identity(value):
         },
     }
     if (not isinstance(value, dict) or set(value) != required
-            or type(value.get("schema")) is not int or value["schema"] != 1
+            or type(value.get("schema")) is not int or value["schema"] != 2
             or value.get("policy") != "symbi_atomic_update"
             or value.get("entrypoint") != CONTROLLER_ENTRYPOINT
             or value.get("entrypoint_selinux_label")
                != CONTROLLER_ENTRYPOINT_CONTEXT
+            or value.get("interpreter") != CONTROLLER_INTERPRETER
+            or value.get("interpreter_selinux_label")
+               != CONTROLLER_INTERPRETER_CONTEXT
             or value.get("bridge") != CONTROLLER_BRIDGE
             or value.get("bridge_selinux_label") != CONTROLLER_BRIDGE_CONTEXT
             or value.get("controller") != CONTROLLER_PATH
@@ -1280,7 +1289,8 @@ def _validate_controller_identity(value):
             or value.get("controller_context") != CONTROLLER_CONTEXT
             or value.get("install_context") != INSTALL_CONTEXT
             or any(re.fullmatch(r"[a-f0-9]{64}", value.get(key, "")) is None
-                   for key in ("entrypoint_sha256", "bridge_sha256",
+                   for key in ("entrypoint_sha256", "interpreter_sha256",
+                               "bridge_sha256",
                                "controller_sha256", "manifest_sha256"))
             or not isinstance(value.get("policy_sources"), dict)
             or set(value["policy_sources"]) != {

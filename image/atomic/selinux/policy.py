@@ -6,20 +6,27 @@ from pathlib import Path
 POLICY_NAME = "symbi_atomic_update"
 ENTRYPOINT_PATH = Path("/usr/libexec/symbi-atomic-update")
 BRIDGE_PATH = Path("/usr/libexec/symbi-bootc-transition")
+INTERPRETER_PATH = Path("/usr/libexec/symbi-atomic-python3")
+INTERPRETER_SOURCE_PATH = Path("/usr/bin/python3")
 CONTROLLER_PATH = Path("/usr/libexec/symbi-atomic-update-controller.py")
 MANIFEST_PATH = Path("/usr/share/symbi-os/selinux/symbi-atomic-update.json")
 CONTROLLER_CONTEXT = "system_u:system_r:symbi_atomic_update_t:s0"
 ENTRYPOINT_CONTEXT = "system_u:object_r:symbi_atomic_update_exec_t:s0"
 BRIDGE_CONTEXT = "system_u:object_r:symbi_bootc_transition_exec_t:s0"
+INTERPRETER_CONTEXT = "system_u:object_r:symbi_atomic_python_exec_t:s0"
 INSTALL_CONTEXT = "system_u:system_r:install_t:s0"
 
-TE_SOURCE = b"""policy_module(symbi_atomic_update, 1.0)\n\ntype symbi_atomic_update_t;\ntype symbi_atomic_update_exec_t;\ntype symbi_bootc_transition_exec_t;\nfiles_type(symbi_bootc_transition_exec_t)\n\ninit_daemon_domain(symbi_atomic_update_t, symbi_atomic_update_exec_t)\n\ngen_require(`\n    type install_t;\n')\n\ndomain_entry_file(install_t, symbi_bootc_transition_exec_t)\ndomtrans_pattern(symbi_atomic_update_t, symbi_bootc_transition_exec_t, install_t)\n"""
+TE_SOURCE = b"""policy_module(symbi_atomic_update, 1.0)\n\ntype symbi_atomic_update_t;\ntype symbi_atomic_update_exec_t;\ntype symbi_atomic_python_exec_t;\ntype symbi_bootc_transition_exec_t;\ncorecmd_executable_file(symbi_atomic_python_exec_t)\nfiles_type(symbi_bootc_transition_exec_t)\n\ninit_daemon_domain(symbi_atomic_update_t, symbi_atomic_update_exec_t)\ncan_exec(symbi_atomic_update_t, symbi_atomic_python_exec_t)\n\ngen_require(`\n    type install_t;\n')\n\ndomain_entry_file(install_t, symbi_bootc_transition_exec_t)\ndomtrans_pattern(symbi_atomic_update_t, symbi_bootc_transition_exec_t, install_t)\n"""
 FC_SOURCE = (b"/usr/libexec/symbi-atomic-update -- "
              b"gen_context(system_u:object_r:symbi_atomic_update_exec_t,s0)\n"
+             b"/usr/libexec/symbi-atomic-python3 -- "
+             b"gen_context(system_u:object_r:symbi_atomic_python_exec_t,s0)\n"
              b"/usr/libexec/symbi-bootc-transition -- "
              b"gen_context(system_u:object_r:symbi_bootc_transition_exec_t,s0)\n")
 
 REQUIRED_EXPANSION = {
+    "controller_interpreter_execute": True,
+    "controller_interpreter_execute_no_trans": True,
     "init_entrypoint": True,
     "init_transition": True,
     "bridge_entrypoint": True,
@@ -28,6 +35,7 @@ REQUIRED_EXPANSION = {
     "install_sigchld": True,
 }
 FORBIDDEN_EXPANSION = {
+    "controller_generic_bin_execute": False,
     "shared_install_type_transition": False,
     "generic_install_transition": False,
     "controller_forbidden_process_permissions": False,

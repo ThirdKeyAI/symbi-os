@@ -10,25 +10,25 @@
   "inputs": {
     "requirements": {
       "path": "image/headless/selinux-build-requirements.json",
-      "sha256": "3e35889bba4768229168664748fa2e907a9b2c15d499f87310c0846f32def9db"
+      "sha256": "e6bc4af38d9704e912b0f4ec2d1faba938084aa83b7b3025a6440cba7f0608e0"
     },
     "rpm_lock": {
       "path": "image/headless/selinux-build-rpms.lock.json",
-      "sha256": "6bf517487252201e7ef715760cdab4f63302c7bbe630e25a19308b8253a13b1c"
+      "sha256": "4500f6d1be57df2a6dbe0474d4ebd4ab2dc531b80c38b4909769f9b3f216f182"
     },
     "selection_sha256": null,
     "sources": [
       {
         "path": "image/headless/selinux_artifact_build.py",
-        "sha256": "5348c533fc244c98380e4b81e07a2d8cb92dca9a7d13e0c70449f1d4bcedf25e"
+        "sha256": "94a470ff8e7f70a8f1a1f2306820fce9ed9b2e4c9d222941240d704ba8cfb33c"
       },
       {
         "path": "image/headless/selinux_package_inputs.py",
-        "sha256": "4982e5bcdb9d4e5f18b1e87bf011f341ba0d7412e5c290eecca805b621a338f5"
+        "sha256": "303aed63293aa6e9842186b8cad325e9ffba323d727bf821ebefd82b1f7cfe7b"
       },
       {
         "path": "image/atomic/selinux/install.py",
-        "sha256": "147cf72447c81480838db66a0fed0c53e35092a55f77144ca47ad81ef17969f0"
+        "sha256": "8a3439e517d1bededda4ad6e6a5fd7e1cd6b9b6ab58e45541b7f4596966367cd"
       }
     ]
   },

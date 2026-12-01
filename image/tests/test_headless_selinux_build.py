@@ -95,13 +95,33 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory()
-        cls.repository = historical.materialize(cls.temporary.name, ROOT)
-        cls.lock = package_inputs.load_lock(cls.repository)
-        cls.selection = package_inputs.build_selection(
-            cls.lock, root=cls.repository)
+        cls.repository, cls.lock, cls.selection = (
+            historical.materialize_current_state(
+                cls.temporary.name, ROOT))
+        original_load_lock = package_inputs.load_lock
+        original_build_selection = package_inputs.build_selection
+
+        def load_lock(root):
+            if Path(root).resolve(strict=True) == ROOT:
+                return original_load_lock(root)
+            return copy.deepcopy(cls.lock)
+
+        def build_selection(lock, *, root):
+            if Path(root).resolve(strict=True) == ROOT:
+                return original_build_selection(lock, root=root)
+            return copy.deepcopy(cls.selection)
+
+        cls.load_lock_patch = mock.patch.object(
+            package_inputs, "load_lock", side_effect=load_lock)
+        cls.build_selection_patch = mock.patch.object(
+            package_inputs, "build_selection", side_effect=build_selection)
+        cls.load_lock_patch.start()
+        cls.build_selection_patch.start()
 
     @classmethod
     def tearDownClass(cls):
+        cls.build_selection_patch.stop()
+        cls.load_lock_patch.stop()
         cls.temporary.cleanup()
 
     def fake_bundle(self, root):
@@ -699,7 +719,10 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
             def runner(command, **kwargs):
                 calls.append((command, kwargs))
                 work = Path(kwargs["cwd"])
-                if command[-1].endswith("symbi-atomic-update.c"):
+                if command == artifact.INTERPRETER_COMMAND:
+                    (work / "symbi-atomic-python3").write_bytes(
+                        b"\x7fELF interpreter\n")
+                elif command[-1].endswith("symbi-atomic-update.c"):
                     (work / "symbi-atomic-update").write_bytes(
                         b"\x7fELF update\n")
                 elif command[-1].endswith("symbi-bootc-transition.c"):
@@ -711,6 +734,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                         (work / "tmp").mkdir()
                         (work / "tmp/intermediate").write_bytes(b"discard\n")
                 for name, mode in (("symbi-atomic-update", 0o755),
+                                   ("symbi-atomic-python3", 0o755),
                                    ("symbi-bootc-transition", 0o755),
                                    ("symbi_atomic_update.pp", 0o644)):
                     path = work / name
@@ -735,7 +759,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
             self.assertEqual(
                 sorted(path.name for path in output.iterdir()),
                 sorted(artifact.ARTIFACTS))
-            self.assertEqual(len(calls), 7)
+            self.assertEqual(len(calls), 8)
             self.assertTrue(all(call[1]["env"] == artifact.EXPECTED_ENVIRONMENT
                                 for call in calls))
             for field, value in (("euid", 0), ("egid", 0)):
@@ -829,6 +853,7 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
         payload.mkdir(parents=True)
         rows = {
             "symbi-atomic-update": (b"\x7fELF update\n", 0o755),
+            "symbi-atomic-python3": (b"\x7fELF interpreter\n", 0o755),
             "symbi-bootc-transition": (b"\x7fELF bridge\n", 0o755),
             "symbi_atomic_update.pp": (b"policy\n", 0o644),
         }

@@ -11,14 +11,16 @@ import subprocess
 if __package__:
     from .policy import (BRIDGE_CONTEXT, BRIDGE_PATH, CONTROLLER_CONTEXT,
                          CONTROLLER_PATH, ENTRYPOINT_CONTEXT, ENTRYPOINT_PATH,
-                         FC_SOURCE, INSTALL_CONTEXT,
+                         FC_SOURCE, INSTALL_CONTEXT, INTERPRETER_CONTEXT,
+                         INTERPRETER_PATH, INTERPRETER_SOURCE_PATH,
                          INSTALL_TRANSITION_INVENTORY, MANIFEST_PATH, POLICY_NAME,
                          TE_SOURCE, validate_policy_sources,
                          validate_sesearch_evidence)
 else:
     from policy import (BRIDGE_CONTEXT, BRIDGE_PATH, CONTROLLER_CONTEXT,
                         CONTROLLER_PATH, ENTRYPOINT_CONTEXT, ENTRYPOINT_PATH,
-                        FC_SOURCE, INSTALL_CONTEXT,
+                        FC_SOURCE, INSTALL_CONTEXT, INTERPRETER_CONTEXT,
+                        INTERPRETER_PATH, INTERPRETER_SOURCE_PATH,
                         INSTALL_TRANSITION_INVENTORY, MANIFEST_PATH, POLICY_NAME,
                         TE_SOURCE, validate_policy_sources,
                         validate_sesearch_evidence)
@@ -26,6 +28,7 @@ else:
 
 ROOT = Path("/tmp/symbi-atomic-update-policy")
 POLICY_MAX_BYTES = 256 * 1024
+INTERPRETER_MAX_BYTES = 32 * 1024 * 1024
 QUERY_MAX_BYTES = 128 * 1024
 
 
@@ -55,6 +58,84 @@ def fixed_file(path, *, mode, maximum):
         return value
     finally:
         os.close(descriptor)
+
+
+def install_private_interpreter(source, destination, *, expected_uid=0,
+                                expected_gid=0):
+    """Copy one pinned-base interpreter into the private executable type."""
+    source, destination = Path(source), Path(destination)
+    if (not source.is_absolute() or not destination.is_absolute()
+            or destination.name in ("", ".", "..")):
+        raise ValueError("Atomic update interpreter paths differ")
+    source_fd = os.open(source, os.O_RDONLY | os.O_CLOEXEC)
+    parent_fd = output_fd = None
+    created = False
+    try:
+        before = os.fstat(source_fd)
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != expected_uid
+                or before.st_gid != expected_gid or before.st_nlink < 1
+                or stat.S_IMODE(before.st_mode) != 0o755
+                or not 0 < before.st_size <= INTERPRETER_MAX_BYTES):
+            raise ValueError("Atomic update interpreter source controls differ")
+        parent_fd = os.open(
+            destination.parent,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        parent = os.fstat(parent_fd)
+        if (not stat.S_ISDIR(parent.st_mode)
+                or parent.st_uid != expected_uid or parent.st_gid != expected_gid
+                or parent.st_mode & 0o022):
+            raise ValueError("Atomic update interpreter parent controls differ")
+        output_fd = os.open(
+            destination.name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            | os.O_CLOEXEC,
+            0o755, dir_fd=parent_fd)
+        created = True
+        digest_value = hashlib.sha256()
+        count = 0
+        while True:
+            block = os.read(source_fd, 65536)
+            if not block:
+                break
+            count += len(block)
+            if count > before.st_size:
+                raise ValueError("Atomic update interpreter source grew")
+            digest_value.update(block)
+            view = memoryview(block)
+            while view:
+                written = os.write(output_fd, view)
+                if written <= 0:
+                    raise OSError("Atomic update interpreter copy stopped")
+                view = view[written:]
+        os.fchmod(output_fd, 0o755)
+        os.fsync(output_fd)
+        after = os.fstat(source_fd)
+        installed = os.fstat(output_fd)
+        identity = lambda item: (
+            item.st_dev, item.st_ino, item.st_mode, item.st_uid, item.st_gid,
+            item.st_nlink, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+        if (identity(before) != identity(after) or count != before.st_size
+                or not stat.S_ISREG(installed.st_mode)
+                or installed.st_uid != expected_uid
+                or installed.st_gid != expected_gid or installed.st_nlink != 1
+                or stat.S_IMODE(installed.st_mode) != 0o755
+                or installed.st_size != count):
+            raise ValueError("Atomic update interpreter copy differs")
+        os.fsync(parent_fd)
+        return digest_value.hexdigest()
+    except BaseException:
+        if created and parent_fd is not None:
+            try:
+                os.unlink(destination.name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+        raise
+    finally:
+        if output_fd is not None:
+            os.close(output_fd)
+        if parent_fd is not None:
+            os.close(parent_fd)
+        os.close(source_fd)
 
 
 def run(command, *, cwd=None, require_empty_stderr=False):
@@ -168,6 +249,16 @@ def collect_expanded_evidence(policy):
     transition_inventory = install_transition_inventory(query(
         policy, "-T", "symbi_atomic_update_t", None, "process"))
     required = {
+        "controller_interpreter_execute": contains_queried_permission(
+            query(policy, "-A", "symbi_atomic_update_t",
+                  "symbi_atomic_python_exec_t", "file", "execute"),
+            "file", "execute"),
+        "controller_interpreter_execute_no_trans":
+            contains_queried_permission(
+                query(policy, "-A", "symbi_atomic_update_t",
+                      "symbi_atomic_python_exec_t", "file",
+                      "execute_no_trans"),
+                "file", "execute_no_trans"),
         "init_entrypoint": contains_queried_permission(
             query(policy, "-A", "symbi_atomic_update_t",
                   "symbi_atomic_update_exec_t", "file", "entrypoint"),
@@ -196,6 +287,11 @@ def collect_expanded_evidence(policy):
         "siginh", "rlimitinh", "sigkill",
     )
     forbidden = {
+        "controller_generic_bin_execute": bool(
+            query(policy, "-A", "symbi_atomic_update_t", "bin_t", "file",
+                  "execute")
+            or query(policy, "-A", "symbi_atomic_update_t", "bin_t", "file",
+                     "execute_no_trans")),
         "shared_install_type_transition": any(
             rule == "type_transition symbi_atomic_update_t "
             "install_exec_t:process install_t;"
@@ -282,6 +378,12 @@ def main():
     os.chmod(CONTROLLER_PATH, 0o444, follow_symlinks=False)
     controller_hash = fixed_file(CONTROLLER_PATH, mode=0o444,
                                  maximum=POLICY_MAX_BYTES)
+    interpreter_source_hash = install_private_interpreter(
+        INTERPRETER_SOURCE_PATH, INTERPRETER_PATH)
+    interpreter_hash = fixed_file(
+        INTERPRETER_PATH, mode=0o755, maximum=INTERPRETER_MAX_BYTES)
+    if interpreter_hash != interpreter_source_hash:
+        raise ValueError("Atomic update interpreter bytes differ from source")
     compile_flags = [
         "/usr/bin/gcc", "-std=c17", "-O2", "-fPIE", "-pie", "-fno-ident",
         "-Werror", "-Wall", "-Wextra", "-Wl,-z,relro,-z,now",
@@ -310,14 +412,19 @@ def main():
         candidate, Path("/symbi-build-evidence"))
     require_default_file_context(ENTRYPOINT_PATH, ENTRYPOINT_CONTEXT)
     require_default_file_context(BRIDGE_PATH, BRIDGE_CONTEXT)
+    require_default_file_context(INTERPRETER_PATH, INTERPRETER_CONTEXT)
     manifest = {
-        "schema": 1, "policy": POLICY_NAME,
+        "schema": 2, "policy": POLICY_NAME,
         "entrypoint": {"path": str(ENTRYPOINT_PATH), "sha256": entrypoint_hash,
                        "uid": 0, "gid": 0, "mode": "0755",
                        "selinux_label": ENTRYPOINT_CONTEXT},
         "bridge": {"path": str(BRIDGE_PATH), "sha256": bridge_hash,
                    "uid": 0, "gid": 0, "mode": "0755",
                    "selinux_label": BRIDGE_CONTEXT},
+        "interpreter": {"path": str(INTERPRETER_PATH),
+                        "sha256": interpreter_hash,
+                        "uid": 0, "gid": 0, "mode": "0755",
+                        "selinux_label": INTERPRETER_CONTEXT},
         "controller": {"path": str(CONTROLLER_PATH), "sha256": controller_hash,
                        "uid": 0, "gid": 0, "mode": "0444"},
         "controller_context": CONTROLLER_CONTEXT,

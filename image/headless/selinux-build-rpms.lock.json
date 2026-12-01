@@ -6,7 +6,7 @@
     },
     "requirements": {
       "path": "image/headless/selinux-build-requirements.json",
-      "sha256": "3e35889bba4768229168664748fa2e907a9b2c15d499f87310c0846f32def9db"
+      "sha256": "e6bc4af38d9704e912b0f4ec2d1faba938084aa83b7b3025a6440cba7f0608e0"
     }
   },
   "claims": {

@@ -1290,6 +1290,7 @@ def _command_sequence(selection):
     commands = selection["build"]["commands"]
     return [
         *commands["stage_policy_sources"],
+        commands["interpreter"],
         commands["entrypoint"], commands["bridge"], commands["policy"],
         *commands["normalize"],
     ]
@@ -1463,6 +1464,17 @@ def _bounded_expanded_evidence(policy, *, runner=subprocess.run):
     transition_inventory = selinux_install.install_transition_inventory(
         query("-T", "symbi_atomic_update_t", None, "process"))
     required = {
+        "controller_interpreter_execute":
+            selinux_install.contains_queried_permission(
+                query("-A", "symbi_atomic_update_t",
+                      "symbi_atomic_python_exec_t", "file", "execute"),
+                "file", "execute"),
+        "controller_interpreter_execute_no_trans":
+            selinux_install.contains_queried_permission(
+                query("-A", "symbi_atomic_update_t",
+                      "symbi_atomic_python_exec_t", "file",
+                      "execute_no_trans"),
+                "file", "execute_no_trans"),
         "init_entrypoint": selinux_install.contains_queried_permission(
             query("-A", "symbi_atomic_update_t",
                   "symbi_atomic_update_exec_t", "file", "entrypoint"),
@@ -1486,6 +1498,10 @@ def _bounded_expanded_evidence(policy, *, runner=subprocess.run):
         "noatsecure", "setexec", "setcurrent", "dyntransition", "siginh",
         "rlimitinh", "sigkill")
     forbidden = {
+        "controller_generic_bin_execute": bool(
+            query("-A", "symbi_atomic_update_t", "bin_t", "file", "execute")
+            or query("-A", "symbi_atomic_update_t", "bin_t", "file",
+                     "execute_no_trans")),
         "shared_install_type_transition": any(
             rule == "type_transition symbi_atomic_update_t "
             "install_exec_t:process install_t;"
@@ -1619,7 +1635,7 @@ def derive_expanded_policy(output, *, runner=subprocess.run, collector=None):
 
 
 def _publish_payload(work, output):
-    """Retain only the three validated artifacts from one private build tree."""
+    """Retain only the four validated artifacts from one private build tree."""
     work = Path(work).absolute()
     output = Path(output).absolute()
     candidate = output / ".payload-candidate"

@@ -41,13 +41,12 @@ class SelectedArtifactFixture:
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.repository = historical.materialize(
-            Path(self.temporary.name) / "repository", ROOT)
-        self.rpm_lock = selinux_package_inputs.load_lock(self.repository)
-        self.build_selection = selinux_package_inputs.build_selection(
-            self.rpm_lock, root=self.repository)
+        self.repository, self.rpm_lock, self.build_selection = (
+            historical.materialize_current_state(
+                Path(self.temporary.name) / "repository", ROOT))
         self.artifact_values = {
             "symbi-atomic-update": b"\x7fELF selected update\n",
+            "symbi-atomic-python3": b"\x7fELF selected interpreter\n",
             "symbi-bootc-transition": b"\x7fELF selected bridge\n",
             "symbi_atomic_update.pp": b"selected policy module\n",
         }
@@ -122,6 +121,21 @@ class SelectedArtifactFixture:
             if duplicate is not None:
                 with self.assertWarns(UserWarning):
                     bundle.writestr(duplicate, b"duplicate\n")
+
+    def replace_artifact(self, name, raw):
+        self.artifact_values[name] = raw
+        identity = {
+            "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+            "mode": format(artifact.ARTIFACTS[name][0], "04o"),
+        }
+        self.artifacts[name] = identity
+        self.manifest["artifacts"][name] = copy.deepcopy(identity)
+        for row in self.manifest["passes"]:
+            row["artifacts"][name] = copy.deepcopy(identity)
+        self.manifest_raw = selection.canonical_bytes(self.manifest)
+        self.write_archive(self.archive)
+        self.lock = self.make_lock(self.archive)
+        self.write_lock(self.lock)
 
     def input_binding(self, relative):
         return {"path": str(relative), "sha256": hashlib.sha256(
@@ -219,6 +233,18 @@ class HeadlessSelectionTests(SelectedArtifactFixture, unittest.TestCase):
             selection.validate_staged_output(self.repository, output))
         self.assertEqual(checked_lock, self.lock)
         self.assertEqual(checked_contract_sha256, contract_sha256)
+
+    def test_interpreter_larger_than_manifest_limit_is_accepted(self):
+        value = b"\x7fELF" + b"i" * (selection.MAX_MANIFEST_BYTES + 17)
+        self.replace_artifact("symbi-atomic-python3", value)
+        output = Path(self.temporary.name) / "large-interpreter"
+        selection.stage_selected_archive(
+            self.repository, self.archive, output)
+        self.assertEqual(
+            (output / "symbi-atomic-python3").read_bytes(), value)
+        self.assertEqual(
+            selection.MAX_PAYLOAD_BYTES,
+            sum(limit for _mode, limit, _elf in artifact.ARTIFACTS.values()))
 
     def test_archive_symlink_hardlink_mutation_and_inventory_fail_closed(self):
         for name, prepare, expression in (
@@ -464,6 +490,7 @@ class PrebuiltInstallerTests(SelectedArtifactFixture, unittest.TestCase):
                 semantic_collector=lambda _path: semantics(),
                 context_checker=lambda _path, _expected: None,
                 entrypoint_path=libexec / "symbi-atomic-update",
+                interpreter_path=libexec / "symbi-atomic-python3",
                 bridge_path=libexec / "symbi-bootc-transition",
                 controller_path=controller, manifest_path=manifest,
                 policy_glob=policy_dir / "policy.*",
@@ -472,14 +499,19 @@ class PrebuiltInstallerTests(SelectedArtifactFixture, unittest.TestCase):
             (libexec / "symbi-atomic-update").read_bytes(),
             self.artifact_values["symbi-atomic-update"])
         self.assertEqual(
+            (libexec / "symbi-atomic-python3").read_bytes(),
+            self.artifact_values["symbi-atomic-python3"])
+        self.assertEqual(
             (libexec / "symbi-bootc-transition").read_bytes(),
             self.artifact_values["symbi-bootc-transition"])
         self.assertEqual(len(calls), 1)
         policy_fd = calls[0][1]["pass_fds"][0]
         self.assertEqual(calls[0][0][-1], "/proc/self/fd/" + str(policy_fd))
         self.assertEqual(result["expanded_policy"], semantics())
+        self.assertEqual(result["schema"], 2)
         self.assertEqual(set(json.loads(manifest.read_text())), {
-            "schema", "policy", "entrypoint", "bridge", "controller",
+            "schema", "policy", "entrypoint", "interpreter", "bridge",
+            "controller",
             "controller_context", "install_context", "policy_sources",
             "expanded_policy"})
         self.assertEqual(stat.S_IMODE(manifest.parent.stat().st_mode), 0o755)

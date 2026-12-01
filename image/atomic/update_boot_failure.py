@@ -20,6 +20,7 @@ CONTROLLER_PROBE_COMMAND = [
     "/usr/libexec/symbi-atomic-update", "--probe",
 ]
 PROBE_ENTRYPOINT = "/usr/libexec/symbi-atomic-update"
+INTERPRETER = "/usr/libexec/symbi-atomic-python3"
 CONTROLLER_SCRIPT = "/usr/libexec/symbi-atomic-update-controller.py"
 STATUS_PROPERTIES = (
     "Result,ExecMainCode,ExecMainStatus,ActiveState,SubState,InvocationID,"
@@ -40,7 +41,7 @@ SOURCE_JOURNAL_COMMAND = [
 ]
 AVC_EXECUTABLE_TARGET_PATTERN = (
     r"(?:/usr/libexec/symbi-atomic-update(?:-controller\.py)?|"
-    r"/usr/bin/python3(?:\.[0-9]+)?)"
+    r"/usr/libexec/symbi-atomic-python3)"
 )
 AVC_JOURNAL_COMMAND = [
     "/usr/bin/journalctl", "--boot=0", "--no-pager", "--quiet",
@@ -434,9 +435,7 @@ def _avc_field(message, name, *, quoted=False):
 def _valid_avc_executable_target(field, value):
     """Accept only an exact absolute launcher, controller, or Python path."""
     return (field == "path" and isinstance(value, str)
-            and (value in {PROBE_ENTRYPOINT, CONTROLLER_SCRIPT}
-                 or re.fullmatch(r"/usr/bin/python3(?:\.[0-9]+)?", value)
-                    is not None))
+            and value in {PROBE_ENTRYPOINT, INTERPRETER, CONTROLLER_SCRIPT})
 
 
 def _valid_avc_target_source(value, source_context,

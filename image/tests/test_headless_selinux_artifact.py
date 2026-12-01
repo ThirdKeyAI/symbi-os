@@ -35,6 +35,8 @@ def expected_policy_contract():
         "install_transition_inventory": copy.deepcopy(
             INSTALL_TRANSITION_INVENTORY),
         "required": {
+            "controller_interpreter_execute": True,
+            "controller_interpreter_execute_no_trans": True,
             "init_entrypoint": True,
             "init_transition": True,
             "bridge_entrypoint": True,
@@ -43,6 +45,7 @@ def expected_policy_contract():
             "install_sigchld": True,
         },
         "forbidden": {
+            "controller_generic_bin_execute": False,
             "shared_install_type_transition": False,
             "generic_install_transition": False,
             "controller_forbidden_process_permissions": False,
@@ -62,6 +65,8 @@ class HeadlessSelinuxArtifactTests(unittest.TestCase):
             source_hashes[name] = sha(path.read_bytes())
         outputs = {
             "symbi-atomic-update": (b"\x7fELF update fixture\n", 0o755),
+            "symbi-atomic-python3": (
+                b"\x7fELF interpreter fixture\n", 0o755),
             "symbi-bootc-transition": (b"\x7fELF bridge fixture\n", 0o755),
             "symbi_atomic_update.pp": (b"compiled policy fixture\n", 0o644),
         }
@@ -112,6 +117,7 @@ class HeadlessSelinuxArtifactTests(unittest.TestCase):
                 "working_directories": ["/work/pass-a", "/work/pass-b"],
                 "commands": {
                     "stage_policy_sources": build_artifact.STAGE_COMMANDS,
+                    "interpreter": build_artifact.INTERPRETER_COMMAND,
                     "entrypoint": build_artifact.compile_command(
                         "symbi-atomic-update", "symbi-atomic-update.c"),
                     "bridge": build_artifact.compile_command(
@@ -148,7 +154,8 @@ class HeadlessSelinuxArtifactTests(unittest.TestCase):
             self.assertIs(manifest["consumable"], False)
             self.assertIs(manifest["os_qualified"], False)
             self.assertEqual(set(manifest["artifacts"]), {
-                "symbi-atomic-update", "symbi-bootc-transition",
+                "symbi-atomic-update", "symbi-atomic-python3",
+                "symbi-bootc-transition",
                 "symbi_atomic_update.pp"})
             self.assertEqual(
                 manifest["artifacts"]["symbi-atomic-update"]["mode"], "0755")

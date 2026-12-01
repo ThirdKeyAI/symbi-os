@@ -140,10 +140,11 @@ the selector revalidates the producer package input, both complete pass reports,
 builder and pass receipts, timing, payload boundary and current execution,
 requirements and RPM-lock bindings. It then binds the staged bundle to every
 field in the selected lock and passes exact selection-lock and install-contract
-hashes into assembly. The installer accepts only the three descriptor-bound
-payload files and that canonical contract. It passes the already-open policy module
+hashes into assembly. The installer accepts only the four descriptor-bound
+payload files—the fixed entrypoint, private Python interpreter, transition
+bridge and policy module—and that canonical contract. It passes the already-open policy module
 to `semodule` through `/proc/self/fd`, compares the installed expanded policy
-with the reviewed result, and emits the existing controller-manifest schema.
+with the reviewed result, and emits controller-manifest schema 2.
 Assembly exposes only the exact current validation inputs, consumer modules and
 selected artifact bundle through read-only build mounts. The C, TE, FC and
 disposable builder sources are transient validation inputs and are never copied

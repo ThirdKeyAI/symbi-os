@@ -9,6 +9,7 @@ import subprocess
 
 
 CONTROLLER_ENTRYPOINT = Path('/usr/libexec/symbi-atomic-update')
+CONTROLLER_INTERPRETER = Path('/usr/libexec/symbi-atomic-python3')
 CONTROLLER_BRIDGE = Path('/usr/libexec/symbi-bootc-transition')
 CONTROLLER = Path('/usr/libexec/symbi-atomic-update-controller.py')
 CONTROLLER_MANIFEST = Path(
@@ -16,6 +17,8 @@ CONTROLLER_MANIFEST = Path(
 CONTROLLER_CONTEXT = 'system_u:system_r:symbi_atomic_update_t:s0'
 CONTROLLER_ENTRYPOINT_CONTEXT = (
     'system_u:object_r:symbi_atomic_update_exec_t:s0')
+CONTROLLER_INTERPRETER_CONTEXT = (
+    'system_u:object_r:symbi_atomic_python_exec_t:s0')
 CONTROLLER_BRIDGE_CONTEXT = (
     'system_u:object_r:symbi_bootc_transition_exec_t:s0')
 INSTALL_CONTEXT = 'system_u:system_r:install_t:s0'
@@ -87,11 +90,15 @@ def require_default_file_context(path, expected, *, runner=None):
 def verify_atomic_update_controller(source):
     """Bind the immutable controller and minimal expanded SELinux policy."""
     entrypoint = fixed_file(CONTROLLER_ENTRYPOINT, 0o755, 256 * 1024)
+    interpreter = fixed_file(
+        CONTROLLER_INTERPRETER, 0o755, 32 * 1024 * 1024)
     bridge = fixed_file(CONTROLLER_BRIDGE, 0o755, 256 * 1024)
     controller = fixed_file(CONTROLLER, 0o444, 256 * 1024)
     manifest_file = fixed_file(CONTROLLER_MANIFEST, 0o444, 128 * 1024)
     require_default_file_context(
         CONTROLLER_ENTRYPOINT, CONTROLLER_ENTRYPOINT_CONTEXT)
+    require_default_file_context(
+        CONTROLLER_INTERPRETER, CONTROLLER_INTERPRETER_CONTEXT)
     require_default_file_context(
         CONTROLLER_BRIDGE, CONTROLLER_BRIDGE_CONTEXT)
     manifest = unique_json(manifest_file['raw'])
@@ -108,12 +115,15 @@ def verify_atomic_update_controller(source):
             ],
         },
         'required': {
+            'controller_interpreter_execute': True,
+            'controller_interpreter_execute_no_trans': True,
             'init_entrypoint': True, 'init_transition': True,
             'bridge_entrypoint': True, 'bridge_transition': True,
             'bridge_type_transition': True,
             'install_sigchld': True,
         },
         'forbidden': {
+            'controller_generic_bin_execute': False,
             'shared_install_type_transition': False,
             'generic_install_transition': False,
             'controller_forbidden_process_permissions': False,
@@ -129,6 +139,12 @@ def verify_atomic_update_controller(source):
     expected_controller = {
         'path': str(CONTROLLER), 'sha256': controller['sha256'],
         'uid': 0, 'gid': 0, 'mode': '0444',
+    }
+    expected_interpreter = {
+        'path': str(CONTROLLER_INTERPRETER),
+        'sha256': interpreter['sha256'],
+        'uid': 0, 'gid': 0, 'mode': '0755',
+        'selinux_label': CONTROLLER_INTERPRETER_CONTEXT,
     }
     expected_bridge = {
         'path': str(CONTROLLER_BRIDGE), 'sha256': bridge['sha256'],
@@ -152,13 +168,15 @@ def verify_atomic_update_controller(source):
     except (KeyError, TypeError) as error:
         raise ValueError('Preparation Atomic update inputs are incomplete') from error
     if (set(manifest) != {
-            'schema', 'policy', 'entrypoint', 'bridge', 'controller',
+            'schema', 'policy', 'entrypoint', 'interpreter', 'bridge',
+            'controller',
             'controller_context', 'install_context', 'policy_sources',
             'expanded_policy'}
             or type(manifest.get('schema')) is not int
-            or manifest['schema'] != 1
+            or manifest['schema'] != 2
             or manifest.get('policy') != 'symbi_atomic_update'
             or manifest.get('entrypoint') != expected_entrypoint
+            or manifest.get('interpreter') != expected_interpreter
             or manifest.get('bridge') != expected_bridge
             or manifest.get('controller') != expected_controller
             or manifest.get('controller_context') != CONTROLLER_CONTEXT
@@ -176,11 +194,14 @@ def verify_atomic_update_controller(source):
                    for item in (*sources.values(), controller_source))):
         raise ValueError('Installed Atomic update controller identity differs')
     return {
-        'schema': 1,
+        'schema': 2,
         'policy': 'symbi_atomic_update',
         'entrypoint': str(CONTROLLER_ENTRYPOINT),
         'entrypoint_sha256': entrypoint['sha256'],
         'entrypoint_selinux_label': CONTROLLER_ENTRYPOINT_CONTEXT,
+        'interpreter': str(CONTROLLER_INTERPRETER),
+        'interpreter_sha256': interpreter['sha256'],
+        'interpreter_selinux_label': CONTROLLER_INTERPRETER_CONTEXT,
         'bridge': str(CONTROLLER_BRIDGE),
         'bridge_sha256': bridge['sha256'],
         'bridge_selinux_label': CONTROLLER_BRIDGE_CONTEXT,

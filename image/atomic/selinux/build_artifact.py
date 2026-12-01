@@ -9,6 +9,7 @@ from .policy import validate_sesearch_evidence
 POLICY_COMMAND = artifact.POLICY_COMMAND
 NORMALIZE_COMMANDS = artifact.NORMALIZE_COMMANDS
 STAGE_COMMANDS = artifact.STAGE_COMMANDS
+INTERPRETER_COMMAND = artifact.INTERPRETER_COMMAND
 compile_command = artifact.compile_command
 
 

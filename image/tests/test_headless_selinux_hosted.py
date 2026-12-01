@@ -21,6 +21,8 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
     def payload(self, workspace):
         values = {
             "symbi-atomic-update": (b"\x7fELF hosted update\n", 0o755),
+            "symbi-atomic-python3": (
+                b"\x7fELF hosted interpreter\n", 0o755),
             "symbi-bootc-transition": (
                 b"\x7fELF hosted transition\n", 0o755),
             "symbi_atomic_update.pp": (b"hosted policy\n", 0o644),

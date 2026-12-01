@@ -41,11 +41,20 @@
         "symbi-atomic-update",
         "/inputs/selinux/symbi-atomic-update.c"
       ],
+      "interpreter": [
+        "/usr/bin/install",
+        "-m",
+        "0755",
+        "--",
+        "/usr/bin/python3",
+        "symbi-atomic-python3"
+      ],
       "normalize": [
         [
           "/usr/bin/chmod",
           "0755",
           "symbi-atomic-update",
+          "symbi-atomic-python3",
           "symbi-bootc-transition"
         ],
         [
@@ -127,12 +136,12 @@
   "schema": 1,
   "scope": "Candidate requirements for a future signed Fedora build closure; no package authentication, build execution, artifact production, installation, image or OS qualification",
   "source_sha256": {
-    "image/atomic/selinux/artifact.py": "c87954d59c4cff2b9e6a6e71f390e3f23d89501d00afc17520490b55ccbac2e2",
-    "image/atomic/selinux/build_artifact.py": "4d18383571b07d5a37843fdaff49a9b82ee7bf16eaec70d413ba430c4c3757b9",
-    "image/atomic/selinux/policy.py": "8427d6a2da7184baa9aba4019b4db48caf6cc6c31a357ba5101e9633c217936c",
-    "image/atomic/selinux/symbi-atomic-update.c": "8c234588d39024368690e526d1f67d897dbff91d04a6f1708a271d7e556bb79c",
+    "image/atomic/selinux/artifact.py": "9800ad5e9ca0777df913bbd996c48066b5fabeec829ad9e9903133cbf1546e28",
+    "image/atomic/selinux/build_artifact.py": "41c7078394557e1d1d926211f8a2c199a9abcfefe07521ab4f429155f06434fb",
+    "image/atomic/selinux/policy.py": "6c97ddea30ba13c7f564a3d1223ea5d2f8714120b61bedb05d74da0f74f92f03",
+    "image/atomic/selinux/symbi-atomic-update.c": "aec4ffebbc0affa00d186b42f8d1cd9c3018578ac52559a98b627ada32c72404",
     "image/atomic/selinux/symbi-bootc-transition.c": "3d5166ed9650640bb06b0dc0f03d14f4bd9e2e323da2bfde828effc642975656",
-    "image/atomic/selinux/symbi_atomic_update.fc": "3118151ced94f8657e0a6f7757852776fadd9dc2f92ef9d18e255233cc22faa4",
-    "image/atomic/selinux/symbi_atomic_update.te": "29bab4ac8b0861bb1bb38d14fc7dacbf0268de1df3fffc44228976a508bafbe8"
+    "image/atomic/selinux/symbi_atomic_update.fc": "b2ccddbe03b7553105cbd47017456415f7002f5c5d302e08ef17a2ee307dd756",
+    "image/atomic/selinux/symbi_atomic_update.te": "b92f29337d7b5e1dac3e083eb57e68a6849ac4639620579c8cb143a8f9d7b638"
   }
 }

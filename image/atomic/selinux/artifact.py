@@ -32,9 +32,14 @@ SOURCE_PATHS = (
 )
 ARTIFACTS = {
     "symbi-atomic-update": (0o755, 256 * 1024, True),
+    "symbi-atomic-python3": (0o755, 32 * 1024 * 1024, True),
     "symbi-bootc-transition": (0o755, 256 * 1024, True),
     "symbi_atomic_update.pp": (0o644, 256 * 1024, False),
 }
+LEGACY_REQUIREMENTS_SHA256 = (
+    "83a27212212424e6c39615a727302d60febf0809aad4034b1ca5c7bcf49ffac7")
+LEGACY_SELECTION_SHA256 = (
+    "ae9fe1cff9b424d9f850f92bdce211965e196918d8a2b08c478ab64cb6b7f3a8")
 TOOL_NAMES = {
     "checkpolicy", "gcc", "make", "policycoreutils-devel",
     "selinux-policy-devel",
@@ -75,6 +80,15 @@ POLICY_COMMAND = [
     "symbi_atomic_update.pp",
 ]
 NORMALIZE_COMMANDS = [
+    ["/usr/bin/chmod", "0755", "symbi-atomic-update",
+     "symbi-atomic-python3", "symbi-bootc-transition"],
+    ["/usr/bin/chmod", "0644", "symbi_atomic_update.pp"],
+]
+INTERPRETER_COMMAND = [
+    "/usr/bin/install", "-m", "0755", "--", "/usr/bin/python3",
+    "symbi-atomic-python3",
+]
+LEGACY_NORMALIZE_COMMANDS = [
     ["/usr/bin/chmod", "0755", "symbi-atomic-update",
      "symbi-bootc-transition"],
     ["/usr/bin/chmod", "0644", "symbi_atomic_update.pp"],
@@ -145,7 +159,7 @@ def _validate_base(base):
         raise ValueError("exact headless base binding changed")
 
 
-def _validate_build(build):
+def _validate_build(build, *, legacy=False):
     _exact(build, {"uid", "gid", "passes", "network", "umask", "limits",
                    "environment", "input_mount", "working_directories",
                    "commands"}, "build boundary")
@@ -156,8 +170,11 @@ def _validate_build(build):
         "bridge": compile_command(
             "symbi-bootc-transition", "symbi-bootc-transition.c"),
         "policy": POLICY_COMMAND,
-        "normalize": NORMALIZE_COMMANDS,
+        "normalize": (LEGACY_NORMALIZE_COMMANDS if legacy
+                      else NORMALIZE_COMMANDS),
     }
+    if not legacy:
+        expected_commands["interpreter"] = INTERPRETER_COMMAND
     if (type(build["uid"]) is not int or build["uid"] != 10001
             or type(build["gid"]) is not int or build["gid"] != 10001
             or type(build["passes"]) is not int or build["passes"] != 2
@@ -195,6 +212,33 @@ def validate_selection(selection, *, root):
     return copy.deepcopy(selection)
 
 
+def validate_historical_selection(selection, *, root):
+    """Validate the immutable pre-interpreter selection without upgrading it."""
+    _exact(selection, {"schema", "profile", "base", "rpm_lock_sha256",
+                       "source_sha256", "build", "tool_nevras",
+                       "os_qualified"}, "historical SELinux artifact selection")
+    if (hashlib.sha256(canonical_bytes(selection)).hexdigest()
+            != LEGACY_SELECTION_SHA256
+            or type(selection["schema"]) is not int
+            or selection["schema"] != 1
+            or selection["profile"] != SELECTION_PROFILE
+            or selection["rpm_lock_sha256"] == "0" * 64
+            or not SHA256.fullmatch(selection["rpm_lock_sha256"])
+            or selection["os_qualified"] is not False):
+        raise ValueError("historical SELinux artifact selection changed")
+    _validate_base(selection["base"])
+    _source_hashes(selection["source_sha256"], root)
+    _validate_build(selection["build"], legacy=True)
+    tools = selection["tool_nevras"]
+    if (not isinstance(tools, dict) or set(tools) != TOOL_NAMES
+            or any(type(value) is not str or not value.startswith(name + "-")
+                   or any(character.isspace() for character in value)
+                   or len(value.encode()) > 256
+                   for name, value in tools.items())):
+        raise ValueError("historical SELinux artifact tool identities changed")
+    return copy.deepcopy(selection)
+
+
 def validate_requirements(requirements, *, root):
     _exact(requirements, {"schema", "profile", "scope", "base", "packages",
                           "source_sha256", "build",
@@ -215,6 +259,32 @@ def validate_requirements(requirements, *, root):
     _validate_base(requirements["base"])
     _source_hashes(requirements["source_sha256"], root)
     _validate_build(requirements["build"])
+    return copy.deepcopy(requirements)
+
+
+def validate_historical_requirements(requirements, *, root):
+    """Validate the exact requirements retained by the reviewed RPM lock."""
+    _exact(requirements, {"schema", "profile", "scope", "base", "packages",
+                          "source_sha256", "build",
+                          "inherited_removal_nevras",
+                          "primary_forbidden_paths", "os_qualified"},
+           "historical SELinux build requirements")
+    if (hashlib.sha256(canonical_bytes(requirements)).hexdigest()
+            != LEGACY_REQUIREMENTS_SHA256
+            or type(requirements["schema"]) is not int
+            or requirements["schema"] != 1
+            or requirements["profile"] != REQUIREMENTS_PROFILE
+            or requirements["scope"] != REQUIREMENTS_SCOPE
+            or requirements["packages"] != ["gcc"]
+            or requirements["inherited_removal_nevras"] !=
+                INHERITED_REMOVAL_NEVRAS
+            or requirements["primary_forbidden_paths"] !=
+                PRIMARY_FORBIDDEN_PATHS
+            or requirements["os_qualified"] is not False):
+        raise ValueError("historical SELinux build requirements changed")
+    _validate_base(requirements["base"])
+    _source_hashes(requirements["source_sha256"], root)
+    _validate_build(requirements["build"], legacy=True)
     return copy.deepcopy(requirements)
 
 

@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 static const char entrypoint[] = "/usr/libexec/symbi-atomic-update";
+static const char interpreter[] = "/usr/libexec/symbi-atomic-python3";
 static const char controller[] = "/usr/libexec/symbi-atomic-update-controller.py";
 static const char expected[] =
     "/run/credentials/o.service/symbi-update-expected.json";
@@ -39,9 +40,9 @@ int main(int argc, char **argv) {
     ssize_t length;
     int execution_error;
     char *probe_argv[] = {
-        "/usr/bin/python3", (char *)controller, "--probe", NULL};
+        (char *)interpreter, (char *)controller, "--probe", NULL};
     char *update_argv[] = {
-        "/usr/bin/python3", (char *)controller, "--advance",
+        (char *)interpreter, (char *)controller, "--advance",
         (char *)expected, (char *)policy, NULL};
     char *environment[] = {"LANG=C.UTF-8", "PYTHONDONTWRITEBYTECODE=1", NULL};
 
@@ -52,11 +53,11 @@ int main(int argc, char **argv) {
             memcmp(resolved, entrypoint, sizeof(entrypoint) - 1) != 0)
         return refuse("Atomic update launcher path differs\n");
     if (argc == 2 && strcmp(argv[1], "--probe") == 0) {
-        execve("/usr/bin/python3", probe_argv, environment);
+        execve(interpreter, probe_argv, environment);
         execution_error = errno;
     } else if (argc == 4 && strcmp(argv[1], "--advance") == 0 &&
                strcmp(argv[2], expected) == 0 && strcmp(argv[3], policy) == 0) {
-        execve("/usr/bin/python3", update_argv, environment);
+        execve(interpreter, update_argv, environment);
         execution_error = errno;
     } else {
         return refuse("Atomic update launcher arguments differ\n");

@@ -20,7 +20,7 @@ LOCK_PATH = Path("image/headless/selinux-build-rpms.lock.json")
 REQUIREMENTS_PATH = Path("image/headless/selinux-build-requirements.json")
 TRUST_PATH = Path("image/headless/fedora-package-trust.json")
 DISCOVERY_LOCK_SHA256 = (
-    "6bf517487252201e7ef715760cdab4f63302c7bbe630e25a19308b8253a13b1c")
+    "4500f6d1be57df2a6dbe0474d4ebd4ab2dc531b80c38b4909769f9b3f216f182")
 REVIEWED_LOCK_SHA256 = (
     "c0cf89f2ee43be9b3da6eb405b730e2ebd92121387a8d9e4d34176c14d873eb1")
 SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -168,7 +168,12 @@ def _current_inputs(root, lock):
         raise ValueError("headless SELinux reviewed input bytes changed")
     requirements = _json(requirements_raw)
     trust = _json(trust_raw)
-    selinux_artifact.validate_requirements(requirements, root=repository)
+    requirements_sha256 = hashlib.sha256(requirements_raw).hexdigest()
+    if requirements_sha256 == selinux_artifact.LEGACY_REQUIREMENTS_SHA256:
+        selinux_artifact.validate_historical_requirements(
+            requirements, root=repository)
+    else:
+        selinux_artifact.validate_requirements(requirements, root=repository)
     _exact(trust, {
         "schema", "release", "architecture", "key", "source",
         "trust_scope", "packages_selected", "rpm_signatures_verified",
@@ -437,7 +442,12 @@ def build_selection(lock, *, root):
         },
         "os_qualified": False,
     }
-    return selinux_artifact.validate_selection(selection, root=root)
+    requirements_path = Path(root).resolve(strict=True) / REQUIREMENTS_PATH
+    historical = (digest(requirements_path)
+                  == selinux_artifact.LEGACY_REQUIREMENTS_SHA256)
+    validator = (selinux_artifact.validate_historical_selection
+                 if historical else selinux_artifact.validate_selection)
+    return validator(selection, root=root)
 
 
 def validate_evidence_record(record, lock):

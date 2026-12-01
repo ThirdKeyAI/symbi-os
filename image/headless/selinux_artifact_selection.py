@@ -79,8 +79,17 @@ TIMESTAMP = re.compile(
     r"20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T"
     r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z")
 MAX_LOCK_BYTES = 1024 * 1024
-MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
+MAX_PAYLOAD_BYTES = sum(
+    maximum for _mode, maximum, _elf in artifact.ARTIFACTS.values())
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = (
+    MAX_MANIFEST_BYTES + 2 * MAX_PAYLOAD_BYTES)
+# Bound ZIP metadata separately from the maximum manifest and two complete
+# payload observations.  The archive ceiling follows ARTIFACTS instead of
+# silently retaining a fixed limit when a reviewed payload grows.
+MAX_ZIP_CONTAINER_OVERHEAD_BYTES = 1024 * 1024
+MAX_ARCHIVE_BYTES = (
+    MAX_ARCHIVE_UNCOMPRESSED_BYTES + MAX_ZIP_CONTAINER_OVERHEAD_BYTES)
 RENAME_NOREPLACE = 1
 
 
@@ -361,16 +370,22 @@ def _archive_members(raw):
             _require(len(names) == len(set(names)) and set(names) == expected,
                      "selected artifact archive inventory changed")
             result = {}
+            uncompressed_bytes = 0
+            compressed_bytes = 0
             for row in rows:
-                _require(not row.is_dir() and not row.flag_bits & 0x1
-                         and row.file_size <= MAX_MANIFEST_BYTES
-                         and row.compress_size <= MAX_ARCHIVE_BYTES,
-                         "selected artifact archive member is unsafe")
                 maximum = (MAX_MANIFEST_BYTES if row.filename ==
                            "candidate-manifest.json" else
                            artifact.ARTIFACTS[row.filename.split("/", 1)[1]][1])
-                _require(0 < row.file_size <= maximum,
-                         "selected artifact archive member exceeds its bound")
+                uncompressed_bytes += row.file_size
+                compressed_bytes += row.compress_size
+                _require(not row.is_dir() and not row.flag_bits & 0x1
+                         and 0 < row.file_size <= maximum
+                         and 0 <= row.compress_size <= MAX_ARCHIVE_BYTES
+                         and uncompressed_bytes
+                             <= MAX_ARCHIVE_UNCOMPRESSED_BYTES
+                         and compressed_bytes <= MAX_ARCHIVE_BYTES,
+                         "selected artifact archive member is unsafe or "
+                         "exceeds its bound")
                 value = archive.read(row)
                 _require(len(value) == row.file_size,
                          "selected artifact archive member is incomplete")

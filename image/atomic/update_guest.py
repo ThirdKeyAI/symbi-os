@@ -46,6 +46,7 @@ STATUS_SERVICE = {
 }
 CONTROLLER_PATH = Path("/usr/libexec/symbi-atomic-update-controller.py")
 CONTROLLER_ENTRYPOINT = Path("/usr/libexec/symbi-atomic-update")
+CONTROLLER_INTERPRETER = Path("/usr/libexec/symbi-atomic-python3")
 BOOTC_TRANSITION_BRIDGE = Path("/usr/libexec/symbi-bootc-transition")
 CONTROLLER_MANIFEST = Path(
     "/usr/share/symbi-os/selinux/symbi-atomic-update.json")
@@ -56,6 +57,8 @@ POLICY_CREDENTIAL = Path(
 CONTROLLER_CONTEXT = "system_u:system_r:symbi_atomic_update_t:s0"
 CONTROLLER_ENTRYPOINT_CONTEXT = (
     "system_u:object_r:symbi_atomic_update_exec_t:s0")
+CONTROLLER_INTERPRETER_CONTEXT = (
+    "system_u:object_r:symbi_atomic_python_exec_t:s0")
 BOOTC_TRANSITION_BRIDGE_CONTEXT = (
     "system_u:object_r:symbi_bootc_transition_exec_t:s0")
 INSTALL_CONTEXT = "system_u:system_r:install_t:s0"
@@ -292,12 +295,15 @@ def _strict_manifest(raw):
             ],
         },
         "required": {
+            "controller_interpreter_execute": True,
+            "controller_interpreter_execute_no_trans": True,
             "init_entrypoint": True, "init_transition": True,
             "bridge_entrypoint": True, "bridge_transition": True,
             "bridge_type_transition": True,
             "install_sigchld": True,
         },
         "forbidden": {
+            "controller_generic_bin_execute": False,
             "shared_install_type_transition": False,
             "generic_install_transition": False,
             "controller_forbidden_process_permissions": False,
@@ -305,10 +311,11 @@ def _strict_manifest(raw):
             "controller_enforcing_change": False,
         },
     }
-    if (set(value) != {"schema", "policy", "entrypoint", "bridge", "controller",
+    if (set(value) != {"schema", "policy", "entrypoint", "interpreter",
+                       "bridge", "controller",
                        "controller_context", "install_context",
                        "policy_sources", "expanded_policy"}
-            or type(value.get("schema")) is not int or value["schema"] != 1
+            or type(value.get("schema")) is not int or value["schema"] != 2
             or value.get("policy") != POLICY_NAME
             or value.get("controller_context") != CONTROLLER_CONTEXT
             or value.get("install_context") != INSTALL_CONTEXT
@@ -329,34 +336,42 @@ def _strict_manifest(raw):
 
 
 def controller_observation(*, entrypoint_path=CONTROLLER_ENTRYPOINT,
+                           interpreter_path=CONTROLLER_INTERPRETER,
                            bridge_path=BOOTC_TRANSITION_BRIDGE,
                            controller_path=CONTROLLER_PATH,
                            manifest_path=CONTROLLER_MANIFEST,
                            argv0=None, expected_uid=0, expected_gid=0,
                            label_reader=None, context_reader=None):
     """Bind the fixed image-owned launcher, controller and executing domain."""
-    entrypoint_path, bridge_path = Path(entrypoint_path), Path(bridge_path)
+    entrypoint_path = Path(entrypoint_path)
+    interpreter_path = Path(interpreter_path)
+    bridge_path = Path(bridge_path)
     controller_path = Path(controller_path)
     manifest_path = Path(manifest_path)
     argv0 = sys.argv[0] if argv0 is None else argv0
     label_reader = os.getxattr if label_reader is None else label_reader
     if context_reader is None:
         context_reader = lambda: Path("/proc/self/attr/current").read_bytes()
-    if (not entrypoint_path.is_absolute() or not bridge_path.is_absolute()
+    if (not entrypoint_path.is_absolute() or not interpreter_path.is_absolute()
+            or not bridge_path.is_absolute()
             or not controller_path.is_absolute()
             or not manifest_path.is_absolute() or argv0 != str(controller_path)
             or type(expected_uid) is not int or type(expected_gid) is not int):
         raise ValueError("fixed Atomic update controller paths required")
     descriptors = []
     try:
-        for path in (entrypoint_path, bridge_path,
+        for path in (entrypoint_path, interpreter_path, bridge_path,
                      controller_path, manifest_path):
             descriptors.append(os.open(
                 path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC))
-        entrypoint_fd, bridge_fd, controller_fd, manifest_fd = descriptors
+        (entrypoint_fd, interpreter_fd, bridge_fd, controller_fd,
+         manifest_fd) = descriptors
         _, entrypoint_hash = _stable_regular(
             entrypoint_fd, uid=expected_uid, gid=expected_gid, mode=0o755,
             maximum=256 * 1024)
+        _, interpreter_hash = _stable_regular(
+            interpreter_fd, uid=expected_uid, gid=expected_gid, mode=0o755,
+            maximum=32 * 1024 * 1024)
         _, controller_hash = _stable_regular(
             controller_fd, uid=expected_uid, gid=expected_gid, mode=0o444,
             maximum=256 * 1024)
@@ -376,6 +391,10 @@ def controller_observation(*, entrypoint_path=CONTROLLER_ENTRYPOINT,
         if bridge_label.endswith(b"\0"):
             bridge_label = bridge_label[:-1]
         bridge_label = bridge_label.decode("ascii", "strict")
+        interpreter_label = label_reader(interpreter_fd, "security.selinux")
+        if interpreter_label.endswith(b"\0"):
+            interpreter_label = interpreter_label[:-1]
+        interpreter_label = interpreter_label.decode("ascii", "strict")
         context = context_reader()
         if context.endswith(b"\0") or context.endswith(b"\n"):
             context = context[:-1]
@@ -394,19 +413,29 @@ def controller_observation(*, entrypoint_path=CONTROLLER_ENTRYPOINT,
             "uid": expected_uid, "gid": expected_gid, "mode": "0755",
             "selinux_label": BOOTC_TRANSITION_BRIDGE_CONTEXT,
         }
+        expected_interpreter = {
+            "path": str(interpreter_path), "sha256": interpreter_hash,
+            "uid": expected_uid, "gid": expected_gid, "mode": "0755",
+            "selinux_label": CONTROLLER_INTERPRETER_CONTEXT,
+        }
         if (manifest["entrypoint"] != expected_entrypoint
+                or manifest["interpreter"] != expected_interpreter
                 or manifest["bridge"] != expected_bridge
                 or manifest["controller"] != expected_controller
                 or label != CONTROLLER_ENTRYPOINT_CONTEXT
+                or interpreter_label != CONTROLLER_INTERPRETER_CONTEXT
                 or bridge_label != BOOTC_TRANSITION_BRIDGE_CONTEXT
                 or context != CONTROLLER_CONTEXT):
             raise ValueError("Atomic update controller identity differs")
         return {
-            "schema": 1,
+            "schema": 2,
             "policy": POLICY_NAME,
             "entrypoint": str(entrypoint_path),
             "entrypoint_sha256": entrypoint_hash,
             "entrypoint_selinux_label": label,
+            "interpreter": str(interpreter_path),
+            "interpreter_sha256": interpreter_hash,
+            "interpreter_selinux_label": interpreter_label,
             "bridge": str(bridge_path),
             "bridge_sha256": bridge_hash,
             "bridge_selinux_label": bridge_label,

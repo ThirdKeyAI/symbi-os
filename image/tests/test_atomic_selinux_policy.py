@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -18,6 +19,8 @@ from image.atomic.selinux.policy import (
     CONTROLLER_PATH,
     ENTRYPOINT_CONTEXT,
     ENTRYPOINT_PATH,
+    INTERPRETER_CONTEXT,
+    INTERPRETER_PATH,
     INSTALL_TRANSITION_INVENTORY,
     INSTALL_CONTEXT,
     MANIFEST_PATH,
@@ -41,6 +44,12 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         text = te.decode("ascii")
         self.assertIn("init_daemon_domain(symbi_atomic_update_t, symbi_atomic_update_exec_t)", text)
         self.assertIn("type symbi_bootc_transition_exec_t;", text)
+        self.assertIn("type symbi_atomic_python_exec_t;", text)
+        self.assertIn(
+            "corecmd_executable_file(symbi_atomic_python_exec_t)", text)
+        self.assertIn(
+            "can_exec(symbi_atomic_update_t, symbi_atomic_python_exec_t)",
+            text)
         self.assertIn(
             "domain_entry_file(install_t, symbi_bootc_transition_exec_t)", text)
         self.assertIn("gen_require(`\n    type install_t;\n')", text)
@@ -49,8 +58,14 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             "symbi_bootc_transition_exec_t, install_t)", text)
         self.assertNotIn("install_domtrans(symbi_atomic_update_t)", text)
         self.assertNotIn("unconfined_domain", text)
+        self.assertNotIn("corecmd_exec_bin", text)
+        self.assertNotIn("can_exec(symbi_atomic_update_t, bin_t)", text)
         self.assertNotIn("allow unconfined_service_t install_t:process transition", text)
         fc_text = fc.decode("ascii")
+        self.assertIn(
+            "/usr/libexec/symbi-atomic-python3 -- "
+            "gen_context(system_u:object_r:symbi_atomic_python_exec_t,s0)",
+            fc_text)
         self.assertIn(
             "/usr/libexec/symbi-bootc-transition -- "
             "gen_context(system_u:object_r:symbi_bootc_transition_exec_t,s0)",
@@ -129,6 +144,56 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             "gcc make matchpathcon semodule sesearch python3", hardener)
         self.assertNotIn("gcc make semodule restorecon", hardener)
 
+    def test_private_interpreter_copy_is_exclusive_and_byte_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            parent = root / "libexec"
+            parent.mkdir(mode=0o755)
+            source_target = root / "python3.14"
+            source_target.write_bytes(b"\x7fELF private interpreter fixture\n")
+            source_target.chmod(0o755)
+            source = root / "python3"
+            source.symlink_to(source_target.name)
+            destination = parent / "symbi-atomic-python3"
+            expected = hashlib.sha256(source_target.read_bytes()).hexdigest()
+            self.assertEqual(selinux_install.install_private_interpreter(
+                source, destination, expected_uid=os.getuid(),
+                expected_gid=os.getgid()), expected)
+            observed = destination.stat()
+            self.assertEqual(destination.read_bytes(), source_target.read_bytes())
+            self.assertEqual(stat.S_IMODE(observed.st_mode), 0o755)
+            self.assertEqual(observed.st_nlink, 1)
+            with self.assertRaises(FileExistsError):
+                selinux_install.install_private_interpreter(
+                    source, destination, expected_uid=os.getuid(),
+                    expected_gid=os.getgid())
+            self.assertEqual(destination.read_bytes(), source_target.read_bytes())
+
+    def test_private_interpreter_copy_rejects_unsafe_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            parent = root / "libexec"
+            parent.mkdir(mode=0o755)
+            source = root / "python3"
+            source.write_bytes(b"\x7fELF fixture\n")
+            source.chmod(0o755)
+            destination = parent / "symbi-atomic-python3"
+            for name, mutate, error in (
+                    ("writable-source", lambda: source.chmod(0o775), ValueError),
+                    ("writable-parent", lambda: parent.chmod(0o775), ValueError),
+                    ("existing-link", lambda: destination.symlink_to(source),
+                     FileExistsError)):
+                source.chmod(0o755)
+                parent.chmod(0o755)
+                destination.unlink(missing_ok=True)
+                mutate()
+                with self.subTest(name=name), self.assertRaises(error):
+                    selinux_install.install_private_interpreter(
+                        source, destination, expected_uid=os.getuid(),
+                        expected_gid=os.getgid())
+                if destination.is_symlink():
+                    self.assertEqual(os.readlink(destination), str(source))
+
     def test_installed_image_default_context_query_is_bounded_and_exact(self):
         expected = (ENTRYPOINT_CONTEXT + "\n").encode("ascii")
         calls = []
@@ -193,6 +258,8 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             "install_transition_inventory": copy.deepcopy(
                 INSTALL_TRANSITION_INVENTORY),
             "required": {
+                "controller_interpreter_execute": True,
+                "controller_interpreter_execute_no_trans": True,
                 "init_entrypoint": True,
                 "init_transition": True,
                 "bridge_entrypoint": True,
@@ -201,6 +268,7 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                 "install_sigchld": True,
             },
             "forbidden": {
+                "controller_generic_bin_execute": False,
                 "shared_install_type_transition": False,
                 "generic_install_transition": False,
                 "controller_forbidden_process_permissions": False,
@@ -211,6 +279,9 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         self.assertEqual(validate_sesearch_evidence(evidence), evidence)
         for section, field in (
             ("required", "bridge_type_transition"),
+            ("required", "controller_interpreter_execute"),
+            ("required", "controller_interpreter_execute_no_trans"),
+            ("forbidden", "controller_generic_bin_execute"),
             ("forbidden", "shared_install_type_transition"),
             ("forbidden", "generic_install_transition"),
             ("forbidden", "controller_forbidden_process_permissions"),
@@ -293,6 +364,18 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                  "symbi_atomic_update_exec_t", "file", "entrypoint"): [
                     "allow symbi_atomic_update_t "
                     "symbi_atomic_update_exec_t:file entrypoint;"],
+                ("-A", "symbi_atomic_update_t",
+                 "symbi_atomic_python_exec_t", "file",
+                 "execute"): [
+                    "allow symbi_atomic_update_t "
+                    "symbi_atomic_python_exec_t:file "
+                    "{ execute execute_no_trans getattr ioctl lock map open read };"],
+                ("-A", "symbi_atomic_update_t",
+                 "symbi_atomic_python_exec_t", "file",
+                 "execute_no_trans"): [
+                    "allow symbi_atomic_update_t "
+                    "symbi_atomic_python_exec_t:file "
+                    "{ execute execute_no_trans getattr ioctl lock map open read };"],
                 ("-A", "init_t", "symbi_atomic_update_t", "process",
                  "transition"): [
                     "allow initrc_domain daemon:process transition;"],
@@ -369,6 +452,43 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                     "expanded Atomic update policy evidence differs"):
             selinux_install.expanded_evidence(Path("/fixed/policy"))
 
+        for missing_permission in ("execute", "execute_no_trans"):
+            def missing_interpreter_permission(
+                    _policy, mode, source, target, klass, permission=None,
+                    *, missing_permission=missing_permission):
+                if (mode, source, target, klass, permission) == (
+                        "-A", "symbi_atomic_update_t",
+                        "symbi_atomic_python_exec_t", "file",
+                        missing_permission):
+                    return []
+                return evidence_query(_policy, mode, source, target, klass,
+                                      permission)
+
+            with self.subTest(missing=missing_permission), patch.object(
+                    selinux_install, "query",
+                    side_effect=missing_interpreter_permission), \
+                    self.assertRaisesRegex(
+                        ValueError,
+                        "expanded Atomic update policy evidence differs"):
+                selinux_install.expanded_evidence(Path("/fixed/policy"))
+
+        def broad_bin_execution(_policy, mode, source, target, klass,
+                                permission=None):
+            if (mode, source, target, klass, permission) == (
+                    "-A", "symbi_atomic_update_t", "bin_t", "file",
+                    "execute"):
+                return [
+                    "allow symbi_atomic_update_t bin_t:file "
+                    "{ execute execute_no_trans getattr map open read };"]
+            return evidence_query(_policy, mode, source, target, klass,
+                                  permission)
+
+        with patch.object(selinux_install, "query",
+                          side_effect=broad_bin_execution), \
+                self.assertRaisesRegex(
+                    ValueError, "expanded Atomic update policy evidence differs"):
+            selinux_install.expanded_evidence(Path("/fixed/policy"))
+
         def extra_transition(executable):
             def query_with_extra(_policy, mode, source, target, klass,
                                  permission=None):
@@ -411,6 +531,8 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             "install_transition_inventory": copy.deepcopy(
                 INSTALL_TRANSITION_INVENTORY),
             "required": {
+                "controller_interpreter_execute": True,
+                "controller_interpreter_execute_no_trans": True,
                 "init_entrypoint": False,
                 "init_transition": True,
                 "bridge_entrypoint": True,
@@ -419,6 +541,7 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                 "install_sigchld": True,
             },
             "forbidden": {
+                "controller_generic_bin_execute": False,
                 "shared_install_type_transition": False,
                 "generic_install_transition": False,
                 "controller_forbidden_process_permissions": False,
@@ -461,6 +584,8 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
             "install_transition_inventory": copy.deepcopy(
                 INSTALL_TRANSITION_INVENTORY),
             "required": {
+                "controller_interpreter_execute": True,
+                "controller_interpreter_execute_no_trans": True,
                 "init_entrypoint": True,
                 "init_transition": True,
                 "bridge_entrypoint": True,
@@ -469,6 +594,7 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
                 "install_sigchld": True,
             },
             "forbidden": {
+                "controller_generic_bin_execute": False,
                 "shared_install_type_transition": False,
                 "generic_install_transition": False,
                 "controller_forbidden_process_permissions": False,
@@ -493,13 +619,15 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
     def test_compiled_launcher_has_only_fixed_paths_and_arguments(self):
         source_path = ROOT / "image/atomic/selinux/symbi-atomic-update.c"
         source = source_path.read_text()
-        for value in (str(ENTRYPOINT_PATH), str(CONTROLLER_PATH), "/usr/bin/python3",
+        for value in (str(ENTRYPOINT_PATH), str(INTERPRETER_PATH),
+                      str(CONTROLLER_PATH),
                       "--probe", "--advance",
                       "/run/credentials/o.service/symbi-update-expected.json",
                       "/run/credentials/o.service/symbi-update-policy.json"):
             self.assertIn(value, source)
         for forbidden in ("system(", "popen(", "execvp(", "execlp(", "/bin/sh", "PATH"):
             self.assertNotIn(forbidden, source)
+        self.assertNotIn("/usr/bin/python3", source)
         self.assertIn(
             'argc == 4 && strcmp(argv[1], "--advance") == 0', source)
         self.assertIn(
@@ -518,10 +646,10 @@ class AtomicSelinuxPolicyTests(unittest.TestCase):
         self.assertIn("error == EACCES || error == EPERM", source)
         self.assertIn("error == ENOENT", source)
         self.assertIn(
-            'execve("/usr/bin/python3", probe_argv, environment);\n'
+            'execve(interpreter, probe_argv, environment);\n'
             '        execution_error = errno;', source)
         self.assertIn(
-            'execve("/usr/bin/python3", update_argv, environment);\n'
+            'execve(interpreter, update_argv, environment);\n'
             '        execution_error = errno;', source)
 
         harness = f'''\
@@ -582,21 +710,24 @@ int main(void) {{
         for forbidden in ("system(", "popen(", "execvp(", "execlp(", "/bin/sh"):
             self.assertNotIn(forbidden, source)
 
-    def test_controller_observation_binds_both_image_owned_files_and_context(self):
+    def test_controller_observation_binds_private_interpreter_and_context(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             entrypoint = root / "symbi-atomic-update"
+            interpreter = root / "symbi-atomic-python3"
             bridge = root / "symbi-bootc-transition"
             controller = root / "controller.py"
             entrypoint.write_bytes(b"ELF fixture")
+            interpreter.write_bytes(b"interpreter ELF fixture")
             bridge.write_bytes(b"bridge ELF fixture")
             controller.write_bytes(b"print('fixture')\n")
             entrypoint.chmod(0o755)
+            interpreter.chmod(0o755)
             bridge.chmod(0o755)
             controller.chmod(0o444)
             manifest_path = root / "manifest.json"
             manifest = {
-                "schema": 1,
+                "schema": 2,
                 "policy": POLICY_NAME,
                 "entrypoint": {
                     "path": str(entrypoint),
@@ -609,6 +740,13 @@ int main(void) {{
                     "sha256": hashlib.sha256(bridge.read_bytes()).hexdigest(),
                     "uid": os.getuid(), "gid": os.getgid(), "mode": "0755",
                     "selinux_label": BRIDGE_CONTEXT,
+                },
+                "interpreter": {
+                    "path": str(interpreter),
+                    "sha256": hashlib.sha256(
+                        interpreter.read_bytes()).hexdigest(),
+                    "uid": os.getuid(), "gid": os.getgid(), "mode": "0755",
+                    "selinux_label": INTERPRETER_CONTEXT,
                 },
                 "controller": {
                     "path": str(controller),
@@ -628,6 +766,8 @@ int main(void) {{
                     "install_transition_inventory": copy.deepcopy(
                         INSTALL_TRANSITION_INVENTORY),
                     "required": {
+                        "controller_interpreter_execute": True,
+                        "controller_interpreter_execute_no_trans": True,
                         "init_entrypoint": True,
                         "init_transition": True,
                         "bridge_entrypoint": True,
@@ -636,6 +776,7 @@ int main(void) {{
                         "install_sigchld": True,
                     },
                     "forbidden": {
+                        "controller_generic_bin_execute": False,
                         "shared_install_type_transition": False,
                         "generic_install_transition": False,
                         "controller_forbidden_process_permissions": False,
@@ -648,12 +789,18 @@ int main(void) {{
             manifest_path.chmod(0o444)
             label = (ENTRYPOINT_CONTEXT + "\0").encode()
             bridge_label = (BRIDGE_CONTEXT + "\0").encode()
+            interpreter_label = (INTERPRETER_CONTEXT + "\0").encode()
             current = (CONTROLLER_CONTEXT + "\n").encode()
             def labels(descriptor, _name):
                 path = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
-                return bridge_label if path == bridge else label
+                if path == bridge:
+                    return bridge_label
+                if path == interpreter:
+                    return interpreter_label
+                return label
             observed = controller_observation(
-                entrypoint_path=entrypoint, bridge_path=bridge,
+                entrypoint_path=entrypoint, interpreter_path=interpreter,
+                bridge_path=bridge,
                 controller_path=controller,
                 manifest_path=manifest_path, argv0=str(controller),
                 expected_uid=os.getuid(), expected_gid=os.getgid(),
@@ -664,6 +811,8 @@ int main(void) {{
                              manifest["entrypoint"]["sha256"])
             self.assertEqual(observed["controller_sha256"],
                              manifest["controller"]["sha256"])
+            self.assertEqual(observed["interpreter_sha256"],
+                             manifest["interpreter"]["sha256"])
             self.assertEqual(observed["bridge_sha256"],
                              manifest["bridge"]["sha256"])
             self.assertEqual(observed["controller_context"], CONTROLLER_CONTEXT)
@@ -691,7 +840,8 @@ int main(void) {{
                 manifest_path.chmod(0o444)
                 with self.subTest(manifest=name), self.assertRaises(ValueError):
                     controller_observation(
-                        entrypoint_path=entrypoint, bridge_path=bridge,
+                        entrypoint_path=entrypoint,
+                        interpreter_path=interpreter, bridge_path=bridge,
                         controller_path=controller,
                         manifest_path=manifest_path, argv0=str(controller),
                         expected_uid=os.getuid(), expected_gid=os.getgid(),
@@ -707,7 +857,8 @@ int main(void) {{
                 ("wrong-label", {"label_reader": lambda _fd, _name: b"system_u:object_r:bin_t:s0\0"}),
             ):
                 arguments = {
-                    "entrypoint_path": entrypoint, "bridge_path": bridge,
+                    "entrypoint_path": entrypoint,
+                    "interpreter_path": interpreter, "bridge_path": bridge,
                     "controller_path": controller,
                     "manifest_path": manifest_path, "argv0": str(controller),
                     "expected_uid": os.getuid(), "expected_gid": os.getgid(),
@@ -722,7 +873,8 @@ int main(void) {{
             copied.chmod(0o444)
             with self.assertRaises((OSError, ValueError)):
                 controller_observation(
-                    entrypoint_path=entrypoint, bridge_path=bridge,
+                    entrypoint_path=entrypoint,
+                    interpreter_path=interpreter, bridge_path=bridge,
                     controller_path=copied,
                     manifest_path=manifest_path, argv0=str(copied),
                     expected_uid=os.getuid(), expected_gid=os.getgid(),
@@ -732,7 +884,8 @@ int main(void) {{
             linked.symlink_to(entrypoint)
             with self.assertRaises((OSError, ValueError)):
                 controller_observation(
-                    entrypoint_path=linked, bridge_path=bridge,
+                    entrypoint_path=linked,
+                    interpreter_path=interpreter, bridge_path=bridge,
                     controller_path=controller,
                     manifest_path=manifest_path, argv0=str(controller),
                     expected_uid=os.getuid(), expected_gid=os.getgid(),
@@ -742,6 +895,7 @@ int main(void) {{
     def test_installed_image_validator_binds_exact_transition_inventory(self):
         digests = {
             "entrypoint": "a" * 64,
+            "interpreter": "7" * 64,
             "bridge": "b" * 64,
             "controller": "c" * 64,
             "te_sha256": "d" * 64,
@@ -761,11 +915,14 @@ int main(void) {{
             "install_transition_inventory": copy.deepcopy(
                 INSTALL_TRANSITION_INVENTORY),
             "required": {
+                "controller_interpreter_execute": True,
+                "controller_interpreter_execute_no_trans": True,
                 "init_entrypoint": True, "init_transition": True,
                 "bridge_entrypoint": True, "bridge_transition": True,
                 "bridge_type_transition": True, "install_sigchld": True,
             },
             "forbidden": {
+                "controller_generic_bin_execute": False,
                 "shared_install_type_transition": False,
                 "generic_install_transition": False,
                 "controller_forbidden_process_permissions": False,
@@ -774,7 +931,7 @@ int main(void) {{
             },
         }
         manifest = {
-            "schema": 1, "policy": POLICY_NAME,
+            "schema": 2, "policy": POLICY_NAME,
             "entrypoint": {
                 "path": str(desktop_verify.CONTROLLER_ENTRYPOINT),
                 "sha256": digests["entrypoint"], "uid": 0, "gid": 0,
@@ -784,6 +941,11 @@ int main(void) {{
                 "path": str(desktop_verify.CONTROLLER_BRIDGE),
                 "sha256": digests["bridge"], "uid": 0, "gid": 0,
                 "mode": "0755", "selinux_label": BRIDGE_CONTEXT,
+            },
+            "interpreter": {
+                "path": str(desktop_verify.CONTROLLER_INTERPRETER),
+                "sha256": digests["interpreter"], "uid": 0, "gid": 0,
+                "mode": "0755", "selinux_label": INTERPRETER_CONTEXT,
             },
             "controller": {
                 "path": str(desktop_verify.CONTROLLER),
@@ -807,6 +969,8 @@ int main(void) {{
             values = {
                 desktop_verify.CONTROLLER_ENTRYPOINT: {
                     "sha256": digests["entrypoint"]},
+                desktop_verify.CONTROLLER_INTERPRETER: {
+                    "sha256": digests["interpreter"]},
                 desktop_verify.CONTROLLER_BRIDGE: {"sha256": digests["bridge"]},
                 desktop_verify.CONTROLLER: {"sha256": digests["controller"]},
                 desktop_verify.CONTROLLER_MANIFEST: {
@@ -816,6 +980,7 @@ int main(void) {{
             }
             expected_contexts = {
                 str(desktop_verify.CONTROLLER_ENTRYPOINT): ENTRYPOINT_CONTEXT,
+                str(desktop_verify.CONTROLLER_INTERPRETER): INTERPRETER_CONTEXT,
                 str(desktop_verify.CONTROLLER_BRIDGE): BRIDGE_CONTEXT,
             }
             mapping_calls = []
@@ -836,6 +1001,8 @@ int main(void) {{
             self.assertEqual(mapping_calls, [
                 ["/usr/bin/matchpathcon", "-N", "-n", "-m", "file",
                  str(desktop_verify.CONTROLLER_ENTRYPOINT)],
+                ["/usr/bin/matchpathcon", "-N", "-n", "-m", "file",
+                 str(desktop_verify.CONTROLLER_INTERPRETER)],
                 ["/usr/bin/matchpathcon", "-N", "-n", "-m", "file",
                  str(desktop_verify.CONTROLLER_BRIDGE)],
             ])

@@ -642,8 +642,9 @@ def _retained_predecessor_controller(config, selected, reports):
         installed = inspect.get("installed_files")
         controller = validate_controller_identity(
             installed.get("atomic_update_controller")
-            if isinstance(installed, dict) else None)
-        if controller != validate_controller_identity(preflight["controller"]):
+            if isinstance(installed, dict) else None, allow_legacy=True)
+        if controller != validate_controller_identity(
+                preflight["controller"], allow_legacy=True):
             raise ValueError("retained predecessor controller identity differs")
         return controller
     except (KeyError, TypeError, AttributeError) as error:

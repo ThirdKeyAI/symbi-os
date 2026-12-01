@@ -506,7 +506,8 @@ def validate_retained_preflight(root, readiness, selected, manifest, expected,
             or inspect.get('install_requirements') != requirements):
         raise ValueError('Retained installed-payload preflight is incomplete')
     _validate_retained_boot_inputs(boot_inputs, expected)
-    validate_controller_identity(installed['atomic_update_controller'])
+    validate_controller_identity(
+        installed['atomic_update_controller'], allow_legacy=True)
     expected_probe_hashes = {
         'probe.py': sha256(root / 'image/boot/probe.py'),
         'verify.py': sha256(root / 'image/desktop/verify.py'),
@@ -746,7 +747,7 @@ def main():
                     root, readiness, selected, manifest, expected)
                 current_controller=validate_controller_identity(
                     preflight_reports['inspect']['installed_files'][
-                        'atomic_update_controller'])
+                        'atomic_update_controller'], allow_legacy=True)
                 record['preflight']=readiness
             # The existing bounded prepare phase verifies the current GitHub artifact
             # metadata and streams its complete ZIP/manifest/OCI hashes again.

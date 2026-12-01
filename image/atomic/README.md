@@ -906,3 +906,45 @@ human approval, disposable hosted image build and preflight must establish the
 installed policy and controller identity; a later exact predecessor/current
 pair must complete probe, signed switch, signature refusal, reboot and rollback
 under enforcing SELinux.
+
+## Private image-owned interpreter after the native execute denial
+
+Atomic run `46546166941` at
+`83f34b964f487d902a9484208f78063afa0567e0` reached the dedicated controller
+domain, then the launcher's fixed `execve` of `/usr/bin/python3` failed with
+`EACCES`/`EPERM` and status 126. The guest never ran the Python controller, so
+it performed no probe, switch, refusal case, reboot or rollback. The retained
+bounded diagnostic identifies execution of the generic `bin_t` interpreter as
+the first failed boundary.
+
+A proposed grant for controller execution of all `bin_t` files was rejected by
+automatic approval review because it would let the update domain execute the
+entire generic system-binary class. The replacement keeps that authority bound
+to one image-owned file. Image construction copies the pinned base
+`/usr/bin/python3` bytes to `/usr/libexec/symbi-atomic-python3`, with a fixed
+root owner, 0755 mode, single regular-file identity and 32 MiB ceiling. The
+offline headless builder produces the same fourth bounded artifact from its
+pinned base. The file receives the dedicated
+`symbi_atomic_python_exec_t` type; the controller gets `execute` and
+`execute_no_trans` only for that type. The expanded-policy contract explicitly
+rejects either permission on `bin_t`.
+
+The manifest and source, installed-image, guest and host validators now bind
+the interpreter's fixed path, SHA-256, mode, owner and SELinux label. The
+launcher and AVC diagnostic accept only that private path. Existing checks for
+the singleton bridge transition, forbidden controller process permissions,
+policy loading and enforcing-mode changes remain in place. The service
+hardening and no-new-privileges settings are unchanged.
+
+The changed launcher, policy and four-artifact inventory invalidate the prior
+controller identities and retained headless build inputs. The live headless
+contracts are reset to pending discovery with every qualification claim false;
+the old package and image evidence remains historical only. The incompatible
+controller manifest and observation are now schema 2. Schema 1 is accepted only
+while validating named retained evidence and is rejected by the fresh
+predecessor/current equality gate. Two fresh corrected images, exact preflights
+and schema-2 controller-identity equality are required before another signed
+switch/refusal/reboot/rollback attempt. The focused source,
+installed-identity and runtime suites pass 22 tests in both normal and optimized
+Python under a 256 MiB address-space cap on one CPU. These local tests do not
+establish a native SELinux transition or an OS result.

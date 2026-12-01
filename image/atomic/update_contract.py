@@ -23,6 +23,9 @@ CONTROLLER_IDENTITY = {
     "entrypoint": "/usr/libexec/symbi-atomic-update",
     "entrypoint_selinux_label":
         "system_u:object_r:symbi_atomic_update_exec_t:s0",
+    "interpreter": "/usr/libexec/symbi-atomic-python3",
+    "interpreter_selinux_label":
+        "system_u:object_r:symbi_atomic_python_exec_t:s0",
     "bridge": "/usr/libexec/symbi-bootc-transition",
     "bridge_selinux_label":
         "system_u:object_r:symbi_bootc_transition_exec_t:s0",
@@ -31,6 +34,8 @@ CONTROLLER_IDENTITY = {
     "controller_context": "system_u:system_r:symbi_atomic_update_t:s0",
     "install_context": "system_u:system_r:install_t:s0",
 }
+CONTROLLER_IDENTITY_SCHEMA = 2
+LEGACY_CONTROLLER_IDENTITY_SCHEMA = 1
 NEGATIVE_CONTROLS = {
     case: True for case in NEGATIVE_CASES
 }
@@ -41,23 +46,88 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def validate_controller_identity(value):
-    """Validate the exact image-owned controller identity from a booted predecessor."""
+def _controller_expansion(*, legacy=False):
+    required = {
+        "init_entrypoint": True,
+        "init_transition": True,
+        "bridge_entrypoint": True,
+        "bridge_transition": True,
+        "bridge_type_transition": True,
+        "install_sigchld": True,
+    }
+    forbidden = {
+        "shared_install_type_transition": False,
+        "generic_install_transition": False,
+        "controller_forbidden_process_permissions": False,
+        "controller_policy_load": False,
+        "controller_enforcing_change": False,
+    }
+    if not legacy:
+        required = {
+            "controller_interpreter_execute": True,
+            "controller_interpreter_execute_no_trans": True,
+            **required,
+        }
+        forbidden = {
+            "controller_generic_bin_execute": False,
+            **forbidden,
+        }
+    return {
+        "schema": 2,
+        "policy": "symbi_atomic_update",
+        "install_transition_inventory": {
+            "schema": 1,
+            "source": "symbi_atomic_update_t",
+            "class": "process",
+            "destination": "install_t",
+            "rules": [
+                "type_transition symbi_atomic_update_t "
+                "symbi_bootc_transition_exec_t:process install_t;",
+            ],
+        },
+        "required": required,
+        "forbidden": forbidden,
+    }
+
+
+def validate_controller_identity(value, *, allow_legacy=False):
+    """Validate a v2 identity, or explicit retained v1 evidence when allowed."""
     try:
-        require(isinstance(value, dict) and set(value) == {
+        schema = value.get("schema") if isinstance(value, dict) else None
+        legacy = (type(schema) is int
+                  and schema == LEGACY_CONTROLLER_IDENTITY_SCHEMA)
+        require(not legacy or allow_legacy,
+                "legacy Atomic update controller identity requires migration")
+        expected_fields = {
             "schema", "policy", "entrypoint", "entrypoint_sha256",
             "entrypoint_selinux_label", "bridge", "bridge_sha256",
             "bridge_selinux_label", "controller", "controller_sha256",
             "manifest", "manifest_sha256", "controller_context",
             "install_context", "policy_sources", "expanded_policy",
-        }, "unexpected Atomic update controller identity schema")
-        require(type(value.get("schema")) is int and value["schema"] == 1,
+        }
+        if not legacy:
+            expected_fields.update({
+                "interpreter", "interpreter_sha256",
+                "interpreter_selinux_label",
+            })
+        require(isinstance(value, dict) and set(value) == expected_fields,
+                "unexpected Atomic update controller identity schema")
+        expected_schema = (LEGACY_CONTROLLER_IDENTITY_SCHEMA if legacy
+                           else CONTROLLER_IDENTITY_SCHEMA)
+        require(type(schema) is int and schema == expected_schema,
                 "unexpected Atomic update controller identity version")
-        for key, expected in CONTROLLER_IDENTITY.items():
+        expected_identity = {
+            key: expected for key, expected in CONTROLLER_IDENTITY.items()
+            if not legacy or not key.startswith("interpreter")
+        }
+        for key, expected in expected_identity.items():
             require(value.get(key) == expected,
                     "Atomic update controller identity differs: " + key)
-        for key in ("entrypoint_sha256", "bridge_sha256",
-                    "controller_sha256", "manifest_sha256"):
+        digest_fields = ["entrypoint_sha256", "bridge_sha256",
+                         "controller_sha256", "manifest_sha256"]
+        if not legacy:
+            digest_fields.append("interpreter_sha256")
+        for key in digest_fields:
             require(exact_hash(value.get(key)),
                     "Atomic update controller digest is invalid")
         sources = value.get("policy_sources")
@@ -75,35 +145,8 @@ def validate_controller_identity(value):
                 and isinstance(inventory, dict)
                 and type(inventory.get("schema")) is int,
                 "expanded Atomic update policy schema is invalid")
-        require(expansion == {
-            "schema": 2,
-            "policy": "symbi_atomic_update",
-            "install_transition_inventory": {
-                "schema": 1,
-                "source": "symbi_atomic_update_t",
-                "class": "process",
-                "destination": "install_t",
-                "rules": [
-                    "type_transition symbi_atomic_update_t "
-                    "symbi_bootc_transition_exec_t:process install_t;",
-                ],
-            },
-            "required": {
-                "init_entrypoint": True,
-                "init_transition": True,
-                "bridge_entrypoint": True,
-                "bridge_transition": True,
-                "bridge_type_transition": True,
-                "install_sigchld": True,
-            },
-            "forbidden": {
-                "shared_install_type_transition": False,
-                "generic_install_transition": False,
-                "controller_forbidden_process_permissions": False,
-                "controller_policy_load": False,
-                "controller_enforcing_change": False,
-            },
-        }, "expanded Atomic update policy identity differs")
+        require(expansion == _controller_expansion(legacy=legacy),
+                "expanded Atomic update policy identity differs")
         return copy.deepcopy(value)
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("malformed Atomic update controller identity") from error
@@ -204,7 +247,8 @@ def require_update_base(config, pins, current):
                     == "docs/security/reports/P0-03-atomic-preflight/"
                     + str(preflight["run_id"]) + "/independent-check.json",
                 "invalid retained predecessor preflight identity")
-        validate_controller_identity(preflight["controller"])
+        validate_controller_identity(
+            preflight["controller"], allow_legacy=True)
         require(selected["tested_commit"] != active["tested_commit"]
                 and selected["run_id"] < active["run_id"]
                 and selected["artifact"]["id"] != active["artifact"]["id"],

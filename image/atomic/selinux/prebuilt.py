@@ -3,7 +3,7 @@
 
 This path is shared by image profiles that cannot carry compilers or policy
 development packages into assembly.  The profile-specific selector must first
-stage an exact bundle containing the three artifacts and one canonical install
+stage an exact bundle containing the four artifacts and one canonical install
 contract.  This installer never downloads, builds, or selects artifacts.
 """
 import argparse
@@ -23,7 +23,8 @@ from . import artifact
 from . import install as source_install
 from .policy import (BRIDGE_CONTEXT, BRIDGE_PATH, CONTROLLER_CONTEXT,
                      CONTROLLER_PATH, ENTRYPOINT_CONTEXT, ENTRYPOINT_PATH,
-                     INSTALL_CONTEXT, MANIFEST_PATH, POLICY_NAME,
+                     INSTALL_CONTEXT, INTERPRETER_CONTEXT, INTERPRETER_PATH,
+                     MANIFEST_PATH, POLICY_NAME,
                      validate_sesearch_evidence)
 
 
@@ -477,6 +478,7 @@ def install_bundle(bundle, *, runner=subprocess.run,
                    semantic_collector=source_install.expanded_evidence,
                    context_checker=source_install.require_default_file_context,
                    entrypoint_path=ENTRYPOINT_PATH, bridge_path=BRIDGE_PATH,
+                   interpreter_path=INTERPRETER_PATH,
                    controller_path=CONTROLLER_PATH,
                    manifest_path=MANIFEST_PATH,
                    policy_glob=Path("/etc/selinux/targeted/policy/policy.*"),
@@ -485,6 +487,7 @@ def install_bundle(bundle, *, runner=subprocess.run,
     _require(isinstance(bundle, OpenBundle) and bundle.directory is not None,
              "prebuilt bundle is closed")
     entrypoint_path = Path(entrypoint_path)
+    interpreter_path = Path(interpreter_path)
     bridge_path = Path(bridge_path)
     controller_path = Path(controller_path)
     manifest_path = Path(manifest_path)
@@ -498,6 +501,11 @@ def install_bundle(bundle, *, runner=subprocess.run,
         bundle.files["symbi-atomic-update"],
         bundle.identities["symbi-atomic-update"], entrypoint_path,
         bundle.contract["artifacts"]["symbi-atomic-update"], 0o755,
+        expected_uid=expected_uid, expected_gid=expected_gid)
+    _copy_bound_file(
+        bundle.files["symbi-atomic-python3"],
+        bundle.identities["symbi-atomic-python3"], interpreter_path,
+        bundle.contract["artifacts"]["symbi-atomic-python3"], 0o755,
         expected_uid=expected_uid, expected_gid=expected_gid)
     _copy_bound_file(
         bundle.files["symbi-bootc-transition"],
@@ -523,10 +531,14 @@ def install_bundle(bundle, *, runner=subprocess.run,
     _require(evidence == bundle.contract["expected_policy_contract"],
              "installed expanded SELinux policy differs from selection")
     context_checker(entrypoint_path, ENTRYPOINT_CONTEXT)
+    context_checker(interpreter_path, INTERPRETER_CONTEXT)
     context_checker(bridge_path, BRIDGE_CONTEXT)
     entrypoint_hash = source_install.fixed_file(
         entrypoint_path, mode=0o755, maximum=artifact.ARTIFACTS[
             "symbi-atomic-update"][1])
+    interpreter_hash = source_install.fixed_file(
+        interpreter_path, mode=0o755, maximum=artifact.ARTIFACTS[
+            "symbi-atomic-python3"][1])
     bridge_hash = source_install.fixed_file(
         bridge_path, mode=0o755, maximum=artifact.ARTIFACTS[
             "symbi-bootc-transition"][1])
@@ -534,11 +546,13 @@ def install_bundle(bundle, *, runner=subprocess.run,
         controller_path, mode=0o444, maximum=source_install.POLICY_MAX_BYTES)
     _require(entrypoint_hash == bundle.contract["artifacts"][
                  "symbi-atomic-update"]["sha256"]
+             and interpreter_hash == bundle.contract["artifacts"][
+                 "symbi-atomic-python3"]["sha256"]
              and bridge_hash == bundle.contract["artifacts"][
                  "symbi-bootc-transition"]["sha256"],
              "installed launcher bytes differ from selection")
     manifest = {
-        "schema": 1,
+        "schema": 2,
         "policy": POLICY_NAME,
         "entrypoint": {"path": str(entrypoint_path),
                        "sha256": entrypoint_hash, "uid": 0, "gid": 0,
@@ -546,6 +560,10 @@ def install_bundle(bundle, *, runner=subprocess.run,
         "bridge": {"path": str(bridge_path), "sha256": bridge_hash,
                    "uid": 0, "gid": 0, "mode": "0755",
                    "selinux_label": BRIDGE_CONTEXT},
+        "interpreter": {"path": str(interpreter_path),
+                        "sha256": interpreter_hash,
+                        "uid": 0, "gid": 0, "mode": "0755",
+                        "selinux_label": INTERPRETER_CONTEXT},
         "controller": {"path": str(controller_path),
                        "sha256": controller_hash, "uid": 0, "gid": 0,
                        "mode": "0444"},

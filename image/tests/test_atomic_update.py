@@ -2613,7 +2613,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_current_image_has_fresh_exact_preflight(self):
+    def test_retained_preflight_is_stale_after_controller_schema_v2(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2649,14 +2649,18 @@ class AtomicUpdateTests(unittest.TestCase):
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
-        reports = validate_retained_preflight(
-            root, readiness, selected, manifest, expected)
-        self.assertEqual(reports["independent_check"]["workflow_run"],
-                         readiness["preflight_run"])
-        self.assertEqual(reports["independent_check"]["image_source_commit"],
-                         selected["tested_commit"])
-        self.assertEqual(reports["independent_check"]["development_image_artifact"],
-                         selected["artifact"])
+        inspect = json.loads((
+            root / "docs/security/reports/P0-03-atomic-preflight"
+            / str(readiness["preflight_run"]) / "inspect.json").read_text())
+        legacy = inspect["installed_files"]["atomic_update_controller"]
+        self.assertEqual(
+            validate_controller_identity(legacy, allow_legacy=True), legacy)
+        with self.assertRaisesRegex(ValueError, "requires migration"):
+            validate_controller_identity(legacy)
+        with self.assertRaisesRegex(
+                ValueError, "Retained preflight probe inputs changed"):
+            validate_retained_preflight(
+                root, readiness, selected, manifest, expected)
 
     def test_current_image_preflight_has_no_desktop_alias(self):
         root = Path(__file__).resolve().parents[2]
@@ -3082,9 +3086,9 @@ class AtomicUpdateTests(unittest.TestCase):
                 ("image/atomic/selinux/symbi-bootc-transition.c", "bridge_sha256")):
             self.assertEqual(predecessor_controller["policy_sources"][field],
                              current_sources[source]["sha256"])
-        self.assertEqual(require_matching_update_controllers(
-            predecessor_controller, predecessor_controller),
-            predecessor_controller)
+        with self.assertRaisesRegex(ValueError, "requires migration"):
+            require_matching_update_controllers(
+                predecessor_controller, predecessor_controller)
 
         evidence_path = root / current["images"]["generic"]["evidence"]
         evidence = json.loads(evidence_path.read_text())
@@ -3707,14 +3711,13 @@ class AtomicUpdateTests(unittest.TestCase):
             AVC_JOURNAL_COMMAND[7],
             '--grep=avc:[[:space:]]+denied.*[[:space:]]path="'
             '(?:/usr/libexec/symbi-atomic-update(?:-controller\\.py)?|'
-            '/usr/bin/python3(?:\\.[0-9]+)?)"',
+            '/usr/libexec/symbi-atomic-python3)"',
         )
         executable_targets = (
             ("/usr/libexec/symbi-atomic-update", source_context),
             ("/usr/libexec/symbi-atomic-update-controller.py",
              CONTROLLER_CONTEXT),
-            ("/usr/bin/python3", CONTROLLER_CONTEXT),
-            ("/usr/bin/python3.15", CONTROLLER_CONTEXT),
+            ("/usr/libexec/symbi-atomic-python3", CONTROLLER_CONTEXT),
         )
         for target, target_source in executable_targets:
             changed = raw.replace(
@@ -3741,6 +3744,7 @@ class AtomicUpdateTests(unittest.TestCase):
                 ("name", "python3"),
                 ("name", "python3.15"),
                 ("name", "/usr/libexec/symbi-atomic-update"),
+                ("name", "/usr/libexec/symbi-atomic-python3"),
                 ("name", "/usr/bin/python3"),
                 ("path", "/usr/bin/python"),
                 ("path", "/usr/bin/python3.latest"),
@@ -3769,7 +3773,7 @@ class AtomicUpdateTests(unittest.TestCase):
                 ("/usr/libexec/symbi-atomic-update", CONTROLLER_CONTEXT),
                 ("/usr/libexec/symbi-atomic-update-controller.py",
                  source_context),
-                ("/usr/bin/python3", source_context)):
+                ("/usr/libexec/symbi-atomic-python3", source_context)):
             changed = raw.replace(
                 'path=\\"/usr/libexec/symbi-atomic-update\\"',
                 f'path=\\"{target}\\"').replace(
@@ -4161,12 +4165,16 @@ class AtomicUpdateTests(unittest.TestCase):
     @staticmethod
     def controller_identity():
         return {
-            "schema": 1,
+            "schema": 2,
             "policy": "symbi_atomic_update",
             "entrypoint": "/usr/libexec/symbi-atomic-update",
             "entrypoint_sha256": "1" * 64,
             "entrypoint_selinux_label":
                 "system_u:object_r:symbi_atomic_update_exec_t:s0",
+            "interpreter": "/usr/libexec/symbi-atomic-python3",
+            "interpreter_sha256": "9" * 64,
+            "interpreter_selinux_label":
+                "system_u:object_r:symbi_atomic_python_exec_t:s0",
             "bridge": "/usr/libexec/symbi-bootc-transition",
             "bridge_sha256": "7" * 64,
             "bridge_selinux_label":
@@ -4198,6 +4206,8 @@ class AtomicUpdateTests(unittest.TestCase):
                     ],
                 },
                 "required": {
+                    "controller_interpreter_execute": True,
+                    "controller_interpreter_execute_no_trans": True,
                     "init_entrypoint": True, "init_transition": True,
                     "bridge_entrypoint": True,
                     "bridge_transition": True,
@@ -4205,6 +4215,7 @@ class AtomicUpdateTests(unittest.TestCase):
                     "install_sigchld": True,
                 },
                 "forbidden": {
+                    "controller_generic_bin_execute": False,
                     "shared_install_type_transition": False,
                     "generic_install_transition": False,
                     "controller_forbidden_process_permissions": False,
@@ -4219,6 +4230,12 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertEqual(validate_controller_identity(identity), identity)
         self.assertEqual(validate_boot_controller_identity(identity), identity)
         for name, mutate in (
+                ("interpreter", lambda item: item.pop("interpreter")),
+                ("interpreter-hash", lambda item: item.__setitem__(
+                    "interpreter_sha256", "0" * 63)),
+                ("interpreter-label", lambda item: item.__setitem__(
+                    "interpreter_selinux_label",
+                    "system_u:object_r:bin_t:s0")),
                 ("bridge", lambda item: item.pop("bridge")),
                 ("bridge-hash", lambda item: item.__setitem__(
                     "bridge_sha256", "0" * 63)),
