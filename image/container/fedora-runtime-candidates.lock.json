@@ -11,14 +11,14 @@
   },
   "workflow": ".github/workflows/fedora-packages.yml",
   "profile": "container-runtime",
-  "run_id": 46615281043,
+  "run_id": 46763250758,
   "run_attempt": 1,
-  "source_commit": "d144b4e8a4f08e8e4f3641aaad37d5cf99bf3db2",
+  "source_commit": "8ce36daa2fc44aad6952276a022498b5f4fe63fe",
   "package_count": 108,
   "package_bytes": 116891715,
   "source_package_plan": {
     "inventory": {
-      "run_id": 46594762002,
+      "run_id": 46728112092,
       "retained_from_run_id": 46107995231,
       "path": "docs/security/reports/P0-03-desktop/46107995231/install/installed-after-stdout.log",
       "bytes": 88016,
@@ -27,9 +27,9 @@
       "package_count": 2184
     },
     "controller_inputs": {
-      "path": "docs/security/reports/P0-03-desktop/46594762002/controller-inputs.json",
-      "bytes": 55029,
-      "sha256": "42aa23719d4d9417e3694a6e84aaf1ee891d11badae63e6596ecdf6efa443bf9"
+      "path": "docs/security/reports/P0-03-desktop/46728112092/controller-inputs.json",
+      "bytes": 56134,
+      "sha256": "f47a9fbd850106194970080300e17d82e2712736df789b7ff81a67b49e122d2c"
     },
     "requested_root_nevras": {
       "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch",
@@ -40,16 +40,16 @@
     "replacements_allowed": false
   },
   "candidate_artifact": {
-    "id": 15469833319,
+    "id": 15548204884,
     "name": "container-runtime-rpm-candidates",
     "bytes": 117042283,
-    "sha256": "b09397ed7f4cafcc2273e6d58bd5a4a6aeef5fc20125bbd69b62690f22646ee0"
+    "sha256": "8af9af7dba386fe42847149ee99165eba91586bfc80747e80f94fb4d3029de30"
   },
   "evidence_artifact": {
-    "id": 15469694330,
+    "id": 15548830628,
     "name": "container-runtime-fedora-package-evidence",
-    "bytes": 129704,
-    "sha256": "130f985d500f5d7323615263ed1d49354c073774aeebd5a8ea6b5dde690e8409"
+    "bytes": 129457,
+    "sha256": "ae6b00ce64ee211327c24c79f9506780b592b73625d93f0bee3c1e4bfeea92ab"
   },
   "source_image_producer": {
     "repository": {
@@ -64,10 +64,10 @@
       "id": 431169773,
       "path": ".github/workflows/desktop-image.yml"
     },
-    "run_id": 46594762002,
+    "run_id": 46728112092,
     "run_attempt": 1,
     "event": "workflow_dispatch",
-    "head_sha": "c3ff681741d4115a121d1ea18b7f5fb2998442b8",
+    "head_sha": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
     "head_branch": "card/P0-integration-next",
     "status": "completed",
     "conclusion": "success"

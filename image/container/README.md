@@ -26,8 +26,8 @@ Because the read-only container reports no installable root space, the test
 transaction skips RPM's disk-space check; package bytes are bounded separately,
 and dependency and file-conflict checks remain enabled.
 
-Hosted run 46615281043 passed that passive closure check at exact head
-`d144b4e8a4f08e8e4f3641aaad37d5cf99bf3db2`: all 108 signed RPMs totaling
+Hosted run 46763250758 passed that passive closure check at exact head
+`8ce36daa2fc44aad6952276a022498b5f4fe63fe`: all 108 signed RPMs totaling
 116,891,715 bytes passed the offline transaction, package inventories stayed
 unchanged, and both negative controls passed. This is candidate evidence only.
 It does not install packages, select gVisor, create
@@ -46,17 +46,17 @@ only the reviewed generic selections, so NVIDIA P0-05 stays fail-closed until
 its source-bound candidate and derived-image selectors are reviewed.
 
 `fedora-runtime-candidates.lock.json` selects successful discovery run
-`46615281043` at exact source commit
-`d144b4e8a4f08e8e4f3641aaad37d5cf99bf3db2`. It binds the workflow and
+`46763250758` at exact source commit
+`8ce36daa2fc44aad6952276a022498b5f4fe63fe`. It binds the workflow and
 repository identities, the 108 signed RPMs (116,891,715 bytes), candidate
-artifact `15469833319` and evidence artifact `15469694330` by exact byte count
+artifact `15548204884` and evidence artifact `15548830628` by exact byte count
 and SHA-256. The separate `Container runtime candidate image` workflow
 authenticates those API records and the retained desktop OCI before extracting
 anything. It also rechecks the discovery summary, input bindings, complete
 closure manifest, Fedora key and gVisor's signed repository metadata.
 
-The candidate now binds the shared generic desktop selection, development-image
-run `46594762002` and artifact `15462300060`. Its producer-bound controller
+The candidate now binds the shared generic desktop selection, desktop-image
+run `46728112092` and artifact `15533213663`. Its producer-bound controller
 inputs authenticate the 88,016-byte, 2,184-row inventory while
 `retained_from_run_id` preserves the older inventory byte witness. Validation
 requires the current producer, manifest and controller-input digest to match
@@ -107,11 +107,11 @@ fixture runs, managed route, escape suite and required review still block P0-05.
 ### Native consumer binding
 
 `fedora-runtime-image.lock.json` is the reviewed selector slot for generated
-output. It now selects the current desktop-bound derivative produced by run
-`46620785137` and independently revalidated by selector run `46622984301`.
-The schema-2 selector binds the exact producer, artifact, manifest, archive and
-source-image identities. Every containment, OS, signature and release
-qualification claim remains false.
+output. It is currently the canonical pending schema-2 slot: producer, artifact,
+manifest, archive and source-image identities are null, and every containment,
+OS, signature and release qualification claim remains false. A successful
+current-source producer and a separate reviewed selector proposal are required
+before the native workflow can consume a derived image.
 
 The source binding records the exact desktop run, tested commit, artifact,
 manifest, OCI image and controller-input digest used by the producer. Before
@@ -156,15 +156,15 @@ cold review. The workflow never edits
 the committed selector and cannot assert containment, OS, signature or
 release qualification. The same path handles native fixture OCI selection.
 
-The current proposal artifact `15472199959` is 4,120 bytes with SHA-256
+The superseded proposal artifact `15472199959` is 4,120 bytes with SHA-256
 `797cba46119ef1a0604b939d4178ce0e20c09cb5289854abaebf8e2e7cc891f7`.
 Its exact `selector-proposal.json` has SHA-256
 `0958b60933cf06f1ebad0d1f56fef73677101404dbf7e237628577d7129e3e2b`.
-The selected development-image artifact is `15472619299`, 4,267,938,564 bytes
+Its development-image artifact was `15472619299`, 4,267,938,564 bytes
 with SHA-256
 `8b69e19025fefa3c90a5559fb77d59d640384ebffdc62ad2c157ac5c28d41e2e`.
-Selection permits exact-byte transfer and native testing only; it is not a
-containment or release result.
+Those identities are retained as historical evidence only. The current
+pending selector does not authorize their transfer or native testing.
 
 After a current-image derivative is built and reviewed, the native workflow
 will record a structured pre-transfer result and requires 30 GiB free before transfer: the
@@ -212,10 +212,11 @@ will record `candidate_boot_passed=true`, run cleanup, and then leave the overal
 qualification workflow nonzero until the six-profile controller and remaining
 gates pass.
 
-The committed selector now permits transfer of only the reviewed current-image
-artifact. Candidate install/boot and the native second qualification boot still
-must pass, followed by the six-profile controller. No native-containment result
-can be inferred until those stages pass.
+The committed pending selector permits no derived-image transfer. A successful
+current-source producer and separately reviewed proposal must select exact
+bytes before candidate install/boot, the native second qualification boot and
+the six-profile controller can run. No native-containment result can be
+inferred until those stages pass.
 
 `gvisor-inputs.json` fixes release `release-20261123.1`, its commit and tag
 object, the complete x86_64 bzip2 archive, the publisher checksum list, license,

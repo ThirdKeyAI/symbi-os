@@ -42,7 +42,7 @@ SUMMARY_SCOPE = "Candidate signed package closure; not installed, compiled or qu
 GUEST_SCOPE = "Candidate RPM download and signature verification; no package install or build"
 EXPECTED_SOURCE_PACKAGE_PLAN = {
     "inventory": {
-        "run_id": 46594762002,
+        "run_id": 46728112092,
         "retained_from_run_id": 46107995231,
         "path": "docs/security/reports/P0-03-desktop/46107995231/install/installed-after-stdout.log",
         "bytes": 88016,
@@ -51,9 +51,9 @@ EXPECTED_SOURCE_PACKAGE_PLAN = {
         "package_count": 2184,
     },
     "controller_inputs": {
-        "path": "docs/security/reports/P0-03-desktop/46594762002/controller-inputs.json",
-        "bytes": 55029,
-        "sha256": "42aa23719d4d9417e3694a6e84aaf1ee891d11badae63e6596ecdf6efa443bf9",
+        "path": "docs/security/reports/P0-03-desktop/46728112092/controller-inputs.json",
+        "bytes": 56134,
+        "sha256": "f47a9fbd850106194970080300e17d82e2712736df789b7ff81a67b49e122d2c",
     },
     "requested_root_nevras": {
         "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch",
@@ -94,10 +94,10 @@ SOURCE_IMAGE_PRODUCER = {
     "repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
     "head_repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
     "workflow": {"id": 431169773, "path": ".github/workflows/desktop-image.yml"},
-    "run_id": 46594762002,
+    "run_id": 46728112092,
     "run_attempt": 1,
     "event": "workflow_dispatch",
-    "head_sha": "c3ff681741d4115a121d1ea18b7f5fb2998442b8",
+    "head_sha": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
     "head_branch": "card/P0-integration-next",
     "status": "completed",
     "conclusion": "success",
