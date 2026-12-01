@@ -1,6 +1,7 @@
 """Acceptance tests for the manual hosted SELinux artifact observation."""
 import copy
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -138,6 +139,100 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
         self.assertNotEqual(base["backing"], artifact["backing"])
         self.assertNotEqual(base["mount_prefix"], artifact["mount_prefix"])
         self.assertNotEqual(base["label"], artifact["label"])
+
+    def test_authenticated_base_parses_bounded_command_bytes(self):
+        repository = "ghcr.io/secureblue/securecore-main-hardened"
+        index = repository + "@sha256:" + "a" * 64
+        child_digest = "sha256:" + "b" * 64
+        child = repository + "@" + child_digest
+        image_id = "sha256:" + "c" * 64
+        platform = {"os": "linux", "architecture": "amd64"}
+        manifest = {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [{
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": child_digest,
+                "size": 1,
+                "platform": platform,
+            }],
+        }
+        inspect = [{"Id": image_id, "RepoDigests": [child]}]
+
+        class BytesResult:
+            def __init__(self, value):
+                self.value = value
+                self.byte_reads = 0
+
+            @property
+            def stdout(self):
+                raise AssertionError("bounded output was decoded before parsing")
+
+            def stdout_bytes(self):
+                self.byte_reads += 1
+                return self.value
+
+        manifest_result = BytesResult(json.dumps(manifest).encode("utf-8"))
+        inspect_result = BytesResult(json.dumps(inspect).encode("utf-8"))
+        images_result = BytesResult((image_id + "\n").encode("ascii"))
+        pull_result = mock.Mock()
+        runs = [
+            (manifest_result, {"name": "manifest"}),
+            (pull_result, {"name": "pull"}),
+            (inspect_result, {"name": "inspect"}),
+            (images_result, {"name": "images"}),
+        ]
+        selection = {"base": {"index": index, "child": child}}
+        with mock.patch.object(hosted, "_run", side_effect=runs), \
+                mock.patch.object(hosted.package_inputs, "load_lock",
+                                  return_value={}), \
+                mock.patch.object(hosted.package_inputs, "build_selection",
+                                  return_value=selection), \
+                mock.patch.object(hosted.verify_base, "load_candidate",
+                                  return_value=(
+                                      {}, {"image": index}, Path("key"))), \
+                mock.patch.object(hosted.verify_base, "require_candidate_state",
+                                  return_value=hosted.verify_base.AUTHENTICATED), \
+                mock.patch.object(hosted.verify_base, "load_contract",
+                                  return_value=(
+                                      {"platform": platform}, Path("contract"),
+                                      "d" * 64)), \
+                mock.patch(
+                    "image.toolchain.bootstrap_cosign.bootstrap",
+                    return_value=Path("cosign")), \
+                mock.patch.object(hosted.verify_base, "verify_exact",
+                                  side_effect=[{"before": True},
+                                               {"after": True}]), \
+                mock.patch.object(hosted.build,
+                                  "_private_storage_observation",
+                                  return_value={"verified": True}), \
+                mock.patch.object(hosted.build,
+                                  "_revalidate_private_engine"):
+            result = hosted.prepare_authenticated_base(
+                ROOT, Path("/private-store"), Path("/workspace"),
+                Path("/evidence"), {}, ["podman"], {})
+
+        self.assertEqual(result["selected_manifest"]["child_digest"],
+                         child_digest)
+        self.assertEqual(result["image_id"], image_id)
+        self.assertEqual(manifest_result.byte_reads, 1)
+        self.assertEqual(inspect_result.byte_reads, 1)
+        self.assertEqual(images_result.byte_reads, 1)
+
+    def test_hosted_json_parser_keeps_strict_bounded_byte_contract(self):
+        self.assertEqual(
+            hosted._unique_json(b'{"value": 1}', "fixture"), {"value": 1})
+        cases = {
+            "text": '{"value": 1}',
+            "malformed": b'{"value":',
+            "duplicate-key": b'{"value": 1, "value": 2}',
+            "non-utf8": b'{"value": "\xff"}',
+            "oversized": b" " * (1024 * 1024 + 1),
+        }
+        for label, raw in cases.items():
+            with self.subTest(label=label), self.assertRaisesRegex(
+                    ValueError, "malformed hosted fixture output"):
+                hosted._unique_json(raw, "fixture")
 
     def test_offline_engine_uses_exact_verified_storage_mount(self):
         with tempfile.TemporaryDirectory() as directory:

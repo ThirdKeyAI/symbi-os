@@ -232,7 +232,7 @@ def prepare_authenticated_base(root, private_storage, workspace, evidence,
         120, evidence, "base-index-manifest", environment=environment,
         maximum=8 * 1024**2)
     selected = verify_base.select_child_manifest(
-        _unique_json(manifest_result.stdout, "base manifest"),
+        _unique_json(manifest_result.stdout_bytes(), "base manifest"),
         pin["image"], contract["platform"])
     expected_child = selection["base"]["child"]
     _require(expected_child == pin["image"].split("@", 1)[0] + "@"
@@ -248,7 +248,8 @@ def prepare_authenticated_base(root, private_storage, workspace, evidence,
         [*engine, "image", "inspect", expected_child], 30, evidence,
         "base-child-inspect", environment=environment,
         maximum=4 * 1024**2)
-    inspect_rows = _unique_json(inspect_result.stdout, "base inspect")
+    inspect_rows = _unique_json(
+        inspect_result.stdout_bytes(), "base inspect")
     _require(isinstance(inspect_rows, list) and len(inspect_rows) == 1,
              "private store contains ambiguous base inspection output")
     image_id = build._validate_base_inspect(
@@ -256,7 +257,8 @@ def prepare_authenticated_base(root, private_storage, workspace, evidence,
     images_result, images_record = _run(
         [*engine, "image", "ls", "--all", "--quiet", "--no-trunc"],
         30, evidence, "base-image-inventory", environment=environment)
-    images = build._line_id_inventory(images_result.stdout, images=True)
+    images = build._line_id_inventory(
+        images_result.stdout_bytes(), images=True)
     _require(images == [image_id],
              "private store does not contain exactly the reviewed base")
     after = verify_base.verify_exact(

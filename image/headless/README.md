@@ -17,7 +17,12 @@ sources, and the execution contract binds the reviewed lock and derived
 selection. The historical selection for launcher hash
 `450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba`
 remains test and report evidence only. The manual hosted artifact build may now
-consume the exact selected archive while it remains available. No build or
+consume the exact selected archive while it remains available. Its first
+manual attempt, run `46617479412`, stopped before pulling the base because the
+hosted controller decoded bounded JSON output before passing it to a strict
+raw-byte parser. The manifest, child-inspect and image-inventory consumers now
+use `stdout_bytes()`; the parser's size, UTF-8, duplicate-key and canonical JSON
+checks are unchanged. A corrected rerun is pending. No build or
 artifact-production claim follows from selecting its inputs.
 
 `selinux-artifact.lock.json` is a second, later gate and remains pending. Its
