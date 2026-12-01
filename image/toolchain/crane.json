@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "version": "v0.22.0",
+  "source_revision": "3f4ff3ca60f51c876ac4bd89e9a787157aaa4f15",
+  "source_repository": "github.com/google/go-containerregistry",
+  "archive": {
+    "name": "go-containerregistry_Linux_x86_64.tar.gz",
+    "bytes": 16075919,
+    "sha256": "edb74d53fad9a596860f59d1c5d04a43dfb5f441dc71f57060dd0bf39483c833"
+  },
+  "provenance": {
+    "name": "multiple.intoto.jsonl",
+    "bytes": 25735,
+    "sha256": "0294f0af185efac8b6053d5793a7a5bae90d8b8f989892f363e5e9124667344c"
+  },
+  "binary": {
+    "name": "crane",
+    "bytes_maximum": 67108864,
+    "sha256": "771ced475a87b8b2314b9f9de267264789b3297f34a6d5d8ab601e8482db4d94"
+  }
+}

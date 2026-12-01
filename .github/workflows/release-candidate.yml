@@ -1,42 +1,178 @@
-name: Release candidate authenticity blocker
+name: Authenticated release candidate
 
 on:
   workflow_dispatch:
     inputs:
       purpose:
-        description: Candidate contract whose producer integration is being checked
+        description: Candidate contract being produced
         required: true
         type: choice
         options: [release, upstream-candidate]
+      generic_image_run_id:
+        description: Tagged generic desktop-image run
+        required: true
+        type: string
+      generic_p0_03_run_id:
+        description: Tagged generic P0-03 run
+        required: true
+        type: string
+      generic_p0_04_run_id:
+        description: Tagged generic P0-04 run
+        required: true
+        type: string
+      generic_p0_05_run_id:
+        description: Tagged generic P0-05 run
+        required: true
+        type: string
+      nvidia_image_run_id:
+        description: Tagged NVIDIA desktop-image run
+        required: true
+        type: string
+      nvidia_p0_03_run_id:
+        description: Tagged NVIDIA P0-03 run
+        required: true
+        type: string
+      nvidia_p0_04_run_id:
+        description: Tagged NVIDIA P0-04 run
+        required: true
+        type: string
+      nvidia_p0_05_run_id:
+        description: Tagged NVIDIA P0-05 run
+        required: true
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: release-candidate-blocker-${{ github.ref }}-${{ inputs.purpose }}
+  group: release-candidate-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  refuse-unauthenticated-candidate:
+  refuse-unsupported-upstream:
+    if: inputs.purpose == 'upstream-candidate'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      PURPOSE: ${{ inputs.purpose }}
+    timeout-minutes: 5
     steps:
-      - name: Check out the exact contract revision without persisted credentials
+      - name: Refuse unauthenticated main-branch evidence
+        run: |
+          echo 'The protected-tag producer cannot create upstream-candidate evidence.' >&2
+          exit 1
+  build-authenticated-candidate:
+    if: inputs.purpose == 'release' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the exact tag without persisted credentials
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Require the release tag or upstream main identity
+      - name: Confirm checkout and release identity
         run: |
-          case "$PURPOSE:$GITHUB_REF" in
-            release:refs/tags/v*) ;;
-            upstream-candidate:refs/heads/main) ;;
-            *) echo 'Candidate purpose and source ref do not match.' >&2; exit 1 ;;
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_REF_PROTECTED" = true
+          case "$GITHUB_REF:$GITHUB_REF_NAME" in
+            refs/tags/v*:v*) ;;
+            *) echo 'An exact v* tag is required.' >&2; exit 1 ;;
           esac
-      - name: Exercise the structural contract
-        run: python3 -m unittest image.tests.test_release_gate
-      - name: Refuse self-asserted evidence until real producers are bound
+      - name: Require exact tagged commit on protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo 'Authenticated native/signing producers are not implemented; refusing candidate artifact creation.' >&2
-          exit 1
+          mkdir -p .cache/github-source
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" \
+            > .cache/github-source/main.json
+          python3 image/release/github_state.py protected-main \
+            --branch .cache/github-source/main.json \
+            --output .cache/github-source/main.sha
+          main_sha="$(cat .cache/github-source/main.sha)"
+          gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$main_sha" \
+            > .cache/github-source/compare.json
+          python3 image/release/github_state.py protected-source \
+            --branch .cache/github-source/main.json \
+            --compare .cache/github-source/compare.json \
+            --source-commit "$GITHUB_SHA"
+      - name: Fetch all exact tagged image and native qualification artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GENERIC_IMAGE_RUN_ID: ${{ inputs.generic_image_run_id }}
+          GENERIC_P0_03_RUN_ID: ${{ inputs.generic_p0_03_run_id }}
+          GENERIC_P0_04_RUN_ID: ${{ inputs.generic_p0_04_run_id }}
+          GENERIC_P0_05_RUN_ID: ${{ inputs.generic_p0_05_run_id }}
+          NVIDIA_IMAGE_RUN_ID: ${{ inputs.nvidia_image_run_id }}
+          NVIDIA_P0_03_RUN_ID: ${{ inputs.nvidia_p0_03_run_id }}
+          NVIDIA_P0_04_RUN_ID: ${{ inputs.nvidia_p0_04_run_id }}
+          NVIDIA_P0_05_RUN_ID: ${{ inputs.nvidia_p0_05_run_id }}
+        run: |
+          python3 image/release/fetch_inputs.py \
+            --destination .cache/release-inputs \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --generic-image-run-id "$GENERIC_IMAGE_RUN_ID" \
+            --generic-p0-03-run-id "$GENERIC_P0_03_RUN_ID" \
+            --generic-p0-04-run-id "$GENERIC_P0_04_RUN_ID" \
+            --generic-p0-05-run-id "$GENERIC_P0_05_RUN_ID" \
+            --nvidia-image-run-id "$NVIDIA_IMAGE_RUN_ID" \
+            --nvidia-p0-03-run-id "$NVIDIA_P0_03_RUN_ID" \
+            --nvidia-p0-04-run-id "$NVIDIA_P0_04_RUN_ID" \
+            --nvidia-p0-05-run-id "$NVIDIA_P0_05_RUN_ID"
+      - name: Authenticate pinned Cosign without signing authority
+        id: cosign
+        run: |
+          mkdir -p .cache/candidate-tool-evidence
+          python3 image/toolchain/bootstrap_cosign.py \
+            --evidence .cache/candidate-tool-evidence \
+            --scope 'Authenticate Syft release checksums; no image signing or publication' \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Authenticate pinned Syft
+        id: syft
+        env:
+          COSIGN_BIN: ${{ steps.cosign.outputs.cosign }}
+        run: |
+          python3 image/toolchain/bootstrap_syft.py \
+            --evidence .cache/candidate-tool-evidence \
+            --cosign "$COSIGN_BIN" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Prepare generic evidence
+        env:
+          SYFT_BIN: ${{ steps.syft.outputs.syft }}
+        run: |
+          python3 image/release/producer.py prepare-variant \
+            --inputs-root .cache/release-inputs \
+            --output .cache/release-evidence/generic --variant generic \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --producer-run-id "$GITHUB_RUN_ID" \
+            --syft "$SYFT_BIN"
+          rm -rf .cache/release-inputs/generic
+      - name: Prepare NVIDIA evidence
+        env:
+          SYFT_BIN: ${{ steps.syft.outputs.syft }}
+        run: |
+          python3 image/release/producer.py prepare-variant \
+            --inputs-root .cache/release-inputs \
+            --output .cache/release-evidence/nvidia --variant nvidia \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --producer-run-id "$GITHUB_RUN_ID" \
+            --syft "$SYFT_BIN"
+          rm -rf .cache/release-inputs/nvidia
+      - name: Assemble and reconcile the unsigned candidate
+        run: |
+          cp -a .cache/candidate-tool-evidence \
+            .cache/release-evidence/candidate-tool-authentication
+          python3 image/release/producer.py assemble \
+            --candidate-root .cache/release-evidence \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --producer-run-id "$GITHUB_RUN_ID"
+          python3 -m unittest image.tests.test_release_producer image.tests.test_release_gate
+      - name: Upload the bounded unsigned release evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: symbi-os-release-evidence
+          path: .cache/release-evidence
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 14
+          overwrite: true

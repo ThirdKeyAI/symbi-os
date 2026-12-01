@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Authenticate the pinned public Cosign binary before hosted test execution."""
 import base64
+import argparse
 import hashlib
 import json
 import os
@@ -57,7 +58,7 @@ def verify_signature(binary, bundle_path, public_key, key_digest, signature_path
     return result.stdout
 
 
-def bootstrap(root, evidence):
+def bootstrap(root, evidence, *, scope=None):
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise ValueError("Cosign bootstrap requires a hosted runner")
     pins_path = root / "image/toolchain/cosign.json"
@@ -109,6 +110,24 @@ def bootstrap(root, evidence):
               "public_key_sha256": pins["public_key_sha256"], "signature_verified_before_execution": True,
               "authentication": "Pinned publisher public key and OpenSSL SHA-256 verification of release KMS signature",
               "trust_origin": pins["public_key_source"],
-              "scope": "Hosted image tooling only; no release credentials or publication"}
+              "scope": scope or "Hosted image tooling only; no release credentials or publication"}
     (retained / "verification.json").write_text(json.dumps(record, indent=2) + "\n")
     return installed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--scope")
+    parser.add_argument("--github-output", type=Path)
+    args = parser.parse_args()
+    binary = bootstrap(args.root.resolve(), args.evidence, scope=args.scope)
+    if args.github_output:
+        with args.github_output.open("a", encoding="utf-8") as stream:
+            stream.write(f"cosign={binary}\n")
+    print(binary)
+
+
+if __name__ == "__main__":
+    main()

@@ -6,10 +6,14 @@ keys, sign/publish an image, install policy on the host or perform a rebase.
 `release-trust.json` binds `ghcr.io/thirdkeyai/symbiont-os` and its `-nvidia`
 variant to [the dedicated OS public key](keys/thirdkey-os-2026.pub), whose
 SHA-256 is `f95a39bcd37e640d179a1f8f2cb2baeb44162e8d19f5b75e0fe1553f3ef777ac`.
-The encrypted private key and password are GitHub environment secrets in
-`ThirdKeyAI/symbi-os` / `symbi-os-release`; only public custody metadata is
-[retained here](keys/thirdkey-os-2026.json). The temporary local private material
-was removed after successful storage. No image has been signed with this key.
+The protected publisher expects the encrypted private key and password as
+GitHub environment secrets in `ThirdKeyAI/symbi-os` / `symbi-os-release`; only
+public custody metadata is [retained here](keys/thirdkey-os-2026.json). This
+producer does not read, generate, export or replace private material. An
+administrator must confirm the protected secrets match the committed public key
+before release. A read-only API audit on 1 Dec 2026 confirmed that the environment
+and both secret names exist, but the API cannot reveal or authenticate their
+values. No image has been signed by this implementation.
 
 The owner selected the same release infrastructure as Symbiont on 25 Nov 2026.
 Its GitHub Actions workflows sign keylessly with the GitHub OIDC issuer. That
@@ -85,3 +89,64 @@ images refused; selected base rollback succeeds and boots. Bind these results to
 the OS digest, exact tooling and policy hash. Publish a matching SBOM and signed
 SLSA provenance, then verify the subjects before promoting a release. The unit
 tests here exercise policy generation and tampering cases, not those VM gates.
+
+## Protected publisher
+
+The protected publisher is implemented in `image/release/publish.py` and
+`image/release/promote.py`, called only by `.github/workflows/release-images.yml`
+on an exact `v*` tag. The
+candidate job never receives `COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD` or package
+write permission. The protected job reads the encrypted key only through
+Cosign's `env://COSIGN_PRIVATE_KEY` interface; it never writes or exports the
+private material. Cosign v3 is invoked with legacy attachment mode, and every
+signature and SLSA provenance attestation is verified with the committed public
+key before either release tag is created. The complete prepublication tree is
+also manifest-signed, archived deterministically, persisted to the draft
+release, downloaded, checksum-verified and safely extracted before promotion.
+The publisher promotes from immutable digest subjects, reads the final tags,
+then signs and immediately persists the observed publication receipt.
+
+Pre-qualification signing never writes to either production repository.
+`release-stage.yml` uses the same protected key only for the private
+`symbiont-os-qualification` and `symbiont-os-nvidia-qualification` packages.
+Their repository identities are absent from the installed policy. A disposable
+qualification VM receives a temporary policy and short-lived read credential,
+and must remove both afterward. Cosign binds the repository identity, so that
+signature cannot be replayed as authorization for the production repository.
+The final publisher copies the qualified digest, signs the production subject
+again, verifies it, and only then creates a release tag. The staging and final
+workflows use one repository-wide concurrency group to prevent concurrent
+legacy attachment writes through different tags.
+
+The `symbi-os-release` environment already requires `jaschadub`, prevents
+self-review, selects `v*` deployment tags and contains the two expected secret
+names. Before release, disable its current administrator-bypass setting and
+independently verify that the secret values match the committed public key. If
+`jaschadub` starts a run, add a second authorized reviewer; otherwise have a
+non-reviewer initiate it for `jaschadub` to approve. Do not disable self-review
+protection to make a release pass. This repository does not generate replacement
+keys.
+
+The 1 Dec 2026 audit found no repository ruleset and an unprotected `main`. Add
+an active `main` ruleset that prevents force-push and deletion and requires
+reviewed checks, plus a `v*` tag ruleset restricting tag creation, update and
+deletion. Each release workflow requires the dispatch tag to report as protected
+and the workflow definition SHA to match the exact tag commit. It then uses
+authenticated branch and compare API responses to require that `main` is
+protected and that the exact tag commit equals or is an ancestor of the exact
+returned `main` head. This check runs before candidate consumption or signing
+and fails while either ref remains unprotected.
+
+Keep both qualification packages private and grant this repository's Actions
+token read/write access. Package visibility and access are external settings;
+an absent or public qualification package blocks release setup review.
+Pre-create and link both production packages as well, make them public, and
+grant the repository Actions access. The final workflow checks those properties
+before the signing step. This is a deliberate first-release bootstrap because
+new GHCR packages default to private. All four expected packages were absent in
+the 1 Dec 2026 audit.
+
+The v0.1 policy authenticates repository identities and digests, but it has no
+monotonic version floor or anti-rollback counter. A valid older signed digest
+can still be selected. The native rollback test is recovery evidence only and
+must not be represented as downgrade prevention.

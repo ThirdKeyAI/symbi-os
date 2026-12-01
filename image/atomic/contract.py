@@ -107,9 +107,17 @@ def require_disk(path,expected,*,readonly=False):
         raise ValueError('The private regular disk target changed')
 
 
-def unpack_oci(archive,target,manifest_digest,image_id,*,max_bytes=32*1024**3):
+def unpack_oci(archive,target,manifest_digest,image_id,*,max_bytes=32*1024**3,
+               discover_manifest=False):
     """Extract only the OCI layout; layer blobs remain opaque, never unpacked."""
-    digest_value(manifest_digest);digest_value(image_id)
+    if type(discover_manifest) is not bool:
+        raise ValueError('Invalid OCI discovery mode')
+    if discover_manifest:
+        if manifest_digest is not None:
+            raise ValueError('Manifest discovery cannot accept an asserted digest')
+    else:
+        digest_value(manifest_digest)
+    digest_value(image_id)
     if target.exists() or target.is_symlink() or target.parent.resolve()!=target.parent:
         raise ValueError('OCI layout destination must be new under a canonical parent')
     archive_stream=hasattr(archive,'read')
@@ -170,8 +178,11 @@ def unpack_oci(archive,target,manifest_digest,image_id,*,max_bytes=32*1024**3):
         if index.get('schemaVersion')!=2 or len(index['manifests'])!=1:
             raise ValueError('Expected one OCI image manifest')
         item=index['manifests'][0]
-        if descriptor(item)!=manifest_digest or item['mediaType']!='application/vnd.oci.image.manifest.v1+json':
+        observed_manifest=descriptor(item)
+        if ((not discover_manifest and observed_manifest!=manifest_digest)
+                or item['mediaType']!='application/vnd.oci.image.manifest.v1+json'):
             raise ValueError('OCI manifest differs from the loaded preflight image')
+        if discover_manifest: manifest_digest=observed_manifest
         manifest=document('blobs/sha256/'+digest_value(manifest_digest))
         if (manifest.get('schemaVersion')!=2
                 or manifest.get('mediaType')!='application/vnd.oci.image.manifest.v1+json'
