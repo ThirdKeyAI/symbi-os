@@ -1,7 +1,7 @@
 {
   "schema": 2,
-  "state": "pending",
-  "selected": false,
+  "state": "selected",
+  "selected": true,
   "qualified": false,
   "os_qualified": false,
   "release_qualified": false,
@@ -12,35 +12,43 @@
     "full_name": "ThirdKeyAI/symbi-os"
   },
   "workflow": {
-    "id": null,
+    "id": 434682304,
     "path": ".github/workflows/container-runtime-image.yml"
   },
   "producer": {
-    "run_id": null,
-    "run_attempt": null,
+    "run_id": 46620785137,
+    "run_attempt": 1,
     "event": "workflow_dispatch",
-    "head_sha": null,
-    "head_branch": null,
-    "status": "pending",
-    "conclusion": null
+    "head_sha": "52de153fc542d248a1a02ca941d4e7eedf424209",
+    "head_branch": "card/P0-integration-next",
+    "status": "completed",
+    "conclusion": "success"
   },
   "artifact": {
-    "id": null,
+    "id": 15472619299,
     "name": "container-runtime-development-image",
-    "bytes": null,
-    "sha256": null
+    "bytes": 4267938564,
+    "sha256": "8b69e19025fefa3c90a5559fb77d59d640384ebffdc62ad2c157ac5c28d41e2e"
   },
   "manifest": {
-    "sha256": null,
-    "contract_sha256": null,
+    "sha256": "3b01649e9a5d6a8b12d01b1ed7655c8184a805d0face6f1743f9d349face3487",
+    "contract_sha256": "c9e31c15d9a54076fc80663fc6569a02df45db0d9cf48aa180b810c921402646",
     "archive": {
       "name": "symbi-container-runtime-generic.oci.tar.gz",
-      "bytes": null,
-      "sha256": null,
-      "image_id": null,
-      "manifest_digest": null
+      "bytes": 4267885020,
+      "sha256": "b3bd162be41ef35ca9d7a533186295966ddfb28397ea657a452bd662ed112b02",
+      "image_id": "sha256:aa3836e51fe797cab03b25a16d02902ecfbd9b459c696ad314725cd11ea03ca6",
+      "manifest_digest": "sha256:ff5d1136553534e693c5b947201291cfd822cb0401c424f57c7b0c1c57366ab1"
     }
   },
-  "source_image": null,
+  "source_image": {
+    "run_id": 46594762002,
+    "tested_commit": "c3ff681741d4115a121d1ea18b7f5fb2998442b8",
+    "artifact_id": 15462300060,
+    "artifact_sha256": "5a501026e331cc6ca48d51bbd117a474e648269a0b79f4656e62422fa62e5b80",
+    "manifest_sha256": "e2d91eb458c11d69ad33956401f0aa783805c5d77c4b3e329cc003158afbe312",
+    "image_id": "sha256:b5aaa59c5dda2a28953bd37831ed1151f94b7d5e1eb84695a0daf379e79a8df1",
+    "controller_inputs_sha256": "42aa23719d4d9417e3694a6e84aaf1ee891d11badae63e6596ecdf6efa443bf9"
+  },
   "scope": "Pending or retained derived development image selection; native qualification remains open"
 }

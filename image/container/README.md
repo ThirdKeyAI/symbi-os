@@ -97,11 +97,11 @@ fixture runs, managed route, escape suite and required review still block P0-05.
 ### Native consumer binding
 
 `fedora-runtime-image.lock.json` is the reviewed selector slot for generated
-output. Selecting the current desktop-bound package discovery invalidates the
-previous derived image, so the committed schema-2 slot is reset to canonical
-`pending`. It contains no producer, artifact, manifest, archive or source-image
-identity. Every containment, OS, signature and release qualification claim
-remains false.
+output. It now selects the current desktop-bound derivative produced by run
+`46620785137` and independently revalidated by selector run `46622984301`.
+The schema-2 selector binds the exact producer, artifact, manifest, archive and
+source-image identities. Every containment, OS, signature and release
+qualification claim remains false.
 
 The source binding records the exact desktop run, tested commit, artifact,
 manifest, OCI image and controller-input digest used by the producer. Before
@@ -113,7 +113,7 @@ metadata intake, download completion and bounded consumption. Downstream
 manifest and contract checks remain defense in depth; they do not make the
 predecessor artifact eligible.
 
-From this pending slot, after the producer has actually passed, the
+From a pending slot, after the producer has actually passed, the
 `record-selection` subcommand in
 `image.container.native_image_inputs` accepts the real GitHub run metadata,
 artifact metadata and downloaded artifact ZIP. It verifies the successful
@@ -145,6 +145,16 @@ upload. Only `producer-run.json`, `producer-artifact.json`,
 cold review. The workflow never edits
 the committed selector and cannot assert containment, OS, signature or
 release qualification. The same path handles native fixture OCI selection.
+
+The current proposal artifact `15472199959` is 4,120 bytes with SHA-256
+`797cba46119ef1a0604b939d4178ce0e20c09cb5289854abaebf8e2e7cc891f7`.
+Its exact `selector-proposal.json` has SHA-256
+`0958b60933cf06f1ebad0d1f56fef73677101404dbf7e237628577d7129e3e2b`.
+The selected development-image artifact is `15472619299`, 4,267,938,564 bytes
+with SHA-256
+`8b69e19025fefa3c90a5559fb77d59d640384ebffdc62ad2c157ac5c28d41e2e`.
+Selection permits exact-byte transfer and native testing only; it is not a
+containment or release result.
 
 After a current-image derivative is built and reviewed, the native workflow
 will record a structured pre-transfer result and requires 30 GiB free before transfer: the
@@ -192,11 +202,10 @@ will record `candidate_boot_passed=true`, run cleanup, and then leave the overal
 qualification workflow nonzero until the six-profile controller and remaining
 gates pass.
 
-The committed selector is a canonical pending slot. A fresh artifact derived
-from the current generic image must be proposed by the bounded hosted selector
-workflow and selected through review before transfer, candidate install/boot or
-the native second qualification boot can begin. No native-containment result can
-be inferred until those stages and the later six-profile controller pass.
+The committed selector now permits transfer of only the reviewed current-image
+artifact. Candidate install/boot and the native second qualification boot still
+must pass, followed by the six-profile controller. No native-containment result
+can be inferred until those stages pass.
 
 `gvisor-inputs.json` fixes release `release-20261123.1`, its commit and tag
 object, the complete x86_64 bzip2 archive, the publisher checksum list, license,
