@@ -7,13 +7,14 @@ release image, a security-qualified OS, or a safe place for real data or account
 The selected generic target is image run `46297906894` at
 `eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
-lock also preserves the NVIDIA entry. Atomic preflight run `46540377417` passed at
-exact controller head `571b6881b6935c42b7c7d3f510d698d4db047f27` and
-authenticates selected current image run `46297906894`. The retained-preflight
-check now passes; runner capacity is still checked before any download, so this
-manual workflow may now be run manually. The preflight did not install or boot
-the image. Hosted appliance runtime, independent reboot, OS and release evidence
-remain outstanding.
+lock also preserves the NVIDIA entry. Atomic preflight run `46540377417` passed at exact controller head
+`571b6881b6935c42b7c7d3f510d698d4db047f27` and authenticated selected image run
+`46297906894` at that revision. The later private Atomic interpreter changed the
+required installed controller identity and probe inputs. Current HEAD therefore
+refuses this retained preflight before capacity or download; a fresh image and
+matching preflight are required before the manual workflow is eligible again.
+The historical preflight did not install or boot the image. Hosted appliance
+runtime, independent reboot, OS and release evidence remain outstanding.
 
 No downloadable appliance has passed validation yet. Hosted run `46167625881` at
 source commit `42db24b80ac04741fdced8dbce38e72ef45c7962` timed out while selecting the
@@ -390,11 +391,11 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-The current strict preflight lock names current-image preflight run
-`46540377417`. It matches selected current image run `46297906894`; the
-retained-preflight check now passes, and runner capacity is still checked before
-any download. The `HIGHLY EXPERIMENTAL interactive appliance` workflow may now
-be run manually; ordinary pushes and pull requests never schedule it. A controller failure before the evidence
+The strict preflight lock still names historical run `46540377417` for selected
+image run `46297906894`. The private Atomic interpreter changed the required
+probe inputs, so current HEAD refuses this pair before capacity or download. A
+fresh image and preflight must be selected before another current-head manual
+run; ordinary pushes and pull requests never schedule the workflow. A controller failure before the evidence
 upload can retain only a bounded all-false receipt and the systemd record after the
 wrapper validates both files. If the appliance controller produced the receipt, it
 contains a fixed stage, source commit/tree, local cleanup, exact cgroup
