@@ -47,25 +47,21 @@ class ContainerSelectorProposalTests(unittest.TestCase):
             },
         }
 
-    def test_nonpending_slots_refuse_reproposal_and_keep_claims_false(self):
-        for kind in sorted(proposal.KINDS):
-            with self.subTest(kind=kind), self.assertRaisesRegex(
-                    ValueError, kind + " selector is not the reviewed pending slot"):
-                proposal.validate_pending(ROOT, kind)
-        runtime = json.loads((
-            ROOT / proposal.KINDS["runtime-image"]["lock"]).read_text())
+    def test_runtime_slot_is_pending_and_selected_fixture_refuses_reproposal(self):
+        runtime = proposal.validate_pending(ROOT, "runtime-image")
+        self.assertEqual(runtime["state"], "pending")
+        self.assertFalse(runtime["selected"])
+        with self.assertRaisesRegex(
+                ValueError, "native-fixture selector is not the reviewed pending slot"):
+            proposal.validate_pending(ROOT, "native-fixture")
         fixture = json.loads((
             ROOT / proposal.KINDS["native-fixture"]["lock"]).read_text())
-        self.assertEqual(runtime["state"], "stale")
-        self.assertFalse(runtime["selected"])
         self.assertEqual(fixture["state"], "selected")
         self.assertTrue(fixture["selected"])
         for selected in (runtime, fixture):
             for claim in ("qualified", "os_qualified", "release_qualified",
                           "signature_qualified"):
                 self.assertFalse(selected[claim])
-        self.assertEqual(runtime["producer"]["run_id"], 46585942177)
-        self.assertEqual(runtime["artifact"]["id"], 15458215972)
         self.assertEqual(fixture["producer"]["run_id"], 46547608569)
         self.assertEqual(fixture["artifact"]["id"], 15438833920)
 

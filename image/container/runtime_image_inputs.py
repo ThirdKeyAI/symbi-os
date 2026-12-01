@@ -29,7 +29,7 @@ INSTALL_DIRECT_LIMITS = {
 MAX_CGROUP_PATH_BYTES = 4096
 MAX_CGROUP_IDENTITY_BYTES = MAX_CGROUP_PATH_BYTES + len("0::\n".encode())
 EXPECTED_PACKAGE_COUNT = 108
-EXPECTED_PACKAGE_BYTES = 116891842
+EXPECTED_PACKAGE_BYTES = 116891715
 MEMORY_EVENTS_BASELINE = {
     "low", "high", "max", "oom", "oom_kill", "oom_group_kill",
 }
@@ -37,7 +37,7 @@ SUMMARY_SCOPE = "Candidate signed package closure; not installed, compiled or qu
 GUEST_SCOPE = "Candidate RPM download and signature verification; no package install or build"
 EXPECTED_SOURCE_PACKAGE_PLAN = {
     "inventory": {
-        "run_id": 46297906894,
+        "run_id": 46594762002,
         "retained_from_run_id": 46107995231,
         "path": "docs/security/reports/P0-03-desktop/46107995231/install/installed-after-stdout.log",
         "bytes": 88016,
@@ -46,9 +46,9 @@ EXPECTED_SOURCE_PACKAGE_PLAN = {
         "package_count": 2184,
     },
     "controller_inputs": {
-        "path": "docs/security/reports/P0-03-desktop/46297906894/controller-inputs.json",
+        "path": "docs/security/reports/P0-03-desktop/46594762002/controller-inputs.json",
         "bytes": 55029,
-        "sha256": "2999e4c7a439aa959611658c57bf997d198465ab779bd6eec371f0b1103e3e1b",
+        "sha256": "42aa23719d4d9417e3694a6e84aaf1ee891d11badae63e6596ecdf6efa443bf9",
     },
     "requested_root_nevras": {
         "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch",
@@ -62,11 +62,11 @@ SOURCE_IMAGE_PRODUCER = {
     "repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
     "head_repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
     "workflow": {"id": 431169773, "path": ".github/workflows/desktop-image.yml"},
-    "run_id": 46297906894,
+    "run_id": 46594762002,
     "run_attempt": 1,
     "event": "workflow_dispatch",
-    "head_sha": "eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c",
-    "head_branch": "p0-03-atomic-eae620c-current-v1",
+    "head_sha": "c3ff681741d4115a121d1ea18b7f5fb2998442b8",
+    "head_branch": "card/P0-integration-next",
     "status": "completed",
     "conclusion": "success",
 }
@@ -440,7 +440,7 @@ def _inventory_nevra(row):
 
 
 def _validate_source_inventory_binding(root, lock):
-    """Bind the historical inventory to its retained producer attestation."""
+    """Bind the retained inventory to the selected producer attestation."""
     root = Path(root).resolve()
     plan = lock.get("source_package_plan")
     inventory = plan.get("inventory") if isinstance(plan, dict) else None

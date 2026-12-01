@@ -165,21 +165,17 @@ class ContainerNativeImageInput(unittest.TestCase):
                     root / "image/desktop-images.lock.json")
         shutil.copy(ROOT / "image/base-images.json", root / "image/base-images.json")
 
-    def test_committed_selector_is_stale_and_unqualified(self):
+    def test_committed_selector_is_pending_and_unqualified(self):
         status = inputs.validate_candidate_selection(
             self.selected, self.current_source_image)
         self.assertEqual(
-            status,
-            {"ready": False,
-             "blocker": "stale-container-runtime-source-image"})
+            status, {"ready": False, "blocker": "pending-container-runtime-image"})
         self.assertFalse(self.selected["selected"])
-        self.assertEqual(self.selected["state"], "stale")
-        self.assertEqual(self.selected["producer"]["run_id"], 46585942177)
-        self.assertEqual(self.selected["artifact"]["id"], 15458215972)
+        self.assertEqual(self.selected["state"], "pending")
         for field in ("qualified", "os_qualified", "release_qualified",
                       "signature_qualified"):
             self.assertFalse(self.selected[field])
-        self.assertNotEqual(self.selected, self.pending)
+        self.assertEqual(self.selected, self.pending)
 
     def test_selection_source_binding_is_exact_and_cannot_be_omitted(self):
         with tempfile.TemporaryDirectory() as directory:

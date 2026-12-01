@@ -163,12 +163,13 @@ class ContainerRuntimeImage(unittest.TestCase):
         source_plan = self.lock["source_package_plan"]
         retained_producer = self.lock["source_image_producer"]
         self.assertEqual(source_plan["inventory"]["run_id"],
-                         retained_producer["run_id"])
+                         producer["run_id"])
         self.assertEqual(source_plan["inventory"]["retained_from_run_id"], 46107995231)
-        self.assertNotEqual(producer["run_id"], retained_producer["run_id"])
-        with self.assertRaisesRegex(
-                ValueError, "stale-container-runtime-source-image"):
-            inputs.require_current_source_image(ROOT, self.lock, images)
+        self.assertEqual(producer["run_id"], retained_producer["run_id"])
+        self.assertIs(
+            inputs.require_current_source_image(ROOT, self.lock, images),
+            current,
+        )
         run_mutations = (
             ("id", producer["run_id"] + 1),
             ("run_attempt", 2), ("event", "pull_request"),
@@ -205,8 +206,8 @@ class ContainerRuntimeImage(unittest.TestCase):
                 candidate[field] = value
             with self.subTest(source_artifact=field), self.assertRaises(ValueError):
                 inputs.validate_source_artifact_metadata(candidate, selected, self.lock)
-        for field, value in (("run_id", retained_producer["run_id"]),
-                             ("tested_commit", retained_producer["head_sha"])):
+        for field, value in (("run_id", self.lock["run_id"]),
+                             ("tested_commit", self.lock["source_commit"])):
             changed_selected = copy.deepcopy(selected)
             changed_selected[field] = value
             with self.subTest(source_lock=field), self.assertRaises(ValueError):
@@ -265,10 +266,11 @@ class ContainerRuntimeImage(unittest.TestCase):
                 source["artifact"], producer["run_id"],
                 producer["head_sha"], producer["repository"]["id"]),
         }
-        with self.assertRaisesRegex(
-                ValueError, "stale-container-runtime-source-image"):
+        self.assertIs(
             inputs.validate_download_metadata(
-                ROOT, self.lock, images, records)
+                ROOT, self.lock, images, records),
+            source,
+        )
         for name in records:
             changed = copy.deepcopy(records)
             if name.endswith("run"):
@@ -527,10 +529,12 @@ class ContainerRuntimeImage(unittest.TestCase):
             install.select_delta(before, identities, roots, root_identities,
                                  ["keep-1-1.x86_64"])
 
-    def test_stale_source_cannot_generate_a_new_runtime_contract(self):
+    def test_generated_contract_is_accepted_but_remains_unqualified(self):
         runsc = container_hosted.load_authenticated_runsc(ROOT, verify=lambda *args: None)
         summary, _, _, _, _ = self.discovery_records()
         packages = self.package_rows()
+        images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
+        selected = images["images"]["generic"]
         package_plan = inputs.validate_source_package_plan(
             ROOT, self.lock, self.lock["source_package_plan"]["requested_root_nevras"])
         install_record = {
@@ -541,10 +545,31 @@ class ContainerRuntimeImage(unittest.TestCase):
             "added_nevras": [], "rpm_transaction_empty": True,
             "daemon_configuration_sha256": inputs.digest(ROOT / "image/container/daemon.json"),
         }
-        with self.assertRaisesRegex(
-                ValueError, "stale-container-runtime-source-image"):
-            inputs.build_contract(
-                ROOT, self.lock, summary, packages, install_record, runsc)
+        contract = inputs.build_contract(
+            ROOT, self.lock, summary, packages, install_record, runsc)
+        container_hosted.validate_fedora_contract(
+            contract, runsc, ROOT, selected["tested_commit"])
+        self.assertTrue(contract["installed"])
+        self.assertFalse(contract["qualified"])
+        self.assertFalse(contract["os_qualified"])
+        self.assertFalse(contract["release_qualified"])
+        for field, value in (
+            ("repository", {"id": 1, "full_name": "other/repository"}),
+            ("run_id", self.lock["run_id"] + 1),
+            ("run_attempt", self.lock["run_attempt"] + 1),
+            ("source_commit", "0" * 40),
+            ("artifact", {**self.lock["candidate_artifact"], "sha256": "0" * 64}),
+        ):
+            changed = copy.deepcopy(contract)
+            changed["discovery"][field] = value
+            with self.subTest(binding=field), self.assertRaises(ValueError):
+                container_hosted.validate_fedora_contract(
+                    changed, runsc, ROOT, selected["tested_commit"])
+        changed = copy.deepcopy(contract)
+        changed["installation"]["image_producer"]["run_attempt"] += 1
+        with self.assertRaises(ValueError):
+            container_hosted.validate_fedora_contract(
+                changed, runsc, ROOT, selected["tested_commit"])
 
     def test_nested_build_resources_bind_observed_path_and_requested_parent(self):
         clean_events = ("low 0\nhigh 0\nmax 3\noom 0\noom_kill 0\n"
