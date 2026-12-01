@@ -218,9 +218,14 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                     candidate, current, pins, controller, other,
                     marker, expected_marker, manifest_digest, "generic")
 
-    def test_current_selection_cannot_be_proposed_without_matching_preflight(self):
+    def test_current_selection_requires_matching_ancestry_receipt(self):
+        # The frozen predecessor still names its historical image run.  The
+        # current successor now has an exact preflight, so presenting that
+        # predecessor run as the successor receipt path must reach and fail
+        # the ancestry-path gate.
         with self.assertRaisesRegex(
-                ValueError, "Exact saved-image preflight has not passed"):
+                ValueError,
+                "Git ancestry receipt path differs from the selected successor"):
             successor.require_successor_pair(
                 ROOT,
                 ROOT / git_ancestry.receipt_path(
