@@ -4,12 +4,12 @@ This is the shortest hosted path from the selected generic development OCI to a
 downloadable graphical qcow2. It exists for hands-on desktop feedback while the
 full appliance and OS qualification work continues.
 
-Hosted run `46523705138` passed this path at commit
-`ecdce0d948210c089a4c909b3acca603539369cf` and tree
-`8d633d48e2e67c233c99cf99a1167520b6b83a17`. The no-NIC guest booted once,
+Hosted run `46709423228` passed this path at commit
+`94a3e050b1240ee1bf469d99d3cc5af72b7f1412` and tree
+`00e853ac7c0423d48cb00d2e826013384a18a510`. The no-NIC guest booted once,
 the workflow accepted its bound report for active SDDM and Hyprland as UID 1000,
 and the guest shut down cleanly before the source-bound qcow2 was retained. The
-compact evidence is [retained here](../../docs/security/reports/P0-06-preview/46523705138/README.md).
+compact evidence is [retained here](../../docs/security/reports/P0-06-preview/46709423228/README.md).
 This one hosted boot makes no qualification claim; every qualification flag
 remains false.
 

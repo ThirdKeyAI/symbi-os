@@ -15,9 +15,13 @@ and its sandbox supervisor, plus the patched Hyprland portal and share picker.
 Their installed-file, package, loader, CLI and configuration checks pass; see
 the currently selected [generic evidence](docs/security/reports/P0-03-desktop/46694026092/summary.json)
 and [NVIDIA evidence](docs/security/reports/P0-03-desktop/46592299296/summary.json).
-Actual image boot, desktop interaction, Fedora sandbox qualification and signed
-updates/rollback remain open. No OS release has been published. The desktop
-trusted approval surface and OS agent services are planned in later phases.
+A current generic desktop preview booted through SDDM into Hyprland and shut down
+cleanly in hosted run `46709423228`; its checked, short-lived qcow2 is recorded in
+the [preview evidence](docs/security/reports/P0-06-preview/46709423228/README.md).
+That is one disposable, offline boot rather than OS qualification. Human desktop
+interaction, an independent second boot, Fedora sandbox qualification, and signed
+updates/rollback remain open. No OS release has been published. The desktop trusted
+approval surface and OS agent services are planned in later phases.
 
 A separate [headless host profile](docs/headless-profile.md), with its
 [image preparation contract](image/headless/README.md), is now planned for
