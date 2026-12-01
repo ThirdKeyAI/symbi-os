@@ -3,13 +3,16 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import stat
 import subprocess
+import threading
 import time
 
 try:
     from .contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                            FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS,
+                           GUEST_LIFECYCLE_BUFFER_BYTES,
                            GUEST_FAILURE_STATUS_SENTINELS, SCOPE,
                            PRODUCER_INITIALIZATION_FAILURE_TYPES,
                            PRODUCER_INITIALIZATION_PHASES,
@@ -20,6 +23,7 @@ try:
 except ImportError:  # Copied as a standalone hosted-container program.
     from contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                           FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS,
+                          GUEST_LIFECYCLE_BUFFER_BYTES,
                           GUEST_FAILURE_STATUS_SENTINELS, SCOPE,
                           PRODUCER_INITIALIZATION_FAILURE_TYPES,
                           PRODUCER_INITIALIZATION_PHASES,
@@ -32,6 +36,152 @@ except ImportError:  # Copied as a standalone hosted-container program.
 def bounded(path, maximum):
     if path.exists() and (path.is_symlink() or not path.is_file() or path.stat().st_size > maximum):
         raise ValueError("Appliance output exceeded its bound: " + path.name)
+
+
+def empty_lifecycle_capture():
+    return {
+        "connected": False, "bytes": 0, "overflow": False,
+        "reader_error": False,
+    }
+
+
+class BoundedLifecycleCapture:
+    """Drain one guest socket into a fixed in-memory prefix, discarding overflow."""
+
+    def __init__(self, path, maximum):
+        if (not isinstance(path, Path) or not path.is_absolute()
+                or type(maximum) is not int or maximum <= 0):
+            raise ValueError("Invalid lifecycle capture boundary")
+        self.path = path
+        self.maximum = maximum
+        self._buffer = bytearray()
+        self._connected = False
+        self._overflow = False
+        self._reader_error = False
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._listener = None
+        self._connection = None
+        self._thread = None
+        self._socket_identity = None
+
+    def start(self):
+        if self._thread is not None or self.path.exists() or self.path.is_symlink():
+            raise ValueError("Lifecycle capture path is not new")
+        parent = self.path.parent.lstat()
+        if (self.path.parent.is_symlink() or not stat.S_ISDIR(parent.st_mode)
+                or parent.st_uid != os.geteuid()
+                or stat.S_IMODE(parent.st_mode) != 0o700):
+            raise ValueError("Lifecycle capture parent is unsafe")
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            listener.bind(os.fspath(self.path))
+            info = self.path.lstat()
+            if (self.path.is_symlink() or not stat.S_ISSOCK(info.st_mode)
+                    or info.st_uid != os.geteuid() or info.st_nlink != 1):
+                raise ValueError("Lifecycle capture socket is unsafe")
+            self._socket_identity = (info.st_dev, info.st_ino)
+            listener.listen(1)
+            listener.settimeout(0.1)
+            self._listener = listener
+            self._thread = threading.Thread(
+                target=self._drain, name="appliance-lifecycle-reader",
+                daemon=True,
+            )
+            self._thread.start()
+        except Exception:
+            listener.close()
+            self._listener = None
+            self._thread = None
+            self._remove_socket()
+            raise
+
+    def _drain(self):
+        connection = None
+        try:
+            while not self._stop.is_set():
+                try:
+                    connection, _ = self._listener.accept()
+                    break
+                except TimeoutError:
+                    continue
+            if connection is None:
+                return
+            with self._lock:
+                self._connected = True
+                self._connection = connection
+            connection.settimeout(0.1)
+            while True:
+                try:
+                    raw = connection.recv(4096)
+                except TimeoutError:
+                    if self._stop.is_set():
+                        break
+                    continue
+                if not raw:
+                    break
+                with self._lock:
+                    remaining = self.maximum - len(self._buffer)
+                    if remaining > 0:
+                        self._buffer.extend(raw[:remaining])
+                    if len(raw) > remaining:
+                        self._overflow = True
+        except Exception:
+            if not self._stop.is_set():
+                with self._lock:
+                    self._reader_error = True
+        finally:
+            if connection is not None:
+                try:
+                    connection.close()
+                except OSError:
+                    pass
+            with self._lock:
+                self._connection = None
+
+    def _remove_socket(self):
+        try:
+            info = self.path.lstat()
+        except OSError:
+            return
+        if (self._socket_identity is not None
+                and stat.S_ISSOCK(info.st_mode)
+                and (info.st_dev, info.st_ino) == self._socket_identity):
+            try:
+                self.path.unlink()
+            except OSError:
+                pass
+
+    def finish(self):
+        self._stop.set()
+        if self._listener is not None:
+            try:
+                self._listener.close()
+            except OSError:
+                pass
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+            if self._thread.is_alive():
+                with self._lock:
+                    connection = self._connection
+                    self._reader_error = True
+                if connection is not None:
+                    try:
+                        connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                self._thread.join(timeout=1)
+            if self._thread.is_alive():
+                with self._lock:
+                    self._reader_error = True
+        self._remove_socket()
+        with self._lock:
+            raw = bytes(self._buffer)
+            summary = {
+                "connected": self._connected, "bytes": len(raw),
+                "overflow": self._overflow, "reader_error": self._reader_error,
+            }
+        return raw, summary
 
 
 def load_guest_report(path):
@@ -104,12 +254,27 @@ def emit_progress(outcome, operation, kind=None):
     return emit_status_sentinel(sentinel)
 
 
-def replay_guest_progress(path):
+def replay_guest_progress_bytes(raw):
+    """Forward only exact guest markers from one already bounded byte buffer."""
+    if not isinstance(raw, bytes):
+        return ()
+    sentinels = tuple(
+        sentinel for sentinel in failure_status_sentinels(raw)
+        if sentinel in GUEST_FAILURE_STATUS_SENTINELS
+    )
+    for sentinel in sentinels:
+        emit_status_sentinel(sentinel)
+    return sentinels
+
+
+def replay_guest_progress(path, maximum=4 * 1024**2):
     """Forward only exact guest markers after QEMU has stopped writing its log."""
+    if type(maximum) is not int or maximum <= 0:
+        return ()
     try:
         before = path.lstat()
         if (path.is_symlink() or not stat.S_ISREG(before.st_mode)
-                or before.st_nlink != 1 or not 0 < before.st_size <= 4 * 1024**2):
+                or before.st_nlink != 1 or not 0 < before.st_size <= maximum):
             return ()
         raw = path.read_bytes()
         after = path.lstat()
@@ -121,13 +286,7 @@ def replay_guest_progress(path):
             return ()
     except OSError:
         return ()
-    sentinels = tuple(
-        sentinel for sentinel in failure_status_sentinels(raw)
-        if sentinel in GUEST_FAILURE_STATUS_SENTINELS
-    )
-    for sentinel in sentinels:
-        emit_status_sentinel(sentinel)
-    return sentinels
+    return replay_guest_progress_bytes(raw)
 
 
 def producer_failure_progress(operation, phase, error, child):
@@ -277,8 +436,14 @@ def await_first_boot_report(child, start, evidence):
 def main():
     group, limits, inputs, output, expected, source = _initialize_producer()
     result = failure_record(source, "producer-incomplete")
-    result.update({"limits": limits, "command": provision_qemu_arguments()})
+    lifecycle_summary = empty_lifecycle_capture()
+    result.update({
+        "limits": limits, "command": provision_qemu_arguments(),
+        "lifecycle_capture": lifecycle_summary,
+    })
     child = None
+    lifecycle = None
+    lifecycle_raw = b""
     phase = "initialization"
     operation = "initialization"
     work, evidence, public = output / "work", output / "evidence", output / "public"
@@ -317,12 +482,18 @@ def main():
         phase = "first-boot"
         operation = phase
         emit_progress("start", operation)
+        lifecycle = BoundedLifecycleCapture(
+            work / "guest-lifecycle.sock", GUEST_LIFECYCLE_BUFFER_BYTES,
+        )
+        lifecycle.start()
         with (evidence / "provision-qemu.log").open("x") as log:
             child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
                                      stderr=subprocess.STDOUT,
                                      env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
                                           "HOME": "/output"})
             elapsed, report = await_first_boot_report(child, start, evidence)
+        lifecycle_raw, lifecycle_summary = lifecycle.finish()
+        lifecycle = None
         emit_progress("complete", operation)
         result["provision_exit_code"] = child.returncode
         result["provision_elapsed_seconds"] = elapsed
@@ -375,10 +546,12 @@ def main():
             "guest_report_sha256": sha256(report_path), "limits": limits,
             "command": command, "qemu_version": result["qemu_version"],
             "tools": result["tools"], "scope": SCOPE,
+            "lifecycle_capture": lifecycle_summary,
         }
     except Exception as error:
         result = failure_record(source, type(error).__name__ + ": " + str(error)) | {
             "limits": limits,
+            "lifecycle_capture": lifecycle_summary,
             "producer_status": producer_failure_progress(
                 operation, phase, error, child),
         }
@@ -393,7 +566,11 @@ def main():
                 child.wait(timeout=10)
             result.update({"passed": False, "guest_booted": False,
                            "graphical_desktop_observed": False, "artifact_retained": False})
+        if lifecycle is not None:
+            lifecycle_raw, lifecycle_summary = lifecycle.finish()
+        result["lifecycle_capture"] = lifecycle_summary
         if result.get("passed") is not True:
+            replay_guest_progress_bytes(lifecycle_raw)
             replay_guest_progress(evidence / "provision-serial.log")
         if work.exists() and not work.is_symlink():
             shutil.rmtree(work)

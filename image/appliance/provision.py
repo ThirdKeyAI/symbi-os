@@ -13,6 +13,7 @@ import stat
 
 USERNAME = "symbi-test"
 STATUS_PREFIX = "SYMBI_APPLIANCE_STATUS:"
+LIFECYCLE_CHANNEL = "/dev/virtio-ports/org.symbi.appliance.lifecycle"
 SDDM_CONFIGURATION = """# HIGHLY EXPERIMENTAL disposable development appliance only.
 # This locked account has no password or key and is not present in the product image.
 [Autologin]
@@ -27,6 +28,13 @@ PROVISION_COMMAND_TIMEOUTS = {
     "select-graphical-target": 10,
     "enable-display-manager": 15,
 }
+LIFECYCLE_SENTINELS = frozenset({
+    "provision-start", "provision-complete", "provision-failed",
+} | {
+    f"provision-phase-{outcome}:{phase}"
+    for phase in PROVISION_COMMAND_TIMEOUTS
+    for outcome in ("start", "complete", "exit", "timeout", "error")
+})
 SYSTEMCTL_OFFLINE = (
     "/usr/bin/systemctl", "--root=/", "--no-reload", "--quiet",
 )
@@ -105,9 +113,33 @@ def run(command, *, timeout):
     return result.stdout
 
 
+def emit_lifecycle_status(name):
+    """Best-effort one allowlisted token on the dedicated diagnostic port."""
+    if name not in LIFECYCLE_SENTINELS:
+        return False
+    raw = (STATUS_PREFIX + name + "\n").encode("ascii")
+    descriptor = None
+    try:
+        descriptor = os.open(
+            LIFECYCLE_CHANNEL, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC,
+        )
+        return os.write(descriptor, raw) == len(raw)
+    except OSError:
+        return False
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
 def status(name):
-    """Emit one fixed public-safe lifecycle marker to the private serial log."""
+    """Emit one fixed marker to the console and dedicated diagnostic port."""
+    if name not in LIFECYCLE_SENTINELS:
+        raise ValueError("Unreviewed appliance lifecycle marker")
     print(STATUS_PREFIX + name, flush=True)
+    emit_lifecycle_status(name)
 
 
 def run_phase(name, command):

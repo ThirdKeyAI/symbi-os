@@ -12,6 +12,7 @@ ARTIFACT_NAME = "symbi-os-highly-experimental-generic.qcow2"
 VIRTUAL_DISK_BYTES = 24 * 1024**3
 RETENTION_DAYS = 2
 FIRST_BOOT_TIMEOUT_SECONDS = 20 * 60
+GUEST_LIFECYCLE_BUFFER_BYTES = 64 * 1024
 PRODUCER_INTERNAL_TIMEOUT_SECONDS = (
     15                    # qemu-system version
     + 20 * 60             # raw-to-qcow2 conversion
@@ -273,14 +274,19 @@ def provision_qemu_arguments():
         "/usr/bin/qemu-system-x86_64", "-machine", "q35,dump-guest-core=off",
         "-accel", "tcg,thread=multi", "-cpu", "max", "-m", "2048M", "-smp",
         "cpus=2,sockets=1,cores=2,threads=1",
-        "-nodefaults", "-no-user-config", "-no-reboot", "-net", "none",
+        "-nodefaults", "-no-user-config", "-no-reboot", "-boot", "strict=on",
+        "-net", "none",
         "-smbios", "type=1,manufacturer=Symbi-Test,product=Symbi-Interactive-Appliance",
         "-drive", "file=/output/work/provisioned.qcow2,format=qcow2,if=none,id=symbi-disk",
-        "-device", "virtio-blk-pci,drive=symbi-disk,id=symbi-root",
+        "-device", "virtio-blk-pci,drive=symbi-disk,id=symbi-root,bootindex=1",
         *interactive_devices(),
         "-device", "virtio-serial-pci,id=symbi-serial",
         "-chardev", "file,id=report,path=/output/evidence/guest-report.json",
         "-device", "virtserialport,chardev=report,name=org.symbi.appliance",
+        "-chardev", (
+            "socket,id=lifecycle,path=/output/work/guest-lifecycle.sock,server=off"
+        ),
+        "-device", "virtserialport,chardev=lifecycle,name=org.symbi.appliance.lifecycle",
         "-serial", "file:/output/evidence/provision-serial.log",
         "-monitor", "none", "-display", "none",
         *firmware_arguments(), *transient_boot_arguments(),
@@ -292,10 +298,11 @@ def reboot_qemu_arguments():
         "/usr/bin/qemu-system-x86_64", "-machine", "q35,dump-guest-core=off",
         "-accel", "tcg,thread=multi", "-cpu", "max", "-m", "2048M", "-smp",
         "cpus=2,sockets=1,cores=2,threads=1",
-        "-nodefaults", "-no-user-config", "-no-reboot", "-net", "none",
+        "-nodefaults", "-no-user-config", "-no-reboot", "-boot", "strict=on",
+        "-net", "none",
         "-smbios", "type=1,manufacturer=Symbi-Test,product=Symbi-Interactive-Appliance-Reboot",
         "-drive", "file=/output/reboot-overlay.qcow2,format=qcow2,if=none,id=symbi-disk",
-        "-device", "virtio-blk-pci,drive=symbi-disk,id=symbi-root",
+        "-device", "virtio-blk-pci,drive=symbi-disk,id=symbi-root,bootindex=1",
         *interactive_devices(),
         "-serial", "file:/output/reboot-serial.log", "-monitor", "none",
         "-qmp", "unix:/output/qmp.sock,server=on,wait=off", "-display", "none",
@@ -322,6 +329,23 @@ def failure_record(source_binding, reason):
         "source_binding": source_binding, "scope": SCOPE,
         "failure": reason,
     }
+
+
+def validate_lifecycle_capture(value):
+    """Validate the content-free summary of the bounded diagnostic reader."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"connected", "bytes", "overflow", "reader_error"}
+        and type(value.get("connected")) is bool
+        and type(value.get("bytes")) is int
+        and 0 <= value["bytes"] <= GUEST_LIFECYCLE_BUFFER_BYTES
+        and type(value.get("overflow")) is bool
+        and type(value.get("reader_error")) is bool
+        and (not value["overflow"]
+             or value["bytes"] == GUEST_LIFECYCLE_BUFFER_BYTES)
+        and (value["connected"]
+             or (value["bytes"] == 0 and value["overflow"] is False))
+    )
 
 
 def _validate_resource_receipt(value, peak_maximum):
@@ -497,8 +521,11 @@ def _validate_failure_diagnostics(value):
                 or set(diagnostic) != {"result", "logs", "rejected", "guest_report"}):
             return False
         result = diagnostic["result"]
+        expected_result_keys = {"failure_type", "producer_status"}
+        if phase != "reboot":
+            expected_result_keys.add("lifecycle_capture")
         if (not isinstance(result, dict)
-                or set(result) != {"failure_type", "producer_status"}
+                or set(result) != expected_result_keys
                 or not isinstance(result["failure_type"], str)
                 or re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{0,63}", result["failure_type"]) is None):
             return False
@@ -508,6 +535,9 @@ def _validate_failure_diagnostics(value):
                 return False
         elif not producer_failure_type_matches(
                 producer_status, result["failure_type"]):
+            return False
+        if phase != "reboot" and not validate_lifecycle_capture(
+                result.get("lifecycle_capture")):
             return False
         allowed = FAILURE_LOG_BOUNDS[phase]
         logs, rejected = diagnostic["logs"], diagnostic["rejected"]

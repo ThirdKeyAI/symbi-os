@@ -120,7 +120,10 @@ QMP screenshot. That screenshot proves display output during an independent boot
 the first-boot guest report separately proves the graphical desktop components and
 session. Hashes before and after that boot must match. Both hosted boots use
 TCG multi-thread execution with an explicit two-CPU, one-socket, two-core topology
-and have no NIC. Each container has an exact 4 GiB memory limit, zero swap, two CPUs,
+and have no NIC. Each boot permits only its one boot-indexed virtio disk and uses
+QEMU's strict boot selection, so a missing or unbootable disk fails instead of
+falling through to another firmware device. Each container has an exact 4 GiB
+memory limit, zero swap, two CPUs,
 and 64 tasks. The exact 5 GiB outer transient unit leaves 1 GiB for
 the controller and container monitor while preserving a hard zero-swap boundary.
 This generic virtio/TCG gate does not exercise physical NVIDIA hardware.
@@ -427,6 +430,17 @@ qcow2 upload is the final,
 success-gated workflow step, so an earlier failure cannot publish it. Artifact
 service behavior after a failure inside that final upload remains controlled by the
 hosting platform.
+
+Provisioning and verification also write only exact allowlisted lifecycle tokens
+to a dedicated virtio-serial port. Its QEMU chardev connects to a producer-owned
+local Unix socket, so this diagnostic stream never enters a host file. A concurrent
+reader keeps only the first 64 KiB in memory, continues draining and discarding
+after that hard limit, and records a content-free overflow boolean. After QEMU
+stops, a failed producer replays allowlisted tokens from the bounded prefix and then
+from the console serial log as a fallback. Arbitrary guest text and unknown tokens
+are never forwarded, and the socket is deleted with the work directory. The
+content-free capture summary is diagnostic only; neither it nor any token can
+satisfy the bound guest report, clean QEMU exit, success, or qualification gates.
 
 No graphical appliance run has passed yet, so there is no current downloadable or
 bootable result from this card.

@@ -17,6 +17,13 @@ import time
 USERNAME = "symbi-test"
 CHANNEL = Path("/dev/virtio-ports/org.symbi.appliance")
 STATUS_PREFIX = "SYMBI_APPLIANCE_STATUS:"
+LIFECYCLE_CHANNEL = "/dev/virtio-ports/org.symbi.appliance.lifecycle"
+LIFECYCLE_SENTINELS = frozenset({
+    "verifier-start", "verifier-provision-receipt-accepted",
+    "verifier-graphical-session-observed", "verifier-walker-observed",
+    "verifier-report-write-start", "verifier-report-write-complete",
+    "verifier-failed",
+})
 SCOPE = (
     "HIGHLY EXPERIMENTAL offline development appliance; no release, signature, "
     "security, containment or production-account qualification"
@@ -84,9 +91,33 @@ PORTAL_POLL_ATTEMPTS = (
 )
 
 
+def emit_lifecycle_status(name):
+    """Best-effort one allowlisted token on the dedicated diagnostic port."""
+    if name not in LIFECYCLE_SENTINELS:
+        return False
+    raw = (STATUS_PREFIX + name + "\n").encode("ascii")
+    descriptor = None
+    try:
+        descriptor = os.open(
+            LIFECYCLE_CHANNEL, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC,
+        )
+        return os.write(descriptor, raw) == len(raw)
+    except OSError:
+        return False
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
 def status(name):
-    """Emit one fixed public-safe lifecycle marker to the private serial log."""
+    """Emit one fixed marker to the console and dedicated diagnostic port."""
+    if name not in LIFECYCLE_SENTINELS:
+        raise ValueError("Unreviewed appliance lifecycle marker")
     print(STATUS_PREFIX + name, flush=True)
+    emit_lifecycle_status(name)
 
 
 def unique_json(raw):

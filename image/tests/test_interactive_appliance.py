@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import select
+import socket
 import stat
 import subprocess
 import sys
@@ -145,6 +146,15 @@ def producer_status(**changes):
     return value
 
 
+def lifecycle_capture(**changes):
+    value = {
+        "connected": True, "bytes": 512, "overflow": False,
+        "reader_error": False,
+    }
+    value.update(changes)
+    return value
+
+
 def producer_container_evidence(exit_code=1, oom_killed=False):
     return {
         "name": PRODUCER_CONTAINER_NAME,
@@ -168,6 +178,7 @@ def child_failure(reason="RuntimeError: QEMU could not allocate guest memory"):
     result.update({
         "limits": dict(APPLIANCE_CONTAINER_LIMITS),
         "producer_status": producer_status(),
+        "lifecycle_capture": lifecycle_capture(),
         "cgroup_final": {
             **APPLIANCE_CONTAINER_LIMITS,
             "memory.peak": str(3 * 1024**3),
@@ -277,6 +288,7 @@ def retained_success_evidence(root):
         "signature_qualified": False, "source_binding": source, "artifact": disk,
         "guest_report_sha256": hashlib.sha256(
             (evidence / "guest-report.json").read_bytes()).hexdigest(),
+        "lifecycle_capture": lifecycle_capture(),
         "limits": dict(CHILD_LIMITS), "command": provision_qemu_arguments(),
         "qemu_version": "QEMU emulator version 9.2.0\n",
         "tools": {"qemu-system-x86_64": "5" * 64, "qemu-img": "6" * 64},
@@ -1471,7 +1483,94 @@ class InteractiveApplianceContract(unittest.TestCase):
                 command[command.index("-smp") + 1],
                 "cpus=2,sockets=1,cores=2,threads=1",
             )
+            self.assertEqual(command[command.index("-boot") + 1], "strict=on")
+            root_devices = [
+                command[index + 1]
+                for index, argument in enumerate(command[:-1])
+                if argument == "-device"
+                and command[index + 1].startswith("virtio-blk-pci,")
+            ]
+            self.assertEqual(root_devices, [
+                "virtio-blk-pci,drive=symbi-disk,id=symbi-root,bootindex=1",
+            ])
             self.assertNotIn("tcg,thread=single", command)
+
+    def test_first_boot_has_one_bounded_dedicated_lifecycle_channel(self):
+        from image.appliance import producer, provision, verify
+        from image.appliance.contract import validate_lifecycle_capture
+
+        command = provision_qemu_arguments()
+        lifecycle = "org.symbi.appliance.lifecycle"
+        lifecycle_path = "/output/work/guest-lifecycle.sock"
+        self.assertEqual(command.count(
+            "socket,id=lifecycle,path=" + lifecycle_path + ",server=off"), 1)
+        self.assertEqual(command.count(
+            "virtserialport,chardev=lifecycle,name=" + lifecycle), 1)
+        self.assertNotIn("file,id=lifecycle", " ".join(command))
+        self.assertNotIn("guest-lifecycle.log", " ".join(command))
+        self.assertNotIn(lifecycle, " ".join(reboot_qemu_arguments()))
+        self.assertEqual(provision.LIFECYCLE_CHANNEL,
+                         "/dev/virtio-ports/" + lifecycle)
+        self.assertEqual(verify.LIFECYCLE_CHANNEL,
+                         "/dev/virtio-ports/" + lifecycle)
+        self.assertEqual(producer.GUEST_LIFECYCLE_BUFFER_BYTES, 64 * 1024)
+
+        for module, sentinel in (
+                (provision, "provision-start"),
+                (verify, "verifier-start")):
+            writes = []
+
+            def write(descriptor, raw):
+                writes.append((descriptor, raw))
+                return len(raw)
+
+            with (self.subTest(module=module.__name__),
+                  mock.patch.object(module.os, "open", return_value=7) as opened,
+                  mock.patch.object(module.os, "write", side_effect=write),
+                  mock.patch.object(module.os, "close") as closed):
+                self.assertTrue(module.emit_lifecycle_status(sentinel))
+                self.assertFalse(module.emit_lifecycle_status("unreviewed-state"))
+            opened.assert_called_once()
+            closed.assert_called_once_with(7)
+            self.assertEqual(writes, [
+                (7, ("SYMBI_APPLIANCE_STATUS:" + sentinel + "\n").encode("ascii")),
+            ])
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "guest-lifecycle.sock"
+            capture = producer.BoundedLifecycleCapture(
+                path, producer.GUEST_LIFECYCLE_BUFFER_BYTES,
+            )
+            capture.start()
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            client.connect(os.fspath(path))
+            marker = b"SYMBI_APPLIANCE_STATUS:provision-start\n"
+            client.sendall(marker + b"private" * (20 * 1024))
+            client.shutdown(socket.SHUT_WR)
+            client.close()
+            raw, summary = capture.finish()
+            self.assertEqual(len(raw), producer.GUEST_LIFECYCLE_BUFFER_BYTES)
+            self.assertEqual(summary, lifecycle_capture(
+                bytes=producer.GUEST_LIFECYCLE_BUFFER_BYTES,
+                overflow=True,
+            ))
+            self.assertTrue(validate_lifecycle_capture(summary))
+            for invalid in (
+                    lifecycle_capture(bytes=producer.GUEST_LIFECYCLE_BUFFER_BYTES + 1),
+                    lifecycle_capture(overflow=True),
+                    lifecycle_capture(overflow=1),
+                    lifecycle_capture(reader_error=None),
+                    {**lifecycle_capture(), "unbounded": True}):
+                with self.subTest(invalid=invalid):
+                    self.assertFalse(validate_lifecycle_capture(invalid))
+            self.assertFalse(path.exists())
+            writes = []
+            with mock.patch.object(
+                    producer, "emit_status_sentinel",
+                    side_effect=lambda value: writes.append(value) or True):
+                self.assertEqual(producer.replay_guest_progress_bytes(raw),
+                                 ("provision-start",))
+            self.assertEqual(writes, ["provision-start"])
 
     def test_reboot_uses_overlay_instead_of_writable_retained_disk(self):
         joined = " ".join(reboot_qemu_arguments())
@@ -2833,6 +2932,7 @@ class InteractiveApplianceContract(unittest.TestCase):
             self.assertEqual(diagnostic["result"], {
                 "failure_type": "RuntimeError",
                 "producer_status": producer_status(),
+                "lifecycle_capture": lifecycle_capture(),
             })
             self.assertEqual(diagnostic["logs"]["provision-qemu.log"], {
                 "bytes": len(qemu), "authority": "untrusted-log-observation",
@@ -3218,6 +3318,7 @@ class InteractiveApplianceContract(unittest.TestCase):
             output.mkdir()
             result = child_failure("RuntimeError: private reboot failure")
             result.pop("producer_status")
+            result.pop("lifecycle_capture")
             raw_result = (json.dumps(result) + "\n").encode()
             (output / "result.json").write_bytes(raw_result)
             qemu = b"private qemu detail\n"

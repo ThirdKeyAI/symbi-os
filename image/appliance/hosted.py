@@ -32,6 +32,7 @@ from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                                       producer_failure_type_matches,
                                       provision_qemu_arguments, unique_json,
                                       validate_guest_report, validate_reboot_report,
+                                      validate_lifecycle_capture,
                                       validate_resource_receipt,
                                       validate_source_binding)
 from image.appliance.reboot import ppm_observation
@@ -62,7 +63,7 @@ PRODUCER_RESULT_KEYS = frozenset({
     "artifact_retained", "independent_reboot_passed", "os_qualified",
     "release_qualified", "signature_qualified", "source_binding", "artifact",
     "guest_report_sha256", "limits", "command", "qemu_version", "tools",
-    "scope", "cgroup_final",
+    "scope", "cgroup_final", "lifecycle_capture",
 })
 GUEST_REPORT_KEYS = frozenset({
     "schema", "nonce", "source_binding", "probe_sha256", "expected_sha256",
@@ -498,7 +499,10 @@ def _failure_diagnostic(output, phase, source):
         failure_bytes = failure.encode("utf-8") if isinstance(failure, str) else b""
     except UnicodeError:
         failure_bytes = b""
-    expected_keys = INNER_FAILURE_KEYS | ({"producer_status"} if phase == "producer" else set())
+    expected_keys = INNER_FAILURE_KEYS | (
+        {"producer_status", "lifecycle_capture"}
+        if phase == "producer" else set()
+    )
     if (set(value) != expected_keys
             or value.get("schema") != 1 or value.get("source_binding") != source
             or value.get("scope") != SCOPE
@@ -513,6 +517,11 @@ def _failure_diagnostic(output, phase, source):
     producer_status = value.get("producer_status") if phase == "producer" else None
     if (phase == "producer"
             and not producer_failure_type_matches(producer_status, failure_type)):
+        return None, None, "invalid-schema"
+    lifecycle_capture = (
+        value.get("lifecycle_capture") if phase == "producer" else None
+    )
+    if phase == "producer" and not validate_lifecycle_capture(lifecycle_capture):
         return None, None, "invalid-schema"
     receipt = {
         "limits": value.get("limits"), "cgroup_final": value.get("cgroup_final"),
@@ -533,10 +542,13 @@ def _failure_diagnostic(output, phase, source):
             rejected[name] = refused
         else:
             logs[name] = item
+    diagnostic_result = {
+        "failure_type": failure_type, "producer_status": producer_status,
+    }
+    if phase == "producer":
+        diagnostic_result["lifecycle_capture"] = lifecycle_capture
     diagnostic = {
-        "result": {
-            "failure_type": failure_type, "producer_status": producer_status,
-        },
+        "result": diagnostic_result,
         "logs": logs,
         "rejected": dict(sorted(rejected.items())),
         "guest_report": _guest_report_state(output) if phase == "producer" else None,
@@ -988,7 +1000,8 @@ def _validate_producer_result(producer, source, artifact, guest_hash):
             or producer.get("artifact") != artifact
             or producer.get("guest_report_sha256") != guest_hash
             or producer.get("command") != provision_qemu_arguments()
-            or producer.get("scope") != SCOPE):
+            or producer.get("scope") != SCOPE
+            or not validate_lifecycle_capture(producer.get("lifecycle_capture"))):
         raise ValueError("Appliance producer success receipt changed")
     version = producer.get("qemu_version")
     tools = producer.get("tools")
