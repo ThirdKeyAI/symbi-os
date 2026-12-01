@@ -1,5 +1,6 @@
 """Offline mutation tests for the derived Fedora container image consumer."""
 import copy
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -168,7 +169,9 @@ class ContainerNativeImageInput(unittest.TestCase):
         status = inputs.validate_candidate_selection(
             self.selected, self.current_source_image)
         self.assertEqual(
-            status, {"ready": False, "blocker": "stale-container-runtime-image"})
+            status,
+            {"ready": False,
+             "blocker": "stale-container-runtime-source-image"})
         self.assertFalse(self.selected["selected"])
         self.assertEqual(self.selected["state"], "stale")
         self.assertEqual(self.selected["producer"]["run_id"], 46585942177)
@@ -392,18 +395,25 @@ class ContainerNativeImageInput(unittest.TestCase):
                 with self.subTest(label=label):
                     lock_path = root / "image/container/fedora-runtime-image.lock.json"
                     lock_path.write_text(json.dumps(selection) + "\n")
+                    live_source = copy.deepcopy(self.current_source_image)
                     if mutate_live:
-                        desktop_path = root / "image/desktop-images.lock.json"
-                        desktop = json.loads(desktop_path.read_text())
-                        desktop["images"]["generic"]["run_id"] += 1
-                        desktop_path.write_text(json.dumps(desktop) + "\n")
+                        live_source["run_id"] += 1
                     evidence = root / ".cache/container-runtime-native-evidence"
                     if evidence.exists():
                         shutil.rmtree(evidence)
-                    with self.assertRaises(ValueError):
-                        inputs.prepare_transfer(
-                            root, self.hosted_environment,
-                            available_bytes=inputs.PRE_TRANSFER_REQUIRED_BYTES + 1)
+                    source_context = (
+                        mock.patch.object(
+                            inputs, "current_source_image_binding",
+                            return_value=live_source)
+                        if mutate_live else nullcontext()
+                    )
+                    with source_context as current_source:
+                        with self.assertRaises(ValueError):
+                            inputs.prepare_transfer(
+                                root, self.hosted_environment,
+                                available_bytes=inputs.PRE_TRANSFER_REQUIRED_BYTES + 1)
+                    if mutate_live:
+                        current_source.assert_called_once_with(root)
                     record = json.loads((evidence / "pre-transfer.json").read_text())
                     self.assertEqual(
                         record["blocker"], "stale-container-runtime-source-image")
@@ -415,8 +425,6 @@ class ContainerNativeImageInput(unittest.TestCase):
                     })
                     self.assertNotIn("producer", record)
                     self.assertFalse(record["passed"])
-                    if mutate_live:
-                        self.install_source_locks(root)
 
     def test_stale_selection_blocks_before_capacity_observation(self):
         with tempfile.TemporaryDirectory() as directory:

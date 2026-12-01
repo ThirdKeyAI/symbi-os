@@ -3285,13 +3285,13 @@ class HostedLandlock(unittest.TestCase):
         preflight_minutes = int(preflight_match.group(1))
         transfer_timeouts = [int(value) for value in re.findall(
             r"(?m)^\s+timeout ([0-9]+) gh api ", workflow)]
-        self.assertEqual(transfer_timeouts, [30, 900])
+        self.assertEqual(transfer_timeouts, [30, 30, 30, 900])
         workflow_predecessor_budget = (
             preflight_minutes * 60 + sum(transfer_timeouts))
         job_local_work_margin = (
             job_minutes * 60 - selected_step_minutes * 60
             - workflow_predecessor_budget)
-        self.assertEqual(job_local_work_margin, 870)
+        self.assertEqual(job_local_work_margin, 810)
         self.assertGreaterEqual(
             job_local_work_margin, 10 * 60)
         self.assertIn("MemoryHigh=4G", wrapper)
