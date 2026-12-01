@@ -90,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          artifact=$(python3 - <<'PY'
+          readarray -t selected < <(python3 - <<'PY'
           import json
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
@@ -98,10 +98,15 @@ jobs:
           pins=json.loads(Path('image/base-images.json').read_text())
           require_desktop_image(lock,pins,'generic')
           print(lock['images']['generic']['artifact']['id'])
+          print(lock['images']['generic']['run_id'])
           PY
           )
-          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact" > .cache/atomic-image-artifact.json
-          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip" > .cache/atomic-development-image.zip
+          [[ ${#selected[@]} == 2 ]]
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}" > .cache/atomic-image-run.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}" > .cache/atomic-image-artifact.json
+          python3 -m image.boot.producer_metadata generic
+          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" > .cache/atomic-development-image.zip
       - name: Validate and download the exact retained native fixture image
         if: env.SYMBI_REQUESTED_QUALIFICATION == 'containers'
         env:

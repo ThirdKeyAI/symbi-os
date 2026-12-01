@@ -51,9 +51,14 @@ jobs:
           selected=lock['images']['generic']
           print(selected['artifact']['id'])
           print(selected['artifact']['sha256'])
+          print(selected['run_id'])
           PY
           )
+          [[ ${#input[@]} == 3 ]]
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${input[2]}" > .cache/atomic-image-run.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${input[2]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${input[0]}" > .cache/atomic-image-artifact.json
+          python3 -m image.boot.producer_metadata generic
           timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${input[0]}/zip" > .cache/atomic-development-image.zip
           echo "${input[1]}  .cache/atomic-development-image.zip" | sha256sum --check --strict
       - name: Verify metadata and stream the exact retained OCI

@@ -10,6 +10,7 @@ from image.boot.inputs import require_desktop_image
 from image.boot.preflight import validate_loaded_image
 from image.container.runtime_image_inputs import (
     build_contract, digest, input_inventory, unique_json, unique_json_bytes,
+    require_current_source_image,
     validate_cgroup_statistics, validate_install_record, validate_install_resources,
     validate_selection,
 )
@@ -434,6 +435,7 @@ def main():
 
         lock = unique_json(root / "image/container/fedora-runtime-candidates.lock.json")
         validate_selection(root, lock)
+        require_current_source_image(root, lock)
         summary = prepared["discovery"]["summary"]
         runsc = load_authenticated_runsc(root)
         contract = build_contract(root, lock, summary, install_manifest["packages"], install, runsc)

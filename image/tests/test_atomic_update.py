@@ -121,7 +121,8 @@ from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
                                        write_channel)
 from image.atomic.update_hosted import (_lifecycle_observation,
                                         require_matching_update_controllers,
-                                        retain_controller_output, run_update)
+                                        retain_controller_output, run_update,
+                                        unpack_update_predecessor)
 from image.atomic.hosted import (RETAINED_REPORT_MAX_BYTES,
                                  validate_retained_preflight)
 from image.boot.inputs import require_desktop_image
@@ -2524,8 +2525,10 @@ class AtomicUpdateTests(unittest.TestCase):
         lock = json.loads((fixture / "desktop-images.lock.json").read_text())
         pins = json.loads((root / "image/base-images.json").read_text())
         selected = lock["images"]["generic"]
-        manifest = require_desktop_image(lock, pins, "generic")
-        expected = expected_inputs(root, lock, pins, "generic")
+        manifest = require_desktop_image(
+            lock, pins, "generic", allow_legacy_producer=True)
+        expected = expected_inputs(
+            root, lock, pins, "generic", allow_legacy_producer=True)
         readiness = json.loads((fixture / "preflight.lock.json").read_text())
         return root, selected, manifest, expected, readiness
 
@@ -2613,7 +2616,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_retained_preflight_is_stale_after_controller_schema_v2(self):
+    def test_retained_preflight_is_stale_after_current_image_selection(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2622,13 +2625,13 @@ class AtomicUpdateTests(unittest.TestCase):
         selected = lock["images"]["generic"]
         self.assertEqual((selected["tested_commit"], selected["run_id"],
                           selected["artifact"]["id"]),
-                         ("eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c",
-                          46297906894, 15325470968))
+                         ("c3ff681741d4115a121d1ea18b7f5fb2998442b8",
+                          46594762002, 15462300060))
         nvidia = lock["images"]["nvidia"]
         self.assertEqual((nvidia["tested_commit"], nvidia["run_id"],
                           nvidia["artifact"]["id"]),
-                         ("d436c6ee8a7ed159afa59db9bd82377ae8ea2389",
-                          45908299514, 15158529973))
+                         ("d86e77d89669c075afab08cb6679d7f9e926d4c9",
+                          46592299296, 15459898876))
         self.assertEqual(set(readiness), {
             "schema", "variant", "preflight_run", "repository_id",
             "evidence_artifact_id", "evidence_artifact_bytes",
@@ -2658,11 +2661,11 @@ class AtomicUpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires migration"):
             validate_controller_identity(legacy)
         with self.assertRaisesRegex(
-                ValueError, "Retained preflight probe inputs changed"):
+                ValueError, "Exact saved-image preflight has not passed"):
             validate_retained_preflight(
                 root, readiness, selected, manifest, expected)
 
-    def test_current_image_preflight_has_no_desktop_alias(self):
+    def test_stale_preflight_has_no_current_image_alias(self):
         root = Path(__file__).resolve().parents[2]
         lock = json.loads((root / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
@@ -2686,16 +2689,20 @@ class AtomicUpdateTests(unittest.TestCase):
                          readiness["manifest_digest"])
         self.assertEqual(summary["run"]["id"], selected["run_id"])
         self.assertEqual(check["image_source_commit"],
-                         selected["tested_commit"])
-        self.assertEqual(check["development_image_artifact"],
-                         selected["artifact"])
-        # The image summary predates this preflight and remains immutable evidence
-        # of the gate that was still outstanding when the image was produced.
+                         "eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c")
+        self.assertEqual(check["development_image_artifact"]["id"],
+                         15325470968)
+        self.assertNotEqual(check["image_source_commit"],
+                            selected["tested_commit"])
+        self.assertNotEqual(check["development_image_artifact"],
+                            selected["artifact"])
+        # The selected image summary records the exact stale preflight that
+        # remains outstanding until a fresh hosted run is reviewed.
         self.assertEqual(summary["next_gate"]["current_preflight_lock_run"],
-                         46329031662)
+                         46540377417)
         self.assertEqual(
             summary["next_gate"]["current_preflight_lock_source_commit"],
-            "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
+            "571b6881b6935c42b7c7d3f510d698d4db047f27")
         self.assertIs(summary["next_gate"]
                       ["current_preflight_lock_matches_this_image"], False)
 
@@ -3009,7 +3016,7 @@ class AtomicUpdateTests(unittest.TestCase):
                            "rollback": self.entry(rollback) if rollback else None,
                            "rollbackQueued": queued}}
 
-    def test_retained_update_base_is_exact_and_precedes_current_image(self):
+    def test_retained_update_base_is_exact_but_stale_for_current_image(self):
         root = Path(__file__).resolve().parents[2]
         config = json.loads((root / "image/atomic/update-base.lock.json").read_text())
         pins = json.loads((root / "image/base-images.json").read_text())
@@ -3077,15 +3084,9 @@ class AtomicUpdateTests(unittest.TestCase):
             root / current["images"]["generic"]["evidence"]
         ).with_name("controller-inputs.json").read_text())
         current_sources = current_controller_inputs["context"]
-        self.assertEqual(predecessor_controller["controller_sha256"],
-                         current_sources["image/atomic/update_guest.py"]["sha256"])
-        for source, field in (
-                ("image/atomic/selinux/symbi_atomic_update.te", "te_sha256"),
-                ("image/atomic/selinux/symbi_atomic_update.fc", "fc_sha256"),
-                ("image/atomic/selinux/symbi-atomic-update.c", "launcher_sha256"),
-                ("image/atomic/selinux/symbi-bootc-transition.c", "bridge_sha256")):
-            self.assertEqual(predecessor_controller["policy_sources"][field],
-                             current_sources[source]["sha256"])
+        self.assertNotEqual(
+            predecessor_controller["controller_sha256"],
+            current_sources["image/atomic/update_guest.py"]["sha256"])
         with self.assertRaisesRegex(ValueError, "requires migration"):
             require_matching_update_controllers(
                 predecessor_controller, predecessor_controller)
@@ -3147,6 +3148,39 @@ class AtomicUpdateTests(unittest.TestCase):
                     ValueError, "retained predecessor review differs"):
                 validate_retained_preflight_evidence(
                     changed, selected, changed_raw)
+
+    def test_production_predecessor_intake_preserves_narrow_legacy_allowance(self):
+        root = Path(__file__).resolve().parents[2]
+        config = json.loads((root / "image/atomic/update-base.lock.json").read_text())
+        pins = json.loads((root / "image/base-images.json").read_text())
+        current = json.loads((root / "image/desktop-images.lock.json").read_text())
+        archive = root / ".cache/not-opened-by-this-test.zip"
+        destination = root / ".cache/not-created-by-this-test"
+        with patch(
+                "image.atomic.update_hosted.unpack_desktop_image",
+                return_value=config["image"]["manifest"]) as unpack:
+            selected = unpack_update_predecessor(
+                archive, config, pins, current, destination)
+        self.assertEqual(selected, config["image"])
+        unpack.assert_called_once()
+        self.assertEqual(unpack.call_args.args,
+                         (archive, {
+                             "schema": 1,
+                             "os_qualified": False,
+                             "signature_qualified": False,
+                             "images": {"generic": config["image"]},
+                         }, pins, "generic", destination))
+        self.assertEqual(unpack.call_args.kwargs,
+                         {"allow_legacy_producer": True})
+
+        with patch(
+                "image.atomic.update_hosted.unpack_desktop_image",
+                return_value={**config["image"]["manifest"],
+                              "source_commit": "0" * 40}):
+            with self.assertRaisesRegex(
+                    ValueError, "unpacked predecessor manifest"):
+                unpack_update_predecessor(
+                    archive, config, pins, current, destination)
 
     def test_retained_predecessor_review_refuses_links(self):
         repository = Path(__file__).resolve().parents[2]

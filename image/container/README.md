@@ -44,15 +44,18 @@ authenticates those API records and the retained desktop OCI before extracting
 anything. It also rechecks the discovery summary, input bindings, complete
 closure manifest, Fedora key and gVisor's signed repository metadata.
 
-The current source selector is generic development-image run `46297906894`,
-artifact `15325470968`. Its producer-bound controller inputs report the same
-88,016-byte raw inventory hash, canonical inventory hash and 2,184 unique rows
-as the earlier retained inventory file. The lock records that older run only as
-the byte witness in `retained_from_run_id`; the selected producer and inventory
-run are both `46297906894`. Validation binds the current producer, manifest and
-controller-input digest to those exact inventory hashes before the workflow
-downloads any hosted artifact. This alignment makes no installation or
-qualification claim.
+The shared desktop selector now names generic development-image run
+`46594762002`, artifact `15462300060`; the separate NVIDIA selector names run
+`46592299296`, artifact `15459898876`. The container-runtime candidate still
+binds historical generic run `46297906894` and its producer-bound 88,016-byte,
+2,184-row package inventory. That retained inventory is still authenticated as
+historical evidence, but it is not relabelled as the current source. The hosted
+workflow authenticates the current generic producer through the small run, job
+and artifact metadata records, then returns
+`stale-container-runtime-source-image` before downloading any artifact ZIP.
+A fresh package inventory and candidate derived from run `46594762002` must be
+reviewed before image derivation can resume. No installation or qualification
+claim follows from either selector.
 
 The hosted build has no network and one job under a 2 GiB, one-CPU, zero-swap
 subtree. The 108-RPM empty-database closure is provenance and solvability

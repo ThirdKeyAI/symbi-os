@@ -664,7 +664,9 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
 
         retained = repository / "image/boot/preflight.py"
         retained_raw = retained.read_text()
-        retained_needle = "def expected_inputs(root, lock, pins, variant):\n"
+        retained_needle = (
+            "def expected_inputs(root, lock, pins, variant, "
+            "allow_legacy_producer=False):\n")
         self.assertIn(retained_needle, retained_raw)
         intake.write_text(intake_raw)
         retained.write_text(retained_raw.replace(

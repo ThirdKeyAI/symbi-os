@@ -7,6 +7,7 @@ import shutil
 from image.boot.inputs import require_desktop_image, unpack_desktop_image
 from image.container.runtime_image_inputs import (
     digest, input_inventory, unpack_discovery_artifacts, unique_json,
+    require_current_source_image,
     validate_artifact_metadata, validate_discovery_records, validate_runsc_tree,
     validate_selection, validate_source_artifact_metadata, validate_source_package_plan,
     validate_source_workflow_metadata, validate_workflow_metadata,
@@ -96,6 +97,7 @@ def main():
 
         images = unique_json(root / "image/desktop-images.lock.json")
         pins = unique_json(root / "image/base-images.json")
+        require_current_source_image(root, lock, images)
         manifest = require_desktop_image(images, pins, "generic")
         selected = images["images"]["generic"]
         image_metadata = unique_json(root / ".cache/atomic-image-artifact.json")

@@ -227,7 +227,8 @@ def require_update_base(config, pins, current):
         digest_value(config["manifest_digest"])
         wrapper = {"schema": 1, "os_qualified": False, "signature_qualified": False,
                    "images": {"generic": config["image"]}}
-        manifest = require_desktop_image(wrapper, pins, "generic")
+        manifest = require_desktop_image(
+            wrapper, pins, "generic", allow_legacy_producer=True)
         require_desktop_image(current, pins, "generic")
         selected = config["image"]
         active = current["images"]["generic"]

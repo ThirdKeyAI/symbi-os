@@ -52,7 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          artifact=$(python3 - <<'PY'
+          readarray -t selected < <(python3 - <<'PY'
           import json, os
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
@@ -61,10 +61,15 @@ jobs:
           variant=os.environ['SYMBI_IMAGE_VARIANT']
           require_desktop_image(lock,pins,variant)
           print(lock['images'][variant]['artifact']['id'])
+          print(lock['images'][variant]['run_id'])
           PY
           )
-          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact" > .cache/atomic-image-artifact.json
-          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip" > .cache/atomic-development-image.zip
+          [[ ${#selected[@]} == 2 ]]
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}" > .cache/atomic-image-run.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}" > .cache/atomic-image-artifact.json
+          python3 -m image.boot.producer_metadata "$SYMBI_IMAGE_VARIANT"
+          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" > .cache/atomic-development-image.zip
       - name: Verify metadata and stream the exact retained image
         run: bash scripts/check-atomic-image.sh prepare
       - name: Inspect installed payload, kernel, installer and trust without privileges

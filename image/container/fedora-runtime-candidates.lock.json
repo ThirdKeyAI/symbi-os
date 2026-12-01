@@ -25,6 +25,11 @@
       "canonical_sha256": "7af38020fc34399648c491a007e089982395582ad2f79448fb853a57c93effc4",
       "package_count": 2184
     },
+    "controller_inputs": {
+      "path": "docs/security/reports/P0-03-desktop/46297906894/controller-inputs.json",
+      "bytes": 55029,
+      "sha256": "2999e4c7a439aa959611658c57bf997d198465ab779bd6eec371f0b1103e3e1b"
+    },
     "requested_root_nevras": {
       "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch",
       "docker-cli": "docker-cli-29.9.3-1.fc45.x86_64",
@@ -66,5 +71,5 @@
     "status": "completed",
     "conclusion": "success"
   },
-  "scope": "Signed empty-rpmdb closure retained as provenance; exact roots exist in the current producer-bound source inventory and the source-aware RPM transaction is empty"
+  "scope": "Signed empty-rpmdb closure retained as provenance for historical desktop run 46297906894; the shared desktop selector has advanced, so image derivation remains stale and fail closed"
 }

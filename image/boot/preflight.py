@@ -63,8 +63,12 @@ def validate_report(report, expected):
             'filesystem_argument_required': report['root_fs']['root-fs-type'] is None}
 
 
-def expected_inputs(root, lock, pins, variant):
-    manifest = require_desktop_image(lock, pins, variant)
+def expected_inputs(root, lock, pins, variant, allow_legacy_producer=False):
+    if type(allow_legacy_producer) is not bool:
+        raise ValueError('Invalid legacy desktop producer option')
+    manifest = require_desktop_image(
+        lock, pins, variant,
+        allow_legacy_producer=allow_legacy_producer)
     selected = lock['images'][variant]
     flavor = {'generic':'sericea-main-hardened', 'nvidia':'sericea-nvidia-hardened'}[variant]
     if not manifest['base'].startswith('ghcr.io/secureblue/'+flavor+'@sha256:'):

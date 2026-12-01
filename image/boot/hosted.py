@@ -12,7 +12,9 @@ def main():
             or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
         raise SystemExit('Use the disposable hosted Atomic image preflight units')
     if sys.argv[1:] not in (['prepare'], ['inspect']): raise SystemExit('Select prepare or inspect')
-    from image.boot.inputs import require_desktop_image, unpack_desktop_image
+    from image.boot.inputs import (require_desktop_image, unpack_desktop_image,
+                                   validate_desktop_artifact_metadata,
+                                   validate_desktop_producer_metadata)
     from image.boot.kernel_files import read_copied_kernel, validate_copy_container
     from image.boot.preflight import expected_inputs, validate_loaded_image, validate_report
     from image.desktop.controller_inputs import load_controller_input_bytes
@@ -59,13 +61,12 @@ def main():
         expected=expected_inputs(root,lock,pins,variant)
         record['expected_inputs']=expected
         if phase=='prepare':
+            producer_run=unique_json((root/'.cache/atomic-image-run.json').read_bytes())
+            producer_jobs=unique_json((root/'.cache/atomic-image-jobs.json').read_bytes())
+            record['producer']=validate_desktop_producer_metadata(
+                root,producer_run,producer_jobs,selected)
             metadata=unique_json((root/'.cache/atomic-image-artifact.json').read_bytes())
-            artifact=selected['artifact']
-            if (metadata['id']!=artifact['id'] or metadata['name']!=artifact['name']
-                    or metadata['size_in_bytes']!=artifact['bytes'] or metadata['digest']!='sha256:'+artifact['sha256']
-                    or metadata['expired'] is not False or metadata['workflow_run']['id']!=selected['run_id']
-                    or metadata['workflow_run']['head_sha']!=selected['tested_commit']):
-                raise ValueError('Hosted image artifact metadata differs from the reviewed lock')
+            validate_desktop_artifact_metadata(metadata,selected)
             record['artifact']=metadata
             if shutil.disk_usage(root/'.cache').free < 20*1024**3:
                 raise ValueError('Need at least 20 GiB free after downloading the saved image')

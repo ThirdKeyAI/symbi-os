@@ -45,6 +45,11 @@ EXPECTED_SOURCE_PACKAGE_PLAN = {
         "canonical_sha256": "7af38020fc34399648c491a007e089982395582ad2f79448fb853a57c93effc4",
         "package_count": 2184,
     },
+    "controller_inputs": {
+        "path": "docs/security/reports/P0-03-desktop/46297906894/controller-inputs.json",
+        "bytes": 55029,
+        "sha256": "2999e4c7a439aa959611658c57bf997d198465ab779bd6eec371f0b1103e3e1b",
+    },
     "requested_root_nevras": {
         "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch",
         "docker-cli": "docker-cli-29.9.3-1.fc45.x86_64",
@@ -181,7 +186,9 @@ def validate_artifact_metadata(metadata, selected, lock):
 
 
 def validate_source_workflow_metadata(run, selected, lock):
-    producer = lock["source_image_producer"]
+    from image.boot.inputs import require_desktop_producer
+
+    producer = require_desktop_producer(selected)
     repository = run.get("repository") if isinstance(run, dict) else None
     head_repository = run.get("head_repository") if isinstance(run, dict) else None
     workflow = producer["workflow"]
@@ -205,7 +212,9 @@ def validate_source_workflow_metadata(run, selected, lock):
 
 
 def validate_source_artifact_metadata(metadata, selected, lock):
-    producer = lock["source_image_producer"]
+    from image.boot.inputs import require_desktop_producer
+
+    producer = require_desktop_producer(selected)
     artifact = selected["artifact"]
     workflow = metadata.get("workflow_run") if isinstance(metadata, dict) else None
     require(isinstance(workflow, dict)
@@ -431,36 +440,41 @@ def _inventory_nevra(row):
 
 
 def _validate_source_inventory_binding(root, lock):
-    """Bind retained inventory bytes to the current image producer attestation."""
-    from image.boot.inputs import require_desktop_image
-    from image.desktop.controller_inputs import load_controller_inputs
-
+    """Bind the historical inventory to its retained producer attestation."""
     root = Path(root).resolve()
     plan = lock.get("source_package_plan")
     inventory = plan.get("inventory") if isinstance(plan, dict) else None
+    controller_binding = (plan.get("controller_inputs")
+                          if isinstance(plan, dict) else None)
     producer = lock.get("source_image_producer")
     require(plan == EXPECTED_SOURCE_PACKAGE_PLAN
             and isinstance(inventory, dict)
+            and isinstance(controller_binding, dict)
             and producer == SOURCE_IMAGE_PRODUCER,
             "source inventory or image producer selection changed")
-    images = unique_json(root / "image/desktop-images.lock.json")
-    pins = unique_json(root / "image/base-images.json")
-    manifest = require_desktop_image(images, pins, "generic")
-    selected = images["images"]["generic"]
-    controller_binding = selected.get("controller_inputs")
-    manifest_raw = (json.dumps(manifest, indent=2) + "\n").encode()
-    require(selected.get("run_id") == producer["run_id"] == inventory["run_id"]
-            and selected.get("tested_commit") == producer["head_sha"]
-            and manifest.get("source_commit") == producer["head_sha"]
-            and hashlib.sha256(manifest_raw).hexdigest()
-            == selected.get("manifest_sha256")
-            and isinstance(controller_binding, dict)
-            and set(controller_binding) == {"bytes", "sha256", "producer_bound"}
-            and controller_binding.get("producer_bound") is True
-            and manifest.get("controller_inputs_sha256")
-            == controller_binding.get("sha256"),
-            "current source image is not bound to the selected producer inventory")
-    controller = load_controller_inputs(root, images, manifest, "generic")
+    controller_path = root / controller_binding["path"]
+    try:
+        before = controller_path.lstat()
+        identity = (before.st_dev, before.st_ino, before.st_mode,
+                    before.st_nlink, before.st_size, before.st_mtime_ns,
+                    before.st_ctime_ns)
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                and controller_path.resolve() == controller_path
+                and before.st_size == controller_binding["bytes"],
+                "retained source controller input bytes changed")
+        raw = controller_path.read_bytes()
+        after = controller_path.lstat()
+        require((after.st_dev, after.st_ino, after.st_mode,
+                 after.st_nlink, after.st_size, after.st_mtime_ns,
+                 after.st_ctime_ns) == identity
+                and len(raw) == controller_binding["bytes"]
+                and hashlib.sha256(raw).hexdigest()
+                == controller_binding["sha256"],
+                "retained source controller input bytes changed")
+    except OSError as error:
+        raise ValueError(
+            "retained source controller input bytes changed") from error
+    controller = unique_json_bytes(raw)
     package_inventory = controller.get("package_inventory")
     require(set(controller) == {
                 "schema", "passed", "os_qualified", "source_commit", "variant",
@@ -472,9 +486,6 @@ def _validate_source_inventory_binding(root, lock):
             and controller.get("os_qualified") is False
             and controller.get("source_commit") == producer["head_sha"]
             and controller.get("variant") == "generic"
-            and controller.get("base") == manifest["base"]
-            and controller.get("preparation_sha256")
-            == manifest["preparation_sha256"]
             and isinstance(package_inventory, dict)
             and set(package_inventory) == {
                 "entries", "unique_entries", "raw_sha256", "sorted_sha256",
@@ -485,8 +496,44 @@ def _validate_source_inventory_binding(root, lock):
             and package_inventory.get("raw_sha256") == inventory["sha256"]
             and package_inventory.get("sorted_sha256")
             == inventory["canonical_sha256"],
-            "current source image inventory attestation changed")
-    return selected, controller
+            "retained source image inventory attestation changed")
+    return controller
+
+
+def require_current_source_image(root, lock, images=None):
+    """Reject a retained runtime candidate after the shared image selector moves."""
+    from image.boot.inputs import require_desktop_image
+    from image.desktop.controller_inputs import load_controller_inputs
+
+    root = Path(root).resolve()
+    validate_selection(root, lock)
+    if images is None:
+        images = unique_json(root / "image/desktop-images.lock.json")
+    pins = unique_json(root / "image/base-images.json")
+    manifest = require_desktop_image(images, pins, "generic")
+    try:
+        selected = images["images"]["generic"]
+        producer = lock["source_image_producer"]
+        inventory = lock["source_package_plan"]["inventory"]
+        controller_binding = lock["source_package_plan"]["controller_inputs"]
+    except (KeyError, TypeError) as error:
+        raise ValueError("malformed container-runtime source image binding") from error
+    if (selected.get("run_id") != producer["run_id"]
+            or selected.get("tested_commit") != producer["head_sha"]
+            or manifest.get("source_commit") != producer["head_sha"]
+            or inventory.get("run_id") != producer["run_id"]
+            or selected.get("controller_inputs") != {
+                "bytes": controller_binding["bytes"],
+                "sha256": controller_binding["sha256"],
+                "producer_bound": True,
+            }
+            or manifest.get("controller_inputs_sha256")
+            != controller_binding["sha256"]):
+        raise ValueError("stale-container-runtime-source-image")
+    controller = load_controller_inputs(root, images, manifest, "generic")
+    if controller != _validate_source_inventory_binding(root, lock):
+        raise ValueError("current source image inventory attestation changed")
+    return selected
 
 
 def validate_download_metadata(root, lock, images, records):
@@ -508,7 +555,7 @@ def validate_download_metadata(root, lock, images, records):
     validate_source_workflow_metadata(records["source_run"], selected, lock)
     validate_source_artifact_metadata(
         records["source_artifact"], selected, lock)
-    return selected
+    return require_current_source_image(root, lock, images)
 
 
 def validate_source_package_plan(root, lock, signed_roots):
@@ -722,7 +769,7 @@ def validate_install_record(record, packages, package_plan, runsc_files, daemon_
 def build_contract(root, lock, summary, packages, install, runsc):
     root = Path(root)
     images = unique_json(root / "image/desktop-images.lock.json")
-    selected = images["images"]["generic"]
+    selected = require_current_source_image(root, lock, images)
     contract = {
         "schema": 1,
         "selected": True,

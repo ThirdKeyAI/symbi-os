@@ -1,11 +1,14 @@
 # Atomic development image boot preparation
 
 `desktop-images.lock.json` pins exact saved generic and NVIDIA OCI archives,
-including their original manifests, source commits, build runs and artifact
-hashes. `inputs.py` verifies the original two-member ZIP and streams the opaque
-OCI bytes into new private storage. It never unpacks the image filesystem itself.
-Development artifacts remain unsigned and unqualified; this is not an install or
-rebase route for users.
+including their original manifests, source commits, build runs, producer
+workflow identity and artifact hashes. Before a multi-gigabyte download, the
+hosted consumers require the exact repository, workflow ID/name/path/byte hash,
+run attempt, event, branch, commit/tree, successful job and artifact API record.
+`inputs.py` then verifies the original two-member ZIP and streams the opaque OCI
+bytes into new private storage. It never unpacks the image filesystem itself.
+Development artifacts remain unsigned and unqualified; this is not an install
+or rebase route for users.
 
 `atomic-preflight.yml` consumes the actual hosted archive and rechecks its metadata,
 size, complete bytes and loaded image identity. It uses new private Podman storage,
@@ -21,15 +24,18 @@ zero swap. The 4.19/5.17 GB archives stay hosted; only bounded public logs and
 reports are retained. Existing live preflights are never cancelled by another run.
 Six acceptance tests refuse policy/package/kernel drift, missing observations,
 unsafe isolation, false qualification claims, wrong loaded images and local use.
-The selected current generic image is retained run `46297906894`. Successful
-preflight run `46329031662` instead binds predecessor image run `46296722813` and
+The selected current generic image is retained run `46594762002`; NVIDIA run
+`46592299296` is retained separately. Successful preflight run `46329031662`
+instead binds predecessor image run `46296722813` and
 manifest
 `sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221`.
 It binds the exact evidence artifact and bytes, source commit, complete desktop
 image lock, kernel observation and verifier inputs for that predecessor. It
-intentionally does not satisfy the current selector; a fresh exact preflight and
-lock review are required for run `46297906894`. This retained result still performs
-no installation or boot and makes no OS or release qualification claim.
+intentionally does not satisfy the current selector. Preflight run `46540377417`
+binds former generic image run `46297906894` and is also stale for the current
+image. A fresh exact preflight and lock review are required for run `46594762002`.
+These retained results still perform no installation or boot and make no OS or
+release qualification claim.
 
 The retained package identities select bootc 1.17.1 and the exact secureblue kernel
 7.3.4-300.secureblue.1.fc45.x86_64. Configuration observation does not establish

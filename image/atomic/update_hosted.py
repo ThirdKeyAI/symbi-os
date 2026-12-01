@@ -661,6 +661,20 @@ def require_matching_update_controllers(predecessor, current):
     return predecessor
 
 
+def unpack_update_predecessor(archive, config, pins, current, destination):
+    """Carry the one reviewed producer-less predecessor through ZIP intake."""
+    selected = require_update_base(config, pins, current)
+    wrapper = {"schema": 1, "os_qualified": False,
+               "signature_qualified": False,
+               "images": {"generic": selected}}
+    manifest = unpack_desktop_image(
+        archive, wrapper, pins, "generic", destination,
+        allow_legacy_producer=True)
+    if manifest != selected["manifest"]:
+        raise ValueError("unpacked predecessor manifest differs from its lock")
+    return selected
+
+
 def run_update(root, group, podman, image_id, storage, containers, run, pins,
                current_lock, current_digest, current_source, current_signing,
                current_authentication, release_policy, release_policy_bytes,
@@ -706,11 +720,12 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
                 "Need 30 GiB free for predecessor install and persistent update boots")
         metadata = unique_json((root / ".cache/atomic-update-artifact.json").read_bytes())
         validate_artifact_metadata(config, metadata)
-        wrapper = {"schema": 1, "os_qualified": False, "signature_qualified": False,
-                   "images": {"generic": selected}}
         old_inputs = storage / "update-old-inputs"
         archive_zip = root / ".cache/atomic-update-image.zip"
-        unpack_desktop_image(archive_zip, wrapper, pins, "generic", old_inputs)
+        unpacked = unpack_update_predecessor(
+            archive_zip, config, pins, current_lock, old_inputs)
+        if unpacked != selected:
+            raise ValueError("predecessor selection changed during ZIP intake")
         archive_zip.unlink()
         old_archive = old_inputs / selected["manifest"]["archive"]["name"]
         old_digest = config["manifest_digest"]

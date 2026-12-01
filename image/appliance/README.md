@@ -4,15 +4,14 @@ This manual hosted producer prepares an **unsigned, HIGHLY EXPERIMENTAL, short-l
 qcow2 so a human can evaluate the current graphical development image. It is not a
 release image, a security-qualified OS, or a safe place for real data or accounts.
 
-The selected generic target is image run `46297906894` at
-`eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c`. Its retained preparation, package
+The selected generic target is image run `46594762002` at
+`c3ff681741d4115a121d1ea18b7f5fb2998442b8`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
 lock also preserves the NVIDIA entry. Atomic preflight run `46540377417` passed at exact controller head
-`571b6881b6935c42b7c7d3f510d698d4db047f27` and authenticated selected image run
-`46297906894` at that revision. The later private Atomic interpreter changed the
-required installed controller identity and probe inputs. Current HEAD therefore
-refuses this retained preflight before capacity or download; a fresh image and
-matching preflight are required before the manual workflow is eligible again.
+`571b6881b6935c42b7c7d3f510d698d4db047f27` and historically authenticated former
+selected image run `46297906894`. It does not bind the current image. Current HEAD
+therefore refuses this retained preflight before capacity or download; a fresh
+matching preflight is required before the manual workflow is eligible again.
 The historical preflight did not install or boot the image. Hosted appliance
 runtime, independent reboot, OS and release evidence remain outstanding.
 
@@ -59,7 +58,7 @@ disk.
 
 Before any download, the workflow invokes the same retained-preflight validator as
 the controller and requires a preflight selected by the current strict lock. It also
-requires the 60 GiB controller floor plus the exact 4,178,128,877-byte retained ZIP
+requires the 60 GiB controller floor plus the exact 4,178,111,956-byte retained ZIP
 and a 1 GiB preparation margin after a matching preflight is selected. The nine
 workflow steps have hard limits of 5, 1, 2, 20, 20, 215, 10, 10, and 30 minutes:
 313 minutes total inside a 360-minute job, leaving 47
@@ -394,10 +393,10 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-The strict preflight lock still names historical run `46540377417` for selected
-image run `46297906894`. The private Atomic interpreter changed the required
-probe inputs, so current HEAD refuses this pair before capacity or download. A
-fresh image and preflight must be selected before another current-head manual
+The strict preflight lock still names historical run `46540377417` for former
+image run `46297906894`. The selected image is now run `46594762002`, so current
+HEAD refuses this pair before capacity or download. A fresh matching preflight
+must be selected before another current-head manual
 run; ordinary pushes and pull requests never schedule the workflow. A controller failure before the evidence
 upload can retain only a bounded all-false receipt and the systemd record after the
 wrapper validates both files. If the appliance controller produced the receipt, it

@@ -137,7 +137,7 @@ class ContainerRuntimeImage(unittest.TestCase):
     def test_source_image_producer_and_artifact_metadata_are_exact(self):
         images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
         current = images["images"]["generic"]
-        producer = self.lock["source_image_producer"]
+        producer = current["producer"]
         run = {
             "id": producer["run_id"], "run_attempt": producer["run_attempt"],
             "event": producer["event"], "path": producer["workflow"]["path"],
@@ -161,8 +161,14 @@ class ContainerRuntimeImage(unittest.TestCase):
         inputs.validate_source_workflow_metadata(run, selected, self.lock)
         inputs.validate_source_artifact_metadata(metadata, selected, self.lock)
         source_plan = self.lock["source_package_plan"]
-        self.assertEqual(source_plan["inventory"]["run_id"], producer["run_id"])
+        retained_producer = self.lock["source_image_producer"]
+        self.assertEqual(source_plan["inventory"]["run_id"],
+                         retained_producer["run_id"])
         self.assertEqual(source_plan["inventory"]["retained_from_run_id"], 46107995231)
+        self.assertNotEqual(producer["run_id"], retained_producer["run_id"])
+        with self.assertRaisesRegex(
+                ValueError, "stale-container-runtime-source-image"):
+            inputs.require_current_source_image(ROOT, self.lock, images)
         run_mutations = (
             ("id", producer["run_id"] + 1),
             ("run_attempt", 2), ("event", "pull_request"),
@@ -199,8 +205,8 @@ class ContainerRuntimeImage(unittest.TestCase):
                 candidate[field] = value
             with self.subTest(source_artifact=field), self.assertRaises(ValueError):
                 inputs.validate_source_artifact_metadata(candidate, selected, self.lock)
-        for field, value in (("run_id", self.lock["run_id"]),
-                             ("tested_commit", self.lock["source_commit"])):
+        for field, value in (("run_id", retained_producer["run_id"]),
+                             ("tested_commit", retained_producer["head_sha"])):
             changed_selected = copy.deepcopy(selected)
             changed_selected[field] = value
             with self.subTest(source_lock=field), self.assertRaises(ValueError):
@@ -212,8 +218,8 @@ class ContainerRuntimeImage(unittest.TestCase):
 
     def test_download_gate_rejects_live_metadata_before_any_zip(self):
         images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
-        producer = self.lock["source_image_producer"]
         source = images["images"]["generic"]
+        producer = source["producer"]
 
         def artifact_record(binding, run_id, head_sha, repository_id):
             return {
@@ -259,17 +265,18 @@ class ContainerRuntimeImage(unittest.TestCase):
                 source["artifact"], producer["run_id"],
                 producer["head_sha"], producer["repository"]["id"]),
         }
-        self.assertIs(
+        with self.assertRaisesRegex(
+                ValueError, "stale-container-runtime-source-image"):
             inputs.validate_download_metadata(
-                ROOT, self.lock, images, records),
-            source)
+                ROOT, self.lock, images, records)
         for name in records:
             changed = copy.deepcopy(records)
             if name.endswith("run"):
                 changed[name]["status"] = "in_progress"
             else:
                 changed[name]["expired"] = True
-            with self.subTest(record=name), self.assertRaises(ValueError):
+            with self.subTest(record=name), self.assertRaisesRegex(
+                    ValueError, "metadata differs"):
                 inputs.validate_download_metadata(
                     ROOT, self.lock, images, changed)
 
@@ -327,7 +334,8 @@ class ContainerRuntimeImage(unittest.TestCase):
             ).hexdigest()
             (root / "image/desktop-images.lock.json").write_text(
                 json.dumps(images, indent=2) + "\n")
-            with self.assertRaisesRegex(ValueError, "inventory attestation changed"):
+            with self.assertRaisesRegex(
+                    ValueError, "retained source controller input bytes changed"):
                 inputs.validate_source_package_plan(root, self.lock, roots)
 
     def test_current_source_controller_is_bound_to_immutable_manifest_bytes(self):
@@ -358,7 +366,8 @@ class ContainerRuntimeImage(unittest.TestCase):
             selected["manifest"]["controller_inputs_sha256"] = hashlib.sha256(raw).hexdigest()
             (root / "image/desktop-images.lock.json").write_text(
                 json.dumps(images, indent=2) + "\n")
-            with self.assertRaisesRegex(ValueError, "selected producer inventory"):
+            with self.assertRaisesRegex(
+                    ValueError, "retained source controller input bytes changed"):
                 inputs.validate_selection(root, self.lock)
 
     def test_retained_source_inventory_requires_exact_signed_roots_and_empty_delta(self):
@@ -518,12 +527,10 @@ class ContainerRuntimeImage(unittest.TestCase):
             install.select_delta(before, identities, roots, root_identities,
                                  ["keep-1-1.x86_64"])
 
-    def test_generated_contract_is_accepted_but_remains_unqualified(self):
+    def test_stale_source_cannot_generate_a_new_runtime_contract(self):
         runsc = container_hosted.load_authenticated_runsc(ROOT, verify=lambda *args: None)
         summary, _, _, _, _ = self.discovery_records()
         packages = self.package_rows()
-        images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
-        selected = images["images"]["generic"]
         package_plan = inputs.validate_source_package_plan(
             ROOT, self.lock, self.lock["source_package_plan"]["requested_root_nevras"])
         install_record = {
@@ -534,29 +541,10 @@ class ContainerRuntimeImage(unittest.TestCase):
             "added_nevras": [], "rpm_transaction_empty": True,
             "daemon_configuration_sha256": inputs.digest(ROOT / "image/container/daemon.json"),
         }
-        contract = inputs.build_contract(ROOT, self.lock, summary, packages, install_record, runsc)
-        container_hosted.validate_fedora_contract(contract, runsc, ROOT, selected["tested_commit"])
-        self.assertTrue(contract["installed"])
-        self.assertFalse(contract["qualified"])
-        self.assertFalse(contract["os_qualified"])
-        self.assertFalse(contract["release_qualified"])
-        for field, value in (
-            ("repository", {"id": 1, "full_name": "other/repository"}),
-            ("run_id", self.lock["run_id"] + 1),
-            ("run_attempt", self.lock["run_attempt"] + 1),
-            ("source_commit", "0" * 40),
-            ("artifact", {**self.lock["candidate_artifact"], "sha256": "0" * 64}),
-        ):
-            changed = copy.deepcopy(contract)
-            changed["discovery"][field] = value
-            with self.subTest(binding=field), self.assertRaises(ValueError):
-                container_hosted.validate_fedora_contract(
-                    changed, runsc, ROOT, selected["tested_commit"])
-        changed = copy.deepcopy(contract)
-        changed["installation"]["image_producer"]["run_attempt"] += 1
-        with self.assertRaises(ValueError):
-            container_hosted.validate_fedora_contract(
-                changed, runsc, ROOT, selected["tested_commit"])
+        with self.assertRaisesRegex(
+                ValueError, "stale-container-runtime-source-image"):
+            inputs.build_contract(
+                ROOT, self.lock, summary, packages, install_record, runsc)
 
     def test_nested_build_resources_bind_observed_path_and_requested_parent(self):
         clean_events = ("low 0\nhigh 0\nmax 3\noom 0\noom_kill 0\n"
@@ -827,7 +815,9 @@ class ContainerRuntimeImage(unittest.TestCase):
         self.assertIn("actions: read", workflow)
         self.assertIn("atomic-image-run.json", workflow)
         self.assertIn("validate_selection(root, candidates)", workflow)
+        self.assertIn("require_desktop_image(images, pins, 'generic')", workflow)
         self.assertIn("validate_download_metadata(root, candidates, images", workflow)
+        self.assertIn("python3 -m image.boot.producer_metadata generic", workflow)
         self.assertIn("SYMBI_GITHUB_TOKEN: ${{ github.token }}", workflow)
         self.assertIn("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN", workflow)
         self.assertIn("python3 -m image.container.transfer", workflow)
@@ -839,6 +829,9 @@ class ContainerRuntimeImage(unittest.TestCase):
         self.assertLess(
             workflow.index("unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN"),
             workflow.index("validate_selection(root, candidates)"))
+        self.assertLess(
+            workflow.index("python3 -m image.boot.producer_metadata generic"),
+            workflow.index("validate_download_metadata(root, candidates, images"))
         self.assertLess(
             workflow.index("validate_download_metadata(root, candidates, images"),
             first_zip)

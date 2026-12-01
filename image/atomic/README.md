@@ -73,14 +73,22 @@ authenticated inputs and commits the retained reports and
 selector from a run URL.
 
 The selected current generic image is retained run
-[`46297906894`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46297906894)
-at `eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c`, with 217 installed files and
+[`46594762002`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46594762002)
+at `c3ff681741d4115a121d1ea18b7f5fb2998442b8`, with 217 installed files and
 2,184 packages in its independently reviewed evidence. It is retained as
-artifact `15325470968`. The preceding generic image, run
+artifact `15462300060`. NVIDIA run
+[`46592299296`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46592299296)
+at `d86e77d89669c075afab08cb6679d7f9e926d4c9` is retained as artifact
+`15459898876`. The preceding generic image, run
 [`46296722813`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46296722813)
 at `4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d`, is retained separately as the
 exact update predecessor and artifact `15324711615`. The combined desktop-image
 lock preserves the NVIDIA entry.
+
+Each current image entry binds the exact producer repository, workflow
+ID/name/path/byte hash, run attempt/event, branch, commit/tree and successful
+image job. Hosted consumers compare the live run, job and artifact API records
+with that binding before downloading either large archive.
 
 The retained predecessor preflight
 [`46329031662`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46329031662)
@@ -100,14 +108,15 @@ The independent reconciliation, SHA-256
 is retained only at its canonical location under preflight run `46329031662`.
 Desktop run `46296722813` intentionally has no preflight-evidence alias;
 predecessor consumers resolve and authenticate the canonical report through
-`update-base.lock.json`. The separate `preflight.lock.json` now selects current
-image preflight run `46540377417` at controller commit
-`571b6881b6935c42b7c7d3f510d698d4db047f27`. It binds selected image run
+`update-base.lock.json`. The separate `preflight.lock.json` still selects
+historical image preflight run `46540377417` at controller commit
+`571b6881b6935c42b7c7d3f510d698d4db047f27`. It binds former image run
 `46297906894`, artifact `15325470968`, and manifest digest
 `sha256:0284640c665dafa900c68caa5753d77acec8e526d8799db2691c1ecd19a6b578`.
-Current-image preparation accepts that exact binding. The preflight did not
-install or boot the image, and it leaves Landlock, containment, signature, OS
-and release qualification false.
+That image is no longer selected, so current-image preparation refuses the stale
+binding before download. A fresh exact preflight for run `46594762002` is required.
+The historical preflight did not install or boot the image, and it leaves Landlock,
+containment, signature, OS and release qualification false.
 
 Historical prerequisite `45910498271` remains an archived regression fixture for
 the earlier `d436c6ee8a7ed159afa59db9bd82377ae8ea2389` generic image; it is not a

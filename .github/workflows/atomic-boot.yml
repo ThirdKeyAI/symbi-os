@@ -45,11 +45,13 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Reject stale selected Atomic controller context
+      - name: Reject stale selected Atomic controller or preflight context
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          from image.atomic.hosted import validate_retained_preflight
           from image.boot.inputs import require_desktop_image
+          from image.boot.preflight import expected_inputs
           from image.desktop.controller_inputs import (
               load_controller_inputs,
               validate_current_context,
@@ -62,13 +64,18 @@ jobs:
           manifest = require_desktop_image(lock, pins, 'generic')
           retained = load_controller_inputs(root, lock, manifest, 'generic')
           validate_current_context(root, retained)
+          readiness = unique_json(
+              (root / 'image/atomic/preflight.lock.json').read_bytes())
+          validate_retained_preflight(
+              root, readiness, lock['images']['generic'], manifest,
+              expected_inputs(root, lock, pins, 'generic'))
           PY
       - name: Download the exact retained development artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          artifact=$(python3 - <<'PY'
+          readarray -t selected < <(python3 - <<'PY'
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
           from image.toolchain.reuse import unique_json
@@ -76,10 +83,15 @@ jobs:
           pins=unique_json(Path('image/base-images.json').read_bytes())
           require_desktop_image(lock,pins,'generic')
           print(lock['images']['generic']['artifact']['id'])
+          print(lock['images']['generic']['run_id'])
           PY
           )
-          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact" > .cache/atomic-image-artifact.json
-          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip" > .cache/atomic-development-image.zip
+          [[ ${#selected[@]} == 2 ]]
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}" > .cache/atomic-image-run.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}" > .cache/atomic-image-artifact.json
+          python3 -m image.boot.producer_metadata generic
+          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" > .cache/atomic-development-image.zip
           predecessor=$(python3 - <<'PY'
           from pathlib import Path
           from image.atomic.update_contract import (

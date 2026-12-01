@@ -1,0 +1,143 @@
+{
+  "schema": 1,
+  "image_build_passed": true,
+  "run": {
+    "id": 46592299296,
+    "head_branch": "card/P0-integration-next",
+    "head_sha": "d86e77d89669c075afab08cb6679d7f9e926d4c9",
+    "head_tree": "1a5c9f53fd9ed75fd62795452d332578028c395b",
+    "job_id": 142452888781,
+    "job_name": "image",
+    "conclusion": "success",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46592299296"
+  },
+  "producer": {
+    "repository": {
+      "id": 1472078858,
+      "full_name": "ThirdKeyAI/symbi-os"
+    },
+    "head_repository": {
+      "id": 1472078858,
+      "full_name": "ThirdKeyAI/symbi-os"
+    },
+    "workflow": {
+      "id": 431169773,
+      "name": "Desktop image assembly",
+      "path": ".github/workflows/desktop-image.yml",
+      "sha256": "43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea"
+    },
+    "run_id": 46592299296,
+    "event": "workflow_dispatch",
+    "run_attempt": 1,
+    "head_sha": "d86e77d89669c075afab08cb6679d7f9e926d4c9",
+    "head_branch": "card/P0-integration-next",
+    "head_tree": "1a5c9f53fd9ed75fd62795452d332578028c395b",
+    "status": "completed",
+    "conclusion": "success",
+    "job": {
+      "id": 142452888781,
+      "name": "image",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  },
+  "evidence_artifact": {
+    "id": 15460756212,
+    "name": "desktop-image-evidence-nvidia",
+    "bytes": 172019,
+    "sha256": "012704c332cb55758fa42b98afedc9b15b7e8cd873951680687c94951a105854",
+    "expires_at": "2026-12-15T06:50:51Z",
+    "downloaded_and_independently_audited": true,
+    "archive_review": {
+      "members": 198,
+      "compressed_member_bytes": 141801,
+      "uncompressed_bytes": 578565,
+      "strict_json_documents": 17,
+      "unique_members": 198,
+      "unsafe_duplicate_or_crc_failed_members": 0
+    }
+  },
+  "image_artifact": {
+    "id": 15459898876,
+    "name": "desktop-development-image-nvidia",
+    "bytes": 5175034497,
+    "server_digest": "sha256:a1392b956b582549b121b4f6e9c49e97927da806d9335ab186b5790c5af60b5b",
+    "expires_at": "2026-12-04T06:50:52Z",
+    "downloaded_for_this_review": false,
+    "full_stream_verification_required_by_next_gate": true
+  },
+  "manifest": {
+    "schema": 1,
+    "built": true,
+    "os_qualified": false,
+    "source_commit": "d86e77d89669c075afab08cb6679d7f9e926d4c9",
+    "base": "ghcr.io/secureblue/sericea-nvidia-hardened@sha256:9b8053d581db16d47b1df18698ffe8cc3f70c45a3758363fdc8d85c1b0fcaf5e",
+    "variant": "nvidia",
+    "archive": {
+      "name": "symbiont-os-nvidia.oci.tar.gz",
+      "bytes": 5175033369,
+      "sha256": "1d63a63765e89174595eeb96ba4f4efcd60af82a0ab637b528ea58a537db9de4",
+      "image_id": "sha256:be3d9bbb3c42e89e312c6f611e97e350a0cf3ca603ca83f94a9bfb71ca16f36b"
+    },
+    "preparation_sha256": "ab931d241c10c7425c861924d8185cba11c6546ea7b49069a63f2d1d3c978bba",
+    "controller_inputs_sha256": "419444c362913cbffaba0bec42de8059b6743bb0efb312f6ff5fbefb5367fea5"
+  },
+  "manifest_provenance": {
+    "source": "fully audited desktop-image-evidence-nvidia archive",
+    "bytes": 726,
+    "sha256": "4828b038f87f9a39836d19e6cb982bd88329978604db022c1c0f7f6c474ed9cd"
+  },
+  "controller_inputs": {
+    "path": "docs/security/reports/P0-03-desktop/46592299296/controller-inputs.json",
+    "bytes": 55030,
+    "sha256": "419444c362913cbffaba0bec42de8059b6743bb0efb312f6ff5fbefb5367fea5",
+    "producer_bound": true,
+    "raw_inputs_committed": false,
+    "source_bytes_rederived": true,
+    "current_controller_context_matched": true,
+    "derived_from": {
+      "preparation": {
+        "bytes": 149299,
+        "sha256": "ab931d241c10c7425c861924d8185cba11c6546ea7b49069a63f2d1d3c978bba"
+      },
+      "installed_package_inventory": {
+        "bytes": 93661,
+        "sha256": "ddaf270608ab26caf65fca438bacac3e91af7e26a3cb07364d263043fb0a1e03",
+        "entries": 2329,
+        "unique_entries": 2329,
+        "sorted_sha256": "6f88314a7ef0f2ef705666613f33b888e58dd0d950ee7829233939a31d2127ad"
+      }
+    }
+  },
+  "checks": {
+    "independent_review_passed": true,
+    "installation_passed": true,
+    "installed_files_checked": 217,
+    "installed_package_count": 2329,
+    "all_base_package_identities_preserved": true,
+    "base_crypto_configuration_preserved": true,
+    "atomic_update_controller_and_selinux_labels_matched": true,
+    "all_18_installed_image_checks_passed": true,
+    "all_20_temporary_containers_removed_and_absent": true,
+    "all_recorded_oom_kill_and_group_kill_events_zero": true,
+    "swap_max_bytes": 0
+  },
+  "claims": {
+    "boot_qualified": false,
+    "update_qualified": false,
+    "rollback_qualified": false,
+    "os_qualified": false,
+    "signature_qualified": false,
+    "release_qualified": false
+  },
+  "next_gate": {
+    "atomic_preflight_required": true,
+    "atomic_preflight_requirement_satisfied": false,
+    "current_preflight_lock_run": 46540377417,
+    "current_preflight_lock_source_commit": "571b6881b6935c42b7c7d3f510d698d4db047f27",
+    "current_preflight_lock_matches_this_image": false,
+    "preflight_evidence": "docs/security/reports/P0-03-atomic-preflight/46540377417-reconciled.json",
+    "landlock_ready": false
+  },
+  "scope": "Explicitly retained nvidia development image candidate; no boot, update, rollback, containment, signature, OS or release qualification."
+}

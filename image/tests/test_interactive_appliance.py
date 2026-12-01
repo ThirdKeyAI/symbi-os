@@ -4516,23 +4516,23 @@ class InteractiveApplianceContract(unittest.TestCase):
     def test_pre_download_gate_refuses_stale_preflight_before_capacity(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         readiness = json.loads((ROOT / "image/atomic/preflight.lock.json").read_text())
-        self.assertEqual(lock["images"]["generic"]["run_id"], 46297906894)
+        self.assertEqual(lock["images"]["generic"]["run_id"], 46594762002)
         self.assertEqual(readiness["preflight_run"], 46540377417)
 
         with mock.patch(
                 "image.appliance.prerequisite.require_download_capacity") as capacity, \
                 self.assertRaisesRegex(
-                    ValueError, "Retained preflight probe inputs changed"):
+                    ValueError, "Exact saved-image preflight has not passed"):
             validate_appliance_prerequisites(ROOT, available_bytes=10**15)
         capacity.assert_not_called()
 
     def test_pre_download_capacity_has_controller_floor_and_working_margin(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
-        self.assertEqual(selected["artifact"]["bytes"], 4178128877)
+        self.assertEqual(selected["artifact"]["bytes"], 4178111956)
         expected = (MINIMUM_DISK_FREE_BYTES + selected["artifact"]["bytes"]
                     + DOWNLOAD_WORKING_MARGIN_BYTES)
-        self.assertEqual(expected, 69676380141)
+        self.assertEqual(expected, 69676363220)
         self.assertEqual(required_free_before_download(selected), expected)
         self.assertEqual(require_download_capacity(selected, expected), expected)
         with self.assertRaisesRegex(ValueError, "before downloading"):
@@ -4597,13 +4597,15 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)
         self.assertIn("Atomic preflight run `46540377417`", readme_flat)
-        self.assertIn("authenticated selected image run `46297906894`",
+        self.assertIn("selected generic target is image run `46594762002`",
+                      readme_flat.lower())
+        self.assertIn("authenticated former selected image run `46297906894`",
                       documentation_flat)
         self.assertIn(
             "Current HEAD therefore refuses this retained preflight before "
             "capacity or download",
             documentation_flat)
-        self.assertIn("a fresh image and matching preflight are required",
+        self.assertIn("a fresh matching preflight is required",
                       documentation_flat.lower())
         self.assertIn("The historical preflight did not install or boot the image",
                       readme_flat)

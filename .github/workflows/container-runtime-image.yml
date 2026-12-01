@@ -30,15 +30,18 @@ jobs:
           unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
           readarray -t values < <(PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
           from pathlib import Path
+          from image.boot.inputs import require_desktop_image
           from image.container.runtime_image_inputs import unique_json, validate_selection
           root=Path.cwd()
           candidates=unique_json(root / 'image/container/fedora-runtime-candidates.lock.json')
           validate_selection(root, candidates)
           images=unique_json(root / 'image/desktop-images.lock.json')
+          pins=unique_json(root / 'image/base-images.json')
+          require_desktop_image(images, pins, 'generic')
           print(candidates['run_id'])
           print(candidates['candidate_artifact']['id'])
           print(candidates['evidence_artifact']['id'])
-          print(candidates['source_image_producer']['run_id'])
+          print(images['images']['generic']['run_id'])
           print(images['images']['generic']['artifact']['id'])
           print(candidates['candidate_artifact']['bytes'])
           print(candidates['candidate_artifact']['sha256'])
@@ -75,8 +78,11 @@ jobs:
             .cache/container-runtime-evidence-artifact.json 4194304
           download 30 "repos/ThirdKeyAI/symbi-os/actions/runs/${values[3]}" \
             .cache/atomic-image-run.json 4194304
+          download 30 "repos/ThirdKeyAI/symbi-os/actions/runs/${values[3]}/jobs?filter=latest&per_page=100" \
+            .cache/atomic-image-jobs.json 4194304
           download 30 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${values[4]}" \
             .cache/atomic-image-artifact.json 4194304
+          PYTHONDONTWRITEBYTECODE=1 python3 -m image.boot.producer_metadata generic
           PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
           from pathlib import Path
           from image.container.runtime_image_inputs import unique_json, validate_download_metadata
