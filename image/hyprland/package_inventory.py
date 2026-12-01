@@ -38,6 +38,157 @@ PODMAN_SLIRP_SEMANTICS_VERSION = '5.7.0'
 SLIRP4NETNS_VERSION = '1.3.3'
 MAX_HELPER_BYTES = 32 * 1024**2
 DNS_PROBE_HOST = 'mirrors.fedoraproject.org'
+LEGACY_DISCOVERY_CONTAINER = 'symbi-fedora-packages-discovery'
+RUNROOT_IDENTITY_KEYS = frozenset({
+    'path', 'parent_device', 'parent_inode', 'device', 'inode',
+})
+
+
+def package_runroot(run_id, attempt, base=Path('/run')):
+    """Return a short, run-scoped Podman runroot for hosted discovery."""
+    if (not isinstance(run_id, str) or not run_id.isascii() or not run_id.isdigit()
+            or not isinstance(attempt, str) or not attempt.isascii()
+            or not attempt.isdigit()):
+        raise ValueError('Package discovery run identity must be numeric')
+    path = base / ('symbi-fpkg-' + run_id + '-' + attempt)
+    if len(os.fsencode(path)) > 50:
+        raise ValueError('Package discovery Podman runroot is too long')
+    return path
+
+
+def create_package_runroot(run_id, attempt, base=Path('/run')):
+    """Create and bind one direct runroot without adopting a collision."""
+    path = package_runroot(run_id, attempt, base)
+    parent = path.parent
+    try:
+        if not parent.is_absolute() or parent.resolve(strict=True) != parent:
+            raise ValueError('Package discovery runroot parent is indirect')
+        parent_fd = os.open(
+            parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+            | os.O_NOFOLLOW)
+    except (OSError, RuntimeError) as error:
+        raise ValueError(
+            'Package discovery runroot parent is unavailable') from error
+    try:
+        parent_info = os.fstat(parent_fd)
+        try:
+            os.mkdir(path.name, mode=0o700, dir_fd=parent_fd)
+        except FileExistsError as error:
+            raise ValueError(
+                'Package discovery runroot already exists') from error
+        try:
+            runroot_fd = os.open(
+                path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                | os.O_NOFOLLOW, dir_fd=parent_fd)
+        except OSError as error:
+            # Preserve a created path whose identity cannot be proven.
+            raise ValueError(
+                'Created package discovery runroot is unavailable') from error
+        try:
+            runroot_info = os.fstat(runroot_fd)
+            if (not stat.S_ISDIR(runroot_info.st_mode)
+                    or stat.S_IMODE(runroot_info.st_mode) != 0o700):
+                raise ValueError(
+                    'Created package discovery runroot has unsafe metadata')
+            return {
+                'path': path,
+                'parent_device': parent_info.st_dev,
+                'parent_inode': parent_info.st_ino,
+                'device': runroot_info.st_dev,
+                'inode': runroot_info.st_ino,
+            }
+        finally:
+            os.close(runroot_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def remove_legacy_discovery_container(podman, runner=subprocess.run):
+    """Force-remove and then prove absence through the live Podman store."""
+    if (not isinstance(podman, list) or not podman
+            or any(not isinstance(item, str) or not item for item in podman)):
+        raise ValueError('Legacy Podman command is unavailable')
+    removed = runner(
+        podman + [
+            'rm', '--force', '--ignore', LEGACY_DISCOVERY_CONTAINER,
+        ], capture_output=True, text=True, timeout=60)
+    if removed.returncode != 0:
+        raise ValueError('Legacy discovery container removal failed')
+    absent = runner(
+        podman + ['container', 'exists', LEGACY_DISCOVERY_CONTAINER],
+        capture_output=True, text=True, timeout=30)
+    if absent.returncode != 1:
+        if absent.returncode == 0:
+            raise ValueError('Legacy discovery container survived cleanup')
+        raise ValueError('Legacy discovery container absence is unverified')
+    return True
+
+
+def cleanup_package_runroot(identity, container_absent):
+    """Remove only this invocation's exact runroot after container cleanup."""
+    if container_absent is not True:
+        raise ValueError('Runroot cleanup requires confirmed container absence')
+    if (not isinstance(identity, dict)
+            or set(identity) != RUNROOT_IDENTITY_KEYS
+            or not isinstance(identity.get('path'), Path)
+            or any(type(identity.get(name)) is not int
+                   for name in RUNROOT_IDENTITY_KEYS - {'path'})):
+        raise ValueError('Package discovery runroot identity is incomplete')
+    path = identity['path']
+    parent = path.parent
+    try:
+        if not parent.is_absolute() or parent.resolve(strict=True) != parent:
+            raise ValueError('Package discovery runroot parent changed')
+        parent_fd = os.open(
+            parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+            | os.O_NOFOLLOW)
+    except (OSError, RuntimeError) as error:
+        raise ValueError(
+            'Package discovery runroot parent is unavailable') from error
+    runroot_fd = None
+    try:
+        parent_info = os.fstat(parent_fd)
+        if ((parent_info.st_dev, parent_info.st_ino) !=
+                (identity['parent_device'], identity['parent_inode'])):
+            raise ValueError('Package discovery runroot parent changed')
+        try:
+            current = os.stat(
+                path.name, dir_fd=parent_fd, follow_symlinks=False)
+        except OSError as error:
+            raise ValueError(
+                'Package discovery runroot is unavailable') from error
+        if (not stat.S_ISDIR(current.st_mode)
+                or (current.st_dev, current.st_ino) !=
+                (identity['device'], identity['inode'])):
+            raise ValueError('Package discovery runroot identity changed')
+        try:
+            runroot_fd = os.open(
+                path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+                | os.O_NOFOLLOW, dir_fd=parent_fd)
+        except OSError as error:
+            raise ValueError(
+                'Package discovery runroot cannot be opened') from error
+        opened = os.fstat(runroot_fd)
+        if ((opened.st_dev, opened.st_ino) !=
+                (identity['device'], identity['inode'])):
+            raise ValueError('Package discovery runroot changed while opening')
+        shutil.rmtree(path.name, dir_fd=parent_fd)
+        try:
+            os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError('Package discovery runroot survived cleanup')
+        after = os.fstat(runroot_fd)
+        if ((after.st_dev, after.st_ino) !=
+                (identity['device'], identity['inode'])
+                or after.st_nlink != 0):
+            raise ValueError('Exact package discovery runroot was not removed')
+        return True
+    finally:
+        if runroot_fd is not None:
+            os.close(runroot_fd)
+        os.close(parent_fd)
 
 
 def digest(path):
@@ -829,7 +980,7 @@ def main():
     private_storage = None
     podman = None
     podman_env = None
-    container = 'symbi-fedora-packages-discovery'
+    container = LEGACY_DISCOVERY_CONTAINER
     private_cleanup = None
     private_release = None
     private_teardown = None
@@ -843,6 +994,7 @@ def main():
     network_helper_cleanup_confirmed = False
     slirp_qualification = None
     slirp_processes_before = None
+    legacy_runroot = None
     recovery_authorized = False
     summary = None
     failure = None
@@ -997,12 +1149,14 @@ def main():
             output.mkdir()
             storage_root = root / '.cache/fedora-package-storage'
             storage_root.mkdir()
-            auth = storage_root / 'auth.json'
-            auth.write_text('{"auths": {}}\n')
+            legacy_runroot = create_package_runroot(
+                os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT'])
             podman = [
                 'podman', '--cgroup-manager=cgroupfs',
                 '--root', str(storage_root / 'root'),
-                '--runroot', str(storage_root / 'run')]
+                '--runroot', str(legacy_runroot['path'])]
+            auth = storage_root / 'auth.json'
+            auth.write_text('{"auths": {}}\n')
         resolver_image = pin['image']
         selected = None
         rows_before = None
@@ -1047,9 +1201,9 @@ def main():
             resolver_image = validate_image_inspect(
                 rows_before, requirements['base']['child'],
                 selected['child_digest'])
-        command = podman + ['run', '--rm', '--pull=never']
-        if headless:
-            command.append('--name=' + container)
+        command = podman + [
+            'run', '--rm', '--pull=never', '--name=' + container,
+        ]
         command += ['--user=0', '--read-only',
                             '--network=' + package_network_mode(args.profile),
                             '--cgroup-parent=/' + str(group.relative_to('/sys/fs/cgroup')),
@@ -1224,6 +1378,16 @@ def main():
             except Exception as error:
                 finalization_failures.append(
                     'storage-teardown: ' + type(error).__name__ + ': '
+                    + str(error))
+        elif legacy_runroot is not None:
+            try:
+                if podman is None:
+                    raise ValueError('Legacy Podman cleanup is unavailable')
+                container_absent = remove_legacy_discovery_container(podman)
+                cleanup_package_runroot(legacy_runroot, container_absent)
+            except Exception as error:
+                finalization_failures.append(
+                    'runroot-cleanup: ' + type(error).__name__ + ': '
                     + str(error))
         final = {}
         for name in (*names, 'memory.peak', 'memory.current',
