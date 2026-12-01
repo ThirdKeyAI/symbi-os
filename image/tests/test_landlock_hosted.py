@@ -3341,6 +3341,59 @@ class HostedLandlock(unittest.TestCase):
             validate_relay_report((json.dumps(failed, sort_keys=True) + "\n").encode(),
                                   bindings)
 
+    def test_relay_mount_validation_matches_shared_validator(self):
+        report = self.report()
+        report["source_device"]["major_minor"] = "253:16"
+        report["source_mount_observation"] = {
+            "fstype": "ext4",
+            "major_minor": "253:16",
+            "mountinfo_sha256": (
+                "8d3810af737de8fd9871c22b2c2572d8b0017ad333c1a8835a8879e4ab5d81b4"),
+            "mountpoint": "/run/symbi-qualification/source",
+            "options": ["nodev", "noexec", "nosuid", "relatime", "ro"],
+            "path_match_count": 2,
+            "root": "/",
+            "selected_match_count": 1,
+            "selected_mount_id": 520,
+            "source": "/dev/vdb",
+            "super_options": ["ro", "seclabel"],
+            "visible_mount_id": 520,
+        }
+        bindings = self.relay_bindings()
+        observed = report["source_mount_observation"]
+        self.assertEqual(
+            validate_mount_observation(
+                observed, mountpoint="/run/symbi-qualification/source",
+                source="/dev/vdb", major_minor="253:16"),
+            observed,
+        )
+        raw = (json.dumps(report, sort_keys=True) + "\n").encode()
+        self.assertTrue(validate_relay_report(raw, bindings)["passed"])
+
+        mutations = {
+            "writable mount": {
+                "options": ["nodev", "noexec", "nosuid", "relatime", "ro", "rw"],
+            },
+            "missing required option": {
+                "options": ["nodev", "nosuid", "relatime", "ro"],
+            },
+            "ambiguous selected mount ID": {"selected_match_count": 2},
+            "mismatched selected mount ID": {"selected_mount_id": 521},
+        }
+        for name, mutation in mutations.items():
+            candidate = copy.deepcopy(report)
+            candidate["source_mount_observation"].update(mutation)
+            candidate_observation = candidate["source_mount_observation"]
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    validate_mount_observation(
+                        candidate_observation,
+                        mountpoint="/run/symbi-qualification/source",
+                        source="/dev/vdb", major_minor="253:16")
+                candidate_raw = (json.dumps(candidate, sort_keys=True) + "\n").encode()
+                with self.assertRaisesRegex(ValueError, "source mount differs"):
+                    validate_relay_report(candidate_raw, bindings)
+
     def test_relay_rejects_extra_private_fields_and_wrong_bindings(self):
         bindings = self.relay_bindings()
         for mutation in ("extra", "nonce", "source", "image", "artifact-extra",

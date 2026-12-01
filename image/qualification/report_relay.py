@@ -22,6 +22,7 @@ MAX_REPORT_BYTES = 20 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_ARTIFACT_BYTES = 12 * 1024 * 1024
 MAX_EXPECTED_BYTES = 128 * 1024
+MAX_MOUNTINFO_LINES = 4096
 FAILURE_MISSING_REPORT = "qualification-runner-report-missing"
 FAILURE_INVALID_REPORT = "qualification-runner-report-invalid"
 FAILURE_RUNNER = "qualification-runner-failed"
@@ -162,16 +163,32 @@ def _validate_success(report, bindings):
                 "UUID": bindings["source_disk"]["uuid"]},
             "qualification source device differs")
     mount = report["source_mount_observation"]
+    options = mount.get("options") if isinstance(mount, dict) else None
+    super_options = mount.get("super_options") if isinstance(mount, dict) else None
+    valid_options = lambda values: (
+        isinstance(values, list) and 1 <= len(values) <= 128
+        and all(isinstance(item, str)
+                and re.fullmatch(r"[A-Za-z0-9_.:=+-]{1,256}", item) is not None
+                for item in values)
+        and len(values) == len(set(values)) and values == sorted(values))
     require(isinstance(mount, dict) and set(mount) == MOUNT_KEYS
-            and mount.get("path_match_count") == 1 and mount.get("selected_match_count") == 1
-            and type(mount.get("visible_mount_id")) is int and mount["visible_mount_id"] > 0
-            and mount.get("selected_mount_id") == mount["visible_mount_id"]
+            and type(mount.get("path_match_count")) is int
+            and 1 <= mount["path_match_count"] <= MAX_MOUNTINFO_LINES
+            and type(mount.get("selected_match_count")) is int
+            and mount["selected_match_count"] == 1
+            and type(mount.get("visible_mount_id")) is int
+            and 1 <= mount["visible_mount_id"] <= 9999999999
+            and type(mount.get("selected_mount_id")) is int
+            and mount["selected_mount_id"] == mount["visible_mount_id"]
             and mount.get("mountpoint") == "/run/symbi-qualification/source"
             and mount.get("root") == "/" and mount.get("fstype") == "ext4"
             and mount.get("source") == device["path"]
             and mount.get("major_minor") == device["major_minor"]
-            and mount.get("options") == ["nodev", "noexec", "nosuid", "ro"]
-            and mount.get("super_options") == ["rw"]
+            and re.fullmatch(r"(?:0|[1-9][0-9]{0,6}):(?:0|[1-9][0-9]{0,6})",
+                             mount.get("major_minor", "")) is not None
+            and valid_options(options) and "rw" not in options
+            and {"ro", "nosuid", "nodev", "noexec"}.issubset(options)
+            and valid_options(super_options)
             and _digest(mount.get("mountinfo_sha256")),
             "qualification source mount differs")
     summary, artifacts = report["summary"], report["artifacts"]
