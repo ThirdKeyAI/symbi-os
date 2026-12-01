@@ -5,6 +5,7 @@ on:
     branches: [main, card/P0-04-hosted-fix]
     paths:
       - "image/qualification/**"
+      - "image/variants.py"
       - "image/atomic/**"
       - "image/evidence_retention.py"
       - "image/assembly/runtime-development.lock.json"
@@ -12,7 +13,8 @@ on:
       - "image/desktop/verify.py"
       - "image/desktop/controller_inputs.py"
       - "docs/security/reports/P0-03-desktop/**/controller-inputs.json"
-      - "image/container/fedora-runtime-image.lock.json"
+      - "image/container/fedora-runtime-*.lock.json"
+      - "image/container/runtime_image_inputs.py"
       - "image/container/native-fixture.lock.json"
       - "image/container/native-fixture-image.lock.json"
       - "image/container/native_fixture_inputs.py"
@@ -46,13 +48,21 @@ on:
         options:
           - landlock
           - containers
+      variant:
+        description: Exact desktop/runtime image variant to qualify
+        required: true
+        default: generic
+        type: choice
+        options:
+          - generic
+          - nvidia
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: fedora-landlock-qualification-${{ github.ref }}
+  group: fedora-${{ inputs.qualification || 'landlock' }}-qualification-${{ inputs.variant || 'generic' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -60,7 +70,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      SYMBI_IMAGE_VARIANT: generic
+      SYMBI_IMAGE_VARIANT: ${{ inputs.variant || 'generic' }}
       SYMBI_QUALIFICATION: landlock
       SYMBI_REQUESTED_QUALIFICATION: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification || 'landlock' }}
     steps:
@@ -91,21 +101,22 @@ jobs:
         run: |
           mkdir -p .cache
           readarray -t selected < <(python3 - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
           lock=json.loads(Path('image/desktop-images.lock.json').read_text())
           pins=json.loads(Path('image/base-images.json').read_text())
-          require_desktop_image(lock,pins,'generic')
-          print(lock['images']['generic']['artifact']['id'])
-          print(lock['images']['generic']['run_id'])
+          variant=os.environ['SYMBI_IMAGE_VARIANT']
+          require_desktop_image(lock,pins,variant)
+          print(lock['images'][variant]['artifact']['id'])
+          print(lock['images'][variant]['run_id'])
           PY
           )
           [[ ${#selected[@]} == 2 ]]
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}" > .cache/atomic-image-run.json
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}" > .cache/atomic-image-artifact.json
-          python3 -m image.boot.producer_metadata generic
+          python3 -m image.boot.producer_metadata "$SYMBI_IMAGE_VARIANT"
           timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" > .cache/atomic-development-image.zip
       - name: Validate and download the exact retained native fixture image
         if: env.SYMBI_REQUESTED_QUALIFICATION == 'containers'
@@ -141,7 +152,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: fedora-${{ env.SYMBI_REQUESTED_QUALIFICATION }}-qualification
+          name: fedora-${{ env.SYMBI_REQUESTED_QUALIFICATION }}-qualification-${{ env.SYMBI_IMAGE_VARIANT }}
           path: |
             .cache/atomic-image-evidence
             .cache/atomic-disk-evidence

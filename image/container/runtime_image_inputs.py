@@ -9,6 +9,11 @@ import stat
 import zipfile
 
 from image.container.package_inventory import inventory_digest, parse_inventory
+from image.variants import (
+    require_variant,
+    runtime_candidate_artifact_name,
+    runtime_candidate_evidence_name,
+)
 
 
 PACKAGE_FIELDS = {
@@ -58,6 +63,33 @@ EXPECTED_SOURCE_PACKAGE_PLAN = {
     "additive_nevras": [],
     "replacements_allowed": False,
 }
+EXPECTED_SOURCE_PACKAGE_PLANS = {
+    "generic": EXPECTED_SOURCE_PACKAGE_PLAN,
+    "nvidia": {
+        "inventory": {
+            "run_id": 46592299296,
+            "retained_from_run_id": 45908299514,
+            "path": ("docs/security/reports/P0-03-desktop/45908299514/"
+                     "install/installed-after-stdout.log"),
+            "bytes": 93661,
+            "sha256": "ddaf270608ab26caf65fca438bacac3e91af7e26a3cb07364d263043fb0a1e03",
+            "canonical_sha256": "6f88314a7ef0f2ef705666613f33b888e58dd0d950ee7829233939a31d2127ad",
+            "package_count": 2329,
+        },
+        "controller_inputs": {
+            "path": "docs/security/reports/P0-03-desktop/46592299296/controller-inputs.json",
+            "bytes": 55030,
+            "sha256": "419444c362913cbffaba0bec42de8059b6743bb0efb312f6ff5fbefb5367fea5",
+        },
+        "requested_root_nevras": {
+            "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch",
+            "docker-cli": "docker-cli-29.9.3-1.fc45.x86_64",
+            "moby-engine": "moby-engine-29.9.3-1.fc45.x86_64",
+        },
+        "additive_nevras": [],
+        "replacements_allowed": False,
+    },
+}
 SOURCE_IMAGE_PRODUCER = {
     "repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
     "head_repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
@@ -69,6 +101,21 @@ SOURCE_IMAGE_PRODUCER = {
     "head_branch": "card/P0-integration-next",
     "status": "completed",
     "conclusion": "success",
+}
+SOURCE_IMAGE_PRODUCERS = {
+    "generic": SOURCE_IMAGE_PRODUCER,
+    "nvidia": {
+        "repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
+        "head_repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
+        "workflow": {"id": 431169773, "path": ".github/workflows/desktop-image.yml"},
+        "run_id": 46592299296,
+        "run_attempt": 1,
+        "event": "workflow_dispatch",
+        "head_sha": "d86e77d89669c075afab08cb6679d7f9e926d4c9",
+        "head_branch": "card/P0-integration-next",
+        "status": "completed",
+        "conclusion": "success",
+    },
 }
 
 
@@ -105,11 +152,91 @@ def exact_hash(value, length=64):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{" + str(length) + r"}", value) is not None
 
 
-def validate_selection(root, lock):
+def _selected_source_image_producer(root, variant):
+    """Return the exact reviewed desktop producer for one image variant."""
+    variant = require_variant(variant)
+    images = unique_json(Path(root) / "image/desktop-images.lock.json")
+    try:
+        selected = images["images"][variant]
+        producer = selected["producer"]
+        workflow = producer["workflow"]
+        value = {
+            "repository": producer["repository"],
+            "head_repository": producer["head_repository"],
+            "workflow": {"id": workflow["id"], "path": workflow["path"]},
+            "run_id": producer["run_id"],
+            "run_attempt": producer["run_attempt"],
+            "event": producer["event"],
+            "head_sha": producer["head_sha"],
+            "head_branch": producer["head_branch"],
+            "status": producer["status"],
+            "conclusion": producer["conclusion"],
+        }
+    except (KeyError, TypeError) as error:
+        raise ValueError("desktop image producer selection changed") from error
+    require(value["run_id"] == selected.get("run_id")
+            and value["head_sha"] == selected.get("tested_commit")
+            and value["repository"]
+            == {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"}
+            and value["head_repository"] == value["repository"]
+            and value["workflow"]["path"] == ".github/workflows/desktop-image.yml"
+            and value["event"] == "workflow_dispatch"
+            and value["status"] == "completed"
+            and value["conclusion"] == "success",
+            "desktop image producer selection changed")
+    require(value == SOURCE_IMAGE_PRODUCERS[variant],
+            "desktop image producer selection changed")
+    return value
+
+
+def _validate_source_package_plan_shape(plan):
+    require(isinstance(plan, dict) and set(plan) == {
+                "inventory", "controller_inputs", "requested_root_nevras",
+                "additive_nevras", "replacements_allowed",
+            }, "Fedora source-image package plan changed")
+    inventory = plan["inventory"]
+    controller = plan["controller_inputs"]
+    roots = plan["requested_root_nevras"]
+    require(isinstance(inventory, dict) and set(inventory) == {
+                "run_id", "retained_from_run_id", "path", "bytes", "sha256",
+                "canonical_sha256", "package_count",
+            }
+            and type(inventory["run_id"]) is int and inventory["run_id"] > 0
+            and type(inventory["retained_from_run_id"]) is int
+            and inventory["retained_from_run_id"] > 0
+            and isinstance(inventory["path"], str)
+            and inventory["path"].startswith("docs/security/reports/P0-03-desktop/")
+            and type(inventory["bytes"]) is int and inventory["bytes"] > 0
+            and exact_hash(inventory["sha256"])
+            and exact_hash(inventory["canonical_sha256"])
+            and type(inventory["package_count"]) is int
+            and inventory["package_count"] > 0,
+            "Fedora source-image package inventory plan changed")
+    require(isinstance(controller, dict) and set(controller) == {
+                "path", "bytes", "sha256",
+            }
+            and isinstance(controller["path"], str)
+            and controller["path"].startswith(
+                "docs/security/reports/P0-03-desktop/")
+            and type(controller["bytes"]) is int and controller["bytes"] > 0
+            and exact_hash(controller["sha256"]),
+            "Fedora source-image controller binding changed")
+    require(isinstance(roots, dict)
+            and list(roots) == ["container-selinux", "docker-cli", "moby-engine"]
+            and all(isinstance(value, str) and value and not any(
+                character.isspace() for character in value)
+                    for value in roots.values())
+            and plan["additive_nevras"] == []
+            and plan["replacements_allowed"] is False,
+            "Fedora source-image package roots changed")
+
+
+def validate_selection(root, lock, variant):
     root = Path(root)
+    variant = require_variant(variant)
     expected_fields = {
         "schema", "selected", "installed", "qualified", "os_qualified",
-        "repository", "workflow", "profile", "run_id", "run_attempt",
+        "variant", "repository", "workflow", "profile", "run_id", "run_attempt",
         "source_commit", "package_count", "package_bytes",
         "source_package_plan", "candidate_artifact", "evidence_artifact",
         "source_image_producer", "scope",
@@ -120,6 +247,8 @@ def validate_selection(root, lock):
             and lock["installed"] is False and lock["qualified"] is False
             and lock["os_qualified"] is False,
             "Fedora runtime candidates must remain selected but uninstalled and unqualified")
+    require(lock.get("variant") == variant,
+            "Fedora runtime candidate lock belongs to another variant")
     require(lock["repository"] == {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"}
             and lock["workflow"] == ".github/workflows/fedora-packages.yml"
             and lock["profile"] == "container-runtime"
@@ -130,11 +259,14 @@ def validate_selection(root, lock):
     require(lock["package_count"] == EXPECTED_PACKAGE_COUNT
             and lock["package_bytes"] == EXPECTED_PACKAGE_BYTES,
             "Fedora runtime closure bound changed")
-    require(lock["source_package_plan"] == EXPECTED_SOURCE_PACKAGE_PLAN,
+    _validate_source_package_plan_shape(lock["source_package_plan"])
+    require(lock["source_package_plan"] == EXPECTED_SOURCE_PACKAGE_PLANS[variant],
             "Fedora source-image package plan changed")
     for field, name, maximum in (
-        ("candidate_artifact", "container-runtime-rpm-candidates", 2 * 1024**3),
-        ("evidence_artifact", "container-runtime-fedora-package-evidence", 64 * 1024**2),
+        ("candidate_artifact", runtime_candidate_artifact_name(variant),
+         2 * 1024**3),
+        ("evidence_artifact", runtime_candidate_evidence_name(variant),
+         64 * 1024**2),
     ):
         artifact = lock[field]
         require(isinstance(artifact, dict) and set(artifact) == {"id", "name", "bytes", "sha256"}
@@ -143,9 +275,12 @@ def validate_selection(root, lock):
                 and type(artifact["bytes"]) is int and 0 < artifact["bytes"] <= maximum
                 and exact_hash(artifact["sha256"]),
                 "Fedora runtime artifact identity is invalid")
-    require(lock["source_image_producer"] == SOURCE_IMAGE_PRODUCER,
+    require(lock["source_image_producer"] == SOURCE_IMAGE_PRODUCERS[variant]
+            == _selected_source_image_producer(root, variant),
             "desktop image producer selection changed")
-    _validate_source_inventory_binding(root, lock)
+    _validate_source_inventory_binding(root, lock, variant)
+    validate_source_package_plan(
+        root, lock, lock["source_package_plan"]["requested_root_nevras"], variant)
     requirements = unique_json(root / "image/container/runtime-requirements.json")
     require(requirements.get("schema") == 1 and requirements.get("profile") == lock["profile"]
             and requirements.get("packages") == ["moby-engine", "docker-cli", "container-selinux"],
@@ -348,14 +483,16 @@ def unpack_discovery_artifacts(candidate_archive, evidence_archive, lock, destin
         raise
 
 
-def _expected_bindings(root, requirements_path):
+def _expected_bindings(root, requirements_path, variant):
     root = Path(root)
-    trust = unique_json(root / "image/hyprland/fedora-package-trust.json")
+    require_variant(variant)
+    trust_path = "image/hyprland/fedora-package-trust.json"
+    trust = unique_json(root / trust_path)
     paths = {
         "resolve_packages.py": "image/hyprland/resolve_packages.py",
         "guest_inventory.py": "image/hyprland/guest_inventory.py",
         "build-requirements.json": requirements_path,
-        "fedora-package-trust.json": "image/hyprland/fedora-package-trust.json",
+        "fedora-package-trust.json": trust_path,
         "fedora-45-primary.asc": trust["key"]["path"],
         "dnf.conf": "image/hyprland/package-dnf.conf",
         "repos/fedora-build.repo": "image/hyprland/fedora-build.repo",
@@ -363,11 +500,14 @@ def _expected_bindings(root, requirements_path):
     return {name: digest(root / relative) for name, relative in paths.items()}, trust
 
 
-def validate_discovery_records(root, lock, summary, bindings, guest, guest_raw, bindings_raw):
+def validate_discovery_records(root, lock, summary, bindings, guest, guest_raw,
+                               bindings_raw, variant):
     root = Path(root)
+    variant = require_variant(variant)
     requirements_path = "image/container/runtime-requirements.json"
-    requirements = validate_selection(root, lock)
-    expected_bindings, trust = _expected_bindings(root, requirements_path)
+    requirements = validate_selection(root, lock, variant)
+    expected_bindings, trust = _expected_bindings(
+        root, requirements_path, variant)
     expected_summary = {
         "passed", "base", "source_commit", "profile", "requirements_sha256",
         "repository_configuration_sha256", "input_bindings_sha256", "packages",
@@ -439,18 +579,19 @@ def _inventory_nevra(row):
     return f"{name}-{epoch_prefix}{version}-{release}.{architecture}"
 
 
-def _validate_source_inventory_binding(root, lock):
+def _validate_source_inventory_binding(root, lock, variant):
     """Bind the retained inventory to the selected producer attestation."""
     root = Path(root).resolve()
+    variant = require_variant(variant)
     plan = lock.get("source_package_plan")
     inventory = plan.get("inventory") if isinstance(plan, dict) else None
     controller_binding = (plan.get("controller_inputs")
                           if isinstance(plan, dict) else None)
     producer = lock.get("source_image_producer")
-    require(plan == EXPECTED_SOURCE_PACKAGE_PLAN
+    require(plan == EXPECTED_SOURCE_PACKAGE_PLANS[variant]
             and isinstance(inventory, dict)
             and isinstance(controller_binding, dict)
-            and producer == SOURCE_IMAGE_PRODUCER,
+            and producer == SOURCE_IMAGE_PRODUCERS[variant],
             "source inventory or image producer selection changed")
     controller_path = root / controller_binding["path"]
     try:
@@ -485,7 +626,7 @@ def _validate_source_inventory_binding(root, lock):
             and controller.get("passed") is True
             and controller.get("os_qualified") is False
             and controller.get("source_commit") == producer["head_sha"]
-            and controller.get("variant") == "generic"
+            and controller.get("variant") == variant
             and isinstance(package_inventory, dict)
             and set(package_inventory) == {
                 "entries", "unique_entries", "raw_sha256", "sorted_sha256",
@@ -500,19 +641,20 @@ def _validate_source_inventory_binding(root, lock):
     return controller
 
 
-def require_current_source_image(root, lock, images=None):
+def require_current_source_image(root, lock, images=None, *, variant):
     """Reject a retained runtime candidate after the shared image selector moves."""
     from image.boot.inputs import require_desktop_image
     from image.desktop.controller_inputs import load_controller_inputs
 
     root = Path(root).resolve()
-    validate_selection(root, lock)
+    variant = require_variant(variant)
+    validate_selection(root, lock, variant)
     if images is None:
         images = unique_json(root / "image/desktop-images.lock.json")
     pins = unique_json(root / "image/base-images.json")
-    manifest = require_desktop_image(images, pins, "generic")
+    manifest = require_desktop_image(images, pins, variant)
     try:
-        selected = images["images"]["generic"]
+        selected = images["images"][variant]
         producer = lock["source_image_producer"]
         inventory = lock["source_package_plan"]["inventory"]
         controller_binding = lock["source_package_plan"]["controller_inputs"]
@@ -530,21 +672,22 @@ def require_current_source_image(root, lock, images=None):
             or manifest.get("controller_inputs_sha256")
             != controller_binding["sha256"]):
         raise ValueError("stale-container-runtime-source-image")
-    controller = load_controller_inputs(root, images, manifest, "generic")
-    if controller != _validate_source_inventory_binding(root, lock):
+    controller = load_controller_inputs(root, images, manifest, variant)
+    if controller != _validate_source_inventory_binding(root, lock, variant):
         raise ValueError("current source image inventory attestation changed")
     return selected
 
 
-def validate_download_metadata(root, lock, images, records):
+def validate_download_metadata(root, lock, images, records, variant):
     """Reject every hosted metadata mismatch before downloading ZIP bytes."""
     require(isinstance(records, dict) and set(records) == {
                 "candidate_run", "candidate_artifact", "evidence_artifact",
                 "source_run", "source_artifact",
             }, "hosted download metadata set changed")
-    validate_selection(root, lock)
+    variant = require_variant(variant)
+    validate_selection(root, lock, variant)
     try:
-        selected = images["images"]["generic"]
+        selected = images["images"][variant]
     except (KeyError, TypeError) as error:
         raise ValueError("desktop image download selection changed") from error
     validate_workflow_metadata(records["candidate_run"], lock)
@@ -555,17 +698,20 @@ def validate_download_metadata(root, lock, images, records):
     validate_source_workflow_metadata(records["source_run"], selected, lock)
     validate_source_artifact_metadata(
         records["source_artifact"], selected, lock)
-    return require_current_source_image(root, lock, images)
+    return require_current_source_image(
+        root, lock, images, variant=variant)
 
 
-def validate_source_package_plan(root, lock, signed_roots):
+def validate_source_package_plan(root, lock, signed_roots, variant):
     """Bind the exact source inventory and accept only its reviewed empty transaction."""
     root = Path(root)
     plan = lock.get("source_package_plan")
-    require(plan == EXPECTED_SOURCE_PACKAGE_PLAN and isinstance(signed_roots, dict)
+    variant = require_variant(variant)
+    require(plan == EXPECTED_SOURCE_PACKAGE_PLANS[variant]
+            and isinstance(signed_roots, dict)
             and signed_roots == plan["requested_root_nevras"],
             "signed roots differ from the reviewed source package plan")
-    _validate_source_inventory_binding(root, lock)
+    _validate_source_inventory_binding(root, lock, variant)
     inventory = plan["inventory"]
     path = root / inventory["path"]
     require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root)
@@ -766,10 +912,13 @@ def validate_install_record(record, packages, package_plan, runsc_files, daemon_
     return record
 
 
-def build_contract(root, lock, summary, packages, install, runsc):
+def build_contract(root, lock, summary, packages, install, runsc,
+                   variant):
     root = Path(root)
     images = unique_json(root / "image/desktop-images.lock.json")
-    selected = require_current_source_image(root, lock, images)
+    variant = require_variant(variant)
+    selected = require_current_source_image(
+        root, lock, images, variant=variant)
     contract = {
         "schema": 1,
         "selected": True,

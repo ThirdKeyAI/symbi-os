@@ -26,6 +26,7 @@ from image.evidence_retention import retain_bounded_path
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification.hosted_process import (TIMEOUT_SECONDS as LANDLOCK_TIMEOUT_SECONDS,
                                                 run_landlock_controller)
+from image.variants import preflight_lock_path, preflight_scope, require_variant
 
 
 LANDLOCK_PARENT_LIMITS = {'memory.high':'4294967296','memory.max':'5368709120',
@@ -105,6 +106,15 @@ RETAINED_RECONCILIATION_CHECKS = [
     'The exact complete desktop-image lock, generic artifact, image source and manifest match',
     'Installed inputs, boot inputs and cleanup passed without swap, OOM or OOM kill',
 ]
+
+
+def retained_reconciliation_checks(variant):
+    """Preserve generic history while naming the NVIDIA artifact precisely."""
+    variant = require_variant(variant)
+    checks = list(RETAINED_RECONCILIATION_CHECKS)
+    if variant == 'nvidia':
+        checks[3] = checks[3].replace('generic artifact', 'NVIDIA artifact')
+    return checks
 CONTAINER_QUALIFICATION_BLOCKERS = (
     'native-fedora-six-run-matrix', 'managed-route-evidence',
     'escape-suite-evidence', 'required-review',
@@ -234,6 +244,7 @@ def _validate_no_oom(final):
 
 def _validate_retained_envelope(item, phase, readiness, selected, manifest,
                                 expected, current_lock):
+    variant = require_variant(readiness.get('variant'))
     selected_producer = (require_desktop_producer(selected)
                          if phase == 'prepare' else None)
     if (not isinstance(item, dict) or set(item) != RETAINED_PREFLIGHT_KEYS[phase]
@@ -242,7 +253,7 @@ def _validate_retained_envelope(item, phase, readiness, selected, manifest,
             or item.get('passed') is not True
             or item.get('source_commit') != readiness['source_commit']
             or item.get('image_source_commit') != selected['tested_commit']
-            or item.get('variant') != 'generic'
+            or item.get('variant') != variant
             or item.get('base') != manifest['base']
             or item.get('expected_inputs') != expected
             or item.get('guest_booted') is not False
@@ -260,6 +271,7 @@ def _validate_retained_envelope(item, phase, readiness, selected, manifest,
 
 def _validate_retained_reconciliation(item, readiness, selected, current_lock,
                                       reports):
+    variant = require_variant(readiness.get('variant'))
     keys = {'schema', 'passed', 'workflow_run', 'workflow', 'source_commit',
             'variant', 'image_source_commit', 'manifest_digest',
             'desktop_images_lock_sha256', 'retained_reports', 'evidence_artifact',
@@ -288,7 +300,7 @@ def _validate_retained_reconciliation(item, readiness, selected, current_lock,
             or item.get('workflow_run') != readiness['preflight_run']
             or item.get('workflow') != 'Atomic image preflight'
             or item.get('source_commit') != readiness['source_commit']
-            or item.get('variant') != 'generic'
+            or item.get('variant') != variant
             or item.get('image_source_commit') != selected['tested_commit']
             or item.get('manifest_digest') != readiness['manifest_digest']
             or item.get('desktop_images_lock_sha256') != current_lock
@@ -297,7 +309,7 @@ def _validate_retained_reconciliation(item, readiness, selected, current_lock,
             or set(evidence) != {'id', 'name', 'bytes', 'sha256', 'expires_at'}
             or type(evidence.get('id')) is not int or evidence['id'] <= 0
             or evidence.get('id') != readiness['evidence_artifact_id']
-            or evidence.get('name') != 'atomic-image-preflight-generic'
+            or evidence.get('name') != 'atomic-image-preflight-' + variant
             or type(evidence.get('bytes')) is not int
             or not 0 < evidence['bytes'] <= RETAINED_REPORT_MAX_BYTES
             or evidence.get('bytes') != readiness['evidence_artifact_bytes']
@@ -310,13 +322,11 @@ def _validate_retained_reconciliation(item, readiness, selected, current_lock,
                                'name': selected_artifact['name'],
                                'bytes': selected_artifact['bytes'],
                                'sha256': selected_artifact['sha256']}
-            or item.get('checks') != RETAINED_RECONCILIATION_CHECKS
+            or item.get('checks') != retained_reconciliation_checks(variant)
             or not isinstance(resources, dict) or resources != expected_resources
             or item.get('os_qualified') is not False
             or item.get('release_qualified') is not False
-            or item.get('scope') != ('Exact generic development-image preflight; no '
-                                     'installation, boot, update, NVIDIA, desktop or '
-                                     'release qualification')):
+            or item.get('scope') != preflight_scope(variant)):
         raise ValueError('Independent preflight reconciliation changed')
 
 
@@ -360,13 +370,18 @@ def _validate_retained_boot_inputs(item, expected):
         raise ValueError('Retained boot-input installer help is incomplete')
 
 
-def _retained_image_file_count(root, selected, manifest):
-    """Bind the installed-file count to the selected compact controller input."""
+def _retained_image_counts(root, selected, manifest, variant):
+    """Bind installed counts to the selected compact controller input."""
     lock = unique_json((root / 'image/desktop-images.lock.json').read_bytes())
-    if lock.get('images', {}).get('generic') != selected:
+    variant = require_variant(variant)
+    if lock.get('images', {}).get(variant) != selected:
         raise ValueError('Retained preflight selected a stale desktop image')
-    prepared = load_controller_inputs(root, lock, manifest, 'generic')
-    return len(prepared['payload']) + len(prepared['overlay'])
+    prepared = load_controller_inputs(root, lock, manifest, variant)
+    return {
+        'files': len(prepared['payload']) + len(prepared['overlay']),
+        'packages': prepared['package_inventory']['entries'],
+        'fonts': prepared['fonts']['font_count'],
+    }
 
 
 def _validate_retained_readiness(readiness):
@@ -379,7 +394,8 @@ def _validate_retained_readiness(readiness):
                       'evidence_artifact_sha256'}
     if (not isinstance(readiness, dict) or set(readiness) != readiness_keys
             or type(readiness.get('schema')) is not int
-            or readiness.get('schema') != 1 or readiness.get('variant') != 'generic'
+            or readiness.get('schema') != 1
+            or readiness.get('variant') not in ('generic', 'nvidia')
             or type(readiness.get('repository_id')) is not int
             or readiness['repository_id'] <= 0
             or type(readiness.get('evidence_artifact_id')) is not int
@@ -488,7 +504,8 @@ def validate_retained_preflight(root, readiness, selected, manifest, expected,
                       'installed_package_count',
                       'all_package_identities_preserved_after_build', 'fonts',
                       'atomic_update_controller', 'uid', 'limits', 'scope'}
-    installed_file_count = _retained_image_file_count(root, selected, manifest)
+    installed_counts = _retained_image_counts(
+        root, selected, manifest, readiness['variant'])
     fonts = installed.get('fonts') if isinstance(installed, dict) else None
     font_keys = {'checked', 'scanned_fonts', 'families', 'monospace_family',
                  'monospace_file'}
@@ -499,8 +516,8 @@ def validate_retained_preflight(root, readiness, selected, manifest, expected,
             or not isinstance(installed, dict) or set(installed) != installed_keys
             or installed.get('passed') is not True
             or installed.get('os_qualified') is not False
-            or installed.get('installed_files_checked') != installed_file_count
-            or installed.get('installed_package_count') != 2184
+            or installed.get('installed_files_checked') != installed_counts['files']
+            or installed.get('installed_package_count') != installed_counts['packages']
             or installed.get('all_package_identities_preserved_after_build') is not True
             or installed.get('uid') != 10001
             or installed.get('limits') != boot_inputs.get('limits')
@@ -508,7 +525,7 @@ def validate_retained_preflight(root, readiness, selected, manifest, expected,
                                           'only; no boot or containment qualification')
             or not isinstance(fonts, dict) or set(fonts) != font_keys
             or fonts.get('checked') is not True
-            or fonts.get('scanned_fonts') != 98
+            or fonts.get('scanned_fonts') != installed_counts['fonts']
             or not isinstance(fonts.get('families'), list)
             or len(fonts['families']) != 50
             or any(not isinstance(family, str) or not family for family in fonts['families'])
@@ -658,11 +675,14 @@ def _landlock_promotion_ready(record,stopped,candidate_validated,finalized):
 
 def main():
     qualification=os.environ.get('SYMBI_QUALIFICATION','')
+    try:
+        variant=require_variant(os.environ.get('SYMBI_IMAGE_VARIANT'))
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     if (os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted'
-            or os.environ.get('SYMBI_IMAGE_VARIANT')!='generic'
             or qualification not in ('','landlock','update','containers','appliance','preview')
             or os.geteuid()!=0):
-        raise SystemExit('Use the disposable hosted generic Atomic install/boot unit')
+        raise SystemExit('Use the disposable hosted Atomic install/boot unit')
     root=Path.cwd().resolve()
     process=Path('/sys/fs/cgroup')/Path(Path('/proc/self/cgroup').read_text().strip().split('::',1)[1]).relative_to('/')
     group=process.parent
@@ -686,10 +706,11 @@ def main():
     evidence=root/'.cache/atomic-disk-evidence';evidence.mkdir(parents=True,exist_ok=True)
     lock=unique_json((root/'image/desktop-images.lock.json').read_bytes())
     pins=unique_json((root/'image/base-images.json').read_bytes())
-    manifest=require_desktop_image(lock,pins,'generic');selected=lock['images']['generic']
-    expected=expected_inputs(root,lock,pins,'generic')
+    manifest=require_desktop_image(lock,pins,variant);selected=lock['images'][variant]
+    expected=expected_inputs(root,lock,pins,variant)
     record={'schema':1,'passed':False,'installation_attempted':False,'guest_booted':False,
             'os_qualified':False,'release_qualified':False,'source_commit':os.environ['GITHUB_SHA'],
+            'variant':variant,
             'image_source_commit':selected['tested_commit'],'image_id':manifest['archive']['image_id'],
             'limits':limits,'commands':[],'qualification':qualification or None,
             'scope':'Offline development artifact authenticated with an ephemeral CI fixture key; no product/release qualification'}
@@ -719,7 +740,8 @@ def main():
         if qualification=='containers':
             from image.qualification.container_hosted import run_container_preflight
             record['container_preflight']=run_container_preflight(
-                root,record['source_commit'],record['image_source_commit'])
+                root,record['source_commit'],record['image_source_commit'],
+                variant=variant)
             save()
             remaining=list(CONTAINER_QUALIFICATION_BLOCKERS)
             invalid=(record['container_preflight'].get('passed') is not True
@@ -763,7 +785,7 @@ def main():
             readiness=None
             current_controller=None
             if qualification!='preview':
-                readiness=unique_json((root/'image/atomic/preflight.lock.json').read_bytes())
+                readiness=unique_json(preflight_lock_path(root,variant).read_bytes())
                 preflight_reports=validate_retained_preflight(
                     root, readiness, selected, manifest, expected)
                 current_controller=validate_controller_identity(
@@ -774,7 +796,7 @@ def main():
             # metadata and streams its complete ZIP/manifest/OCI hashes again.
             prepared=unique_json((root/'.cache/atomic-image-evidence/prepare.json').read_bytes())
             if (prepared['passed'] is not True or prepared['source_commit']!=record['source_commit']
-                    or prepared['expected_inputs']!=expected or prepared['variant']!='generic'
+                    or prepared['expected_inputs']!=expected or prepared['variant']!=variant
                     or prepared['lock_sha256']!=sha256(root/'image/desktop-images.lock.json')):
                 raise ValueError('Current hosted image intake has not passed')
             archive=root/'.cache/atomic-image-inputs'/manifest['archive']['name']
@@ -853,7 +875,7 @@ def main():
             record['update']=run_update(root,group,podman,image_id,storage,containers,run,pins,
                                         lock,manifest_digest,storage/'signed',
                                         signing_output,signed,policy,policy_bytes,
-                                        current_controller)
+                                        current_controller,variant)
             record['guest_booted']=record['update']['guest_booted'] is True
             record['update_qualified']=record['update']['passed'] is True
             record['passed']=record['guest_booted'] and record['update_qualified']
@@ -956,7 +978,7 @@ def main():
                                   record['artifact_retained'],record['independent_reboot_passed']))
             return
         expected['manifest_digest']=manifest_digest
-        payload=load_controller_inputs(root,lock,manifest,'generic')
+        payload=load_controller_inputs(root,lock,manifest,variant)
         expected['payload']={**payload['payload'],**payload['overlay']}
         expected['payload_count']=len(expected['payload'])
         inventory=payload['package_inventory']

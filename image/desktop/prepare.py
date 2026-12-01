@@ -267,9 +267,10 @@ def main():
                 copy_regular(source, payload/'usr/share/licenses/symbiont-os'/source.name)
         checkpoint('prepare-image-trust')
         record['image_trust'] = prepare_trust(root, payload)
-        if variant == 'generic':
-            record['update_successor'] = stage_successor_marker(
-                root, payload, record['source_commit'], variant)
+        successor = stage_successor_marker(
+            root, payload, record['source_commit'], variant)
+        if successor is not None:
+            record['update_successor'] = successor
         sources_doc = payload/'usr/share/doc/symbiont-os'
         sources_doc.mkdir(parents=True)
         (sources_doc/'development-inputs.json').write_text(json.dumps(record, indent=2)+'\n')

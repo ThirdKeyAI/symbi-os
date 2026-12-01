@@ -41,9 +41,14 @@ class Qualification(unittest.TestCase):
         self.validate()
 
     def test_host_identity_requires_the_selected_secureblue_fedora_image(self):
-        selected = {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45",
-                    "VARIANT_ID": "sericea-main-hardened", "IMAGE_ID": "sericea-main-hardened"}
-        self.module.validate_os_release(selected)
+        selected = self.module.EXPECTED_OS_RELEASES["generic"]
+        nvidia = self.module.EXPECTED_OS_RELEASES["nvidia"]
+        self.module.validate_os_release(selected, "generic")
+        self.module.validate_os_release(nvidia, "nvidia")
+        with self.assertRaises(ValueError):
+            self.module.validate_os_release(selected, "nvidia")
+        with self.assertRaises(ValueError):
+            self.module.validate_os_release(nvidia, "generic")
         changes = [
             {**selected, "ID": "fedora"},
             {**selected, "ID": "unrelated", "ID_LIKE": "fedora"},
@@ -54,7 +59,18 @@ class Qualification(unittest.TestCase):
         ]
         for release in changes:
             with self.subTest(release=release), self.assertRaises(ValueError):
-                self.module.validate_os_release(release)
+                self.module.validate_os_release(release, "generic")
+
+    def test_image_reference_is_owned_by_one_exact_variant(self):
+        digest = "a" * 64
+        generic = "ghcr.io/thirdkeyai/symbiont-os@sha256:" + digest
+        nvidia = "ghcr.io/thirdkeyai/symbiont-os-nvidia@sha256:" + digest
+        self.module.validate_image_reference(generic, "generic")
+        self.module.validate_image_reference(nvidia, "nvidia")
+        with self.assertRaises(ValueError):
+            self.module.validate_image_reference(generic, "nvidia")
+        with self.assertRaises(ValueError):
+            self.module.validate_image_reference(nvidia, "generic")
 
     def test_fixed_status_trigger_supplies_two_fresh_bounded_reports(self):
         reports = [

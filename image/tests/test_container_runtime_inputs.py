@@ -194,6 +194,9 @@ class ContainerRuntimeInputs(unittest.TestCase):
         self.assertEqual(
             profile["options"],
             ["hyprland", "container-runtime", "headless-selinux"])
+        variant = triggers["workflow_dispatch"]["inputs"]["variant"]
+        self.assertEqual(variant["options"], ["generic", "nvidia"])
+        self.assertEqual(variant["default"], "generic")
         self.assertEqual(
             triggers["push"]["branches"],
             ["main"],
@@ -205,8 +208,12 @@ class ContainerRuntimeInputs(unittest.TestCase):
             "${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'hyprland' }}",
         )
         self.assertEqual(
+            job["env"]["SYMBI_IMAGE_VARIANT"],
+            "${{ github.event_name == 'workflow_dispatch' && inputs.variant || 'generic' }}",
+        )
+        self.assertEqual(
             document["concurrency"]["group"],
-            "fedora-packages-${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'hyprland' }}-${{ github.ref }}",
+            "fedora-packages-${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'hyprland' }}-${{ github.event_name == 'workflow_dispatch' && inputs.variant || 'generic' }}-${{ github.ref }}",
         )
         command = next(step["run"] for step in job["steps"]
                        if step["name"] == "Authenticate and resolve Fedora build inputs without installation")
@@ -219,6 +226,10 @@ class ContainerRuntimeInputs(unittest.TestCase):
         self.assertTrue(all("env.SYMBI_FEDORA_PACKAGE_PROFILE == 'container-runtime'" in name
                             for name in artifact_names))
         self.assertTrue(all("env.SYMBI_FEDORA_PACKAGE_PROFILE == 'headless-selinux'" in name
+                            for name in artifact_names))
+        self.assertTrue(any("container-runtime-rpm-candidates-nvidia" in name
+                            for name in artifact_names))
+        self.assertTrue(any("container-runtime-fedora-package-evidence-nvidia" in name
                             for name in artifact_names))
         self.assertEqual(document["permissions"], {"contents": "read"})
 

@@ -1,5 +1,6 @@
 {
   "schema": 2,
+  "variant": "generic",
   "manifest_digest": "sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221",
   "preflight": {
     "run_id": 46329031662,

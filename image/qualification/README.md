@@ -16,11 +16,11 @@ are not a qualification of Symbiont, Fedora or any sandbox.
    Disconnect external networking after verified artifacts are staged. A localhost
    control connection may remain; the upstream providers are synthetic. Do not
    run an image build or another guest alongside it on this workstation.
-3. Boot the exact generic image digest with enforcing containers signature
-   policy and SELinux. The driver requires the selected secureblue Fedora 45
-   identity (`ID=secureblue`, `ID_LIKE=fedora`, and the exact generic
-   variant/image IDs); an arbitrary derivative that merely advertises Fedora
-   lineage is rejected. Provision a separate non-root runtime/test user with a systemd user
+3. Boot the exact selected generic or NVIDIA image digest with enforcing
+   containers signature policy and SELinux. The driver requires the selected
+   Secureblue Fedora 45 identity (`ID=secureblue`, `ID_LIKE=fedora`, and the
+   exact variant/image IDs); an arbitrary derivative that merely advertises
+   Fedora lineage is rejected. Provision a separate non-root runtime/test user with a systemd user
    manager and cgroup v2 delegation. Do not relax user-namespace, SELinux, seccomp
    or host security settings to make a test pass. A default-policy refusal is a
    failure to qualify this image and must be retained separately.
@@ -51,6 +51,7 @@ are not a qualification of Symbiont, Fedora or any sandbox.
 
 ```sh
 python3 image/qualification/landlock.py \
+  --variant "$SYMBI_IMAGE_VARIANT" \
   --source "$PINNED_SOURCE_CHECKOUT" \
   --binary /usr/bin/symbi \
   --expected-binary-sha256 "$VERIFIED_BINARY_SHA256" \
@@ -92,6 +93,7 @@ user.
 
 ```sh
 python3 image/qualification/containers.py \
+  --variant "$SYMBI_IMAGE_VARIANT" \
   --source "$PINNED_SOURCE_CHECKOUT" \
   --fixture-source "$REVIEWED_FIXTURE_CHECKOUT" \
   --binary /usr/bin/symbi \
@@ -167,6 +169,12 @@ disposable guest. Even when the complete matrix and controller negatives pass,
 overall qualification field remain false.
 
 ## Hosted container gate preparation
+
+The hosted P0-04/P0-05 workflows take an explicit closed-set image variant and
+bind their retained report, release repository, Atomic preflight, runtime
+selector, and output artifact to it. A report for one variant cannot satisfy
+the other variant's release subject. Missing variant-owned locks stop before
+install or qualification.
 
 The existing Fedora runtime workflow accepts a manual `containers` selection;
 normal `main` execution remains the Landlock gate. The container selection uses

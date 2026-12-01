@@ -2,19 +2,28 @@ name: Container runtime candidate image
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: Exact desktop image variant to derive without fallback
+        required: true
+        default: generic
+        type: choice
+        options: [generic, nvidia]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: container-runtime-image-${{ github.ref }}
+  group: container-runtime-image-${{ inputs.variant }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 110
+    env:
+      SYMBI_IMAGE_VARIANT: ${{ inputs.variant }}
     steps:
       - name: Check out the proposed installer revision
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -29,26 +38,29 @@ jobs:
           github_token=${SYMBI_GITHUB_TOKEN:?}
           unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
           readarray -t values < <(PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import os
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
           from image.container.runtime_image_inputs import unique_json, validate_selection
+          from image.variants import runtime_candidates_lock_path
           root=Path.cwd()
-          candidates=unique_json(root / 'image/container/fedora-runtime-candidates.lock.json')
-          validate_selection(root, candidates)
+          variant=os.environ['SYMBI_IMAGE_VARIANT']
+          candidates=unique_json(runtime_candidates_lock_path(root,variant))
+          validate_selection(root, candidates, variant=variant)
           images=unique_json(root / 'image/desktop-images.lock.json')
           pins=unique_json(root / 'image/base-images.json')
-          require_desktop_image(images, pins, 'generic')
+          require_desktop_image(images, pins, variant)
           print(candidates['run_id'])
           print(candidates['candidate_artifact']['id'])
           print(candidates['evidence_artifact']['id'])
-          print(images['images']['generic']['run_id'])
-          print(images['images']['generic']['artifact']['id'])
+          print(images['images'][variant]['run_id'])
+          print(images['images'][variant]['artifact']['id'])
           print(candidates['candidate_artifact']['bytes'])
           print(candidates['candidate_artifact']['sha256'])
           print(candidates['evidence_artifact']['bytes'])
           print(candidates['evidence_artifact']['sha256'])
-          print(images['images']['generic']['artifact']['bytes'])
-          print(images['images']['generic']['artifact']['sha256'])
+          print(images['images'][variant]['artifact']['bytes'])
+          print(images['images'][variant]['artifact']['sha256'])
           PY
           )
           [[ ${#values[@]} == 11 ]] || exit 1
@@ -82,13 +94,16 @@ jobs:
             .cache/atomic-image-jobs.json 4194304
           download 30 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${values[4]}" \
             .cache/atomic-image-artifact.json 4194304
-          PYTHONDONTWRITEBYTECODE=1 python3 -m image.boot.producer_metadata generic
+          PYTHONDONTWRITEBYTECODE=1 python3 -m image.boot.producer_metadata "$SYMBI_IMAGE_VARIANT"
           PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import os
           from pathlib import Path
           from image.container.runtime_image_inputs import unique_json, validate_download_metadata
+          from image.variants import runtime_candidates_lock_path
           root=Path.cwd()
           cache=root / '.cache'
-          candidates=unique_json(root / 'image/container/fedora-runtime-candidates.lock.json')
+          variant=os.environ['SYMBI_IMAGE_VARIANT']
+          candidates=unique_json(runtime_candidates_lock_path(root,variant))
           images=unique_json(root / 'image/desktop-images.lock.json')
           validate_download_metadata(root, candidates, images, {
               'candidate_run': unique_json(cache / 'container-runtime-run.json'),
@@ -96,7 +111,7 @@ jobs:
               'evidence_artifact': unique_json(cache / 'container-runtime-evidence-artifact.json'),
               'source_run': unique_json(cache / 'atomic-image-run.json'),
               'source_artifact': unique_json(cache / 'atomic-image-artifact.json'),
-          })
+          }, variant=variant)
           PY
           download 300 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${values[1]}/zip" \
             .cache/container-runtime-rpm-candidates.zip "${values[5]}" \
@@ -115,14 +130,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: container-runtime-image-evidence
+          name: container-runtime-image-evidence-${{ env.SYMBI_IMAGE_VARIANT }}
           path: .cache/container-runtime-image-evidence/
           retention-days: 14
           if-no-files-found: error
       - name: Retain the installed development image and generated contract
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: container-runtime-development-image
+          name: ${{ env.SYMBI_IMAGE_VARIANT == 'generic' && 'container-runtime-development-image' || 'container-runtime-development-image-nvidia' }}
           path: .cache/container-runtime-image-output/
           compression-level: 0
           retention-days: 3

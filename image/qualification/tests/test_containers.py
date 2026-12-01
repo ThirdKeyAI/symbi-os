@@ -343,7 +343,8 @@ class ContainerEvidence(unittest.TestCase):
                     "cases": list(self.module.SUPPORTED_CASES[driver]),
                 })
         report = {
-            "passed": True, "native_fixture_matrix_passed": True,
+            "variant": "generic", "passed": True,
+            "native_fixture_matrix_passed": True,
             "controller_escape_negatives_passed": True,
             "runtime_revision": "3" * 40, "source_tree": "4" * 40,
             "binary_sha256": "1" * 64, "fixture_source_revision": "6" * 40,
@@ -415,6 +416,7 @@ class ContainerEvidence(unittest.TestCase):
             "drivers": {run["driver"]: run["driver_sha256"] for run in result["runs"]},
         }
         preflight = {
+            "variant": "generic",
             "fixture_source": fixture,
             "fixture_checkout": copy.deepcopy(fixture),
             "fixture_source_lock_sha256": result["fixture_source_lock_sha256"],
@@ -426,7 +428,11 @@ class ContainerEvidence(unittest.TestCase):
             "container_boot": {"archive": {"manifest_digest": "sha256:" + "c" * 64}},
         }
         protocol = result["managed_route"]["supervisor_protocol"]
-        with mock.patch.object(hosted, "unique_json", return_value=runtime), \
+        release_trust = json.loads((ROOT / "image/release-trust.json").read_text())
+        with mock.patch.object(
+                hosted, "unique_json",
+                side_effect=lambda path: (release_trust
+                    if Path(path).name == "release-trust.json" else runtime)), \
                 mock.patch.object(hosted, "_git", side_effect=[
                     result["runtime_revision"], result["source_tree"], "",
                 ] * 4), \

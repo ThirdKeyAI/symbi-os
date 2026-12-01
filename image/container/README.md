@@ -35,6 +35,16 @@ It does not install packages, select gVisor, create
 
 ## Candidate image installation
 
+The P0-05 derivation is selected independently for each desktop variant.
+Generic retains the historical candidate and image-selector filenames; NVIDIA
+uses `fedora-runtime-candidates-nvidia.lock.json` and
+`fedora-runtime-image-nvidia.lock.json`, distinct artifact names, and an OCI
+archive named for NVIDIA. Producers and consumers require the same explicit
+variant at every step. Missing NVIDIA candidate or image selectors block the
+run; no generic selector or artifact is consulted. The current tree contains
+only the reviewed generic selections, so NVIDIA P0-05 stays fail-closed until
+its source-bound candidate and derived-image selectors are reviewed.
+
 `fedora-runtime-candidates.lock.json` selects successful discovery run
 `46615281043` at exact source commit
 `d144b4e8a4f08e8e4f3641aaad37d5cf99bf3db2`. It binds the workflow and
@@ -242,6 +252,7 @@ anonymous image volumes or secrets. The scripts never pull an image themselves.
 
 ```sh
 python3 image/qualification/containers.py \
+  --variant "$SYMBI_IMAGE_VARIANT" \
   --source "$PINNED_SOURCE_CHECKOUT" \
   --fixture-source "$REVIEWED_MERGED_FIXTURE_CHECKOUT" \
   --binary /usr/bin/symbi \

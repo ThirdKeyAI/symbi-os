@@ -58,8 +58,9 @@ FAILURE_DIAGNOSTIC_PAIRS = frozenset({
 })
 MISSING_REPORT_DIAGNOSTIC = ("spool", "report-missing")
 INVALID_REPORT_DIAGNOSTICS = FAILURE_DIAGNOSTIC_PAIRS - {MISSING_REPORT_DIAGNOSTIC}
-EXPECTED_KEYS = {"schema", "nonce", "source_revision", "source_manifest_sha256",
-                 "binary_sha256", "image_ref", "minimum_landlock_abi", "source_disk"}
+EXPECTED_KEYS = {"schema", "variant", "nonce", "source_revision",
+                 "source_manifest_sha256", "binary_sha256", "image_ref",
+                 "minimum_landlock_abi", "source_disk"}
 SOURCE_DISK_KEYS = {"bytes", "sha256", "filesystem", "label", "uuid"}
 SUCCESS_KEYS = {"landlock_abi", "source_device", "source_mount_observation", "summary",
                 "artifacts", "driver_exit_code", "driver_stdout_bytes",
@@ -147,6 +148,9 @@ def _canonical(raw, maximum, label):
 
 def build_bindings(expected, expected_hash, runner_hash, driver_hash, validator_hash):
     require(isinstance(expected, dict), "qualification expectation is not an object")
+    variant = expected.get("variant")
+    require(variant in ("generic", "nvidia"),
+            "qualification image variant differs")
     source = expected.get("source_disk")
     require(isinstance(source, dict), "qualification source expectation is missing")
     for value in (expected_hash, runner_hash, driver_hash, validator_hash):
@@ -155,14 +159,17 @@ def build_bindings(expected, expected_hash, runner_hash, driver_hash, validator_
     require(_digest(expected.get("source_revision"), 40), "qualification revision differs")
     require(_digest(expected.get("source_manifest_sha256")), "qualification manifest differs")
     require(_digest(expected.get("binary_sha256")), "qualification binary differs")
-    require(re.fullmatch(r"ghcr\.io/thirdkeyai/symbiont-os@sha256:[a-f0-9]{64}",
+    repository = ("ghcr.io/thirdkeyai/symbiont-os" if variant == "generic"
+                  else "ghcr.io/thirdkeyai/symbiont-os-nvidia")
+    require(re.fullmatch(re.escape(repository) + r"@sha256:[a-f0-9]{64}",
                          expected.get("image_ref", "")) is not None,
             "qualification image differs")
     require(source.get("filesystem") == "ext4" and source.get("label") == "SYMBIQUAL"
             and isinstance(source.get("uuid"), str), "qualification source disk differs")
     minimum = expected.get("minimum_landlock_abi", 6)
     require(type(minimum) is int and minimum >= 6, "qualification ABI minimum differs")
-    base = {"schema": 1, "guest_booted": True, "os_qualified": False,
+    base = {"schema": 1, "variant": variant,
+            "guest_booted": True, "os_qualified": False,
             "release_qualified": False, "product": PRODUCT,
             "nonce": expected["nonce"], "expected_sha256": expected_hash,
             "runner_sha256": runner_hash, "driver_sha256": driver_hash,

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -61,10 +62,12 @@ class ContainerNativeImageInput(unittest.TestCase):
         pins = json.loads((ROOT / "image/base-images.json").read_text())
         from image.boot.inputs import require_desktop_image
         source_manifest = require_desktop_image(images, pins, "generic")
-        self.current_source_image = inputs.current_source_image_binding(ROOT)
+        self.current_source_image = inputs.current_source_image_binding(
+            ROOT, "generic")
         self.source_commit = images["images"]["generic"]["tested_commit"]
         self.source_image_id = source_manifest["archive"]["image_id"]
         self.hosted_environment = {
+            "SYMBI_IMAGE_VARIANT": "generic",
             "GITHUB_ACTIONS": "true",
             "RUNNER_ENVIRONMENT": "github-hosted",
             "GITHUB_REPOSITORY": "ThirdKeyAI/symbi-os",
@@ -355,6 +358,66 @@ class ContainerNativeImageInput(unittest.TestCase):
             with self.subTest(group=group, euid=euid), self.assertRaises(ValueError):
                 inputs.validate_hosted_context(environment, euid, group, limits)
 
+    def test_cli_carries_explicit_variant_through_transfer_phases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            prefix = ["native-image-inputs", "--root", str(root),
+                      "--variant", "nvidia"]
+            cases = (
+                ("prepare_transfer", ["pre-transfer"]),
+                ("record_transfer_metadata", ["record-transfer-metadata"]),
+                ("record_transfer_complete", ["record-transfer-complete"]),
+            )
+            for function, command in cases:
+                with self.subTest(command=command[0]), \
+                        mock.patch.object(sys, "argv", prefix + command), \
+                        mock.patch.object(inputs, function, return_value=()) as invoked:
+                    inputs.main()
+                invoked.assert_called_once_with(root, variant="nvidia")
+
+            with mock.patch.object(
+                    sys, "argv", prefix + [
+                        "record-transfer-failure", "--stage", "run-metadata",
+                        "--exit-code", "22",
+                    ]), mock.patch.object(
+                        inputs, "record_transfer_failure") as invoked:
+                inputs.main()
+            invoked.assert_called_once_with(
+                root, os.environ, "run-metadata", 22, variant="nvidia")
+
+            paths = [root / name for name in (
+                "bundle", "run", "artifact", "destination", "evidence")]
+            with mock.patch.object(
+                    sys, "argv", prefix + [
+                        "consume", "--bundle", str(paths[0]),
+                        "--run-metadata", str(paths[1]),
+                        "--artifact-metadata", str(paths[2]),
+                        "--destination", str(paths[3]),
+                        "--evidence", str(paths[4]),
+                    ]), mock.patch.object(inputs, "consume") as invoked:
+                inputs.main()
+            invoked.assert_called_once_with(
+                root, *paths, variant="nvidia")
+
+    def test_cli_refuses_environment_route_mismatch_before_selector_lookup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            arguments = [
+                "native-image-inputs", "--root", str(root),
+                "--variant", "nvidia", "selection-values",
+            ]
+            with mock.patch.object(sys, "argv", arguments), \
+                    mock.patch.dict(
+                        os.environ, {"SYMBI_IMAGE_VARIANT": "generic"}), \
+                    mock.patch.object(
+                        inputs, "unique_json",
+                        side_effect=AssertionError(
+                            "selector lookup must not run")) as lookup:
+                with self.assertRaisesRegex(
+                        ValueError, "CLI and environment variants differ"):
+                    inputs.main()
+            lookup.assert_not_called()
+
     def test_pretransfer_retains_pending_disk_and_transfer_failure_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -379,6 +442,74 @@ class ContainerNativeImageInput(unittest.TestCase):
             self.assertEqual(failed["transfer"]["stage"], "run-metadata")
             self.assertEqual(failed["transfer"]["exit_code"], 22)
             self.assertFalse(failed["transfer"]["download_complete"])
+
+    def test_pretransfer_rejects_cross_variant_selector_before_source_or_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "image/container").mkdir(parents=True)
+            inputs.runtime_image_lock_path(root, "nvidia").write_text(
+                json.dumps(self.selected) + "\n")
+            (root / ".cache").mkdir()
+            environment = {
+                **self.hosted_environment,
+                "SYMBI_IMAGE_VARIANT": "nvidia",
+            }
+            with mock.patch.object(
+                    inputs, "current_source_image_binding",
+                    side_effect=AssertionError("source lookup must not run")), \
+                    mock.patch.object(
+                        inputs.shutil, "disk_usage",
+                        side_effect=AssertionError("capacity must not be observed")):
+                with self.assertRaisesRegex(
+                        ValueError,
+                        "container-runtime selector belongs to another variant"):
+                    inputs.prepare_transfer(root, environment)
+            record = json.loads((
+                root / ".cache/container-runtime-native-evidence/pre-transfer.json"
+            ).read_text())
+            self.assertEqual(record["variant"], "nvidia")
+            self.assertFalse(record["passed"])
+            self.assertFalse(record["selected"])
+
+    def test_transfer_record_and_selector_remain_bound_to_requested_route(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "image/container").mkdir(parents=True)
+            selection, _, _, _, _ = self.ready_fixture(root)
+            lock_path = inputs.runtime_image_lock_path(root, "generic")
+            lock_path.write_text(json.dumps(selection) + "\n")
+            self.install_source_locks(root)
+            (root / ".cache").mkdir()
+            inputs.prepare_transfer(
+                root, self.hosted_environment,
+                available_bytes=inputs.PRE_TRANSFER_REQUIRED_BYTES + 1,
+                variant="generic")
+
+            nvidia_environment = {
+                **self.hosted_environment,
+                "SYMBI_IMAGE_VARIANT": "nvidia",
+            }
+            with self.assertRaisesRegex(
+                    ValueError,
+                    "pre-transfer evidence belongs to another variant"):
+                inputs.record_transfer_metadata(
+                    root, nvidia_environment, variant="nvidia")
+            with self.assertRaisesRegex(
+                    ValueError, "CLI and environment variants differ"):
+                inputs.record_transfer_complete(
+                    root, self.hosted_environment, variant="nvidia")
+
+            changed = copy.deepcopy(selection)
+            changed["variant"] = "nvidia"
+            lock_path.write_text(json.dumps(changed) + "\n")
+            with mock.patch.object(
+                    inputs, "validate_producer_metadata") as metadata_validator:
+                with self.assertRaisesRegex(
+                        ValueError,
+                        "container-runtime selector belongs to another variant"):
+                    inputs.record_transfer_metadata(
+                        root, self.hosted_environment, variant="generic")
+            metadata_validator.assert_not_called()
 
     def test_pretransfer_refuses_stale_or_changed_source_before_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -414,7 +545,7 @@ class ContainerNativeImageInput(unittest.TestCase):
                                 root, self.hosted_environment,
                                 available_bytes=inputs.PRE_TRANSFER_REQUIRED_BYTES + 1)
                     if mutate_live:
-                        current_source.assert_called_once_with(root)
+                        current_source.assert_called_once_with(root, "generic")
                     record = json.loads((evidence / "pre-transfer.json").read_text())
                     self.assertEqual(
                         record["blocker"], "stale-container-runtime-source-image")
@@ -579,7 +710,8 @@ class ContainerNativeImageInput(unittest.TestCase):
                 inputs.consume(
                     root, bundle_path, run_path, artifact_path,
                     cache / "container-runtime-native-inputs",
-                    cache / "container-runtime-native-evidence")
+                    cache / "container-runtime-native-evidence",
+                    variant="generic")
             unit_result = cache / "container-runtime-native-evidence/systemd-result.txt"
             systemd_values = {
                 "LoadState": "loaded",
@@ -629,7 +761,7 @@ class ContainerNativeImageInput(unittest.TestCase):
     def test_producer_manifest_keeps_signature_and_variant_claims_false_and_exact(self):
         builder = (ROOT / "image/container/runtime_image_build.py").read_text()
         self.assertIn('"signature_qualified": False', builder)
-        self.assertIn('"variant": "generic"', builder)
+        self.assertIn('"variant": variant', builder)
         workflow = (ROOT / ".github/workflows/landlock-qualification.yml").read_text()
         transfer = (ROOT / "scripts/check-container-runtime-native-transfer.sh").read_text()
         self.assertIn("container-runtime-image-run.json", transfer)

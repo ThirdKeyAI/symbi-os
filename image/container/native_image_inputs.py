@@ -15,6 +15,9 @@ import shutil
 import stat
 import zipfile
 
+from image.variants import (require_variant, runtime_archive_name,
+                            runtime_artifact_name, runtime_image_lock_path)
+
 
 REPOSITORY = {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"}
 PRODUCER_WORKFLOW = ".github/workflows/container-runtime-image.yml"
@@ -293,15 +296,16 @@ def unique_json(path):
     return unique_json_bytes(Path(path).read_bytes())
 
 
-def current_source_image_binding(root):
-    """Return the exact reviewed generic P0-03 image selected by this checkout."""
+def current_source_image_binding(root, variant):
+    """Return one exact reviewed P0-03 image selected by this checkout."""
     from image.boot.inputs import require_desktop_image
 
     root = Path(root)
+    variant = require_variant(variant)
     images = unique_json(root / "image/desktop-images.lock.json")
     pins = unique_json(root / "image/base-images.json")
-    manifest = require_desktop_image(images, pins, "generic")
-    selected = images["images"]["generic"]
+    manifest = require_desktop_image(images, pins, variant)
+    selected = images["images"][variant]
     artifact = selected["artifact"]
     controller = selected["controller_inputs"]
     binding = {
@@ -337,7 +341,19 @@ def _write_transfer_record(path, record):
     Path(path).write_bytes(raw)
 
 
-def _load_transfer_record(root, environment):
+def _requested_variant(environment, variant=None):
+    environment_variant = environment.get("SYMBI_IMAGE_VARIANT")
+    if variant is None:
+        return require_variant(environment_variant)
+    variant = require_variant(variant)
+    if environment_variant is not None:
+        require(require_variant(environment_variant) == variant,
+                "container-runtime CLI and environment variants differ")
+    return variant
+
+
+def _load_transfer_record(root, environment, variant=None):
+    variant = _requested_variant(environment, variant)
     identity = _workflow_identity(environment)
     path = _evidence_directory(root) / "pre-transfer.json"
     require(path.is_file() and not path.is_symlink()
@@ -354,18 +370,22 @@ def _load_transfer_record(root, environment):
             and record.get("release_qualified") is False
             and record.get("signature_qualified") is False,
             "container-runtime pre-transfer evidence changed")
-    return path, record, identity
+    require(record.get("variant") == variant,
+            "container-runtime pre-transfer evidence belongs to another variant")
+    return path, record, identity, variant
 
 
-def prepare_transfer(root, environment=os.environ, available_bytes=None):
+def prepare_transfer(root, environment=os.environ, available_bytes=None,
+                     variant=None):
     """Validate the selector and disk budget before any metadata or artifact transfer."""
     root = Path(root).resolve()
+    variant = _requested_variant(environment, variant)
     identity = _workflow_identity(environment)
     evidence = _evidence_directory(root)
     path = evidence / "pre-transfer.json"
     require(not path.exists() and not path.is_symlink(),
             "container-runtime pre-transfer evidence already exists")
-    selection_path = root / "image/container/fedora-runtime-image.lock.json"
+    selection_path = runtime_image_lock_path(root, variant)
     record = {
         "schema": 1,
         "phase": "pre-transfer",
@@ -375,7 +395,7 @@ def prepare_transfer(root, environment=os.environ, available_bytes=None):
         "os_qualified": False,
         "release_qualified": False,
         "signature_qualified": False,
-        "variant": "generic",
+        "variant": variant,
         "hosted": identity,
         "selection_sha256": None,
         "disk": {
@@ -395,9 +415,11 @@ def prepare_transfer(root, environment=os.environ, available_bytes=None):
     }
     try:
         selection = unique_json(selection_path)
+        require(selection.get("variant") == variant,
+                "container-runtime selector belongs to another variant")
         record["selection_sha256"] = sha256(selection_path)
         status = validate_candidate_selection(
-            selection, current_source_image_binding(root))
+            selection, current_source_image_binding(root, variant))
         if status["ready"] is not True:
             record["blocker"] = status["blocker"]
             raise ValueError(status["blocker"])
@@ -431,14 +453,14 @@ def prepare_transfer(root, environment=os.environ, available_bytes=None):
         _write_transfer_record(path, record)
 
 
-def record_transfer_failure(root, environment, stage, exit_code):
+def record_transfer_failure(root, environment, stage, exit_code, variant=None):
     allowed = {
         "selection-output", "run-metadata", "artifact-metadata",
         "metadata-validation", "artifact-download", "download-validation",
     }
     require(stage in allowed and type(exit_code) is int and 0 < exit_code <= 255,
             "container-runtime transfer failure record is invalid")
-    path, record, _ = _load_transfer_record(root, environment)
+    path, record, _, _ = _load_transfer_record(root, environment, variant)
     metadata_validated = (
         record.get("transfer", {}).get("metadata_validated") is True
         and stage in {"artifact-download", "download-validation"}
@@ -451,17 +473,21 @@ def record_transfer_failure(root, environment, stage, exit_code):
     _write_transfer_record(path, record)
 
 
-def record_transfer_metadata(root, environment=os.environ):
+def record_transfer_metadata(root, environment=os.environ, variant=None):
     root = Path(root).resolve()
-    path, record, _ = _load_transfer_record(root, environment)
-    selection = unique_json(root / "image/container/fedora-runtime-image.lock.json")
+    path, record, _, variant = _load_transfer_record(
+        root, environment, variant)
+    selection_path = runtime_image_lock_path(root, variant)
+    selection = unique_json(selection_path)
     try:
+        require(selection.get("variant") == variant,
+                "container-runtime selector belongs to another variant")
         require(validate_candidate_selection(
-            selection, current_source_image_binding(root))["ready"] is True,
+            selection, current_source_image_binding(root, variant))["ready"] is True,
             "container-runtime image source is not current")
         require(record.get("passed") is True and record.get("selected") is True
                 and record.get("selection_sha256")
-                == sha256(root / "image/container/fedora-runtime-image.lock.json"),
+                == sha256(selection_path),
                 "container-runtime pre-transfer selection is not ready")
         validate_producer_metadata(
             unique_json(root / ".cache/container-runtime-image-run.json"), selection)
@@ -482,14 +508,18 @@ def record_transfer_metadata(root, environment=os.environ):
         _write_transfer_record(path, record)
 
 
-def record_transfer_complete(root, environment=os.environ, available_bytes=None):
+def record_transfer_complete(root, environment=os.environ, available_bytes=None,
+                             variant=None):
     root = Path(root).resolve()
-    path, record, _ = _load_transfer_record(root, environment)
-    selection = unique_json(root / "image/container/fedora-runtime-image.lock.json")
+    path, record, _, variant = _load_transfer_record(
+        root, environment, variant)
+    selection = unique_json(runtime_image_lock_path(root, variant))
     bundle = root / ".cache/container-runtime-development-image.zip"
     try:
+        require(selection.get("variant") == variant,
+                "container-runtime selector belongs to another variant")
         require(validate_candidate_selection(
-            selection, current_source_image_binding(root))["ready"] is True,
+            selection, current_source_image_binding(root, variant))["ready"] is True,
             "container-runtime image source is not current")
         require(record.get("passed") is True
                 and record.get("transfer", {}).get("metadata_validated") is True,
@@ -523,6 +553,8 @@ def record_transfer_complete(root, environment=os.environ, available_bytes=None)
 
 def validate_transfer_record(root, selection, hosted):
     root = Path(root)
+    variant = require_variant(selection.get("variant"))
+    selection_path = runtime_image_lock_path(root, variant)
     path = root / ".cache/container-runtime-native-evidence/pre-transfer.json"
     require(path.is_file() and not path.is_symlink()
             and 0 < path.stat().st_size <= 65536,
@@ -542,11 +574,11 @@ def validate_transfer_record(root, selection, hosted):
             and record.get("qualified") is False and record.get("os_qualified") is False
             and record.get("release_qualified") is False
             and record.get("signature_qualified") is False
-            and record.get("variant") == "generic"
+            and record.get("variant") == variant
             and record.get("hosted") == {key: hosted[key] for key in
                                          ("repository", "source_commit", "run_id", "run_attempt")}
             and record.get("selection_sha256")
-            == sha256(root / "image/container/fedora-runtime-image.lock.json")
+            == sha256(selection_path)
             and producer == {
                 "run_id": selection["producer"]["run_id"],
                 "run_attempt": selection["producer"]["run_attempt"],
@@ -574,6 +606,9 @@ def validate_transfer_record(root, selection, hosted):
 
 
 def _pending_fields(selection):
+    variant = require_variant(selection.get("variant"))
+    artifact_name = runtime_artifact_name(variant)
+    archive_name = runtime_archive_name(variant)
     archive = selection["manifest"]["archive"]
     return (
         selection["source_image"] is None
@@ -589,7 +624,7 @@ def _pending_fields(selection):
         }
         and selection["artifact"] == {
             "id": None,
-            "name": ARTIFACT_NAME,
+            "name": artifact_name,
             "bytes": None,
             "sha256": None,
         }
@@ -597,14 +632,14 @@ def _pending_fields(selection):
             "sha256": None,
             "contract_sha256": None,
             "archive": {
-                "name": ARCHIVE_NAME,
+                "name": archive_name,
                 "bytes": None,
                 "sha256": None,
                 "image_id": None,
                 "manifest_digest": None,
             },
         }
-        and archive["name"] == ARCHIVE_NAME
+        and archive["name"] == archive_name
     )
 
 
@@ -613,12 +648,12 @@ def validate_candidate_selection(selection, expected_source_image):
     validate_source_image_binding(expected_source_image)
     require(isinstance(selection, dict) and set(selection) == SELECTION_FIELDS,
             "container-runtime image selection fields changed")
+    variant = require_variant(selection.get("variant"))
     require(type(selection.get("schema")) is int and selection["schema"] == 2
             and selection.get("qualified") is False
             and selection.get("os_qualified") is False
             and selection.get("release_qualified") is False
             and selection.get("signature_qualified") is False
-            and selection.get("variant") == "generic"
             and selection.get("repository") == REPOSITORY
             and selection.get("scope") == SELECTION_SCOPE,
             "container-runtime image selection claims changed")
@@ -652,7 +687,7 @@ def validate_candidate_selection(selection, expected_source_image):
             and producer.get("conclusion") == "success",
             "container-runtime image producer identity is not an exact success")
     require(type(artifact.get("id")) is int and artifact["id"] > 0
-            and artifact.get("name") == ARTIFACT_NAME
+            and artifact.get("name") == runtime_artifact_name(variant)
             and type(artifact.get("bytes")) is int
             and 0 < artifact["bytes"] <= MAX_ARTIFACT_BYTES
             and exact_hash(artifact.get("sha256")),
@@ -660,7 +695,7 @@ def validate_candidate_selection(selection, expected_source_image):
     archive = manifest["archive"]
     require(exact_hash(manifest.get("sha256"))
             and exact_hash(manifest.get("contract_sha256"))
-            and archive.get("name") == ARCHIVE_NAME
+            and archive.get("name") == runtime_archive_name(variant)
             and type(archive.get("bytes")) is int
             and 0 < archive["bytes"] <= MAX_ARCHIVE_BYTES
             and exact_hash(archive.get("sha256"))
@@ -720,9 +755,10 @@ def validate_artifact_metadata(metadata, selection):
             "container-runtime artifact metadata differs from the selected bytes")
 
 
-def _bundle_rows(bundle):
+def _bundle_rows(bundle, variant):
+    archive_name = runtime_archive_name(variant)
     rows = bundle.infolist()
-    expected = {"manifest.json", "fedora-runtime.lock.json", ARCHIVE_NAME}
+    expected = {"manifest.json", "fedora-runtime.lock.json", archive_name}
     require(len(rows) == 3 and {row.filename for row in rows} == expected,
             "container-runtime artifact has unexpected, duplicate or missing members")
     result = {}
@@ -773,7 +809,7 @@ def validate_generated_manifest(manifest, manifest_raw, contract_raw, selection)
             and manifest.get("os_qualified") is False
             and manifest.get("release_qualified") is False
             and manifest.get("signature_qualified") is False
-            and manifest.get("variant") == selection["variant"] == "generic"
+            and manifest.get("variant") == selection["variant"]
             and manifest.get("source_commit") == selection["producer"]["head_sha"]
             and manifest.get("source_image_commit")
             == selection["source_image"]["tested_commit"]
@@ -791,6 +827,8 @@ def validate_generated_manifest(manifest, manifest_raw, contract_raw, selection)
 def propose_candidate_selection(pending, run, metadata, bundle_path,
                                 expected_source_image, validate_contract):
     """Create a reviewable selection from real successful producer records."""
+    variant = require_variant(pending.get("variant"))
+    archive_name = runtime_archive_name(variant)
     require(validate_candidate_selection(
         pending, expected_source_image)["blocker"] == "pending-container-runtime-image",
             "recording requires the unchanged pending selection slot")
@@ -814,7 +852,7 @@ def propose_candidate_selection(pending, run, metadata, bundle_path,
     digest_value = metadata.get("digest") if isinstance(metadata, dict) else None
     require(isinstance(workflow, dict)
             and type(metadata.get("id")) is int and metadata["id"] > 0
-            and metadata.get("name") == ARTIFACT_NAME
+            and metadata.get("name") == runtime_artifact_name(variant)
             and type(metadata.get("size_in_bytes")) is int
             and 0 < metadata["size_in_bytes"] <= MAX_ARTIFACT_BYTES
             and isinstance(digest_value, str) and digest_value.startswith("sha256:")
@@ -834,7 +872,7 @@ def propose_candidate_selection(pending, run, metadata, bundle_path,
             and sha256(bundle_path) == digest_value.removeprefix("sha256:"),
             "producer artifact bytes differ from authenticated metadata")
     with zipfile.ZipFile(bundle_path) as bundle:
-        rows = _bundle_rows(bundle)
+        rows = _bundle_rows(bundle, variant)
         manifest_raw = _read_member(bundle, rows["manifest.json"], 65536)
         contract_raw = _read_member(
             bundle, rows["fedora-runtime.lock.json"], MAX_CONTRACT_BYTES)
@@ -848,14 +886,14 @@ def propose_candidate_selection(pending, run, metadata, bundle_path,
                 and manifest.get("os_qualified") is False
                 and manifest.get("release_qualified") is False
                 and manifest.get("signature_qualified") is False
-                and manifest.get("variant") == "generic"
+                and manifest.get("variant") == variant
                 and manifest.get("source_commit") == run["head_sha"]
                 and manifest.get("source_image_commit")
                 == expected_source_image["tested_commit"]
                 and manifest.get("source_image_id")
                 == expected_source_image["image_id"]
                 and isinstance(archive, dict) and set(archive) == ARCHIVE_FIELDS
-                and archive.get("name") == ARCHIVE_NAME
+                and archive.get("name") == archive_name
                 and type(archive.get("bytes")) is int
                 and 0 < archive["bytes"] <= MAX_ARCHIVE_BYTES
                 and exact_hash(archive.get("sha256"))
@@ -865,12 +903,12 @@ def propose_candidate_selection(pending, run, metadata, bundle_path,
                 and isinstance(archive.get("manifest_digest"), str)
                 and archive["manifest_digest"].startswith("sha256:")
                 and exact_hash(archive["manifest_digest"].removeprefix("sha256:"))
-                and rows[ARCHIVE_NAME].file_size == archive["bytes"]
-                and _hash_member(bundle, rows[ARCHIVE_NAME]) == archive["sha256"]
+                and rows[archive_name].file_size == archive["bytes"]
+                and _hash_member(bundle, rows[archive_name]) == archive["sha256"]
                 and manifest.get("contract_sha256")
                 == hashlib.sha256(contract_raw).hexdigest()
                 and manifest.get("scope") == MANIFEST_SCOPE,
-                "producer bundle cannot populate the selected generic image slot")
+                "producer bundle cannot populate the selected variant image slot")
         validate_contract(
             contract, manifest["source_image_commit"], manifest["source_image_id"])
     selected = json.loads(json.dumps(pending))
@@ -912,6 +950,8 @@ def consume_candidate_bundle(bundle_path, selection, run, metadata, destination,
             "container-runtime image selection is not current and selected")
     validate_producer_metadata(run, selection)
     validate_artifact_metadata(metadata, selection)
+    variant = require_variant(selection.get("variant"))
+    archive_name = runtime_archive_name(variant)
     bundle_path = absolute_without_dereference(bundle_path)
     destination = absolute_without_dereference(destination)
     bundle_info = bundle_path.lstat()
@@ -928,7 +968,7 @@ def consume_candidate_bundle(bundle_path, selection, run, metadata, destination,
     created = False
     try:
         with zipfile.ZipFile(bundle_path) as bundle:
-            rows = _bundle_rows(bundle)
+            rows = _bundle_rows(bundle, variant)
             manifest_raw = _read_member(bundle, rows["manifest.json"], 65536)
             contract_raw = _read_member(
                 bundle, rows["fedora-runtime.lock.json"], MAX_CONTRACT_BYTES)
@@ -939,14 +979,14 @@ def consume_candidate_bundle(bundle_path, selection, run, metadata, destination,
             validate_contract(
                 contract, manifest["source_image_commit"], manifest["source_image_id"])
             archive = manifest["archive"]
-            require(rows[ARCHIVE_NAME].file_size == archive["bytes"],
+            require(rows[archive_name].file_size == archive["bytes"],
                     "container-runtime OCI archive length changed")
             destination.mkdir(mode=0o700)
             created = True
             checksum = hashlib.sha256()
             total = pending = 0
-            target = destination / ARCHIVE_NAME
-            with bundle.open(rows[ARCHIVE_NAME]) as incoming, target.open("xb") as outgoing:
+            target = destination / archive_name
+            with bundle.open(rows[archive_name]) as incoming, target.open("xb") as outgoing:
                 while chunk := incoming.read(64 * 1024):
                     total += len(chunk)
                     pending += len(chunk)
@@ -988,34 +1028,39 @@ def consume_candidate_bundle(bundle_path, selection, run, metadata, destination,
         raise
 
 
-def _real_contract_validator(root):
+def _real_contract_validator(root, variant):
     from image.boot.inputs import require_desktop_image
     from image.qualification.container_hosted import (
         load_authenticated_runsc, validate_fedora_contract,
     )
+    variant = require_variant(variant)
     images = unique_json(root / "image/desktop-images.lock.json")
     pins = unique_json(root / "image/base-images.json")
-    source_manifest = require_desktop_image(images, pins, "generic")
-    selected = images["images"]["generic"]
+    source_manifest = require_desktop_image(images, pins, variant)
+    selected = images["images"][variant]
     runsc = load_authenticated_runsc(root)
 
     def validate(contract, source_commit, source_image_id):
         require(source_commit == selected["tested_commit"]
                 and source_image_id == source_manifest["archive"]["image_id"],
                 "derived container image uses a different retained source image")
-        validate_fedora_contract(contract, runsc, root, source_commit)
+        validate_fedora_contract(contract, runsc, root, source_commit, variant)
 
     return validate
 
 
-def consume(root, bundle, run_metadata, artifact_metadata, destination, evidence):
+def consume(root, bundle, run_metadata, artifact_metadata, destination, evidence,
+            variant=None):
     root = Path(root).resolve()
+    variant = _requested_variant(os.environ, variant)
     paths = validate_consumer_paths(
         root, bundle, run_metadata, artifact_metadata, destination, evidence)
     hosted, group = load_hosted_context()
-    selection_path = root / "image/container/fedora-runtime-image.lock.json"
+    selection_path = runtime_image_lock_path(root, variant)
     selection = unique_json(selection_path)
-    expected_source_image = current_source_image_binding(root)
+    require(selection.get("variant") == variant,
+            "container-runtime selection belongs to another variant")
+    expected_source_image = current_source_image_binding(root, variant)
     require(validate_candidate_selection(
         selection, expected_source_image)["ready"] is True,
         "container-runtime image source is not current")
@@ -1027,7 +1072,7 @@ def consume(root, bundle, run_metadata, artifact_metadata, destination, evidence
         "os_qualified": False,
         "release_qualified": False,
         "signature_qualified": False,
-        "variant": "generic",
+        "variant": variant,
         "selection_sha256": sha256(selection_path),
         "pre_transfer_sha256": sha256(
             root / ".cache/container-runtime-native-evidence/pre-transfer.json"),
@@ -1045,7 +1090,7 @@ def consume(root, bundle, run_metadata, artifact_metadata, destination, evidence
             paths["bundle"], selection, unique_json(paths["run_metadata"]),
             unique_json(paths["artifact_metadata"]), paths["destination"],
             expected_source_image,
-            _real_contract_validator(root),
+            _real_contract_validator(root, variant),
         )
         require(observed["selection_canonical_sha256"] == canonical_sha256(selection),
                 "container-runtime selection changed during intake")
@@ -1066,13 +1111,17 @@ def consume(root, bundle, run_metadata, artifact_metadata, destination, evidence
         prepare_path.write_text(json.dumps(record, indent=2) + "\n")
 
 
-def validate_consumed_candidate(root, source_commit, environment=os.environ):
+def validate_consumed_candidate(root, source_commit, environment=os.environ,
+                                variant=None):
     """Recheck the prepared native input without trusting its success record."""
     root = Path(root).resolve()
-    selection_path = root / "image/container/fedora-runtime-image.lock.json"
+    variant = _requested_variant(environment, variant)
+    selection_path = runtime_image_lock_path(root, variant)
     selection = unique_json(selection_path)
+    require(selection.get("variant") == variant,
+            "container-runtime selection belongs to another variant")
     status = validate_candidate_selection(
-        selection, current_source_image_binding(root))
+        selection, current_source_image_binding(root, variant))
     if not status["ready"]:
         return {"ready": False, "blocker": status["blocker"]}
     require(exact_hash(source_commit, 40),
@@ -1096,11 +1145,12 @@ def validate_consumed_candidate(root, source_commit, environment=os.environ):
     require(destination.is_dir() and not destination.is_symlink()
             and destination.resolve() == destination
             and {path.name for path in destination.iterdir()}
-            == {"manifest.json", "fedora-runtime.lock.json", ARCHIVE_NAME},
+            == {"manifest.json", "fedora-runtime.lock.json",
+                runtime_archive_name(variant)},
             "prepared container-runtime input directory changed")
     manifest_path = destination / "manifest.json"
     contract_path = destination / "fedora-runtime.lock.json"
-    archive_path = destination / ARCHIVE_NAME
+    archive_path = destination / runtime_archive_name(variant)
     limits = {
         manifest_path: 65536,
         contract_path: MAX_CONTRACT_BYTES,
@@ -1119,8 +1169,8 @@ def validate_consumed_candidate(root, source_commit, environment=os.environ):
     from image.boot.inputs import require_desktop_image
     images = unique_json(root / "image/desktop-images.lock.json")
     pins = unique_json(root / "image/base-images.json")
-    source_manifest = require_desktop_image(images, pins, "generic")
-    source = images["images"]["generic"]
+    source_manifest = require_desktop_image(images, pins, variant)
+    source = images["images"][variant]
     require(manifest["source_image_commit"] == source["tested_commit"]
             and manifest["source_image_id"] == source_manifest["archive"]["image_id"],
             "prepared derived image uses a different retained source image")
@@ -1151,7 +1201,7 @@ def validate_consumed_candidate(root, source_commit, environment=os.environ):
             and record.get("os_qualified") is False
             and record.get("release_qualified") is False
             and record.get("signature_qualified") is False
-            and record.get("variant") == "generic"
+            and record.get("variant") == variant
             and record.get("selection_sha256") == sha256(selection_path)
             and record.get("pre_transfer_sha256")
             == sha256(root / ".cache/container-runtime-native-evidence/pre-transfer.json")
@@ -1176,6 +1226,8 @@ def validate_consumed_candidate(root, source_commit, environment=os.environ):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--variant", choices=("generic", "nvidia"),
+                        default=os.environ.get("SYMBI_IMAGE_VARIANT"))
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("selection-values")
     subparsers.add_parser("pre-transfer")
@@ -1198,48 +1250,56 @@ def main():
     record_parser.add_argument("--artifact-metadata", type=Path, required=True)
     arguments = parser.parse_args()
     root = arguments.root.resolve()
+    variant = _requested_variant(os.environ, arguments.variant)
     if arguments.command == "selection-values":
-        selection = unique_json(root / "image/container/fedora-runtime-image.lock.json")
+        selection = unique_json(runtime_image_lock_path(root, variant))
+        require(selection.get("variant") == variant,
+                "container-runtime selector belongs to another variant")
         status = validate_candidate_selection(
-            selection, current_source_image_binding(root))
+            selection, current_source_image_binding(root, variant))
         require(status["ready"] is True, status["blocker"])
         print(selection["producer"]["run_id"])
         print(selection["producer"]["run_attempt"])
         print(selection["artifact"]["id"])
         return
     if arguments.command == "pre-transfer":
-        for value in prepare_transfer(root):
+        for value in prepare_transfer(root, variant=variant):
             print(value)
         return
     if arguments.command == "record-transfer-failure":
         record_transfer_failure(
-            root, os.environ, arguments.stage, arguments.exit_code)
+            root, os.environ, arguments.stage, arguments.exit_code,
+            variant=variant)
         return
     if arguments.command == "record-transfer-metadata":
-        record_transfer_metadata(root)
+        record_transfer_metadata(root, variant=variant)
         return
     if arguments.command == "record-transfer-complete":
-        record_transfer_complete(root)
+        record_transfer_complete(root, variant=variant)
         return
     if arguments.command == "validate-unit-result":
         record = unique_json(
             root / ".cache/container-runtime-native-evidence/prepare.json")
+        require(record.get("variant") == variant,
+                "container-runtime prepare evidence belongs to another variant")
         validate_systemd_result(arguments.result, record.get("hosted"))
         return
     if arguments.command == "record-selection":
-        pending = unique_json(root / "image/container/fedora-runtime-image.lock.json")
+        pending = unique_json(runtime_image_lock_path(root, variant))
+        require(pending.get("variant") == variant,
+                "container-runtime selector belongs to another variant")
         selected = propose_candidate_selection(
             pending, unique_json(arguments.run_metadata),
             unique_json(arguments.artifact_metadata),
             absolute_without_dereference(arguments.bundle),
-            current_source_image_binding(root),
-            _real_contract_validator(root),
+            current_source_image_binding(root, variant),
+            _real_contract_validator(root, variant),
         )
         print(json.dumps(selected, indent=2))
         return
     consume(
         root, arguments.bundle, arguments.run_metadata, arguments.artifact_metadata,
-        arguments.destination, arguments.evidence,
+        arguments.destination, arguments.evidence, variant=variant,
     )
 
 

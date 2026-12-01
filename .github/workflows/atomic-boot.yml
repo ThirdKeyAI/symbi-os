@@ -12,6 +12,7 @@ on:
       - "image/desktop-images.lock.json"
       - "image/desktop/verify.py"
       - "image/desktop/controller_inputs.py"
+      - "image/variants.py"
       - "docs/security/reports/P0-03-desktop/**/controller-inputs.json"
       - "image/base-images.json"
       - "image/release-trust.json"
@@ -24,13 +25,20 @@ on:
       - ".github/workflows/atomic-boot.yml"
       - "!image/atomic/README.md"
   workflow_dispatch:
+    inputs:
+      variant:
+        description: Exact image variant and same-variant update lineage to qualify
+        required: true
+        default: generic
+        type: choice
+        options: [generic, nvidia]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: atomic-development-boot-${{ github.ref }}
+  group: atomic-development-boot-${{ inputs.variant || 'generic' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      SYMBI_IMAGE_VARIANT: generic
+      SYMBI_IMAGE_VARIANT: ${{ inputs.variant || 'generic' }}
       SYMBI_QUALIFICATION: update
     steps:
       - name: Check out the proposed boot harness
@@ -48,6 +56,7 @@ jobs:
       - name: Reject stale or incompatible Atomic update inputs
         run: |
           python3 - <<'PY'
+          import os
           from pathlib import Path
           from image.atomic.hosted import validate_retained_preflight
           from image.atomic.update_contract import require_update_base
@@ -62,21 +71,23 @@ jobs:
               validate_current_context,
           )
           from image.toolchain.reuse import unique_json
+          from image.variants import preflight_lock_path, update_base_lock_path
 
           root = Path.cwd().resolve()
           lock = unique_json((root / 'image/desktop-images.lock.json').read_bytes())
           pins = unique_json((root / 'image/base-images.json').read_bytes())
-          manifest = require_desktop_image(lock, pins, 'generic')
-          retained = load_controller_inputs(root, lock, manifest, 'generic')
+          variant = os.environ['SYMBI_IMAGE_VARIANT']
+          manifest = require_desktop_image(lock, pins, variant)
+          retained = load_controller_inputs(root, lock, manifest, variant)
           validate_current_context(root, retained)
           readiness = unique_json(
-              (root / 'image/atomic/preflight.lock.json').read_bytes())
+              preflight_lock_path(root, variant).read_bytes())
           reports = validate_retained_preflight(
-              root, readiness, lock['images']['generic'], manifest,
-              expected_inputs(root, lock, pins, 'generic'))
+              root, readiness, lock['images'][variant], manifest,
+              expected_inputs(root, lock, pins, variant))
           update_lock = unique_json(
-              (root / 'image/atomic/update-base.lock.json').read_bytes())
-          predecessor = require_update_base(update_lock, pins, lock)
+              update_base_lock_path(root, variant).read_bytes())
+          predecessor = require_update_base(update_lock, pins, lock, variant)
           predecessor_controller, _ = load_retained_predecessor_controller(
               root, update_lock, predecessor)
           require_matching_update_controllers(
@@ -89,31 +100,36 @@ jobs:
         run: |
           mkdir -p .cache
           readarray -t selected < <(python3 - <<'PY'
+          import os
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
           from image.toolchain.reuse import unique_json
           lock=unique_json(Path('image/desktop-images.lock.json').read_bytes())
           pins=unique_json(Path('image/base-images.json').read_bytes())
-          require_desktop_image(lock,pins,'generic')
-          print(lock['images']['generic']['artifact']['id'])
-          print(lock['images']['generic']['run_id'])
+          variant=os.environ['SYMBI_IMAGE_VARIANT']
+          require_desktop_image(lock,pins,variant)
+          print(lock['images'][variant]['artifact']['id'])
+          print(lock['images'][variant]['run_id'])
           PY
           )
           [[ ${#selected[@]} == 2 ]]
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}" > .cache/atomic-image-run.json
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}" > .cache/atomic-image-artifact.json
-          python3 -m image.boot.producer_metadata generic
+          python3 -m image.boot.producer_metadata "$SYMBI_IMAGE_VARIANT"
           timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" > .cache/atomic-development-image.zip
           predecessor=$(python3 - <<'PY'
+          import os
           from pathlib import Path
           from image.atomic.update_contract import (
               load_retained_preflight_evidence, require_update_base)
           from image.toolchain.reuse import unique_json
-          lock=unique_json(Path('image/atomic/update-base.lock.json').read_bytes())
+          from image.variants import update_base_lock_path
+          variant=os.environ['SYMBI_IMAGE_VARIANT']
+          lock=unique_json(update_base_lock_path(Path('.'),variant).read_bytes())
           pins=unique_json(Path('image/base-images.json').read_bytes())
           current=unique_json(Path('image/desktop-images.lock.json').read_bytes())
-          selected=require_update_base(lock,pins,current)
+          selected=require_update_base(lock,pins,current,variant)
           load_retained_preflight_evidence(Path('.'),lock,selected)
           print(selected['artifact']['id'])
           PY
@@ -128,7 +144,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: atomic-development-boot-generic
+          name: atomic-development-boot-${{ env.SYMBI_IMAGE_VARIANT }}
           path: |
             .cache/atomic-image-evidence
             .cache/atomic-disk-evidence

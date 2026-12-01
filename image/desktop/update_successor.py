@@ -1,4 +1,4 @@
-"""Freeze one schema-2 predecessor and admit only its exact successor pair."""
+"""Freeze one predecessor and propose only an ancestry-bound successor pair."""
 import argparse
 import copy
 import hashlib
@@ -9,6 +9,7 @@ import re
 import stat
 
 from image.atomic.hosted import validate_retained_preflight
+from image.atomic.git_ancestry import proposal_binding
 from image.atomic.update_contract import (
     load_retained_preflight_evidence,
     require_update_base,
@@ -25,6 +26,12 @@ from image.desktop.controller_inputs import (
     validate_current_context,
 )
 from image.toolchain.reuse import exact_hash, unique_json
+from image.variants import (
+    preflight_lock_path,
+    require_variant,
+    successor_plan_path,
+    update_base_lock_path,
+)
 
 
 PLAN = Path("image/desktop/update-successor.json")
@@ -110,6 +117,7 @@ def _update_base_from_plan(plan):
     predecessor = plan["predecessor"]
     return {
         "schema": 2,
+        "variant": plan["variant"],
         "manifest_digest": predecessor["manifest_digest"],
         "preflight": copy.deepcopy(predecessor["preflight"]),
         "image": copy.deepcopy(predecessor["image"]),
@@ -117,7 +125,21 @@ def _update_base_from_plan(plan):
     }
 
 
+def _schema_three_update_base(candidate, ancestry_binding):
+    """Add S only after a selected pair has an independently checked receipt."""
+    require(isinstance(candidate, dict)
+            and type(candidate.get("schema")) is int
+            and candidate["schema"] == 2
+            and "git_ancestry" not in candidate,
+            "invalid unbound update-base predecessor")
+    result = copy.deepcopy(candidate)
+    result["schema"] = 3
+    result["git_ancestry"] = copy.deepcopy(ancestry_binding)
+    return result
+
+
 def _validate_frozen_predecessor(root, plan, pins):
+    variant = require_variant(plan.get("variant"))
     predecessor = plan["predecessor"]
     require(isinstance(predecessor, dict) and set(predecessor) == {
                 "desktop_lock_sha256", "preflight_lock_sha256",
@@ -136,9 +158,9 @@ def _validate_frozen_predecessor(root, plan, pins):
         "schema": 1,
         "os_qualified": False,
         "signature_qualified": False,
-        "images": {"generic": image},
+        "images": {variant: image},
     }
-    require_desktop_image(wrapper, pins, "generic")
+    require_desktop_image(wrapper, pins, variant)
     require(image.get("evidence")
             == "docs/security/reports/P0-03-desktop/"
             + str(image.get("run_id")) + "/summary.json",
@@ -160,19 +182,21 @@ def _validate_frozen_predecessor(root, plan, pins):
     return candidate, controller
 
 
-def validate_plan(root, *, require_current=False):
+def validate_plan(root, variant, *, require_current=False):
     """Validate the frozen predecessor and, while building, its selected origin."""
     require(type(require_current) is bool,
             "invalid current-selection validation option")
+    variant = require_variant(variant)
     root = Path(root).resolve(strict=True)
-    raw = _direct_bytes(root / PLAN, MAX_PLAN_BYTES,
+    raw = _direct_bytes(successor_plan_path(root, variant), MAX_PLAN_BYTES,
                         "update successor plan")
     plan = unique_json(raw)
     require(isinstance(plan, dict) and set(plan) == {
-                "schema", "state", "predecessor", "successor", "claims",
+                "schema", "variant", "state", "predecessor", "successor", "claims",
                 "scope",
             }
             and type(plan.get("schema")) is int and plan["schema"] == 1
+            and plan.get("variant") == variant
             and plan.get("state") == "awaiting-hosted-successor"
             and plan.get("successor") == {
                 "image": None,
@@ -191,22 +215,22 @@ def validate_plan(root, *, require_current=False):
             root / "image/desktop-images.lock.json", MAX_PLAN_BYTES,
             "selected desktop-image lock")
         readiness_raw = _direct_bytes(
-            root / "image/atomic/preflight.lock.json", MAX_PLAN_BYTES,
+            preflight_lock_path(root, variant), MAX_PLAN_BYTES,
             "selected Atomic preflight lock")
         lock, readiness = unique_json(lock_raw), unique_json(readiness_raw)
-        selected = lock.get("images", {}).get("generic")
+        selected = lock.get("images", {}).get(variant)
         require(selected == plan["predecessor"]["image"]
                 and _digest(lock_raw)
                     == plan["predecessor"]["desktop_lock_sha256"]
                 and _digest(readiness_raw)
                     == plan["predecessor"]["preflight_lock_sha256"],
                 "selected predecessor changed after the successor plan froze")
-        manifest = require_desktop_image(lock, pins, "generic")
-        retained = load_controller_inputs(root, lock, manifest, "generic")
+        manifest = require_desktop_image(lock, pins, variant)
+        retained = load_controller_inputs(root, lock, manifest, variant)
         validate_current_context(root, retained)
         reports = validate_retained_preflight(
             root, readiness, selected, manifest,
-            expected_inputs(root, lock, pins, "generic"))
+            expected_inputs(root, lock, pins, variant))
         observed = validate_controller_identity(
             reports["inspect"]["installed_files"][
                 "atomic_update_controller"])
@@ -222,7 +246,9 @@ def validate_plan(root, *, require_current=False):
 
 
 def _successor_marker(plan, source_commit, variant):
-    require(variant == "generic", "update successor marker is generic-only")
+    variant = require_variant(variant)
+    require(plan.get("variant") == variant,
+            "update successor plan belongs to another variant")
     require(isinstance(source_commit, str)
             and exact_hash(source_commit, 40),
             "invalid update successor source commit")
@@ -232,6 +258,7 @@ def _successor_marker(plan, source_commit, variant):
             "update successor must be built from a distinct source commit")
     return {
         "schema": 1,
+        "variant": variant,
         "state": "unqualified-successor-candidate",
         "source_commit": source_commit,
         "predecessor": {
@@ -250,10 +277,10 @@ def _successor_marker(plan, source_commit, variant):
 def successor_marker(root, source_commit, variant):
     """Render the marker only while its frozen predecessor remains selected."""
     return _successor_marker(
-        validate_plan(root, require_current=True), source_commit, variant)
+        validate_plan(root, variant, require_current=True), source_commit, variant)
 
 
-def _render_successor_marker(plan, source_commit, variant="generic"):
+def _render_successor_marker(plan, source_commit, variant):
     marker = _successor_marker(plan, source_commit, variant)
     raw = (json.dumps(marker, indent=2) + "\n").encode()
     require(0 < len(raw) <= MAX_MARKER_BYTES,
@@ -261,16 +288,18 @@ def _render_successor_marker(plan, source_commit, variant="generic"):
     return raw
 
 
-def render_successor_marker(root, source_commit, variant="generic"):
+def render_successor_marker(root, source_commit, variant):
     return _render_successor_marker(
-        validate_plan(root, require_current=True), source_commit, variant)
+        validate_plan(root, variant, require_current=True), source_commit, variant)
 
 
 def stage_successor_marker(root, payload, source_commit, variant):
-    """Create the exact generic lineage marker in a fresh prepared payload."""
-    if variant != "generic":
-        return None
+    """Create one exact lineage marker when that variant has a frozen plan."""
+    variant = require_variant(variant)
     root = Path(root).resolve(strict=True)
+    plan_path = successor_plan_path(root, variant)
+    if not plan_path.exists() and not plan_path.is_symlink():
+        return None
     payload = Path(payload).resolve(strict=True)
     raw = render_successor_marker(root, source_commit, variant)
     target = payload / MARKER
@@ -293,16 +322,17 @@ def stage_successor_marker(root, payload, source_commit, variant):
     }
 
 
-def _expected_marker_identity(root, source_commit):
-    raw = _render_successor_marker(validate_plan(root), source_commit)
+def _expected_marker_identity(root, source_commit, variant):
+    raw = _render_successor_marker(
+        validate_plan(root, variant), source_commit, variant)
     return {"sha256": _digest(raw), "bytes": len(raw), "mode": 0o644}
 
 
 def require_pair_contract(candidate, current, pins, predecessor_controller,
                           successor_controller, marker, expected_marker,
-                          successor_manifest_digest):
+                          successor_manifest_digest, variant):
     """Require distinct image identities, exact lineage and one controller."""
-    require_update_base(candidate, pins, current)
+    require_update_base(candidate, pins, current, variant)
     require(marker == expected_marker,
             "selected successor lacks its exact image-owned lineage marker")
     controller = require_matching_update_controllers(
@@ -315,10 +345,11 @@ def require_pair_contract(candidate, current, pins, predecessor_controller,
     return controller
 
 
-def require_successor_pair(root):
+def require_successor_pair(root, ancestry_receipt, variant):
     """Build an update-base candidate only from a selected, preflighted successor."""
     root = Path(root).resolve(strict=True)
-    plan = validate_plan(root)
+    variant = require_variant(variant)
+    plan = validate_plan(root, variant)
     pins = unique_json(_direct_bytes(
         root / "image/base-images.json", MAX_PLAN_BYTES,
         "base-image lock"))
@@ -327,26 +358,36 @@ def require_successor_pair(root):
     current = unique_json(_direct_bytes(
         root / "image/desktop-images.lock.json", MAX_PLAN_BYTES,
         "selected successor desktop-image lock"))
-    selected = current.get("images", {}).get("generic")
-    manifest = require_desktop_image(current, pins, "generic")
-    retained = load_controller_inputs(root, current, manifest, "generic")
+    selected = current.get("images", {}).get(variant)
+    require(isinstance(selected, dict)
+            and selected.get("tested_commit")
+                != candidate["image"]["tested_commit"],
+            "selected successor must be distinct from the frozen predecessor")
+    manifest = require_desktop_image(current, pins, variant)
+    retained = load_controller_inputs(root, current, manifest, variant)
     validate_current_context(root, retained)
     marker = retained["payload"].get(MARKER.as_posix())
     readiness = unique_json(_direct_bytes(
-        root / "image/atomic/preflight.lock.json", MAX_PLAN_BYTES,
+        preflight_lock_path(root, variant), MAX_PLAN_BYTES,
         "selected successor Atomic preflight lock"))
     reports = validate_retained_preflight(
         root, readiness, selected, manifest,
-        expected_inputs(root, current, pins, "generic"))
+        expected_inputs(root, current, pins, variant))
     successor_controller = validate_controller_identity(
         reports["inspect"]["installed_files"]["atomic_update_controller"])
+    ancestry = proposal_binding(
+        root, ancestry_receipt, variant,
+        candidate["image"]["tested_commit"], selected["tested_commit"],
+        selected["run_id"])
+    candidate = _schema_three_update_base(candidate, ancestry)
     controller = require_pair_contract(
         candidate, current, pins, predecessor_controller,
         successor_controller, marker,
-        _expected_marker_identity(root, selected["tested_commit"]),
-        readiness.get("manifest_digest"))
+        _expected_marker_identity(root, selected["tested_commit"], variant),
+        readiness.get("manifest_digest"), variant)
     return candidate, {
-        "schema": 1,
+        "schema": 2,
+        "variant": variant,
         "proposal_validated": True,
         "repository_selected": False,
         "predecessor": {
@@ -366,6 +407,7 @@ def require_successor_pair(root):
             "identity_sha256": _canonical_digest(controller),
             "exact_match": True,
         },
+        "git_ancestry": copy.deepcopy(ancestry),
         "claims": copy.deepcopy(CLAIMS),
         "scope": ("Review proposal for one exact predecessor/successor pair; "
                   "no repository selection, update, rollback, OS or release "
@@ -373,10 +415,11 @@ def require_successor_pair(root):
     }
 
 
-def _write_proposal(output, candidate, receipt):
+def _write_proposal(output, candidate, receipt, variant):
+    variant = require_variant(variant)
     output = Path(output)
     rendered = []
-    for name, value in (("update-base.lock.json", candidate),
+    for name, value in ((update_base_lock_path(Path("."), variant).name, candidate),
                         ("proposal-receipt.json", receipt)):
         raw = (json.dumps(value, indent=2) + "\n").encode()
         require(0 < len(raw) <= MAX_PLAN_BYTES,
@@ -479,16 +522,19 @@ def _write_proposal(output, candidate, receipt):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Validate or propose one exact schema-2 update successor")
+        description="Validate or propose one exact ancestry-bound update successor")
     parser.add_argument("--root", type=Path, default=Path.cwd())
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("validate-build")
     proposal = subparsers.add_parser("propose")
     proposal.add_argument("--output", type=Path, required=True)
+    proposal.add_argument("--ancestry-receipt", type=Path, required=True)
+    parser.add_argument("--variant", choices=("generic", "nvidia"),
+                        required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "validate-build":
-            plan = validate_plan(args.root, require_current=True)
+            plan = validate_plan(args.root, args.variant, require_current=True)
             result = {
                 "schema": plan["schema"],
                 "state": plan["state"],
@@ -499,8 +545,10 @@ def main(argv=None):
                 "successor_selected": False,
             }
         else:
-            candidate, receipt = require_successor_pair(args.root)
-            destination = _write_proposal(args.output, candidate, receipt)
+            candidate, receipt = require_successor_pair(
+                args.root, args.ancestry_receipt, args.variant)
+            destination = _write_proposal(
+                args.output, candidate, receipt, args.variant)
             result = {
                 "proposal": str(destination),
                 "repository_selected": False,

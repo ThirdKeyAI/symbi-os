@@ -274,6 +274,7 @@ def main():
     expected = unique_json(expected_raw)
     product = Path("/sys/class/dmi/id/product_name").read_text().strip()
     base = {"schema": 1, "passed": False, "qualified": False,
+            "variant": expected.get("variant"),
             "guest_booted": True, "os_qualified": False,
             "release_qualified": False, "product": product,
             "nonce": expected.get("nonce"), "expected_sha256": sha256(expected_path),
@@ -339,7 +340,8 @@ def main():
                    "--source", str(source), "--binary", str(binary),
                    "--expected-revision", expected["source_revision"],
                    "--expected-binary-sha256", expected["binary_sha256"],
-                   "--image-ref", expected["image_ref"], "--expected-abi", str(abi),
+                   "--image-ref", expected["image_ref"],
+                   "--variant", expected["variant"], "--expected-abi", str(abi),
                    "--bootc-status-trigger", "/run/symbi-qualification/status.request",
                    "--output", str(output)]
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": os.environ["HOME"],
@@ -360,6 +362,7 @@ def main():
             raise ValueError("Landlock qualification driver failed")
         summary = unique_json((output / "summary.json").read_bytes())
         if (summary.get("passed") is not True or summary.get("qualified") is not True
+                or summary.get("variant") != expected["variant"]
                 or summary.get("runtime_revision") != expected["source_revision"]
                 or summary.get("binary_sha256") != expected["binary_sha256"]
                 or summary.get("image_ref") != expected["image_ref"]):

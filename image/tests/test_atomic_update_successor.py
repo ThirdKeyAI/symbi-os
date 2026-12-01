@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from image.atomic import git_ancestry
 from image.desktop import update_successor as successor
 from image.toolchain.reuse import unique_json
 
@@ -21,7 +22,8 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
         return unique_json((ROOT / successor.PLAN).read_bytes())
 
     def test_frozen_plan_is_exact_schema_two_current_predecessor(self):
-        plan = successor.validate_plan(ROOT, require_current=True)
+        plan = successor.validate_plan(
+            ROOT, "generic", require_current=True)
         predecessor = plan["predecessor"]
         self.assertEqual(predecessor["preflight"]["controller"]["schema"], 2)
         self.assertEqual(predecessor["image"]["run_id"], 46594762002)
@@ -68,11 +70,12 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
             with self.subTest(kind=kind), mock.patch.object(
                     successor, "_direct_bytes", side_effect=read), \
                     self.assertRaises(ValueError):
-                successor.validate_plan(ROOT, require_current=True)
+                successor.validate_plan(
+                    ROOT, "generic", require_current=True)
 
     def test_marker_binds_new_source_and_makes_payload_identity_distinct(self):
         commit = "f" * 40
-        raw = successor.render_successor_marker(ROOT, commit)
+        raw = successor.render_successor_marker(ROOT, commit, "generic")
         marker = unique_json(raw)
         plan = self.plan()
         self.assertEqual(marker["source_commit"], commit)
@@ -84,9 +87,17 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
         self.assertTrue(all(value is False for value in marker["claims"].values()))
         with self.assertRaisesRegex(ValueError, "distinct source commit"):
             successor.render_successor_marker(
-                ROOT, plan["predecessor"]["image"]["tested_commit"])
-        with self.assertRaisesRegex(ValueError, "generic-only"):
+                ROOT, plan["predecessor"]["image"]["tested_commit"],
+                "generic")
+        with self.assertRaisesRegex(ValueError, "unavailable"):
             successor.successor_marker(ROOT, commit, "nvidia")
+        nvidia_plan = copy.deepcopy(plan)
+        nvidia_plan["variant"] = "nvidia"
+        nvidia = successor._successor_marker(
+            nvidia_plan, commit, "nvidia")
+        self.assertEqual(nvidia["variant"], "nvidia")
+        with self.assertRaisesRegex(ValueError, "another variant"):
+            successor._successor_marker(nvidia_plan, commit, "generic")
 
     def test_staged_marker_is_direct_bounded_and_recorded(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -133,15 +144,30 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
         pins = unique_json((ROOT / "image/base-images.json").read_bytes())
         controller = candidate["preflight"]["controller"]
         marker = {"sha256": "a" * 64, "bytes": 1, "mode": 0o644}
+        candidate["schema"] = 3
+        candidate["git_ancestry"] = {
+            "schema": git_ancestry.ANCESTRY_SCHEMA,
+            "path": git_ancestry.receipt_path(selected["run_id"]).as_posix(),
+            "bytes": 123,
+            "sha256": "b" * 64,
+            "repository": copy.deepcopy(git_ancestry.REPOSITORY),
+            "variant": "generic",
+            "predecessor": candidate["image"]["tested_commit"],
+            "successor": selected["tested_commit"],
+        }
         return candidate, current, pins, controller, marker
 
     def test_pair_contract_requires_distinct_images_marker_and_exact_controller(self):
         candidate, current, pins, controller, marker = self.synthetic_successor()
         observed = successor.require_pair_contract(
             candidate, current, pins, controller, controller,
-            marker, copy.deepcopy(marker), "sha256:" + "b" * 64)
+            marker, copy.deepcopy(marker), "sha256:" + "b" * 64,
+            "generic")
         self.assertEqual(observed, controller)
-        mutations = ("same-image", "old-run", "marker", "controller", "digest")
+        mutations = (
+            "same-image", "old-run", "marker", "controller", "digest",
+            "ancestry-successor", "legacy-controller", "missing-producer",
+        )
         for kind in mutations:
             args = list(self.synthetic_successor())
             candidate, current, pins, controller, marker = args
@@ -160,33 +186,65 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                 expected_marker["sha256"] = "0" * 64
             elif kind == "controller":
                 other["controller_sha256"] = "0" * 64
+            elif kind == "ancestry-successor":
+                candidate["git_ancestry"]["successor"] = "0" * 40
+            elif kind == "legacy-controller":
+                candidate["preflight"]["controller"] = unique_json((
+                    ROOT / "image/atomic/update-base.lock.json").read_bytes())[
+                        "preflight"]["controller"]
+            elif kind == "missing-producer":
+                del candidate["image"]["producer"]
             else:
                 manifest_digest = candidate["manifest_digest"]
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 successor.require_pair_contract(
                     candidate, current, pins, controller, other,
-                    marker, expected_marker, manifest_digest)
+                    marker, expected_marker, manifest_digest, "generic")
 
     def test_current_selection_cannot_be_proposed_as_its_own_successor(self):
         with self.assertRaisesRegex(ValueError, "distinct"):
-            successor.require_successor_pair(ROOT)
+            successor.require_successor_pair(
+                ROOT,
+                ROOT / git_ancestry.receipt_path(
+                    self.plan()["predecessor"]["image"]["run_id"]),
+                "generic",
+            )
+
+    def test_schema_three_candidate_binds_the_validated_ancestry_identity(self):
+        plan = self.plan()
+        candidate = successor._update_base_from_plan(plan)
+        binding = {
+            "schema": git_ancestry.ANCESTRY_SCHEMA,
+            "path": git_ancestry.receipt_path(999).as_posix(),
+            "bytes": 123,
+            "sha256": "a" * 64,
+            "repository": copy.deepcopy(git_ancestry.REPOSITORY),
+            "variant": "generic",
+            "predecessor": candidate["image"]["tested_commit"],
+            "successor": "f" * 40,
+        }
+        bound = successor._schema_three_update_base(candidate, binding)
+        self.assertEqual(bound["schema"], 3)
+        self.assertEqual(bound["git_ancestry"], binding)
+        self.assertEqual(candidate["schema"], 2)
 
     def test_proposal_writer_is_fresh_bounded_and_private(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             output = root / "proposal"
-            successor._write_proposal(output, {"schema": 2}, {"schema": 1})
+            successor._write_proposal(
+                output, {"schema": 2}, {"schema": 1}, "generic")
             self.assertEqual(
                 {path.name for path in output.iterdir()},
                 {"update-base.lock.json", "proposal-receipt.json"})
             self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600
                                 for path in output.iterdir()))
             with self.assertRaises(ValueError):
-                successor._write_proposal(output, {}, {})
+                successor._write_proposal(output, {}, {}, "generic")
             alias = root / "alias"
             alias.symlink_to(output, target_is_directory=True)
             with self.assertRaises(ValueError):
-                successor._write_proposal(alias, {}, {})
+                successor._write_proposal(alias, {}, {}, "generic")
 
     def test_proposal_writer_refuses_same_user_directory_replacement(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -210,16 +268,17 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                     successor.os, "write", side_effect=swap_after_write), \
                     self.assertRaisesRegex(ValueError, "changed while writing"):
                 successor._write_proposal(
-                    output, {"schema": 2}, {"schema": 1})
+                    output, {"schema": 2}, {"schema": 1}, "generic")
             self.assertTrue(replaced)
             self.assertEqual((output / "attacker-owned").read_text(),
                              "leave me\n")
             self.assertEqual(list(moved.iterdir()), [])
 
-    def test_desktop_preparation_stages_the_authenticated_generic_marker(self):
+    def test_desktop_preparation_stages_only_the_exact_variant_marker(self):
         source = (ROOT / "image/desktop/prepare.py").read_text()
         self.assertIn("stage_successor_marker", source)
-        self.assertIn("if variant == 'generic':", source)
+        self.assertIn("record['source_commit'], variant", source)
+        self.assertIn("if successor is not None:", source)
         self.assertIn("record['update_successor']", source)
 
     def test_desktop_workflow_watches_the_plan_and_validator_without_hash_drift(self):

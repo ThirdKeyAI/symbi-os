@@ -1361,6 +1361,7 @@ def validate_guest_report(report, expected, expected_hash, runner_hash, driver_h
         raise ValueError("guest qualification reported a bounded failure")
     required = {
         "schema": 1, "passed": True, "qualified": True, "guest_booted": True,
+        "variant": expected["variant"],
         "os_qualified": False, "release_qualified": False,
         "product": "Symbi-Hosted-Landlock-Probe", "nonce": expected["nonce"],
         "expected_sha256": expected_hash, "runner_sha256": runner_hash,

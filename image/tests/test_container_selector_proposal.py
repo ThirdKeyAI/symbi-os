@@ -50,10 +50,10 @@ class ContainerSelectorProposalTests(unittest.TestCase):
     def test_selected_slots_refuse_reproposal_and_keep_claims_false(self):
         with self.assertRaisesRegex(
                 ValueError, "runtime-image selector is not the reviewed pending slot"):
-            proposal.validate_pending(ROOT, "runtime-image")
+            proposal.validate_pending(ROOT, "runtime-image", "generic")
         with self.assertRaisesRegex(
                 ValueError, "native-fixture selector is not the reviewed pending slot"):
-            proposal.validate_pending(ROOT, "native-fixture")
+            proposal.validate_pending(ROOT, "native-fixture", "generic")
         runtime = json.loads((
             ROOT / proposal.KINDS["runtime-image"]["lock"]).read_text())
         fixture = json.loads((
@@ -75,14 +75,15 @@ class ContainerSelectorProposalTests(unittest.TestCase):
         run = self.run_record()
         self.assertIs(
             proposal.validate_run(
-                run, "native-fixture", run["id"], run["head_branch"]),
+                run, "native-fixture", run["id"], run["head_branch"],
+                "generic"),
             run,
         )
         artifact = self.artifact_record(run)
         self.assertIs(
             proposal.select_artifact(
                 {"total_count": 1, "artifacts": [artifact]},
-                run, "native-fixture"),
+                run, "native-fixture", "generic"),
             artifact,
         )
         run_faults = []
@@ -102,7 +103,8 @@ class ContainerSelectorProposalTests(unittest.TestCase):
         for changed in run_faults:
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 proposal.validate_run(
-                    changed, "native-fixture", run["id"], run["head_branch"])
+                    changed, "native-fixture", run["id"], run["head_branch"],
+                    "generic")
 
         artifact_faults = []
         for field, value in (
@@ -122,7 +124,7 @@ class ContainerSelectorProposalTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 proposal.select_artifact(
                     {"total_count": len(rows), "artifacts": rows},
-                    run, "native-fixture")
+                    run, "native-fixture", "generic")
 
     def test_artifact_inventory_must_be_complete_and_bounded(self):
         run = self.run_record()
@@ -134,7 +136,12 @@ class ContainerSelectorProposalTests(unittest.TestCase):
             {"total_count": True, "artifacts": [artifact]},
         ):
             with self.subTest(inventory=inventory), self.assertRaises(ValueError):
-                proposal.select_artifact(inventory, run, "native-fixture")
+                proposal.select_artifact(
+                    inventory, run, "native-fixture", "generic")
+
+    def test_native_fixture_refuses_nvidia_route(self):
+        with self.assertRaisesRegex(ValueError, "does not support the NVIDIA"):
+            proposal._spec("native-fixture", "nvidia")
 
     def test_metadata_output_is_new_private_and_does_not_follow_links(self):
         run = self.run_record(kind="runtime-image")
@@ -151,7 +158,7 @@ class ContainerSelectorProposalTests(unittest.TestCase):
                     proposal, "validate_pending", return_value={"state": "pending"}):
                 selected, observed_run = proposal.write_artifact_metadata(
                     ROOT, "runtime-image", run_path, inventory_path, output,
-                    run["id"], run["head_branch"])
+                    run["id"], run["head_branch"], "generic")
             self.assertEqual(selected, artifact)
             self.assertEqual(observed_run, run)
             self.assertEqual(json.loads(output.read_text()), artifact)
@@ -161,7 +168,7 @@ class ContainerSelectorProposalTests(unittest.TestCase):
                     self.assertRaises(ValueError):
                 proposal.write_artifact_metadata(
                     ROOT, "runtime-image", run_path, inventory_path, output,
-                    run["id"], run["head_branch"])
+                    run["id"], run["head_branch"], "generic")
             linked = root / "linked"
             outside = root / "outside"
             outside.mkdir()
@@ -202,7 +209,8 @@ class ContainerSelectorProposalTests(unittest.TestCase):
                         "_real_contract_validator", return_value=validator):
                     observed, receipt = proposal.record_proposal(
                         ROOT, kind, run_path, artifact_path, bundle_path,
-                        proposal_path, receipt_path, run["head_branch"])
+                        proposal_path, receipt_path, run["head_branch"],
+                        "generic")
                 self.assertEqual(observed, expected)
                 self.assertEqual(json.loads(proposal_path.read_text()), expected)
                 self.assertEqual(json.loads(receipt_path.read_text()), receipt)
@@ -251,17 +259,17 @@ class ContainerSelectorProposalTests(unittest.TestCase):
                     proposal.record_proposal(
                         ROOT, "native-fixture", run_path, artifact_path,
                         linked_bundle, proposal_path, receipt_path,
-                        run["head_branch"])
+                        run["head_branch"], "generic")
                 backend.assert_not_called()
                 proposal.record_proposal(
                     ROOT, "native-fixture", run_path, artifact_path,
                     bundle_path, proposal_path, receipt_path,
-                    run["head_branch"])
+                    run["head_branch"], "generic")
                 with self.assertRaises(ValueError):
                     proposal.record_proposal(
                         ROOT, "native-fixture", run_path, artifact_path,
                         bundle_path, proposal_path, receipt_path,
-                        run["head_branch"])
+                        run["head_branch"], "generic")
 
     def test_workflow_has_read_only_manual_bounded_proposal_path(self):
         path = ROOT / ".github/workflows/container-selector-proposal.yml"

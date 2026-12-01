@@ -10,6 +10,10 @@ set -euo pipefail
   echo 'Container input preflight requires the exact OS source commit.' >&2
   exit 1
 }
+[[ "${SYMBI_IMAGE_VARIANT:-}" == generic || "${SYMBI_IMAGE_VARIANT:-}" == nvidia ]] || {
+  echo 'Container input preflight requires an exact image variant.' >&2
+  exit 2
+}
 [[ "${GITHUB_REPOSITORY:-}" == ThirdKeyAI/symbi-os \
   && "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]*$ \
   && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || {
@@ -28,11 +32,13 @@ from image.qualification.container_hosted import run_container_preflight
 from image.toolchain.reuse import unique_json
 
 root = Path.cwd().resolve()
+variant = os.environ["SYMBI_IMAGE_VARIANT"]
 lock = unique_json((root / "image/desktop-images.lock.json").read_bytes())
 pins = unique_json((root / "image/base-images.json").read_bytes())
-require_desktop_image(lock, pins, "generic")
+require_desktop_image(lock, pins, variant)
 result = run_container_preflight(
-    root, os.environ["GITHUB_SHA"], lock["images"]["generic"]["tested_commit"])
+    root, os.environ["GITHUB_SHA"], lock["images"][variant]["tested_commit"],
+    variant=variant)
 if (result.get("passed") is not True
         or result.get("fedora_runtime_ready") is not True
         or result.get("native_fixture_image_ready") is not True

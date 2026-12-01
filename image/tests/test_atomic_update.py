@@ -3057,6 +3057,33 @@ class AtomicUpdateTests(unittest.TestCase):
                          "sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221")
         self.assertLess(selected["run_id"], current["images"]["generic"]["run_id"])
 
+        nvidia_legacy = copy.deepcopy(config)
+        nvidia_legacy["variant"] = "nvidia"
+        with self.assertRaisesRegex(
+                ValueError, "schema-2 update-base is retained only"):
+            require_update_base(nvidia_legacy, pins, current, "nvidia")
+        changed_legacy = copy.deepcopy(config)
+        changed_legacy["image"]["expires_at"] = "2026-12-03T18:50:36Z"
+        with self.assertRaisesRegex(
+                ValueError, "schema-2 update-base is retained only"):
+            require_update_base(changed_legacy, pins, current)
+        current_mutations = (
+            ("artifact-sha256",
+             lambda image: image["artifact"].__setitem__("sha256", "0" * 64)),
+            ("artifact-bytes",
+             lambda image: image["artifact"].__setitem__(
+                 "bytes", image["artifact"]["bytes"] + 1)),
+            ("producer-tree",
+             lambda image: image["producer"].__setitem__(
+                 "head_tree", "0" * 40)),
+        )
+        for label, mutate in current_mutations:
+            changed_current = copy.deepcopy(current)
+            mutate(changed_current["images"]["generic"])
+            with self.subTest(label=label), self.assertRaisesRegex(
+                    ValueError, "schema-2 update-base is retained only"):
+                require_update_base(config, pins, changed_current)
+
         predecessor_summary = json.loads((root / selected["evidence"]).read_text())
         self.assertEqual(predecessor_summary["run"]["id"], selected["run_id"])
         self.assertEqual(predecessor_summary["run"]["head_sha"],
@@ -5428,7 +5455,8 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertIn("SYMBI_QUALIFICATION: update", workflow)
         self.assertIn("atomic-update-artifact.json", workflow)
         self.assertIn("atomic-update-image.zip", workflow)
-        self.assertIn("require_update_base(lock,pins,current)", workflow)
+        self.assertIn(
+            "require_update_base(lock,pins,current,variant)", workflow)
         self.assertIn("load_retained_preflight_evidence(Path('.'),lock,selected)",
                       workflow)
         guard = "Reject stale or incompatible Atomic update inputs"

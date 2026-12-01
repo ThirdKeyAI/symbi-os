@@ -24,7 +24,8 @@ import uuid
 
 from landlock import (ROOT, DIGEST_REF, command_output, digest, host_details,
                       read_bootc_status, require, run_driver, validate_deployment,
-                      validate_source, validate_status_trigger)
+                      require_variant, validate_image_reference, validate_source,
+                      validate_status_trigger)
 from managed_route import run_managed_route, validate_managed_route_record
 
 FIXTURE_DRIVERS = ("test-filesystem-grants.py", "test-source-broker.py", "test-git-source.py")
@@ -530,6 +531,7 @@ def compact_evidence(report):
     return {
         "schema": 1,
         "card": "P0-05",
+        "variant": require_variant(report.get("variant")),
         "passed": passed,
         "qualified": False,
         "container_qualified": False,
@@ -572,11 +574,13 @@ def main():
     parser.add_argument("--expected-runsc-sha256")
     parser.add_argument("--fixture-ref")
     parser.add_argument("--image-ref")
+    parser.add_argument("--variant", choices=("generic", "nvidia"), required=True)
     parser.add_argument("--bootc-status-trigger", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     report = {
-        "schema": 1, "card": "P0-05", "passed": False, "qualified": False,
+        "schema": 1, "card": "P0-05", "variant": args.variant,
+        "passed": False, "qualified": False,
         "container_qualified": False, "os_qualified": False,
         "release_qualified": False, "signature_qualified": False,
         "native_fixture_matrix_passed": False,
@@ -589,7 +593,7 @@ def main():
     }
     output = None
     try:
-        report["host"] = host_details()
+        report["host"] = host_details(args.variant)
         if args.check_host:
             report["host_ready"] = True
             print(json.dumps(report, indent=2))
@@ -601,6 +605,7 @@ def main():
                 "container qualification requires the installed runtime path")
         for value in (args.expected_binary_sha256, args.expected_runsc_sha256):
             require(re.fullmatch(r"[a-f0-9]{64}", value), "invalid authenticated binary digest")
+        validate_image_reference(args.image_ref, args.variant)
         require(DIGEST_REF.fullmatch(args.fixture_ref), "fixture must use an authenticated immutable image reference")
         with (ROOT / "upstream/symbiont.toml").open("rb") as stream:
             revision = tomllib.load(stream)["revision"]

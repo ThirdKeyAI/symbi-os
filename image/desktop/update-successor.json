@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "variant": "generic",
   "state": "awaiting-hosted-successor",
   "predecessor": {
     "desktop_lock_sha256": "9b1910441f5f29633492791b1cf72683c54592b27e9d3da9eabe4a5c680f27ea",

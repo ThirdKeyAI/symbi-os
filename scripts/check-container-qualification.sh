@@ -3,7 +3,8 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || {
   echo 'Container qualification requires a disposable GitHub-hosted runner.' >&2; exit 1;
 }
-[[ "${SYMBI_IMAGE_VARIANT:-}" == generic && "${SYMBI_QUALIFICATION:-}" == containers ]] || exit 2
+[[ "${SYMBI_IMAGE_VARIANT:-}" == generic || "${SYMBI_IMAGE_VARIANT:-}" == nvidia ]] || exit 2
+[[ "${SYMBI_QUALIFICATION:-}" == containers ]] || exit 2
 [[ "${GITHUB_REPOSITORY:-}" == ThirdKeyAI/symbi-os \
   && "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]*$ \
   && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || exit 2
@@ -22,7 +23,7 @@ sudo systemd-run --unit="$unit" --wait --pipe --working-directory="$root" \
   GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted "GITHUB_SHA=$GITHUB_SHA" \
   "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" "GITHUB_RUN_ID=$GITHUB_RUN_ID" \
   "GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT" \
-  SYMBI_IMAGE_VARIANT=generic SYMBI_QUALIFICATION=containers PYTHONDONTWRITEBYTECODE=1 \
+  "SYMBI_IMAGE_VARIANT=$SYMBI_IMAGE_VARIANT" SYMBI_QUALIFICATION=containers PYTHONDONTWRITEBYTECODE=1 \
   python3 -m image.atomic.hosted 2>&1 | tee "$atomic_evidence/container-hosted.log"
 status=${PIPESTATUS[0]}
 set -e

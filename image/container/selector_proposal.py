@@ -14,6 +14,11 @@ import re
 import stat
 
 from image.container import native_fixture_inputs, native_image_inputs
+from image.variants import (
+    require_variant,
+    runtime_artifact_name,
+    runtime_image_lock_path,
+)
 
 
 REPOSITORY = {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"}
@@ -68,18 +73,29 @@ def unique_json(path):
     return unique_json_bytes(Path(path).read_bytes())
 
 
-def _spec(kind):
+def _spec(kind, variant):
     require(kind in KINDS, "unknown container selector kind")
-    return KINDS[kind]
+    variant = require_variant(variant)
+    require(kind != "native-fixture" or variant == "generic",
+            "native fixture selector does not support the NVIDIA route")
+    spec = dict(KINDS[kind])
+    if kind == "runtime-image":
+        spec["artifact"] = runtime_artifact_name(variant)
+        spec["lock"] = str(runtime_image_lock_path(Path("."), variant))
+    return spec
 
 
-def validate_pending(root, kind):
+def validate_pending(root, kind, variant):
     root = Path(root).resolve()
-    spec = _spec(kind)
+    variant = require_variant(variant)
+    spec = _spec(kind, variant)
     selection = unique_json(root / spec["lock"])
     if kind == "runtime-image":
+        require(selection.get("variant") == variant,
+                "runtime-image selector belongs to another variant")
         status = native_image_inputs.validate_candidate_selection(
-            selection, native_image_inputs.current_source_image_binding(root))
+            selection,
+            native_image_inputs.current_source_image_binding(root, variant))
         require(status == {
             "ready": False, "blocker": "pending-container-runtime-image"},
                 "runtime-image selector is not the reviewed pending slot")
@@ -91,8 +107,8 @@ def validate_pending(root, kind):
     return selection
 
 
-def validate_run(run, kind, run_id, expected_branch):
-    spec = _spec(kind)
+def validate_run(run, kind, run_id, expected_branch, variant):
+    spec = _spec(kind, variant)
     repository = run.get("repository") if isinstance(run, dict) else None
     head_repository = run.get("head_repository") if isinstance(run, dict) else None
     require(type(run_id) is int and run_id > 0
@@ -117,8 +133,8 @@ def validate_run(run, kind, run_id, expected_branch):
     return run
 
 
-def select_artifact(artifacts_record, run, kind):
-    spec = _spec(kind)
+def select_artifact(artifacts_record, run, kind, variant):
+    spec = _spec(kind, variant)
     artifacts = (artifacts_record.get("artifacts")
                  if isinstance(artifacts_record, dict) else None)
     total_count = (artifacts_record.get("total_count")
@@ -171,22 +187,28 @@ def _write_new_json(path, value):
 
 
 def write_artifact_metadata(root, kind, run_path, inventory_path, output_path,
-                            run_id, expected_branch):
-    validate_pending(root, kind)
-    run = validate_run(unique_json(run_path), kind, run_id, expected_branch)
-    selected = select_artifact(unique_json(inventory_path), run, kind)
+                            run_id, expected_branch, variant):
+    variant = require_variant(variant)
+    validate_pending(root, kind, variant)
+    run = validate_run(
+        unique_json(run_path), kind, run_id, expected_branch, variant)
+    selected = select_artifact(
+        unique_json(inventory_path), run, kind, variant)
     _write_new_json(Path(os.path.abspath(os.fspath(output_path))), selected)
     return selected, run
 
 
 def record_proposal(root, kind, run_path, artifact_path, bundle_path,
-                    proposal_path, receipt_path, expected_branch):
+                    proposal_path, receipt_path, expected_branch,
+                    variant):
     root = Path(root).resolve()
-    pending = validate_pending(root, kind)
+    variant = require_variant(variant)
+    pending = validate_pending(root, kind, variant)
     run = unique_json(run_path)
-    validate_run(run, kind, run.get("id"), expected_branch)
+    validate_run(run, kind, run.get("id"), expected_branch, variant)
     metadata = unique_json(artifact_path)
-    select_artifact({"total_count": 1, "artifacts": [metadata]}, run, kind)
+    select_artifact(
+        {"total_count": 1, "artifacts": [metadata]}, run, kind, variant)
     bundle = Path(os.path.abspath(os.fspath(bundle_path)))
     info = bundle.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
@@ -196,8 +218,8 @@ def record_proposal(root, kind, run_path, artifact_path, bundle_path,
     if kind == "runtime-image":
         proposal = native_image_inputs.propose_candidate_selection(
             pending, run, metadata, bundle,
-            native_image_inputs.current_source_image_binding(root),
-            native_image_inputs._real_contract_validator(root),
+            native_image_inputs.current_source_image_binding(root, variant),
+            native_image_inputs._real_contract_validator(root, variant),
         )
     else:
         proposal = native_fixture_inputs.propose_fixture_selection(
@@ -216,6 +238,7 @@ def record_proposal(root, kind, run_path, artifact_path, bundle_path,
         "release_qualified": False,
         "signature_qualified": False,
         "kind": kind,
+        "variant": variant,
         "producer": {
             "run_id": run["id"],
             "run_attempt": run["run_attempt"],
@@ -238,6 +261,8 @@ def record_proposal(root, kind, run_path, artifact_path, bundle_path,
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--variant", choices=("generic", "nvidia"),
+                        required=True)
     subparsers = parser.add_subparsers(dest="command", required=True)
     preflight = subparsers.add_parser("preflight")
     preflight.add_argument("--kind", choices=sorted(KINDS), required=True)
@@ -258,16 +283,18 @@ def main():
     record.add_argument("--receipt", type=Path, required=True)
     arguments = parser.parse_args()
     root = arguments.root.resolve()
+    variant = require_variant(arguments.variant)
     if arguments.command == "preflight":
-        validate_pending(root, arguments.kind)
-        print(KINDS[arguments.kind]["artifact"])
-        print(KINDS[arguments.kind]["maximum"])
+        validate_pending(root, arguments.kind, variant)
+        spec = _spec(arguments.kind, variant)
+        print(spec["artifact"])
+        print(spec["maximum"])
         return
     if arguments.command == "select-artifact":
         selected, run = write_artifact_metadata(
             root, arguments.kind, arguments.run_metadata,
             arguments.artifact_inventory, arguments.output,
-            arguments.run_id, arguments.expected_branch)
+            arguments.run_id, arguments.expected_branch, variant)
         print(selected["id"])
         print(selected["size_in_bytes"])
         print(selected["digest"].removeprefix("sha256:"))
@@ -276,7 +303,8 @@ def main():
     record_proposal(
         root, arguments.kind, arguments.run_metadata,
         arguments.artifact_metadata, arguments.bundle,
-        arguments.proposal, arguments.receipt, arguments.expected_branch)
+        arguments.proposal, arguments.receipt, arguments.expected_branch,
+        variant)
 
 
 if __name__ == "__main__":

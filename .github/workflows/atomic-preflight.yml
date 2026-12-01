@@ -12,6 +12,7 @@ on:
       - "image/keys/**"
       - "image/desktop/verify.py"
       - "image/desktop/controller_inputs.py"
+      - "image/variants.py"
       - "image/evidence_retention.py"
       - "docs/security/reports/P0-03-desktop/**/controller-inputs.json"
       - "image/toolchain/reuse.py"
@@ -33,7 +34,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: atomic-image-preflight-${{ github.ref }}
+  group: atomic-image-preflight-${{ inputs.variant || 'generic' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

@@ -29,8 +29,21 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_CASES = ("onboarding", "files", "source", "git", "managed", "actions",
                   "broker", "lifecycle", "external-effects")
 DIGEST_REF = re.compile(r"[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9_./-]+@sha256:[a-f0-9]{64}")
-EXPECTED_OS_RELEASE = {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45",
-                       "VARIANT_ID": "sericea-main-hardened", "IMAGE_ID": "sericea-main-hardened"}
+EXPECTED_OS_RELEASES = {
+    "generic": {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45",
+                "VARIANT_ID": "sericea-main-hardened",
+                "IMAGE_ID": "sericea-main-hardened"},
+    "nvidia": {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45",
+               "VARIANT_ID": "sericea-nvidia-hardened",
+               "IMAGE_ID": "sericea-nvidia-hardened"},
+}
+# Retain the historical name for generic-only callers while all qualification
+# entry points carry an explicit variant.
+EXPECTED_OS_RELEASE = EXPECTED_OS_RELEASES["generic"]
+IMAGE_REPOSITORIES = {
+    "generic": "ghcr.io/thirdkeyai/symbiont-os",
+    "nvidia": "ghcr.io/thirdkeyai/symbiont-os-nvidia",
+}
 STATUS_TRIGGER = Path("/run/symbi-qualification/status.request")
 STATUS_REPORT = Path("/run/symbi-qualification/status.records")
 STATUS_COMPLETE_MARKER = b"SYMBI_STATUS_COMPLETE"
@@ -82,11 +95,27 @@ def validate_deployment(status, image_ref):
     # signature verification and unsigned-rebase rejection for this exact image.
 
 
-def validate_os_release(release):
-    """Bind qualification to the authenticated generic product base identity."""
+def require_variant(value):
+    if value not in EXPECTED_OS_RELEASES:
+        raise ValueError("image variant must be exactly generic or nvidia")
+    return value
+
+
+def validate_os_release(release, variant):
+    """Bind qualification to the exact authenticated product base identity."""
+    variant = require_variant(variant)
     require(isinstance(release, dict), "OS release metadata must be a mapping")
-    require(all(release.get(name) == value for name, value in EXPECTED_OS_RELEASE.items()),
-            "selected secureblue Fedora 45 generic image required")
+    expected = EXPECTED_OS_RELEASES[variant]
+    require(all(release.get(name) == value for name, value in expected.items()),
+            f"selected secureblue Fedora 45 {variant} image required")
+
+
+def validate_image_reference(image_ref, variant):
+    variant = require_variant(variant)
+    require(isinstance(image_ref, str) and re.fullmatch(
+                re.escape(IMAGE_REPOSITORIES[variant])
+                + r"@sha256:[a-f0-9]{64}", image_ref) is not None,
+            "selected image reference belongs to another variant")
 
 
 def status_identity(info):
@@ -218,12 +247,13 @@ def validate_status_trigger(path):
             "bootc status report must be absent before qualification")
 
 
-def host_details():
+def host_details(variant):
+    variant = require_variant(variant)
     require(__debug__, "Python assertions must remain enabled")
     require(platform.system() == "Linux" and platform.machine() == "x86_64", "Linux x86-64 required")
     require(os.geteuid() != 0, "qualification must run as the non-root runtime user")
     release = platform.freedesktop_os_release()
-    validate_os_release(release)
+    validate_os_release(release, variant)
     virt = command_output(["systemd-detect-virt", "--vm"])
     require(virt in ("kvm", "qemu"), "disposable QEMU/KVM guest required")
     require(subprocess.run(["systemd-detect-virt", "--container", "--quiet"],
@@ -303,15 +333,17 @@ def main():
     parser.add_argument("--expected-revision")
     parser.add_argument("--expected-binary-sha256")
     parser.add_argument("--image-ref")
+    parser.add_argument("--variant", choices=tuple(EXPECTED_OS_RELEASES), required=True)
     parser.add_argument("--expected-abi", type=int)
     parser.add_argument("--bootc-status-trigger", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    report = {"card": "P0-04", "passed": False, "qualified": False,
+    report = {"card": "P0-04", "variant": args.variant,
+              "passed": False, "qualified": False,
               "scope": "this Fedora deployment and binary; synthetic providers only"}
     output = None
     try:
-        report["host"] = host_details()
+        report["host"] = host_details(args.variant)
         if args.check_host:
             report["host_ready"] = True
             print(json.dumps(report, indent=2))
@@ -323,6 +355,7 @@ def main():
         require(re.fullmatch(r"[a-f0-9]{40}", args.expected_revision),
                 "invalid runtime source revision")
         require(re.fullmatch(r"[a-f0-9]{64}", args.expected_binary_sha256), "invalid binary digest")
+        validate_image_reference(args.image_ref, args.variant)
         require(args.expected_abi >= 6, "Landlock ABI must be at least 6")
         revision = args.expected_revision
         source = args.source.resolve(strict=True)

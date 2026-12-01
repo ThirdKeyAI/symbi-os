@@ -9,8 +9,13 @@ import re
 import stat
 
 from image.atomic.contract import digest_value
+from image.atomic.git_ancestry import (
+    load_retained_receipt,
+    validate_binding as validate_ancestry_binding,
+)
 from image.boot.inputs import require_desktop_image
 from image.toolchain.reuse import exact_hash, unique_json
+from image.variants import preflight_scope, require_variant
 
 
 UPDATE_SOURCE = "/run/symbi-update/source"
@@ -56,11 +61,22 @@ UPDATE_CONTROL_CHECKS = (
 NEGATIVE_CONTROLS = {
     case: True for case in NEGATIVE_CASES
 }
+LEGACY_SCHEMA_TWO_CANONICAL_SHA256 = (
+    "8de310087ad1c5a96002d333a3258123370d0e66edf4238ecfc78c94e40ba296"
+)
+LEGACY_SCHEMA_TWO_CURRENT_SHA256 = (
+    "358a2e26e915294ef50966017772530b28fca1b1e196d519df418bbd6b7d42d1"
+)
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def _canonical_digest(value):
+    return hashlib.sha256(json.dumps(
+        value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def _controller_expansion(*, legacy=False):
@@ -234,21 +250,36 @@ def negative_signature_payloads(directory, authentication):
     return result
 
 
-def require_update_base(config, pins, current):
+def require_update_base(config, pins, current, variant=None):
     """Validate the retained predecessor without making it a release fallback."""
     try:
-        require(type(config.get("schema")) is int and config["schema"] == 2
-                and set(config) == {
-            "schema", "manifest_digest", "preflight", "image", "scope"
-        }, "unexpected update-base lock schema")
+        selected_variant = require_variant(
+            config.get("variant") if variant is None else variant)
+        schema = config.get("schema")
+        require(type(schema) is int and schema in {2, 3},
+                "unexpected update-base lock schema")
+        if schema == 2:
+            require(selected_variant == "generic"
+                    and config.get("variant") == "generic",
+                    "schema-2 update-base is retained only for the exact generic state")
+        expected_fields = {
+            "schema", "variant", "manifest_digest", "preflight", "image", "scope"
+        }
+        if schema == 3:
+            expected_fields.add("git_ancestry")
+        require(set(config) == expected_fields,
+                "unexpected update-base lock schema")
+        require(config.get("variant") == selected_variant,
+                "update-base lock belongs to another variant")
         digest_value(config["manifest_digest"])
         wrapper = {"schema": 1, "os_qualified": False, "signature_qualified": False,
-                   "images": {"generic": config["image"]}}
+                   "images": {selected_variant: config["image"]}}
         manifest = require_desktop_image(
-            wrapper, pins, "generic", allow_legacy_producer=True)
-        require_desktop_image(current, pins, "generic")
+            wrapper, pins, selected_variant,
+            allow_legacy_producer=(schema == 2))
+        require_desktop_image(current, pins, selected_variant)
         selected = config["image"]
-        active = current["images"]["generic"]
+        active = current["images"][selected_variant]
         preflight = config["preflight"]
         require(set(preflight) == {
                     "run_id", "source_commit", "inspect_sha256",
@@ -266,7 +297,7 @@ def require_update_base(config, pins, current):
                     + str(preflight["run_id"]) + "/independent-check.json",
                 "invalid retained predecessor preflight identity")
         validate_controller_identity(
-            preflight["controller"], allow_legacy=True)
+            preflight["controller"], allow_legacy=(schema == 2))
         require(selected["tested_commit"] != active["tested_commit"]
                 and selected["run_id"] < active["run_id"]
                 and selected["artifact"]["id"] != active["artifact"]["id"],
@@ -277,6 +308,17 @@ def require_update_base(config, pins, current):
                 == "docs/security/reports/P0-03-desktop/"
                 + str(selected["run_id"]) + "/summary.json",
                 "retained predecessor evidence path changed")
+        if schema == 2:
+            require(_canonical_digest(config)
+                    == LEGACY_SCHEMA_TWO_CANONICAL_SHA256
+                    and _canonical_digest(active)
+                    == LEGACY_SCHEMA_TWO_CURRENT_SHA256,
+                    "schema-2 update-base is retained only for the exact generic state")
+        else:
+            validate_ancestry_binding(
+                config["git_ancestry"], selected_variant,
+                selected["tested_commit"], active["tested_commit"],
+                active["run_id"])
         return selected
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("malformed update-base lock") from error
@@ -309,7 +351,7 @@ def validate_retained_preflight_evidence(config, selected, raw):
                 and review.get("workflow_run") == preflight["run_id"]
                 and review.get("workflow") == "Atomic image preflight"
                 and review.get("source_commit") == preflight["source_commit"]
-                and review.get("variant") == "generic"
+                and review.get("variant") == config["variant"]
                 and review.get("image_source_commit")
                     == selected["tested_commit"]
                 and review.get("manifest_digest")
@@ -326,10 +368,7 @@ def validate_retained_preflight_evidence(config, selected, raw):
                 }
                 and review.get("os_qualified") is False
                 and review.get("release_qualified") is False
-                and review.get("scope") == (
-                    "Exact generic development-image preflight; no "
-                    "installation, boot, update, NVIDIA, desktop or "
-                    "release qualification"),
+                and review.get("scope") == preflight_scope(config["variant"]),
                 "retained predecessor review differs from the lock")
         return review
     except (KeyError, TypeError, AttributeError) as error:
@@ -339,6 +378,8 @@ def validate_retained_preflight_evidence(config, selected, raw):
 def load_retained_preflight_evidence(root, config, selected):
     """Read the canonical review without following links or accepting races."""
     root = Path(root).resolve()
+    if config.get("schema") == 3:
+        load_retained_receipt(root, config.get("git_ancestry"))
     directory = root / Path(config["preflight"]["evidence"]).parent
     try:
         before_directory = directory.lstat()

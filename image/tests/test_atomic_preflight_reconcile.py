@@ -231,7 +231,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
     def candidate(self):
         return build_candidate(
             ROOT, self.run, self.jobs, self.metadata, self.archive,
-            self.run_id, self.source, self.source_ref, now=NOW)
+            self.run_id, self.source, self.source_ref, "generic", now=NOW)
 
     def test_stages_exact_candidate_without_selecting_repository_state(self):
         before = (ROOT / "image/atomic/preflight.lock.json").read_bytes()
@@ -284,7 +284,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
 
     def test_prepare_requires_exact_selected_producer_identity(self):
         prepare = json.loads(self.prepare)
-        readiness = {"source_commit": self.source}
+        readiness = {"source_commit": self.source, "variant": "generic"}
         lock_sha = sha256(ROOT / "image/desktop-images.lock.json")
         _validate_retained_envelope(
             prepare, "prepare", readiness, self.selected, self.manifest,
@@ -346,13 +346,13 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 build_candidate(
                     ROOT, run, jobs, metadata, self.archive, self.run_id,
-                    source, self.source_ref, now=NOW)
+                    source, self.source_ref, "generic", now=NOW)
 
         caller_misparsed = ApiResponse(
             {"caller": "must not validate"}, self.run.raw, "0" * 64)
         candidate = build_candidate(
             ROOT, caller_misparsed, self.jobs, self.metadata, self.archive,
-            self.run_id, self.source, self.source_ref, now=NOW)
+            self.run_id, self.source, self.source_ref, "generic", now=NOW)
         self.assertEqual(
             candidate["reconciliation"]["api_responses"]["run"]["sha256"],
             hashlib.sha256(self.run.raw).hexdigest())
@@ -408,7 +408,8 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
     def test_authenticated_input_descriptors_defeat_path_swaps(self):
         original_prepare = self.prepare
         binding = validate_artifact(
-            self.metadata.value, self.archive, self.run.value, now=NOW)
+            self.metadata.value, self.archive, self.run.value, "generic",
+            now=NOW)
         replacement = self.stage / "replacement.zip"
         self.write_archive(replacement, {
             "prepare.json": b"{\"replacement\":true}\n",
@@ -485,7 +486,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             git, "-C", str(repository), "config", "core.fsmonitor",
             str(fsmonitor),
         ], check=True)
-        identity = reconciler_identity(repository)
+        identity = reconciler_identity(repository, "generic")
         self.assertFalse(fsmonitor_marker.exists())
         self.assertEqual(set(identity["validator_sha256"]), set(VALIDATOR_PATHS))
         self.assertEqual(
@@ -532,7 +533,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         with patch.object(reconcile, "_git", side_effect=switch_after_head), \
                 self.assertRaisesRegex(
                     ValueError, "HEAD or worktree changed while validating"):
-            reconciler_identity(repository)
+            reconciler_identity(repository, "generic")
         subprocess.run(
             [git, "-C", str(repository), "checkout", "-q", "--detach", source],
             check=True)
@@ -553,7 +554,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         with patch.object(reconcile, "_git_blob", side_effect=mutate_after_input), \
                 self.assertRaisesRegex(
                     ValueError, "HEAD or worktree changed while validating"):
-            reconciler_identity(repository)
+            reconciler_identity(repository, "generic")
         mutable.write_bytes(original)
 
         real_blob = reconcile._git_blob
@@ -570,7 +571,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         with patch.object(reconcile, "_git_blob", side_effect=mix_one_blob), \
                 self.assertRaisesRegex(
                     ValueError, "committed input changed while validating"):
-            reconciler_identity(repository)
+            reconciler_identity(repository, "generic")
 
         with (repository / RECONCILIATION_INPUT_PATHS[1]).open("a") as stream:
             stream.write("\n")
@@ -591,7 +592,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         with (repository / VALIDATOR_PATHS[0]).open("a") as stream:
             stream.write("# dirty\n")
         with self.assertRaisesRegex(ValueError, "worktree is not clean"):
-            reconciler_identity(repository)
+            reconciler_identity(repository, "generic")
         subprocess.run(
             [git, "-C", str(repository), "checkout", "--",
              VALIDATOR_PATHS[0]], check=True)
@@ -608,7 +609,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         ], check=True)
         with self.assertRaisesRegex(
                 ValueError, "committed input is not a direct regular file"):
-            reconciler_identity(repository)
+            reconciler_identity(repository, "generic")
 
     def test_fresh_destination_and_expiry_are_mandatory(self):
         candidate = self.candidate()
@@ -627,7 +628,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             build_candidate(
                 ROOT, self.run, self.jobs,
                 self.bind_api("expired-artifact", expired), self.archive,
-                self.run_id, self.source, self.source_ref, now=NOW)
+                self.run_id, self.source, self.source_ref, "generic", now=NOW)
 
     def test_cross_checkout_executes_only_captured_validator_sources(self):
         repository = self.stage / "captured-validator-repo"
@@ -690,7 +691,8 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
                 self.bind_api("cross-run", run),
                 self.bind_api("cross-jobs", jobs),
                 self.bind_api("cross-artifact", metadata),
-                archive, self.run_id, source, self.source_ref, now=NOW)
+                archive, self.run_id, source, self.source_ref, "generic",
+                now=NOW)
 
         intake = repository / "image/atomic/preflight_reconcile.py"
         intake_raw = intake.read_text()

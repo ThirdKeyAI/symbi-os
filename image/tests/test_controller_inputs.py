@@ -152,7 +152,8 @@ class ControllerInputs(unittest.TestCase):
         self.assertIn("validate_retained_preflight", workflow)
         self.assertIn("load_retained_predecessor_controller", workflow)
         self.assertIn("require_matching_update_controllers", workflow)
-        self.assertIn("image/atomic/preflight.lock.json", workflow)
+        self.assertIn("preflight_lock_path(root, variant)", workflow)
+        self.assertIn("update_base_lock_path(root, variant)", workflow)
         self.assertLess(workflow.index(guard), workflow.index(download))
         self.assertLess(workflow.index("validate_retained_preflight"),
                         workflow.index(download))

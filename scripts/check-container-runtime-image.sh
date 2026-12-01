@@ -4,6 +4,7 @@ set -euo pipefail
   echo 'Container-runtime image assembly requires a disposable GitHub-hosted runner.' >&2
   exit 1
 }
+[[ "${SYMBI_IMAGE_VARIANT:-}" == generic || "${SYMBI_IMAGE_VARIANT:-}" == nvidia ]] || exit 2
 root=$(git rev-parse --show-toplevel)
 evidence="$root/.cache/container-runtime-image-evidence"
 mkdir -p "$evidence"
@@ -28,7 +29,8 @@ sudo systemd-run --unit="$unit" --wait --pipe --working-directory="$root" \
   /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   "HOME=${HOME}" "USER=${USER}" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
   "GITHUB_SHA=${GITHUB_SHA}" "GITHUB_RUN_ID=${GITHUB_RUN_ID}" \
-  "GITHUB_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}" PYTHONDONTWRITEBYTECODE=1 \
+  "GITHUB_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}" \
+  "SYMBI_IMAGE_VARIANT=${SYMBI_IMAGE_VARIANT}" PYTHONDONTWRITEBYTECODE=1 \
   python3 -m "$module" 2>&1 | tee "$evidence/hosted-$1.log"
 status=${PIPESTATUS[0]}
 set -e

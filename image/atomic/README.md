@@ -1,13 +1,22 @@
 # Hosted Atomic development boot
 
-This harness test-signs and installs the exact retained **generic development
-image** on a new virtual disk and boots it on disposable GitHub infrastructure.
+This harness test-signs and installs one exact retained **generic or NVIDIA
+development image** on a new virtual disk and boots it on disposable GitHub
+infrastructure.
 It generates a temporary offline CI fixture key, destroys its private material,
 and has no ThirdKey release-signing or publication authority. This is not a user
 installation route.
 The ordinary Atomic workflow now extends that harness through an exact retained
 predecessor, signed switch and booted rollback. Passing it does not establish
-desktop, sandbox, release or NVIDIA qualification.
+desktop, sandbox, release or broader hardware qualification.
+
+Every Atomic lineage is variant-owned. Generic retains the historical
+`preflight.lock.json`, `update-successor.json`, and `update-base.lock.json`
+names; NVIDIA uses the corresponding `*-nvidia` files. The hosted controller
+loads only the requested variant's plan, preflight, predecessor, selected image,
+and successor marker. A missing NVIDIA file blocks that run and never resolves
+to the generic lineage. NVIDIA update/rollback remains unavailable until its
+preflight and predecessor/successor locks are independently reviewed.
 
 ## Staging a new preflight result
 
@@ -69,8 +78,9 @@ staging command therefore requires a Linux kernel and C library that expose
 `renameat2`, plus destination-filesystem support for `RENAME_NOREPLACE`. A
 result is not selected until a reviewer compares that tree with the
 authenticated inputs and commits the retained reports and
-`preflight.lock.json`. Never copy a partial staging directory or invent a
-selector from a run URL.
+variant-owned preflight lock. Pass `--variant generic` or `--variant nvidia`
+when staging. Never copy a partial staging directory or invent a selector from
+a run URL.
 
 The selected current generic image is retained run
 [`46594762002`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46594762002)
@@ -977,43 +987,70 @@ small metadata-only failure while keeping legacy controllers ineligible. The
 next qualifying attempt needs two distinct images with the same schema-2
 controller identity.
 
-## Frozen schema-2 successor path
+## Variant-owned ancestry-bound successor path
 
 `image/desktop/update-successor.json` freezes generic image run `46594762002`
 and its exact preflight `46607350372` as the proposed predecessor. The plan
 binds the complete development-image record, both source-lock hashes, manifest
 digest, canonical preflight reports and the full schema-2 controller identity.
 Its successor image and preflight slots remain explicitly unselected, and every
-qualification claim remains false. The existing schema-1
-`update-base.lock.json` remains selected
-until a complete replacement pair is reviewable.
+qualification claim remains false. No ancestry receipt is retained for that
+unselected successor. The existing generic schema-2
+`update-base.lock.json` remains selected only as an exact grandfathered state:
+its complete canonical value and the active generic image identity must match.
+New generic or NVIDIA proposals use schema 3 and cannot use legacy producer or
+controller identities.
 
-The next generic desktop build validates the frozen image and preflight before
-assembly. It adds `/usr/share/symbi-os/update-successor.json` to the prepared
-payload. That bounded marker binds the new source commit to the predecessor's
+Each desktop build consults only its variant-owned successor plan. If that plan
+exists, the build validates the frozen image and preflight before assembly and
+adds `/usr/share/symbi-os/update-successor.json` to the prepared payload. That
+bounded marker binds the new source commit and variant to the predecessor's
 source, run, artifact, image, manifest and controller identities. The marker
-deliberately changes the successor filesystem, so the new image cannot reuse the
-predecessor image ID. It grants no runtime authority and does not change any of
-the five controller sources. NVIDIA builds do not receive this generic-only
-marker.
+deliberately changes the successor filesystem, so the new image cannot reuse
+the predecessor image ID. It grants no runtime authority and does not change
+any controller source. No NVIDIA plan is currently selected, so NVIDIA builds
+receive no marker and NVIDIA update/rollback remains unavailable.
 
 After the successor image evidence is reviewed and selected in
 `desktop-images.lock.json`, run and reconcile its read-only Atomic preflight.
-Only then may a reviewer run:
+The reviewer must then generate one retained ancestry receipt from a complete,
+non-shallow local checkout of the reviewed repository. The producer disables
+lazy fetches, replacement refs, grafts, and commit-graph acceleration, accepts
+only full commit IDs, proves that the frozen predecessor is the exact merge
+base and ancestor of the selected successor from raw commit objects, and writes
+only the selected successor run's fresh retained path:
 
 ```sh
-python3 -m image.desktop.update_successor --root "$PWD" propose \
+python3 -B -m image.atomic.git_ancestry --root "$PWD" \
+  --variant generic \
+  --predecessor "$PREDECESSOR_SOURCE_COMMIT" \
+  --successor "$SUCCESSOR_SOURCE_COMMIT" \
+  --successor-run "$SUCCESSOR_IMAGE_RUN" \
+  --output "$PWD/docs/security/reports/P0-03-desktop/$SUCCESSOR_IMAGE_RUN/git-ancestry.json"
+```
+
+Review and retain those exact bytes with the successor evidence. Only then may
+a reviewer run:
+
+```sh
+python3 -B -m image.desktop.update_successor --root "$PWD" \
+  --variant generic propose \
+  --ancestry-receipt "$PWD/docs/security/reports/P0-03-desktop/$SUCCESSOR_IMAGE_RUN/git-ancestry.json" \
   --output /absolute/fresh/update-successor-proposal
 ```
 
 The proposal command authenticates the frozen predecessor again, validates the
 selected successor and its image-owned marker, requires distinct source, run,
-artifact, image and manifest identities, and requires exact equality of both
-complete schema-2 controller identities. It emits a private-mode candidate
-`update-base.lock.json` and a false-claim receipt into a fresh directory. It does
-not modify the checkout. The reviewed candidate must be committed before the
-existing Atomic workflow can download either large image or attempt the signed
-switch, four refusal cases, updated boot and booted rollback.
+artifact, image and manifest identities, revalidates the retained receipt
+against the local Git graph, and requires exact equality of both complete
+schema-2 controller identities. It emits a private-mode schema-3 candidate
+update-base lock and a false-claim receipt into a fresh directory. The candidate
+binds the retained receipt's path, byte length, SHA-256, repository, variant,
+predecessor and successor. It does not modify the checkout. The reviewed
+candidate and receipt must be committed before the Atomic workflow can download
+either large image or attempt the signed switch, four refusal cases, updated
+boot and booted rollback. Missing variant-owned plans, preflights, locks or
+receipts fail closed and never resolve to the other variant.
 
 Only an all-gates-passed hosted result may emit the strict OS-control report.
 That separate report identifies `OSI-012`, route `atomic_update`, and only the

@@ -14,6 +14,7 @@ from image.container.runtime_image_inputs import (
 )
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification.container_hosted import load_authenticated_runsc
+from image.variants import require_variant, runtime_candidates_lock_path
 
 
 LIMITS = {"memory.max": "1073741824", "memory.swap.max": "0",
@@ -39,6 +40,7 @@ def main():
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         raise SystemExit("Use the unprivileged disposable hosted runtime-image preparation unit")
     root = Path.cwd().resolve()
+    variant = require_variant(os.environ.get("SYMBI_IMAGE_VARIANT"))
     group = Path("/sys/fs/cgroup") / Path(
         Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
     limits = {name: (group / name).read_text().strip() for name in LIMITS}
@@ -49,6 +51,7 @@ def main():
     destination = root / ".cache/container-runtime-image-inputs"
     record = {"schema": 1, "phase": "prepare", "passed": False, "installed": False,
               "qualified": False, "os_qualified": False, "release_qualified": False,
+              "variant": variant,
               "source_commit": os.environ["GITHUB_SHA"], "limits": limits, "commands": [],
               "scope": "Authenticated offline inputs for a derived development image; no installation or qualification"}
 
@@ -72,8 +75,8 @@ def main():
         free = shutil.disk_usage(root / ".cache").free
         record["disk_free_before_prepare"] = free
         require(free >= 30 * 1024**3, "at least 30 GiB free is required for runtime-image preparation")
-        lock = unique_json(root / "image/container/fedora-runtime-candidates.lock.json")
-        validate_selection(root, lock)
+        lock = unique_json(runtime_candidates_lock_path(root, variant))
+        validate_selection(root, lock, variant=variant)
         run_metadata = unique_json(root / ".cache/container-runtime-run.json")
         candidate_metadata = unique_json(root / ".cache/container-runtime-candidate-artifact.json")
         evidence_metadata = unique_json(root / ".cache/container-runtime-evidence-artifact.json")
@@ -89,17 +92,19 @@ def main():
         guest_raw = (discovery / "guest-result.json").read_bytes()
         bindings_raw = (discovery / "input-bindings.json").read_bytes()
         trust = validate_discovery_records(root, lock, summary, bindings, guest,
-                                           guest_raw, bindings_raw)
+                                           guest_raw, bindings_raw,
+                                           variant=variant)
         package_plan = validate_source_package_plan(
-            root, lock, guest["installed_root_nevras"])
+            root, lock, guest["installed_root_nevras"], variant=variant)
         for name in ("container-runtime-rpm-candidates.zip", "container-runtime-fedora-evidence.zip"):
             (root / ".cache" / name).unlink()
 
         images = unique_json(root / "image/desktop-images.lock.json")
         pins = unique_json(root / "image/base-images.json")
-        require_current_source_image(root, lock, images)
-        manifest = require_desktop_image(images, pins, "generic")
-        selected = images["images"]["generic"]
+        require_current_source_image(
+            root, lock, images, variant=variant)
+        manifest = require_desktop_image(images, pins, variant)
+        selected = images["images"][variant]
         image_metadata = unique_json(root / ".cache/atomic-image-artifact.json")
         image_run = unique_json(root / ".cache/atomic-image-run.json")
         artifact = selected["artifact"]
@@ -107,7 +112,7 @@ def main():
         validate_source_artifact_metadata(image_metadata, selected, lock)
         source_image = destination / "source-image"
         unpack_desktop_image(root / ".cache/atomic-development-image.zip",
-                             images, pins, "generic", source_image)
+                             images, pins, variant, source_image)
         (root / ".cache/atomic-development-image.zip").unlink()
 
         runsc = load_authenticated_runsc(root)

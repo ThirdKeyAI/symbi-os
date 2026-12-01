@@ -133,7 +133,8 @@ class FedoraContainerController(unittest.TestCase):
             "runsc_repository_fingerprint": identity["signing_fingerprint"],
         }
         self.module.validate_fedora_contract(
-            contract, identity, ROOT, selected_image["tested_commit"])
+            contract, identity, ROOT, selected_image["tested_commit"],
+            "generic")
         changes = [
             ("selected", False),
             ("installed", False),
@@ -148,7 +149,8 @@ class FedoraContainerController(unittest.TestCase):
             candidate[field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.module.validate_fedora_contract(
-                    candidate, identity, ROOT, selected_image["tested_commit"])
+                    candidate, identity, ROOT,
+                    selected_image["tested_commit"], "generic")
         candidate = copy.deepcopy(contract)
         candidate["packages"] = [
             row for row in candidate["packages"]
@@ -156,17 +158,20 @@ class FedoraContainerController(unittest.TestCase):
         candidate["discovery"]["package_count"] = len(candidate["packages"])
         with self.assertRaises(ValueError):
             self.module.validate_fedora_contract(
-                candidate, identity, ROOT, selected_image["tested_commit"])
+                candidate, identity, ROOT,
+                selected_image["tested_commit"], "generic")
         candidate = copy.deepcopy(contract)
         candidate["packages"][0]["signature_verified"] = False
         with self.assertRaises(ValueError):
             self.module.validate_fedora_contract(
-                candidate, identity, ROOT, selected_image["tested_commit"])
+                candidate, identity, ROOT,
+                selected_image["tested_commit"], "generic")
         candidate = copy.deepcopy(contract)
         candidate["packages"][0]["key_fingerprint"] = "d" * 40
         with self.assertRaises(ValueError):
             self.module.validate_fedora_contract(
-                candidate, identity, ROOT, selected_image["tested_commit"])
+                candidate, identity, ROOT,
+                selected_image["tested_commit"], "generic")
         candidate = copy.deepcopy(contract)
         # Fedora's selected repositories use repo_gpgcheck=0. There is no
         # per-package repository_metadata_sha256 to synthesize; the contract
@@ -174,13 +179,15 @@ class FedoraContainerController(unittest.TestCase):
         candidate["packages"][0]["repository_metadata_sha256"] = "f" * 64
         with self.assertRaises(ValueError):
             self.module.validate_fedora_contract(
-                candidate, identity, ROOT, selected_image["tested_commit"])
+                candidate, identity, ROOT,
+                selected_image["tested_commit"], "generic")
         candidate = copy.deepcopy(contract)
         candidate["packages"].append(copy.deepcopy(candidate["packages"][0]))
         candidate["discovery"]["package_count"] = len(candidate["packages"])
         with self.assertRaises(ValueError):
             self.module.validate_fedora_contract(
-                candidate, identity, ROOT, selected_image["tested_commit"])
+                candidate, identity, ROOT,
+                selected_image["tested_commit"], "generic")
         candidate = copy.deepcopy(contract)
         package = next(row for row in candidate["packages"]
                        if row["nevra"].startswith("container-selinux-"))
@@ -188,7 +195,8 @@ class FedoraContainerController(unittest.TestCase):
         package["nevra"] = "container-selinux-evil-1-1.x86_64"
         with self.assertRaises(ValueError):
             self.module.validate_fedora_contract(
-                candidate, identity, ROOT, selected_image["tested_commit"])
+                candidate, identity, ROOT,
+                selected_image["tested_commit"], "generic")
         for field, value in (
             ("source_inventory_sha256", "0" * 64),
             ("before_inventory_sha256", "0" * 64),
@@ -203,12 +211,14 @@ class FedoraContainerController(unittest.TestCase):
             candidate["installation"][field] = value
             with self.subTest(installation=field), self.assertRaises(ValueError):
                 self.module.validate_fedora_contract(
-                    candidate, identity, ROOT, selected_image["tested_commit"])
+                    candidate, identity, ROOT,
+                    selected_image["tested_commit"], "generic")
         candidate = copy.deepcopy(contract)
         candidate["files"]["usr/bin/runsc"]["sha256"] = "0" * 64
         with self.assertRaises(ValueError):
             self.module.validate_fedora_contract(
-                candidate, identity, ROOT, selected_image["tested_commit"])
+                candidate, identity, ROOT,
+                selected_image["tested_commit"], "generic")
 
     def test_preflight_stays_unqualified_and_hash_binds_shared_boot_status_inputs(self):
         selector_path = ROOT / "image/container/native-fixture-image.lock.json"
@@ -230,7 +240,7 @@ class FedoraContainerController(unittest.TestCase):
                     "blocker": "pending-container-runtime-native-intake",
                 }):
             result = self.module.build_preflight(
-                ROOT, "1" * 40, "2" * 40,
+                ROOT, "1" * 40, "2" * 40, "generic",
                 verify=lambda *arguments: None)
         self.assertFalse(result["passed"])
         self.assertFalse(result["qualified"])
@@ -378,7 +388,8 @@ class FedoraContainerController(unittest.TestCase):
                 mock.patch.object(self.module, "build_preflight", return_value=prepared), \
                 mock.patch.object(self.module, "validate_fixture_checkout", return_value=checkout):
             root = Path(directory)
-            result = self.module.run_container_preflight(root, "1" * 40, "2" * 40)
+            result = self.module.run_container_preflight(
+                root, "1" * 40, "2" * 40, "generic")
             retained = json.loads(
                 (root / ".cache/container-qualification-evidence/result.json").read_text())
         self.assertTrue(result["passed"])
@@ -403,7 +414,7 @@ class FedoraContainerController(unittest.TestCase):
                     mock.patch.object(self.module, "validate_fixture_checkout",
                                       return_value=checkout):
                 rejected = self.module.run_container_preflight(
-                    Path(directory), "1" * 40, "2" * 40)
+                    Path(directory), "1" * 40, "2" * 40, "generic")
             self.assertFalse(rejected["passed"])
 
     def test_ready_input_without_candidate_boot_binding_stays_failed(self):
@@ -431,7 +442,7 @@ class FedoraContainerController(unittest.TestCase):
                 mock.patch.object(self.module, "build_preflight", return_value=prepared), \
                 mock.patch.object(self.module, "validate_fixture_checkout", return_value=checkout):
             result = self.module.run_container_preflight(
-                Path(directory), "1" * 40, "2" * 40)
+                Path(directory), "1" * 40, "2" * 40, "generic")
         self.assertFalse(result["passed"])
         self.assertNotIn("container_boot", result)
 
@@ -445,6 +456,7 @@ class FedoraContainerController(unittest.TestCase):
         }
         candidate = {
             "selection": {
+                "variant": "generic",
                 "manifest": {
                     "sha256": "d" * 64,
                     "contract_sha256": "e" * 64,
@@ -512,7 +524,7 @@ class FedoraContainerController(unittest.TestCase):
                 mock.patch.object(self.module, "build_preflight", return_value=prepared), \
                 mock.patch.object(self.module, "validate_fixture_checkout", return_value={}):
             result = self.module.run_container_preflight(
-                Path(directory), "1" * 40, "2" * 40)
+                Path(directory), "1" * 40, "2" * 40, "generic")
         self.assertFalse(result["passed"])
         self.assertIn("pending-container-runtime-image", result["blockers"])
 

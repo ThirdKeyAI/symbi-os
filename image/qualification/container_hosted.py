@@ -12,6 +12,9 @@ import re
 import subprocess
 import tomllib
 
+from image.variants import (release_repository, require_variant, runtime_archive_name,
+                            runtime_candidates_lock_path)
+
 
 REQUIRED_FEDORA_PACKAGES = {"moby-engine", "docker-cli", "container-selinux"}
 FEDORA_REPOSITORY_FINGERPRINT = "4F50A6114CD5C6976A7F1179655A4B02F577861E"
@@ -245,7 +248,9 @@ def load_authenticated_runsc(root, verify=verify_release_signature):
     return identity
 
 
-def validate_fedora_contract(contract, runsc, root, image_source_commit):
+def validate_fedora_contract(contract, runsc, root, image_source_commit,
+                             variant):
+    variant = require_variant(variant)
     require(contract.get("schema") == 1 and contract.get("selected") is True
             and contract.get("installed") is True
             and contract.get("qualified") is False
@@ -260,13 +265,14 @@ def validate_fedora_contract(contract, runsc, root, image_source_commit):
             and set(requested) == REQUIRED_FEDORA_PACKAGES
             and contract.get("requested_packages") == requested,
             "Fedora runtime requirements are not bound to the reviewed package request")
-    pins = unique_json(root / "image/base-images.json")
+    package_trust = unique_json(
+        root / "image/hyprland/fedora-package-trust.json")
     repository = unique_json(root / "image/hyprland/package-repository-inputs.json")
     images = unique_json(root / "image/desktop-images.lock.json")
-    selected_image = images.get("images", {}).get("generic", {})
-    candidate_lock = unique_json(root / "image/container/fedora-runtime-candidates.lock.json")
+    selected_image = images.get("images", {}).get(variant, {})
+    candidate_lock = unique_json(runtime_candidates_lock_path(root, variant))
     from image.container.runtime_image_inputs import validate_selection, validate_source_package_plan
-    validate_selection(root, candidate_lock)
+    validate_selection(root, candidate_lock, variant=variant)
 
     discovery = contract.get("discovery")
     require(isinstance(discovery, dict) and set(discovery) == FEDORA_DISCOVERY_FIELDS,
@@ -281,7 +287,7 @@ def validate_fedora_contract(contract, runsc, root, image_source_commit):
             and discovery.get("run_id") == candidate_lock.get("run_id")
             and discovery.get("run_attempt") == candidate_lock.get("run_attempt")
             and discovery.get("source_commit") == candidate_lock.get("source_commit")
-            and discovery.get("base") == pins["variants"]["generic"]["image"]
+            and discovery.get("base") == package_trust["source"]["image"]
             and discovery.get("requirements_sha256") == sha256(requirements_path)
             and discovery.get("repository_configuration_sha256")
             == repository["selected_configuration_sha256"]
@@ -341,7 +347,7 @@ def validate_fedora_contract(contract, runsc, root, image_source_commit):
     source_plan = candidate_lock.get("source_package_plan")
     source_binding = validate_source_package_plan(
         root, candidate_lock, source_plan.get("requested_root_nevras")
-        if isinstance(source_plan, dict) else None)
+        if isinstance(source_plan, dict) else None, variant=variant)
     require(isinstance(installation, dict)
             and set(installation) == FEDORA_INSTALLATION_FIELDS,
             "Fedora installation binding fields are incomplete or expanded")
@@ -394,7 +400,8 @@ def build_container_boot_binding(candidate, contract):
             and generated.get("contract_sha256") == selected_manifest.get("contract_sha256")
             and re.fullmatch(r"[a-f0-9]{64}", selected_manifest.get("sha256", ""))
             and re.fullmatch(r"[a-f0-9]{64}", selected_manifest.get("contract_sha256", ""))
-            and archive.get("name") == "symbi-container-runtime-generic.oci.tar.gz"
+            and archive.get("name")
+            == runtime_archive_name(selection.get("variant"))
             and type(archive.get("bytes")) is int
             and 0 < archive["bytes"] <= MAX_NATIVE_ARCHIVE_BYTES
             and re.fullmatch(r"[a-f0-9]{64}", archive.get("sha256", ""))
@@ -442,7 +449,9 @@ def build_container_boot_binding(candidate, contract):
     }
 
 
-def build_preflight(root, source_commit, image_source_commit, verify=verify_release_signature):
+def build_preflight(root, source_commit, image_source_commit, variant,
+                    verify=verify_release_signature):
+    variant = require_variant(variant)
     require(re.fullmatch(r"[a-f0-9]{40}", source_commit or "")
             and re.fullmatch(r"[a-f0-9]{40}", image_source_commit or ""),
             "container preflight needs exact source commits")
@@ -465,6 +474,7 @@ def build_preflight(root, source_commit, image_source_commit, verify=verify_rele
         "escape_suite_qualified": False,
         "review_complete": False,
         "source_commit": source_commit,
+        "variant": variant,
         "image_source_commit": image_source_commit,
         "runsc": runsc,
         "fixture_source": fixture_source,
@@ -479,7 +489,8 @@ def build_preflight(root, source_commit, image_source_commit, verify=verify_rele
         "scope": "Prepared Fedora Atomic container gate; no native or release qualification",
     }
     from image.container.native_image_inputs import validate_consumed_candidate
-    candidate = validate_consumed_candidate(root, source_commit)
+    candidate = validate_consumed_candidate(
+        root, source_commit, variant=variant)
     if fixture_image["ready"] is not True:
         result["blockers"].insert(0, fixture_image["blocker"])
     else:
@@ -497,7 +508,8 @@ def build_preflight(root, source_commit, image_source_commit, verify=verify_rele
                 "derived container image uses a different retained source image")
         contract = candidate["contract_path"]
         contract_value = unique_json(contract)
-        validate_fedora_contract(contract_value, runsc, root, image_source_commit)
+        validate_fedora_contract(
+            contract_value, runsc, root, image_source_commit, variant)
         result["fedora_runtime_ready"] = True
         result["fedora_runtime_lock_sha256"] = sha256(contract)
         result["container_boot"] = build_container_boot_binding(candidate, contract_value)
@@ -512,14 +524,18 @@ def build_preflight(root, source_commit, image_source_commit, verify=verify_rele
     return result
 
 
-def run_container_preflight(root, source_commit, image_source_commit):
+def run_container_preflight(root, source_commit, image_source_commit,
+                            variant):
     root = Path(root)
+    variant = require_variant(variant)
     evidence = root / ".cache/container-qualification-evidence"
     evidence.mkdir(mode=0o700, parents=True, exist_ok=True)
-    result = {"schema": 1, "card": "P0-05", "passed": False, "qualified": False,
+    result = {"schema": 1, "card": "P0-05", "variant": variant,
+              "passed": False, "qualified": False,
               "blockers": ["preflight-not-completed"]}
     try:
-        result = build_preflight(root, source_commit, image_source_commit)
+        result = build_preflight(
+            root, source_commit, image_source_commit, variant=variant)
         result["fixture_checkout"] = validate_fixture_checkout(
             root / ".cache/container-fixture-source", result["fixture_source"])
         # Passing here means only that every immutable input needed before the
@@ -560,8 +576,9 @@ def validate_native_qualification(root, result, preflight):
         ESCAPE_CASES, supervisor_protocol_identity, validate_managed_route_record)
 
     root = Path(root)
+    variant = require_variant(preflight.get("variant"))
     fields = {
-        "schema", "card", "passed", "qualified", "container_qualified",
+        "schema", "card", "variant", "passed", "qualified", "container_qualified",
         "os_qualified", "release_qualified", "signature_qualified",
         "native_fixture_matrix_passed", "controller_escape_negatives_passed",
         "managed_route_qualified", "escape_suite_qualified", "review_complete",
@@ -573,6 +590,7 @@ def validate_native_qualification(root, result, preflight):
     }
     require(isinstance(result, dict) and set(result) == fields
             and result.get("schema") == 1 and result.get("card") == "P0-05"
+            and result.get("variant") == variant
             and result.get("passed") is True
             and result.get("native_fixture_matrix_passed") is True
             and result.get("controller_escape_negatives_passed") is True
@@ -611,7 +629,9 @@ def validate_native_qualification(root, result, preflight):
     require(re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", expected_fixture_ref or "")
             and re.fullmatch(r"sha256:[a-f0-9]{64}", manifest_digest or ""),
             "native preflight image references are invalid")
-    expected_image_ref = "ghcr.io/thirdkeyai/symbiont-os@" + manifest_digest
+    release_trust = unique_json(root / "image/release-trust.json")
+    expected_image_ref = (release_repository(release_trust, variant) + "@"
+                          + manifest_digest)
     require(result.get("runtime_revision") == runtime.get("source_revision")
             == fixture.get("runtime_source_revision")
             and result.get("binary_sha256") == runtime["binaries"]["symbi"]["sha256"]

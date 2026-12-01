@@ -25,19 +25,25 @@ import tempfile
 import zipfile
 
 from image.atomic.hosted import (
-    RETAINED_RECONCILIATION_CHECKS,
     RETAINED_REPORT_MAX_BYTES,
+    retained_reconciliation_checks,
     validate_retained_preflight,
 )
 from image.boot.inputs import require_desktop_image
 from image.boot.preflight import expected_inputs
 from image.toolchain.reuse import unique_json
+from image.variants import (
+    atomic_preflight_artifact_name,
+    preflight_lock_path,
+    preflight_scope,
+    require_variant,
+)
 
 
 REPOSITORY = {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"}
 WORKFLOW = "Atomic image preflight"
 WORKFLOW_PATH = ".github/workflows/atomic-preflight.yml"
-ARTIFACT_NAME = "atomic-image-preflight-generic"
+ARTIFACT_NAME = atomic_preflight_artifact_name("generic")
 REQUIRED_STEPS = (
     "Check out the proposed inspection revision",
     "Download the exact retained development artifact",
@@ -59,6 +65,7 @@ EXECUTED_VALIDATOR_MODULES = (
      "image/atomic/preflight_reconcile.py"),
     ("image.atomic.hosted", "image/atomic/hosted.py"),
     ("image.atomic.contract", "image/atomic/contract.py"),
+    ("image.atomic.git_ancestry", "image/atomic/git_ancestry.py"),
     ("image.atomic.update_contract", "image/atomic/update_contract.py"),
     ("image.atomic.update_process", "image/atomic/update_process.py"),
     ("image.boot.inputs", "image/boot/inputs.py"),
@@ -72,12 +79,14 @@ EXECUTED_VALIDATOR_MODULES = (
      "image/qualification/hosted_process.py"),
     ("image.signing", "image/signing.py"),
     ("image.toolchain.reuse", "image/toolchain/reuse.py"),
+    ("image.variants", "image/variants.py"),
 )
 VALIDATOR_PATHS = (
     "image/appliance/contract.py",
     "image/atomic/preflight_reconcile.py",
     "image/atomic/hosted.py",
     "image/atomic/contract.py",
+    "image/atomic/git_ancestry.py",
     "image/atomic/update_contract.py",
     "image/atomic/update_process.py",
     "image/boot/inputs.py",
@@ -90,6 +99,7 @@ VALIDATOR_PATHS = (
     "image/launcher/probes/bounded_process.py",
     "image/qualification/hosted_process.py",
     "image/toolchain/reuse.py",
+    "image/variants.py",
     "image/atomic/update_guest.py",
     "image/atomic/selinux/symbi_atomic_update.te",
     "image/atomic/selinux/symbi_atomic_update.fc",
@@ -243,7 +253,8 @@ def validate_jobs(jobs, run):
     return job
 
 
-def validate_artifact(metadata, archive, run, now=None):
+def validate_artifact(metadata, archive, run, variant, now=None):
+    variant = require_variant(variant)
     archive = Path(archive)
     raw = _read_direct_file(
         archive, RETAINED_REPORT_MAX_BYTES, "preflight artifact ZIP")
@@ -251,7 +262,7 @@ def validate_artifact(metadata, archive, run, now=None):
     workflow = metadata.get("workflow_run") if isinstance(metadata, dict) else None
     require(isinstance(metadata, dict)
             and type(metadata.get("id")) is int and metadata["id"] > 0
-            and metadata.get("name") == ARTIFACT_NAME
+            and metadata.get("name") == atomic_preflight_artifact_name(variant)
             and type(metadata.get("size_in_bytes")) is int
             and metadata["size_in_bytes"] == len(raw)
             and metadata.get("expired") is False
@@ -313,7 +324,8 @@ def read_artifact(archive):
                     "preflight artifact expands beyond its evidence bound")
             by_name[row.filename] = row
         require("prepare.json" in by_name and "inspect.json" in by_name
-                and not {"independent-check.json", "preflight.lock.json"}
+                and not {"independent-check.json", "preflight.lock.json",
+                         "preflight-nvidia.lock.json"}
                 & set(by_name),
                 "preflight artifact is missing reports or contains selector output")
         required = {}
@@ -400,13 +412,14 @@ def _git_blob(root, commit, relative):
     return raw
 
 
-def _reconciler_data_paths(inputs, release_raw):
+def _reconciler_data_paths(inputs, release_raw, variant):
     """Return every data path consumed through the reconciler snapshot root."""
+    variant = require_variant(variant)
     lock = unique_json(inputs["image/desktop-images.lock.json"])
     pins = unique_json(inputs["image/base-images.json"])
     release = unique_json(release_raw)
     try:
-        selected = lock["images"]["generic"]
+        selected = lock["images"][variant]
         run_id = selected["run_id"]
         key_paths = {release["public_key"]}
         key_paths.update(
@@ -438,8 +451,9 @@ def _recheck_reconciler_context(root, head, snapshots):
             "reconciler HEAD or worktree changed while validating")
 
 
-def _reconciler_context(root):
+def _reconciler_context(root, variant):
     """Bind the clean committed validator and reconciliation input bytes."""
+    variant = require_variant(variant)
     root = Path(root).resolve(strict=True)
     top = Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
     require(top == root, "reconciler root is not the Git worktree root")
@@ -459,7 +473,7 @@ def _reconciler_context(root):
         for relative in RECONCILIATION_INPUT_PATHS
     }
     for relative in _reconciler_data_paths(
-            inputs, snapshots["image/release-trust.json"]):
+            inputs, snapshots["image/release-trust.json"], variant):
         snapshots[relative] = _git_blob(root, head, relative)
     _recheck_reconciler_context(root, head, snapshots)
     validators = {
@@ -480,9 +494,9 @@ def _reconciler_context(root):
     return identity, inputs, snapshots
 
 
-def reconciler_identity(root):
+def reconciler_identity(root, variant):
     """Return the identity of the clean, committed candidate reconciler."""
-    identity, _inputs, _snapshots = _reconciler_context(root)
+    identity, _inputs, _snapshots = _reconciler_context(root, variant)
     return identity
 
 
@@ -638,7 +652,7 @@ def _snapshot_worker(root, request, response_path):
                 and set(request) == {
                     "api_responses", "archive_path", "now",
                     "repository_root", "run_id", "source_commit",
-                    "source_ref"}
+                    "source_ref", "variant"}
                 and isinstance(request["api_responses"], dict)
                 and set(request["api_responses"])
                 == {"artifact", "jobs", "run"}
@@ -663,13 +677,15 @@ def _snapshot_worker(root, request, response_path):
             name: _snapshot_api_response(encoded, name + " API response")
             for name, encoded in request["api_responses"].items()
         }
-        reconciler, inputs, snapshots = _reconciler_context(repository_root)
+        variant = require_variant(request["variant"])
+        reconciler, inputs, snapshots = _reconciler_context(
+            repository_root, variant)
         _verify_materialized_snapshot(root, snapshots)
         candidate = _build_candidate_from_context(
             repository_root, root, reconciler, inputs, snapshots,
             api["run"], api["jobs"], api["artifact"], archive_path,
             request["run_id"], request["source_commit"],
-            request["source_ref"], when)
+            request["source_ref"], variant, when)
         _verify_materialized_snapshot(root, snapshots)
         response = {
             "ok": True,
@@ -832,6 +848,7 @@ def _events(final):
 
 
 def _independent_check(readiness, selected, current_lock, reports, metadata):
+    variant = require_variant(readiness.get("variant"))
     inspect_final = reports["inspect"]["cgroup_final"]
     events = _events(inspect_final)
     return {
@@ -840,7 +857,7 @@ def _independent_check(readiness, selected, current_lock, reports, metadata):
         "workflow_run": readiness["preflight_run"],
         "workflow": WORKFLOW,
         "source_commit": readiness["source_commit"],
-        "variant": "generic",
+        "variant": variant,
         "image_source_commit": selected["tested_commit"],
         "manifest_digest": readiness["manifest_digest"],
         "desktop_images_lock_sha256": current_lock,
@@ -856,7 +873,7 @@ def _independent_check(readiness, selected, current_lock, reports, metadata):
             "expires_at": metadata["expires_at"],
         },
         "development_image_artifact": selected["artifact"],
-        "checks": RETAINED_RECONCILIATION_CHECKS,
+        "checks": retained_reconciliation_checks(variant),
         "resource_observation": {
             "prepare_memory_peak_bytes": int(
                 reports["prepare"]["cgroup_final"]["memory.peak"]),
@@ -869,8 +886,7 @@ def _independent_check(readiness, selected, current_lock, reports, metadata):
         },
         "os_qualified": False,
         "release_qualified": False,
-        "scope": ("Exact generic development-image preflight; no installation, "
-                  "boot, update, NVIDIA, desktop or release qualification"),
+        "scope": preflight_scope(variant),
     }
 
 
@@ -890,8 +906,9 @@ def _api_response(response, description):
 def _build_candidate_from_context(
         repository_root, validation_root, reconciler, inputs, snapshots,
         run_response, jobs_response, artifact_response, archive, run_id,
-        source_commit, source_ref, now=None):
+        source_commit, source_ref, variant, now=None):
     """Validate every candidate input with the captured worker code."""
+    variant = require_variant(variant)
     repository_root = Path(repository_root).resolve(strict=True)
     validation_root = Path(validation_root).resolve(strict=True)
     producer = _producer_identity(repository_root, source_commit, inputs)
@@ -911,15 +928,15 @@ def _build_candidate_from_context(
         run_value, run_id, source_commit, source_ref)
     job = validate_jobs(jobs_value, run)
     metadata = artifact_value
-    archive = validate_artifact(metadata, archive, run, now)
+    archive = validate_artifact(metadata, archive, run, variant, now)
     report_raw, archive_audit = read_artifact(archive)
     reports = {name: unique_json(raw) for name, raw in report_raw.items()}
 
     lock_raw = inputs["image/desktop-images.lock.json"]
     lock = unique_json(lock_raw)
     pins = unique_json(inputs["image/base-images.json"])
-    selected = lock["images"]["generic"]
-    manifest = require_desktop_image(lock, pins, "generic")
+    selected = lock["images"][variant]
+    manifest = require_desktop_image(lock, pins, variant)
     image_expires = _utc(selected.get("expires_at"), "development image expiry")
     current = datetime.now(timezone.utc) if now is None else now
     require(image_expires > current.astimezone(timezone.utc),
@@ -927,7 +944,7 @@ def _build_candidate_from_context(
 
     readiness = {
         "schema": 1,
-        "variant": "generic",
+        "variant": variant,
         "preflight_run": run_id,
         "repository_id": REPOSITORY["id"],
         "evidence_artifact_id": metadata["id"],
@@ -948,7 +965,7 @@ def _build_candidate_from_context(
     independent_raw = (json.dumps(independent, indent=2) + "\n").encode()
     readiness["independent_check_sha256"] = digest_bytes(independent_raw)
     candidate_bytes = {**report_raw, "independent_check": independent_raw}
-    expected = expected_inputs(validation_root, lock, pins, "generic")
+    expected = expected_inputs(validation_root, lock, pins, variant)
     validated = validate_retained_preflight(
         validation_root, readiness, selected, manifest, expected,
         candidate_bytes)
@@ -1035,10 +1052,11 @@ def _api_bytes_for_snapshot(response, description):
 
 
 def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
-                    source_ref, now=None):
+                    source_ref, variant, now=None):
     """Build only through the clean target checkout's captured code snapshot."""
+    variant = require_variant(variant)
     root = Path(root).resolve(strict=True)
-    reconciler, inputs, snapshots = _reconciler_context(root)
+    reconciler, inputs, snapshots = _reconciler_context(root, variant)
     archive_path = Path(os.path.abspath(os.fspath(archive)))
     when = None
     if now is not None:
@@ -1058,6 +1076,7 @@ def build_candidate(root, run, jobs, metadata, archive, run_id, source_commit,
         "run_id": run_id,
         "source_commit": source_commit,
         "source_ref": source_ref,
+        "variant": variant,
     }
     with tempfile.TemporaryDirectory(
             prefix="symbi-preflight-reconciler-") as temporary:
@@ -1340,8 +1359,9 @@ def write_candidate(destination, candidate):
             os.close(reports)
         atomic = _mkdirs_at(stage, ("image", "atomic"))
         try:
+            variant = require_variant(candidate["readiness"].get("variant"))
             _write_new_at(
-                atomic, "preflight.lock.json",
+                atomic, preflight_lock_path(Path("."), variant).name,
                 (json.dumps(candidate["readiness"], indent=2)
                  + "\n").encode())
         finally:
@@ -1391,6 +1411,8 @@ def main(argv=None):
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--source-ref", required=True)
+    parser.add_argument("--variant", choices=("generic", "nvidia"),
+                        required=True)
     parser.add_argument("--run-metadata", type=Path, required=True)
     parser.add_argument("--jobs-metadata", type=Path, required=True)
     parser.add_argument("--artifact-metadata", type=Path, required=True)
@@ -1407,12 +1429,13 @@ def main(argv=None):
             _read_direct_file(
                 args.artifact_metadata, MAX_API_BYTES, "GitHub API response"),
             args.artifact_zip, args.run_id,
-            args.source_commit, args.source_ref)
+            args.source_commit, args.source_ref, variant=args.variant)
         destination = write_candidate(args.output, candidate)
         print(json.dumps({
             "candidate": str(destination),
             "preflight_run": candidate["readiness"]["preflight_run"],
             "source_commit": candidate["readiness"]["source_commit"],
+            "variant": candidate["readiness"]["variant"],
             "selected": False,
             "os_qualified": False,
             "release_qualified": False,

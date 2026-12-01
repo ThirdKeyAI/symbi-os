@@ -14,6 +14,10 @@ umask 077
   echo 'Derived container image transfer requires exact hosted run identity.' >&2
   exit 1
 }
+case "${SYMBI_IMAGE_VARIANT:-}" in
+  generic|nvidia) ;;
+  *) echo 'Derived container image transfer requires an exact image variant.' >&2; exit 1 ;;
+esac
 github_token=${SYMBI_GITHUB_TOKEN:?Derived container image transfer requires the Actions token.}
 unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
 
@@ -26,7 +30,7 @@ cache="$root/.cache"
 
 set +e
 values_output=$(PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.native_image_inputs \
-  --root "$root" pre-transfer)
+  --root "$root" --variant "$SYMBI_IMAGE_VARIANT" pre-transfer)
 status=$?
 set -e
 (( status == 0 )) || exit "$status"
@@ -34,7 +38,8 @@ readarray -t values <<< "$values_output"
 unset values_output
 if (( ${#values[@]} != 5 )); then
   PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.native_image_inputs \
-    --root "$root" record-transfer-failure --stage selection-output --exit-code 1 || true
+    --root "$root" --variant "$SYMBI_IMAGE_VARIANT" \
+    record-transfer-failure --stage selection-output --exit-code 1 || true
   exit 1
 fi
 
@@ -42,7 +47,8 @@ record_failure() {
   local stage=$1
   local code=$2
   PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.native_image_inputs \
-    --root "$root" record-transfer-failure --stage "$stage" --exit-code "$code" || true
+    --root "$root" --variant "$SYMBI_IMAGE_VARIANT" \
+    record-transfer-failure --stage "$stage" --exit-code "$code" || true
   exit "$code"
 }
 
@@ -89,7 +95,7 @@ download artifact-metadata 30 \
 
 set +e
 PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.native_image_inputs \
-  --root "$root" record-transfer-metadata
+  --root "$root" --variant "$SYMBI_IMAGE_VARIANT" record-transfer-metadata
 status=$?
 set -e
 (( status == 0 )) || exit "$status"
@@ -101,7 +107,7 @@ download artifact-download 1200 \
 
 set +e
 PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.native_image_inputs \
-  --root "$root" record-transfer-complete
+  --root "$root" --variant "$SYMBI_IMAGE_VARIANT" record-transfer-complete
 status=$?
 set -e
 (( status == 0 )) || exit "$status"

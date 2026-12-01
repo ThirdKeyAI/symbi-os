@@ -3,7 +3,8 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || {
   echo 'Atomic installation and boot require a disposable GitHub-hosted runner.' >&2; exit 1;
 }
-[[ "${SYMBI_IMAGE_VARIANT:-}" == generic && "${SYMBI_QUALIFICATION:-}" == update ]] || exit 2
+[[ "${SYMBI_IMAGE_VARIANT:-}" == generic || "${SYMBI_IMAGE_VARIANT:-}" == nvidia ]] || exit 2
+[[ "${SYMBI_QUALIFICATION:-}" == update ]] || exit 2
 root=$(git rev-parse --show-toplevel)
 evidence="$root/.cache/atomic-disk-evidence"
 evidence_dirs=(
@@ -43,7 +44,7 @@ sudo systemd-run --unit="$unit" --wait --pipe --working-directory="$root" \
   --property=Delegate=yes --property=DelegateSubgroup=supervisor --property=KillMode=control-group \
   /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted "GITHUB_SHA=$GITHUB_SHA" \
-  SYMBI_IMAGE_VARIANT=generic SYMBI_QUALIFICATION=update PYTHONDONTWRITEBYTECODE=1 \
+  "SYMBI_IMAGE_VARIANT=$SYMBI_IMAGE_VARIANT" SYMBI_QUALIFICATION=update PYTHONDONTWRITEBYTECODE=1 \
   python3 -m image.atomic.hosted 2>&1 | tee "$evidence/hosted.log"
 status=${PIPESTATUS[0]}
 set -e

@@ -154,6 +154,7 @@ class HostedLandlock(unittest.TestCase):
 
     def expected(self):
         return {
+            "variant": "generic",
             "nonce": "a" * 32,
             "source_revision": "b" * 40,
             "binary_sha256": "c" * 64,
@@ -168,6 +169,7 @@ class HostedLandlock(unittest.TestCase):
         compressed = zlib.compress(content, level=9)
         return {
             "schema": 1,
+            "variant": expected["variant"],
             "passed": True,
             "qualified": True,
             "guest_booted": True,
@@ -225,6 +227,37 @@ class HostedLandlock(unittest.TestCase):
         expected = self.expected()
         return build_bindings(expected, "f" * 64, "1" * 64,
                               "2" * 64, "3" * 64)
+
+    def test_relay_expected_schema_binds_the_exact_variant(self):
+        expected = {
+            "schema": 1,
+            **self.expected(),
+            "minimum_landlock_abi": 6,
+        }
+        expected["source_disk"] = {
+            "bytes": 2 * 1024**3,
+            "sha256": "9" * 64,
+            **expected["source_disk"],
+        }
+        raw = (json.dumps(expected, sort_keys=True) + "\n").encode()
+        credentials = [raw, b"runner\n", b"driver\n", b"validator\n"]
+        with mock.patch.object(
+                report_relay, "_read_credential", side_effect=credentials):
+            bindings = report_relay.load_bindings(
+                Path("expected"), Path("runner"), Path("driver"),
+                Path("validator"))
+        self.assertEqual(bindings["base"]["variant"], "generic")
+
+        expected.pop("variant")
+        raw = (json.dumps(expected, sort_keys=True) + "\n").encode()
+        credentials = [raw, b"runner\n", b"driver\n", b"validator\n"]
+        with mock.patch.object(
+                report_relay, "_read_credential", side_effect=credentials), \
+                self.assertRaisesRegex(
+                    ValueError, "qualification expectation schema differs"):
+            report_relay.load_bindings(
+                Path("expected"), Path("runner"), Path("driver"),
+                Path("validator"))
 
     def outer_runtime_driver_hashes(self):
         names = (
@@ -961,6 +994,7 @@ class HostedLandlock(unittest.TestCase):
             "symbi-landlock.py", "--source", "/unreachable/source",
             "--binary", "/unreachable/symbi", "--expected-revision", "B" * 40,
             "--expected-binary-sha256", "c" * 64,
+            "--variant", "generic",
             "--image-ref", "ghcr.io/thirdkeyai/symbiont-os@sha256:" + "d" * 64,
             "--expected-abi", "6", "--bootc-status-trigger",
             "/run/symbi-qualification/status.request", "--output", "/unreachable/output",
@@ -1028,7 +1062,7 @@ class HostedLandlock(unittest.TestCase):
         if not __debug__:
             with self.assertRaisesRegex(ValueError,
                                         "Python assertions must remain enabled"):
-                landlock_driver.host_details()
+                landlock_driver.host_details("generic")
             return
 
         def inspect_host(cpu_count=2, system="Linux", machine="x86_64",
@@ -1085,7 +1119,7 @@ class HostedLandlock(unittest.TestCase):
                     mock.patch.object(landlock_driver.subprocess, "run",
                                       side_effect=run):
                 try:
-                    return landlock_driver.host_details()
+                    return landlock_driver.host_details("generic")
                 finally:
                     if system == "Linux" and machine == "x86_64" and euid != 0 \
                             and release == landlock_driver.EXPECTED_OS_RELEASE \

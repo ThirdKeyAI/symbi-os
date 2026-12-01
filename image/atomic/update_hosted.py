@@ -27,6 +27,7 @@ from image.atomic.update_boot import (MAX_COLLECTOR_DIAGNOSTIC, MAX_QEMU_LOG,
                                       validate_transition_failure_report)
 from image.atomic.update_process import TIMEOUT_SECONDS
 from image.boot.inputs import unpack_desktop_image
+from image.variants import require_variant, update_base_lock_path
 
 
 MAX_SOURCE_BYTES = 13 * 1024**3
@@ -607,10 +608,11 @@ def _retained_predecessor_controller(config, selected, reports):
         preflight = config["preflight"]
         inspect = reports["inspect"]
         prepare = reports["prepare"]
+        variant = require_variant(config.get("variant"))
         common = {
             "source_commit": preflight["source_commit"],
             "image_source_commit": selected["tested_commit"],
-            "variant": "generic",
+            "variant": variant,
             "base": manifest["base"],
         }
         for phase, report in reports.items():
@@ -676,14 +678,17 @@ def require_matching_update_controllers(predecessor, current):
     return predecessor
 
 
-def unpack_update_predecessor(archive, config, pins, current, destination):
+def unpack_update_predecessor(archive, config, pins, current, destination,
+                              variant=None):
     """Carry the one reviewed producer-less predecessor through ZIP intake."""
-    selected = require_update_base(config, pins, current)
+    variant = require_variant(
+        config.get("variant") if variant is None else variant)
+    selected = require_update_base(config, pins, current, variant)
     wrapper = {"schema": 1, "os_qualified": False,
                "signature_qualified": False,
-               "images": {"generic": selected}}
+               "images": {variant: selected}}
     manifest = unpack_desktop_image(
-        archive, wrapper, pins, "generic", destination,
+        archive, wrapper, pins, variant, destination,
         allow_legacy_producer=True)
     if manifest != selected["manifest"]:
         raise ValueError("unpacked predecessor manifest differs from its lock")
@@ -693,9 +698,10 @@ def unpack_update_predecessor(archive, config, pins, current, destination):
 def run_update(root, group, podman, image_id, storage, containers, run, pins,
                current_lock, current_digest, current_source, current_signing,
                current_authentication, release_policy, release_policy_bytes,
-               current_controller):
+               current_controller, variant):
     """Install the retained predecessor, switch to current, then boot rollback."""
     root, storage = Path(root), Path(storage)
+    variant = require_variant(variant)
     evidence = root / ".cache/atomic-update-evidence"
     evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
     record = {"schema": 1, "passed": False, "guest_booted": False,
@@ -703,8 +709,8 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
               "scope": "Disposable exact predecessor, fixture-signed update and booted rollback"}
     output = None
     try:
-        config = unique_json((root / "image/atomic/update-base.lock.json").read_bytes())
-        selected = require_update_base(config, pins, current_lock)
+        config = unique_json(update_base_lock_path(root, variant).read_bytes())
+        selected = require_update_base(config, pins, current_lock, variant)
         controller, retained_reports = load_retained_predecessor_controller(
             root, config, selected)
         old_original_policy_sha256 = retained_reports["inspect"][
@@ -725,7 +731,7 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
         old_inputs = storage / "update-old-inputs"
         archive_zip = root / ".cache/atomic-update-image.zip"
         unpacked = unpack_update_predecessor(
-            archive_zip, config, pins, current_lock, old_inputs)
+            archive_zip, config, pins, current_lock, old_inputs, variant)
         if unpacked != selected:
             raise ValueError("predecessor selection changed during ZIP intake")
         archive_zip.unlink()
@@ -873,7 +879,7 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
         configuration = {
             "schema": 1,
             "predecessor": config,
-            "successor": current_lock["images"]["generic"],
+            "successor": current_lock["images"][variant],
             "guest_expected": expected,
             "release_policy_sha256": policy_hash,
         }

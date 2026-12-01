@@ -16,6 +16,10 @@ set -euo pipefail
   echo 'Derived container image intake requires exact hosted run identity.' >&2
   exit 1
 }
+case "${SYMBI_IMAGE_VARIANT:-}" in
+  generic|nvidia) ;;
+  *) echo 'Derived container image intake requires an exact image variant.' >&2; exit 1 ;;
+esac
 
 root=$(git rev-parse --show-toplevel)
 unit="symbi-container-input-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -30,7 +34,9 @@ sudo systemd-run --unit="$unit" --remain-after-exit \
   GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
   "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" "GITHUB_SHA=$GITHUB_SHA" \
   "GITHUB_RUN_ID=$GITHUB_RUN_ID" "GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT" \
-  PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.native_image_inputs --root "$root" consume \
+  "SYMBI_IMAGE_VARIANT=$SYMBI_IMAGE_VARIANT" \
+  PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.native_image_inputs \
+  --root "$root" --variant "$SYMBI_IMAGE_VARIANT" consume \
   --bundle "$root/.cache/container-runtime-development-image.zip" \
   --run-metadata "$root/.cache/container-runtime-image-run.json" \
   --artifact-metadata "$root/.cache/container-runtime-image-artifact.json" \
@@ -77,7 +83,8 @@ set -e
 if (( show_status != 0 )); then
   status=1
 elif ! PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.native_image_inputs \
-    --root "$root" validate-unit-result --result "$evidence/systemd-result.txt"; then
+    --root "$root" --variant "$SYMBI_IMAGE_VARIANT" \
+    validate-unit-result --result "$evidence/systemd-result.txt"; then
   status=1
 fi
 sudo systemctl stop "$unit" >/dev/null 2>&1 || status=1

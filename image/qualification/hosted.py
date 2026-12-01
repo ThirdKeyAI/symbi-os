@@ -22,6 +22,7 @@ from image.qualification.landlock import (REQUIRED_CASES, validate_deployment,
 from image.qualification.report_relay import (MAX_ARTIFACT_BYTES,
                                               MAX_REPORT_BYTES)
 from image.qualification.vertical_slice import validate_vertical_slice
+from image.variants import release_repository, require_variant
 
 
 SOURCE_DISK_BYTES = 2 * 1024**3
@@ -375,7 +376,7 @@ def _runtime_driver_hashes(source):
     return {name: sha256(scripts / name) for name in sorted(RUNTIME_DRIVER_FILES)}
 
 
-def _parse_os_release(raw):
+def _parse_os_release(raw, variant):
     if not isinstance(raw, str) or not 0 < len(raw.encode()) <= 128 * 1024:
         raise ValueError("platform OS release evidence differs")
     release = {}
@@ -396,7 +397,7 @@ def _parse_os_release(raw):
         if len(values) != 1:
             raise ValueError("platform OS release evidence differs")
         release[name] = values[0]
-    validate_os_release(release)
+    validate_os_release(release, variant)
     return release
 
 
@@ -527,7 +528,7 @@ def _validate_public_landlock_reports(expanded, expected, runtime_hashes, abi):
     if (platform.get("driver_sha256") != runtime_hashes["test-landlock-platform.py"]
             or platform.get("machine") != "x86_64"):
         raise ValueError("platform driver or architecture differs")
-    _parse_os_release(platform.get("distribution"))
+    _parse_os_release(platform.get("distribution"), expected["variant"])
     if release.get("driver_sha256") != runtime_hashes["test-landlock-release.py"]:
         raise ValueError("release driver differs from pinned source")
     rows = release.get("cases")
@@ -584,7 +585,7 @@ def validate_landlock_controller_result(exit_code, output, expected,
     """Independently derive qualification from the bound controller evidence."""
     if type(exit_code) is not int or exit_code != 0:
         raise ValueError("hosted Landlock controller did not exit successfully")
-    expected_keys = {"schema", "nonce", "source_revision", "source_manifest_sha256",
+    expected_keys = {"schema", "variant", "nonce", "source_revision", "source_manifest_sha256",
                      "binary_sha256", "image_ref", "minimum_landlock_abi", "source_disk"}
     if not isinstance(expected, dict) or set(expected) != expected_keys:
         raise ValueError("hosted Landlock expectation schema differs")
@@ -784,7 +785,9 @@ def run_landlock(root, group, podman, image_id, atomic_disk, storage, containers
     root = Path(root)
     evidence = root / ".cache/landlock-qualification-evidence"
     evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
-    result = {"schema": 1, "passed": False, "qualified": False,
+    variant = require_variant(atomic_record.get("variant"))
+    result = {"schema": 1, "card": "P0-04", "passed": False,
+              "qualified": False, "variant": variant,
               "source_commit": os.environ["GITHUB_SHA"],
               "image_source_commit": atomic_record["image_source_commit"],
               "scope": "Offline Landlock qualification on the exact installed development image"}
@@ -800,14 +803,18 @@ def run_landlock(root, group, podman, image_id, atomic_disk, storage, containers
         if (runtime.get("source_revision") != pin or runtime.get("qualified") is not False
                 or payload.get("sha256") != binary_hash):
             raise ValueError("installed runtime and hosted source bindings differ")
-        image_ref = "ghcr.io/thirdkeyai/symbiont-os@" + atomic_expected["manifest_digest"]
+        release_trust = unique_json(
+            (root / "image/release-trust.json").read_bytes())
+        image_ref = (release_repository(release_trust, variant) + "@"
+                     + atomic_expected["manifest_digest"])
         inputs = storage / "landlock-input"
         inputs.mkdir(mode=0o755)
         files = QUALIFICATION_FILES
         for name, relative in files.items():
             shutil.copyfile(root / relative, inputs / name)
             (inputs / name).chmod(0o644)
-        expected = {"schema": 1, "nonce": uuid.uuid4().hex, "source_revision": pin,
+        expected = {"schema": 1, "variant": variant,
+                    "nonce": uuid.uuid4().hex, "source_revision": pin,
                     "source_manifest_sha256": source_disk["source_manifest_sha256"],
                     "binary_sha256": binary_hash, "image_ref": image_ref,
                     "minimum_landlock_abi": 6, "source_disk": {key: source_disk[key]

@@ -18,6 +18,8 @@ from image.container.package_inventory import inventory_digest
 from image.launcher.probes.bounded_process import run_bounded
 from image.qualification.container_hosted import load_authenticated_runsc, validate_fedora_contract
 from image.toolchain.reuse import unique_json as parse_json
+from image.variants import (require_variant, runtime_archive_name,
+                            runtime_candidates_lock_path)
 
 
 LIMITS = {"memory.max": "4294967296", "memory.swap.max": "0",
@@ -208,6 +210,7 @@ def main():
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         raise SystemExit("Use the disposable hosted runtime-image build unit")
     root = Path.cwd().resolve()
+    variant = require_variant(os.environ.get("SYMBI_IMAGE_VARIANT"))
     process = Path("/sys/fs/cgroup") / Path(
         Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
     group = process.parent
@@ -222,6 +225,7 @@ def main():
     prepared = unique_json(evidence / "prepare.json")
     record = {"schema": 1, "phase": "build", "passed": False, "installed": False,
               "qualified": False, "os_qualified": False, "release_qualified": False,
+              "variant": variant,
               "source_commit": os.environ["GITHUB_SHA"], "limits": limits,
               "commands": [], "containers": {},
               "scope": "Offline derived development image assembly and read-only inspection; native containment qualification remains open"}
@@ -249,6 +253,7 @@ def main():
     probe_name = None
     try:
         require(prepared.get("passed") is True and prepared.get("phase") == "prepare"
+                and prepared.get("variant") == variant
                 and prepared.get("source_commit") == record["source_commit"]
                 and prepared.get("installed") is False and prepared.get("qualified") is False
                 and prepared.get("os_qualified") is False and prepared.get("release_qualified") is False,
@@ -261,13 +266,13 @@ def main():
                 "prepared runtime-image inputs changed")
         images = unique_json(root / "image/desktop-images.lock.json")
         pins = unique_json(root / "image/base-images.json")
-        source_manifest = require_desktop_image(images, pins, "generic")
-        source = images["images"]["generic"]
+        source_manifest = require_desktop_image(images, pins, variant)
+        source = images["images"][variant]
         require(prepared["source_image"] == {
             "tested_commit": source["tested_commit"], "manifest_sha256": source["manifest_sha256"],
             "artifact": source["artifact"], "manifest": source_manifest,
             "producer": unique_json(
-                root / "image/container/fedora-runtime-candidates.lock.json")["source_image_producer"]},
+                runtime_candidates_lock_path(root, variant))["source_image_producer"]},
             "prepared source image binding changed")
         source_archive = inputs_root / "source-image" / source_manifest["archive"]["name"]
         require(source_archive.is_file() and not source_archive.is_symlink()
@@ -433,18 +438,21 @@ def main():
                 "read-only candidate image inspection failed")
         record["inspection"] = probe
 
-        lock = unique_json(root / "image/container/fedora-runtime-candidates.lock.json")
-        validate_selection(root, lock)
-        require_current_source_image(root, lock)
+        lock = unique_json(runtime_candidates_lock_path(root, variant))
+        validate_selection(root, lock, variant=variant)
+        require_current_source_image(root, lock, variant=variant)
         summary = prepared["discovery"]["summary"]
         runsc = load_authenticated_runsc(root)
-        contract = build_contract(root, lock, summary, install_manifest["packages"], install, runsc)
-        validate_fedora_contract(contract, runsc, root, source["tested_commit"])
+        contract = build_contract(
+            root, lock, summary, install_manifest["packages"], install, runsc,
+            variant=variant)
+        validate_fedora_contract(
+            contract, runsc, root, source["tested_commit"], variant)
         contract_path = outputs / "fedora-runtime.lock.json"
         contract_path.write_text(json.dumps(contract, indent=2) + "\n")
         record["contract_sha256"] = digest(contract_path)
 
-        archive = outputs / "symbi-container-runtime-generic.oci.tar"
+        archive = outputs / runtime_archive_name(variant).removesuffix(".gz")
         run("save-candidate-image", podman + ["save", "--format=oci-archive", "--output",
             str(archive), candidate_id], 1200)
         run("compress-candidate-image", ["gzip", "--no-name", "-1", str(archive)], 1200)
@@ -455,7 +463,7 @@ def main():
         manifest = {
             "schema": 1, "built": True, "installed": True, "qualified": False,
             "os_qualified": False, "release_qualified": False,
-            "signature_qualified": False, "variant": "generic",
+            "signature_qualified": False, "variant": variant,
             "source_commit": record["source_commit"], "source_image_commit": source["tested_commit"],
             "source_image_id": source_id, "archive": candidate_archive,
             "contract_sha256": record["contract_sha256"],
