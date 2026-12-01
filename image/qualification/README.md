@@ -142,19 +142,17 @@ separately, re-verifies the retained signed gVisor Debian repository metadata
 offline, and binds the complete package inventory plus the shared P0-04 fixed
 status-service inputs.
 
-The gate currently has one stale derived-image selector and one explicit pending
-fixture selector. `image/container/fedora-runtime-image.lock.json` retains exact
-producer run `46292257160` and artifact `15323245709`, but binds them to
-predecessor desktop run `46264979084`. Schema-2 validation compares every source
-identity with current desktop run `46297906894` before capacity observation or
-artifact API/download work, so the record is explicitly stale and unselected.
-`image/container/native-fixture-image.lock.json` contains no invented offline
-fixture OCI identity. The latter is bound
-to the reviewed merge, tree and all three driver hashes. When selected, a
-separate intake authenticates producer and artifact metadata, exact outer and
-inner bytes, and the bounded manifest, then verifies manifest-derived image
-identity against the OCI. Producer and consumer commits are independent exact
-identities. Preflight cannot pass until that reviewed artifact is preserved.
+The gate currently has a pending derived-image selector and a selected,
+unqualified native-fixture selector. A fresh Fedora package discovery supersedes
+the stale runtime-image attempt; the derived runtime still must be produced,
+reviewed and selected. `image/container/native-fixture-image.lock.json` binds
+successful producer run `46547608569`, retained artifact `15438833920`, the
+reviewed source merge, tree, all three driver hashes, and exact manifest and
+archive identities. Its separate intake authenticates producer and artifact
+metadata, exact outer and inner bytes, and the bounded manifest, then verifies
+manifest-derived image identity against the OCI. Producer and consumer commits
+are independent exact identities. Selection alone leaves every qualification
+claim false; preflight remains closed until the derived runtime is selected.
 The separate runtime producer generates
 the derived OCI and `fedora-runtime.lock.json`; that generated contract retains
 the full resolved RPM closure using the fields the discovery job actually

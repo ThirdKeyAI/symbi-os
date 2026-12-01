@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from image.container import native_fixture_inputs
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -209,7 +211,19 @@ class FedoraContainerController(unittest.TestCase):
                 candidate, identity, ROOT, selected_image["tested_commit"])
 
     def test_preflight_stays_unqualified_and_hash_binds_shared_boot_status_inputs(self):
-        with mock.patch(
+        selector_path = ROOT / "image/container/native-fixture-image.lock.json"
+        selector = json.loads(selector_path.read_text())
+        fixture_image = {
+            "ready": True,
+            "blocker": None,
+            "selector_sha256": self.module.sha256(selector_path),
+            "selector": selector,
+            "manifest": {"archive": selector["manifest"]["archive"]},
+            "image": {"image_id": "sha256:" + "3" * 64},
+        }
+        with mock.patch.object(
+                self.module, "load_native_fixture_image",
+                return_value=fixture_image), mock.patch(
                 "image.container.native_image_inputs.validate_consumed_candidate",
                 return_value={
                     "ready": False,
@@ -228,9 +242,13 @@ class FedoraContainerController(unittest.TestCase):
         self.assertFalse(result["escape_suite_qualified"])
         self.assertFalse(result["review_complete"])
         self.assertIn("pending-container-runtime-native-intake", result["blockers"])
-        self.assertIn("pending-native-fixture-image", result["blockers"])
-        self.assertFalse(result["native_fixture_image_ready"])
+        self.assertNotIn("pending-native-fixture-image", result["blockers"])
+        self.assertTrue(result["native_fixture_image_ready"])
         self.assertEqual(len(result["native_fixture_image_selector_sha256"]), 64)
+        self.assertEqual(
+            result["native_fixture_image"]["producer"]["run_id"], 46547608569)
+        self.assertEqual(
+            result["native_fixture_image"]["artifact"]["id"], 15438833920)
         self.assertEqual(set(result["shared_boot_status_inputs"]),
                          set(self.module.SHARED_BOOT_STATUS_INPUTS))
         self.assertTrue(all(len(value) == 64 for value in result["shared_boot_status_inputs"].values()))
@@ -242,24 +260,43 @@ class FedoraContainerController(unittest.TestCase):
         self.assertEqual(result["fixture_source"]["runtime_source_revision"],
                          "deddb9e997244d2289c217ad76b8fde0e9b0339b")
 
-    def test_native_fixture_selector_is_pending_without_invented_identity(self):
+    def test_native_fixture_selector_binds_exact_selected_artifact(self):
         source = self.module.load_fixture_pin(ROOT)
-        selected = self.module.load_native_fixture_image(ROOT, "1" * 40, source)
-        self.assertFalse(selected["ready"])
-        self.assertEqual(selected["blocker"], "pending-native-fixture-image")
-        self.assertEqual(len(selected["selector_sha256"]), 64)
+        selector = json.loads(
+            (ROOT / "image/container/native-fixture-image.lock.json").read_text())
+        expected_source = {
+            key: source[key] for key in ("revision", "tree", "drivers")}
+        self.assertEqual(
+            native_fixture_inputs.validate_selection(selector, expected_source),
+            {"ready": True, "blocker": None},
+        )
+        self.assertEqual(selector["producer"]["run_id"], 46547608569)
+        self.assertEqual(selector["producer"]["head_sha"],
+                         "83f34b964f487d902a9484208f78063afa0567e0")
+        self.assertEqual(selector["artifact"]["id"], 15438833920)
+        self.assertEqual(selector["artifact"]["sha256"],
+                         "ea28d190b01e036531e2712ac8e9ef73892d41f48009087705547467c42d0570")
+        self.assertEqual(selector["manifest"]["sha256"],
+                         "815f8d57c1d79c2730b368f72ef09902a7287b20605177f0541e097396e3dd4d")
+        self.assertEqual(selector["manifest"]["archive"]["sha256"],
+                         "5b86642ac618cd762963804badcd71cbae14d214c689c75ae7cc7fab889c9011")
+        for field in (
+                "qualified", "container_qualified", "os_qualified",
+                "release_qualified", "signature_qualified"):
+            self.assertFalse(selector[field])
 
-    def test_native_fixture_selector_rejects_fabricated_pending_fields(self):
+    def test_native_fixture_selector_rejects_changed_selected_fields(self):
         source = self.module.load_fixture_pin(ROOT)
         original = json.loads(
             (ROOT / "image/container/native-fixture-image.lock.json").read_text())
         changes = [
-            ("selected", True),
+            ("state", "pending"),
+            ("selected", False),
             ("qualified", True),
             ("container_qualified", True),
             ("signature_qualified", True),
-            ("workflow", {**original["workflow"], "id": 1}),
-            ("producer", {**original["producer"], "run_id": 1}),
+            ("workflow", {**original["workflow"], "id": original["workflow"]["id"] + 1}),
+            ("producer", {**original["producer"], "run_id": original["producer"]["run_id"] + 1}),
             ("manifest", {**original["manifest"], "sha256": "0" * 64}),
             ("fixture_source", {**original["fixture_source"], "tree": "0" * 40}),
             ("scope", "ready"),

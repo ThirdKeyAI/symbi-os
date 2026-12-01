@@ -169,13 +169,15 @@ a development input. A separate selected Fedora runtime lock and native evidence
 are still required before product use.
 
 `image/container/native-fixture-image.lock.json` is the independent offline OCI
-selector for those reviewed drivers. It is intentionally pending: producer run,
-artifact, manifest and archive digests are null, and the selector has no image
-identity fields. A selected intake must authenticate producer and artifact API
-records, exact outer and inner bytes, and a bounded manifest. Image ID and
-repository digest are derived from that manifest and verified against the OCI
-layout. The consumer run is bound separately from the earlier producer commit.
-The existing hosted fixture evidence preserved no OCI, so no digest is inferred.
+selector for those reviewed drivers. It binds successful producer run
+`46547608569`, retained artifact `15438833920`, and the exact manifest and
+archive digests selected through hosted proposal run `46554702777`. Intake
+authenticates producer and artifact API records, exact outer and inner bytes,
+and the bounded manifest. Image ID and repository digest are derived from that
+manifest and verified against the OCI layout. The consumer run is bound
+separately from the earlier producer commit. Selection does not qualify the
+fixture; every containment, OS, signature and release claim remains false until
+native execution and review pass.
 
 ## P0-05 Fedora container candidate inputs
 

@@ -47,15 +47,23 @@ class ContainerSelectorProposalTests(unittest.TestCase):
             },
         }
 
-    def test_both_committed_slots_are_pending_without_qualification(self):
-        for kind in sorted(proposal.KINDS):
-            with self.subTest(kind=kind):
-                selected = proposal.validate_pending(ROOT, kind)
-                self.assertEqual(selected["state"], "pending")
-                self.assertFalse(selected["selected"])
-                for claim in ("qualified", "os_qualified", "release_qualified",
-                              "signature_qualified"):
-                    self.assertFalse(selected[claim])
+    def test_runtime_slot_is_pending_and_selected_fixture_refuses_reproposal(self):
+        runtime = proposal.validate_pending(ROOT, "runtime-image")
+        self.assertEqual(runtime["state"], "pending")
+        self.assertFalse(runtime["selected"])
+        with self.assertRaisesRegex(
+                ValueError, "native-fixture selector is not the reviewed pending slot"):
+            proposal.validate_pending(ROOT, "native-fixture")
+        fixture = json.loads((
+            ROOT / proposal.KINDS["native-fixture"]["lock"]).read_text())
+        self.assertEqual(fixture["state"], "selected")
+        self.assertTrue(fixture["selected"])
+        self.assertEqual(fixture["producer"]["run_id"], 46547608569)
+        self.assertEqual(fixture["artifact"]["id"], 15438833920)
+        for selected in (runtime, fixture):
+            for claim in ("qualified", "os_qualified", "release_qualified",
+                          "signature_qualified"):
+                self.assertFalse(selected[claim])
 
     def test_exact_same_branch_success_and_unique_artifact_are_required(self):
         run = self.run_record()
@@ -123,8 +131,8 @@ class ContainerSelectorProposalTests(unittest.TestCase):
                 proposal.select_artifact(inventory, run, "native-fixture")
 
     def test_metadata_output_is_new_private_and_does_not_follow_links(self):
-        run = self.run_record()
-        artifact = self.artifact_record(run)
+        run = self.run_record(kind="runtime-image")
+        artifact = self.artifact_record(run, kind="runtime-image")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             run_path = root / "run.json"
@@ -134,7 +142,7 @@ class ContainerSelectorProposalTests(unittest.TestCase):
             inventory_path.write_text(json.dumps({
                 "total_count": 1, "artifacts": [artifact]}) + "\n")
             selected, observed_run = proposal.write_artifact_metadata(
-                ROOT, "native-fixture", run_path, inventory_path, output,
+                ROOT, "runtime-image", run_path, inventory_path, output,
                 run["id"], run["head_branch"])
             self.assertEqual(selected, artifact)
             self.assertEqual(observed_run, run)
@@ -142,7 +150,7 @@ class ContainerSelectorProposalTests(unittest.TestCase):
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
             with self.assertRaises(ValueError):
                 proposal.write_artifact_metadata(
-                    ROOT, "native-fixture", run_path, inventory_path, output,
+                    ROOT, "runtime-image", run_path, inventory_path, output,
                     run["id"], run["head_branch"])
             linked = root / "linked"
             outside = root / "outside"

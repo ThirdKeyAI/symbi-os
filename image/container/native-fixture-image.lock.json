@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "state": "pending",
-  "selected": false,
+  "state": "selected",
+  "selected": true,
   "qualified": false,
   "container_qualified": false,
   "os_qualified": false,
@@ -12,23 +12,23 @@
     "full_name": "ThirdKeyAI/symbi-os"
   },
   "workflow": {
-    "id": null,
+    "id": 430851146,
     "path": ".github/workflows/container-fixtures.yml"
   },
   "producer": {
-    "run_id": null,
-    "run_attempt": null,
+    "run_id": 46547608569,
+    "run_attempt": 1,
     "event": "workflow_dispatch",
-    "head_sha": null,
-    "head_branch": null,
-    "status": "pending",
-    "conclusion": null
+    "head_sha": "83f34b964f487d902a9484208f78063afa0567e0",
+    "head_branch": "card/P0-integration-next",
+    "status": "completed",
+    "conclusion": "success"
   },
   "artifact": {
-    "id": null,
+    "id": 15438833920,
     "name": "container-native-fixture-image",
-    "bytes": null,
-    "sha256": null
+    "bytes": 123711528,
+    "sha256": "ea28d190b01e036531e2712ac8e9ef73892d41f48009087705547467c42d0570"
   },
   "fixture_source": {
     "revision": "cd4b34282ade880c8ac3d5136d31ff80cde92794",
@@ -40,11 +40,11 @@
     }
   },
   "manifest": {
-    "sha256": null,
+    "sha256": "815f8d57c1d79c2730b368f72ef09902a7287b20605177f0541e097396e3dd4d",
     "archive": {
       "name": "symbi-native-fixture.oci.tar.gz",
-      "bytes": null,
-      "sha256": null
+      "bytes": 123709385,
+      "sha256": "5b86642ac618cd762963804badcd71cbae14d214c689c75ae7cc7fab889c9011"
     }
   },
   "scope": "Offline native fixture selection; unavailable producer output cannot enter container qualification"

@@ -22,10 +22,28 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def pending_selection_fixture(selected):
+    """Project the immutable selector request into its canonical empty slot."""
+    pending = copy.deepcopy(selected)
+    pending.update(state="pending", selected=False)
+    pending["workflow"]["id"] = None
+    pending["producer"].update(
+        run_id=None, run_attempt=None, head_sha=None, head_branch=None,
+        status="pending", conclusion=None,
+    )
+    pending["artifact"].update(id=None, bytes=None, sha256=None)
+    pending["manifest"].update(
+        sha256=None,
+        archive={"name": inputs.ARCHIVE_NAME, "bytes": None, "sha256": None},
+    )
+    return pending
+
+
 class NativeFixtureInput(unittest.TestCase):
     def setUp(self):
-        self.pending = json.loads(
+        self.selected = json.loads(
             (ROOT / "image/container/native-fixture-image.lock.json").read_text())
+        self.pending = pending_selection_fixture(self.selected)
         self.source = inputs.load_fixture_pin(ROOT)
         self.consumer = {
             "GITHUB_ACTIONS": "true",
@@ -225,19 +243,45 @@ class NativeFixtureInput(unittest.TestCase):
         shutil.copyfile(bundle, cache / "container-native-fixture-image.zip")
         return cache
 
-    def test_pending_slot_has_no_producer_artifact_manifest_or_image_identity(self):
-        status = inputs.validate_selection(self.pending, self.source)
-        self.assertFalse(status["ready"])
-        self.assertEqual(status["blocker"], "pending-native-fixture-image")
-        self.assertFalse(self.pending["qualified"])
-        self.assertFalse(self.pending["container_qualified"])
-        self.assertFalse(self.pending["os_qualified"])
-        self.assertFalse(self.pending["release_qualified"])
-        self.assertFalse(self.pending["signature_qualified"])
-        self.assertIsNone(self.pending["producer"]["head_sha"])
-        self.assertIsNone(self.pending["artifact"]["sha256"])
-        self.assertIsNone(self.pending["manifest"]["sha256"])
-        self.assertNotIn("image", self.pending["manifest"])
+    def test_committed_selector_binds_exact_retained_unqualified_fixture(self):
+        self.assertEqual(
+            inputs.validate_selection(self.selected, self.source),
+            {"ready": True, "blocker": None},
+        )
+        self.assertEqual(self.selected["workflow"], {
+            "id": 430851146,
+            "path": ".github/workflows/container-fixtures.yml",
+        })
+        self.assertEqual(self.selected["producer"], {
+            "run_id": 46547608569,
+            "run_attempt": 1,
+            "event": "workflow_dispatch",
+            "head_sha": "83f34b964f487d902a9484208f78063afa0567e0",
+            "head_branch": "card/P0-integration-next",
+            "status": "completed",
+            "conclusion": "success",
+        })
+        self.assertEqual(self.selected["artifact"], {
+            "id": 15438833920,
+            "name": "container-native-fixture-image",
+            "bytes": 123711528,
+            "sha256":
+            "ea28d190b01e036531e2712ac8e9ef73892d41f48009087705547467c42d0570",
+        })
+        self.assertEqual(
+            self.selected["manifest"]["sha256"],
+            "815f8d57c1d79c2730b368f72ef09902a7287b20605177f0541e097396e3dd4d",
+        )
+        self.assertEqual(self.selected["manifest"]["archive"], {
+            "name": inputs.ARCHIVE_NAME,
+            "bytes": 123709385,
+            "sha256":
+            "5b86642ac618cd762963804badcd71cbae14d214c689c75ae7cc7fab889c9011",
+        })
+        for field in (
+                "qualified", "container_qualified", "os_qualified",
+                "release_qualified", "signature_qualified"):
+            self.assertFalse(self.selected[field])
 
     def test_successful_artifact_proposes_exact_unqualified_selector(self):
         with tempfile.TemporaryDirectory() as directory:

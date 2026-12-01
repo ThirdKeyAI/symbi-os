@@ -145,7 +145,7 @@ upload. Only `producer-run.json`, `producer-artifact.json`,
 `selector-proposal.json` and `selector-proposal-receipt.json` are retained for
 cold review. The workflow never edits
 the committed selector and cannot assert containment, OS, signature or
-release qualification. The same path handles the pending native fixture OCI.
+release qualification. The same path handles native fixture OCI selection.
 
 With a fresh current-image-derived replacement reviewed, the native workflow
 records a structured pre-transfer result and requires 30 GiB free before transfer: the
@@ -279,18 +279,18 @@ worker delivery or access and confirms removal by its exact container name.
 `qualification.json` retains the matrix, observations, hashes and cleanup; raw
 reports and private controls remain on the discarded guest overlay.
 
-The native fixture OCI itself is not preserved yet. The reviewed
-`native-fixture-image.lock.json` slot is therefore `pending`, with null producer,
-artifact, manifest and archive digests and no selector-authored image identity.
-It is bound to merge
+The native fixture OCI is preserved as the exact selected artifact from run
+`46547608569`. The reviewed `native-fixture-image.lock.json` binds its producer,
+artifact, manifest and archive digests while keeping every qualification claim
+false. It is also bound to merge
 `cd4b34282ade880c8ac3d5136d31ff80cde92794`, its tree and the three driver
 hashes. A selected intake authenticates the producer run and artifact API
 records, expiry and repository IDs, exact ZIP bytes and members, the inner
 archive and the bounded manifest. It then verifies the manifest-derived image ID
 and repository digest against the OCI layout. The consumer run has its own exact
-identity and need not equal the earlier producer commit. The producer has built,
-removed and cold-loaded an OCI, but has not retained it as a public artifact, so
-the consumer gate remains closed.
+identity and need not equal the earlier producer commit. The producer built,
+removed, cold-loaded and retained the OCI; the native qualification consumer
+gate remains open work.
 
 A standard-library streaming exporter is wired behind the reviewed public
 package selection and the schema-3 `native-fixture-build.lock.json`
@@ -555,9 +555,12 @@ The run-ready prerequisite binds the required source merge and selected
 package-lock bytes before any transfer. Producer run `46547608569` passed all
 six runc/runsc fixture profiles, exported the tested image, removed it and
 cold-loaded the OCI by its manifest digest before uploading the bounded native
-fixture artifact. The artifact remains unselected and unqualified until the
-hosted selector proposal is independently reviewed and committed; the producer
-result alone does not verify or qualify the retained candidate.
+fixture artifact. Hosted selector run `46554702777` independently revalidated
+the complete artifact and emitted proposal SHA-256
+`a80de76b65a5a894078160743e6b787721c4a348ffbe7ae91ece46ac3a716d35`.
+That reviewed proposal is now the committed selector. Every containment, OS,
+signature and release qualification claim remains false; the producer and
+selection results do not qualify the retained candidate.
 
 `native_fixture_inputs record-selection` prepares the later review without
 hand-editing identities. It accepts only the unchanged pending selector, exact
