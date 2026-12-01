@@ -104,32 +104,16 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
             uploads[1]["with"]["name"],
             "headless-selinux-artifact-candidates")
 
-    def test_pending_discovery_precedes_storage_and_archive_consumption(self):
-        identity = {
-            "source_commit": "a" * 40,
-            "run_id": "1", "run_attempt": "1",
-            "limits": copy.deepcopy(hosted.OUTER_LIMITS),
-            "cgroup": Path("/unreachable"),
-        }
-        with mock.patch.object(
-                hosted, "_hosted_identity", return_value=identity), \
-                mock.patch.object(
-                    verify_base, "privatize_mount_namespace") as namespace, \
-                mock.patch.object(
-                    verify_base, "host_storage_tool_identities") as tools, \
-                mock.patch.object(
-                    verify_base, "create_storage") as storage, \
-                mock.patch.object(
-                    build, "consume_selected_archive") as consume:
-            with self.assertRaises(ValueError) as caught:
-                hosted.run_hosted(ROOT)
-        self.assertEqual(
-            str(caught.exception),
-            "headless SELinux RPM selection is pending discovery and review")
-        namespace.assert_not_called()
-        tools.assert_not_called()
-        storage.assert_not_called()
-        consume.assert_not_called()
+    def test_selected_inputs_keep_every_build_and_release_claim_false(self):
+        lock = build.package_inputs.load_lock(ROOT)
+        execution = build.load_execution_contract(ROOT)
+        self.assertEqual(lock["run"]["id"], 46593079477)
+        self.assertTrue(lock["selected"])
+        self.assertTrue(lock["rpm_signatures_verified"])
+        self.assertTrue(all(lock[name] is False
+                            for name in build.package_inputs.FALSE_CLAIMS))
+        self.assertTrue(all(
+            value is False for value in execution["claims"].values()))
 
     def test_wrapper_has_one_cpu_zero_swap_private_mount_and_cleanup_audit(self):
         script = (

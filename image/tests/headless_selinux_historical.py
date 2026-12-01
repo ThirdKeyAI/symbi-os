@@ -72,7 +72,7 @@ def materialize(destination, source_root):
     lock_path = destination / package_inputs.LOCK_PATH
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source_root / SELECTED_LOCK_FIXTURE, lock_path)
-    if digest(lock_path) != package_inputs.REVIEWED_LOCK_SHA256:
+    if digest(lock_path) != package_inputs.HISTORICAL_LOCK_SHA256:
         raise ValueError("historical SELinux RPM lock changed")
 
     execution_path = destination / Path(
@@ -139,7 +139,8 @@ def current_selection(root, retained_lock):
         "schema": 1,
         "profile": artifact.SELECTION_PROFILE,
         "base": copy.deepcopy(requirements["base"]),
-        "rpm_lock_sha256": package_inputs.REVIEWED_LOCK_SHA256,
+        "rpm_lock_sha256": hashlib.sha256(
+            package_inputs.canonical_bytes(retained_lock)).hexdigest(),
         "source_sha256": copy.deepcopy(requirements["source_sha256"]),
         "build": copy.deepcopy(requirements["build"]),
         "tool_nevras": {
@@ -158,14 +159,13 @@ def materialize_current_state(destination, source_root):
     """Create a self-consistent, explicitly synthetic selected test state."""
     source_root = Path(source_root).resolve(strict=True)
     repository = materialize_current(destination, source_root)
-    retained_lock = json.loads(
-        (source_root / SELECTED_LOCK_FIXTURE).read_text())
-    lock = current_lock(repository, retained_lock)
-    selection = current_selection(repository, lock)
+    lock = json.loads(
+        (source_root / package_inputs.LOCK_PATH).read_text())
+    selection = package_inputs.build_selection(lock, root=repository)
 
     lock_path = repository / package_inputs.LOCK_PATH
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source_root / SELECTED_LOCK_FIXTURE, lock_path)
+    shutil.copy2(source_root / package_inputs.LOCK_PATH, lock_path)
 
     contract = json.loads(
         (source_root / SELECTED_EXECUTION_FIXTURE).read_text())
@@ -175,6 +175,10 @@ def materialize_current_state(destination, source_root):
         artifact.canonical_bytes(selection)).hexdigest()
     contract["inputs"]["requirements"] = copy.deepcopy(
         lock["bindings"]["requirements"])
+    contract["inputs"]["rpm_lock"] = {
+        "path": str(package_inputs.LOCK_PATH),
+        "sha256": digest(lock_path),
+    }
     for row in contract["inputs"]["sources"]:
         row["sha256"] = digest(repository / row["path"])
     requirements = json.loads(

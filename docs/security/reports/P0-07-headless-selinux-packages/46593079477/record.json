@@ -1,0 +1,90 @@
+{
+  "artifacts": {
+    "candidate": {
+      "bytes": 69947147,
+      "expires_at": "2026-12-15T06:48:59Z",
+      "id": 15460341686,
+      "name": "headless-selinux-rpm-candidates",
+      "sha256": "2d6b8644acd4bd70cdc1fc88b737a5209bb4991a9df9021a96231044b094f1b0"
+    },
+    "evidence": {
+      "bytes": 103176,
+      "expires_at": "2026-12-15T06:48:58Z",
+      "id": 15459727977,
+      "name": "headless-selinux-fedora-package-evidence",
+      "sha256": "cfc49ce8cf98133569cdf1644c6e10a865cded044a950f8bd9bd232722fd8ce7"
+    }
+  },
+  "claims": {
+    "build_executed": false,
+    "installed": false,
+    "os_qualified": false,
+    "qualified": false,
+    "release_qualified": false,
+    "rpm_signatures_verified": true,
+    "selected": true,
+    "selinux_artifacts_produced": false
+  },
+  "cleanup": {
+    "host_state_normal_unmount": true,
+    "host_state_restored": true,
+    "network_helper_cleanup_confirmed": true,
+    "private_storage_removed": true,
+    "private_store_cleanup_confirmed": true,
+    "storage_teardown_confirmed": true
+  },
+  "package_bytes": 69922840,
+  "package_count": 9,
+  "resources": {
+    "guest": {
+      "limits": {
+        "cpu.max": "100000 100000",
+        "memory.max": "2147483648",
+        "memory.swap.max": "0",
+        "pids.max": "128"
+      },
+      "memory_events": {
+        "max": 0,
+        "oom": 0,
+        "oom_group_kill": 0,
+        "oom_kill": 0,
+        "sock_throttled": 0
+      },
+      "peak_memory_bytes": 600244224,
+      "swap_current_bytes": 0
+    },
+    "parent": {
+      "limits": {
+        "cpu.max": "200000 100000",
+        "memory.max": "4294967296",
+        "memory.swap.max": "0",
+        "pids.max": "256"
+      },
+      "memory_events": {
+        "max": 10020,
+        "oom": 0,
+        "oom_group_kill": 0,
+        "oom_kill": 0,
+        "sock_throttled": 0
+      },
+      "peak_memory_bytes": 4307181568,
+      "swap_current_bytes": 0
+    }
+  },
+  "rpm_manifest_sha256": "586f16bbab7b4c3b44be3d512999b900ee4c2ad80602d723a7abd158b3e0c393",
+  "run": {
+    "attempt": 1,
+    "conclusion": "success",
+    "event": "workflow_dispatch",
+    "head_branch": "card/P0-integration-next",
+    "head_sha": "e9ffee2ae8491dc38eb4de5b3272f98d3e420f9a",
+    "id": 46593079477,
+    "job_id": 142455460349,
+    "status": "completed"
+  },
+  "schema": 1,
+  "selection_lock": {
+    "path": "image/headless/selinux-build-rpms.lock.json",
+    "sha256": "31744131031f5feb0261b8fe1c9c3618cef0c4cf48fa5129b2fc72ebd1828d02"
+  }
+}

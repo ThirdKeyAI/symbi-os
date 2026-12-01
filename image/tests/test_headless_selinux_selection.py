@@ -192,9 +192,9 @@ class SelectedArtifactFixture:
 
 
 class HeadlessSelectionTests(SelectedArtifactFixture, unittest.TestCase):
-    def test_committed_pending_state_precedes_archive_and_output_access(self):
-        execution = build.load_execution_discovery_contract(ROOT)
-        self.assertEqual(execution["state"], "pending-discovery")
+    def test_committed_output_pending_state_precedes_archive_and_output_access(self):
+        execution = build.load_execution_contract(ROOT)
+        self.assertIsNotNone(execution["inputs"]["selection_sha256"])
         self.assertTrue(all(
             value is False for value in execution["claims"].values()))
         self.assertEqual(selection.load_lock(ROOT)["state"],

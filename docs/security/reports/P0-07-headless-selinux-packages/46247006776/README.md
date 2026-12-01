@@ -3,8 +3,8 @@
 **Historical evidence:** this run selected inputs for launcher source hash
 `450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba`.
 The live requirements now bind the corrected launcher, and the live RPM and
-execution contracts are `pending-discovery`. This report and its record do not
-authorize the current production path.
+execution contracts bind newer run 46593079477. This report and its record do
+not authorize the current production path.
 
 Hosted [run 46247006776](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46247006776)
 passed on 29 November 2026 at source commit

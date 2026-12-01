@@ -1,4 +1,4 @@
-"""Tests for dormant discovery and the retained historical RPM selection."""
+"""Tests for the live and retained historical RPM selections."""
 import copy
 import json
 from pathlib import Path
@@ -19,6 +19,8 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
     def setUpClass(cls):
         cls.lock = json.loads(
             (ROOT / historical.SELECTED_LOCK_FIXTURE).read_text())
+        cls.live_lock = json.loads(
+            (ROOT / inputs.LOCK_PATH).read_text())
         cls.temporary = tempfile.TemporaryDirectory()
         cls.repository = historical.materialize(cls.temporary.name, ROOT)
 
@@ -26,7 +28,7 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.temporary.cleanup()
 
-    def test_live_root_is_current_source_pending_discovery(self):
+    def test_live_root_selects_current_source_and_keeps_claims_narrow(self):
         requirements = json.loads(
             (ROOT / inputs.REQUIREMENTS_PATH).read_text())
         self.assertEqual(
@@ -35,40 +37,20 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
         self.assertEqual(
             historical.digest(ROOT / historical.LAUNCHER_PATH),
             historical.CURRENT_LAUNCHER_SHA256)
-        contract = inputs.load_discovery_contract(ROOT)
-        self.assertEqual(contract["state"], "pending-discovery")
-        self.assertEqual(contract["review"]["packages"], [])
-        self.assertTrue(all(
-            value is False for value in contract["claims"].values()))
-        with self.assertRaises(ValueError) as caught:
-            inputs.load_lock(ROOT)
-        self.assertEqual(
-            str(caught.exception),
-            "headless SELinux RPM selection is pending discovery and review")
+        checked = inputs.load_lock(ROOT)
+        selection = inputs.build_selection(checked, root=ROOT)
+        record_path = (ROOT / "docs/security/reports/"
+                       "P0-07-headless-selinux-packages/46593079477/record.json")
+        inputs.validate_evidence_record(
+            json.loads(record_path.read_text()), checked)
+        self.assertTrue(checked["selected"])
+        self.assertTrue(checked["rpm_signatures_verified"])
+        self.assertEqual(selection["rpm_lock_sha256"],
+                         inputs.REVIEWED_LOCK_SHA256)
+        self.assertTrue(all(checked[name] is False
+                            for name in inputs.FALSE_CLAIMS))
 
-    def test_pending_discovery_rejects_selection_and_claim_mutations(self):
-        contract = inputs.load_discovery_contract(ROOT)
-        cases = []
-        changed = copy.deepcopy(contract)
-        changed["state"] = "ready"
-        cases.append(changed)
-        changed = copy.deepcopy(contract)
-        changed["review"]["package_count"] = 1
-        cases.append(changed)
-        changed = copy.deepcopy(contract)
-        changed["review"]["packages"] = [{"name": "gcc"}]
-        cases.append(changed)
-        changed = copy.deepcopy(contract)
-        changed["claims"]["selected"] = True
-        cases.append(changed)
-        changed = copy.deepcopy(contract)
-        changed["bindings"]["requirements"]["sha256"] = "0" * 64
-        cases.append(changed)
-        for changed in cases:
-            with self.subTest(changed=changed), self.assertRaises(ValueError):
-                inputs.validate_discovery_contract(changed, root=ROOT)
-
-    def test_retained_lock_record_and_build_selection_are_bound(self):
+    def test_historical_lock_record_and_build_selection_remain_bound(self):
         checked = inputs.load_lock(self.repository)
         selection = inputs.build_selection(
             checked, root=self.repository)
@@ -80,7 +62,7 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
         self.assertTrue(checked["selected"])
         self.assertTrue(checked["rpm_signatures_verified"])
         self.assertEqual(selection["rpm_lock_sha256"],
-                         inputs.REVIEWED_LOCK_SHA256)
+                         inputs.HISTORICAL_LOCK_SHA256)
         self.assertEqual(selection["profile"], artifact.SELECTION_PROFILE)
         self.assertEqual(selection["tool_nevras"]["gcc"],
                          "gcc-16.2.1-3.fc45.x86_64")
@@ -100,10 +82,10 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
         }
         for label, (field, value) in mutations.items():
             with self.subTest(label=label):
-                changed = copy.deepcopy(self.lock)
+                changed = copy.deepcopy(self.live_lock)
                 changed[field] = value
                 with self.assertRaises(ValueError):
-                    inputs.validate_lock(changed, root=self.repository)
+                    inputs.validate_lock(changed, root=ROOT)
         nested = [
             ("run", "id", 1),
             ("workflow", "id", 1),
@@ -116,25 +98,24 @@ class HeadlessSelinuxInputTests(unittest.TestCase):
         ]
         for outer, inner, value in nested:
             with self.subTest(field=outer + "." + inner):
-                changed = copy.deepcopy(self.lock)
+                changed = copy.deepcopy(self.live_lock)
                 changed[outer][inner] = value
                 with self.assertRaises(ValueError):
-                    inputs.validate_lock(changed, root=self.repository)
+                    inputs.validate_lock(changed, root=ROOT)
         for artifact_name in ("candidate", "evidence"):
             for field in ("id", "name", "bytes", "sha256", "expires_at"):
                 with self.subTest(artifact=artifact_name, field=field):
-                    changed = copy.deepcopy(self.lock)
+                    changed = copy.deepcopy(self.live_lock)
                     changed["artifacts"][artifact_name][field] = None
                     with self.assertRaises(ValueError):
-                        inputs.validate_lock(
-                            changed, root=self.repository)
+                        inputs.validate_lock(changed, root=ROOT)
         for field in ("filename", "bytes", "sha256", "nevra",
                       "signature_verified", "key_fingerprint"):
             with self.subTest(package_field=field):
-                changed = copy.deepcopy(self.lock)
+                changed = copy.deepcopy(self.live_lock)
                 changed["packages"][0][field] = None
                 with self.assertRaises(ValueError):
-                    inputs.validate_lock(changed, root=self.repository)
+                    inputs.validate_lock(changed, root=ROOT)
 
     def test_retained_selinux_source_bytes_remain_bound(self):
         with tempfile.TemporaryDirectory() as directory:

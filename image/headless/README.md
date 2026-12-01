@@ -9,18 +9,18 @@ Compatibility remains false, so the recipe refuses to render. No recipe
 output, build context, converter-produced Ignition result, image, boot, OS
 signature or release exists.
 
-**The live P0-07 SELinux contracts are explicitly pending discovery.** The
-requirements now bind the corrected launcher at
-`8c234588d39024368690e526d1f67d897dbff91d04a6f1708a271d7e556bb79c`.
-The RPM lock contains no run, artifact, manifest or package selection, and the
-execution contract contains no selection digest. The historical selection for
-launcher hash `450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba`
-remains test and report evidence only. The hosted build refuses the pending
-state before an artifact API request, mount setup, storage allocation or
-archive consumption. Fresh discovery must be retained and reviewed in a
-separate change before production can run.
+**The live P0-07 SELinux package inputs are selected.** The requirements bind
+the corrected launcher at
+`aec4ffebbc0affa00d186b42f8d1cd9c3018578ac52559a98b627ada32c72404`.
+Hosted run 46593079477 selected the exact signed nine-RPM closure for those
+sources, and the execution contract binds the reviewed lock and derived
+selection. The historical selection for launcher hash
+`450d2959d7671b7bf92badd88a9c031b37a208512a4dd007980e7303eab554ba`
+remains test and report evidence only. The manual hosted artifact build may now
+consume the exact selected archive while it remains available. No build or
+artifact-production claim follows from selecting its inputs.
 
-`selinux-artifact.lock.json` is a second, later gate and is also pending. Its
+`selinux-artifact.lock.json` is a second, later gate and remains pending. Its
 consumer validates the current execution, RPM and requirements contracts before
 it will accept a selection. In selected state it will bind one successful manual
 workflow run, artifact archive, canonical candidate manifest, both independent
@@ -164,25 +164,25 @@ two-pass build commands, unprivileged networkless resource boundary, inherited
 development-package removals and forbidden final paths. The accompanying code
 validates candidate payload identity and binds the expected expanded-policy
 contract. It does not execute or attest the build boundary. The live RPM lock
-is in `pending-discovery` state and contains no selected closure. A fresh signed
-closure, separate review, two hosted build observations and prebuilt artifact
-hashes must still be retained before assembly can consume the outputs. The
-future executor must derive and verify the policy
-semantics from each produced module. Final assembly still starts from the
-pristine authenticated base and must prove the exact package equation and
+binds the fresh signed closure and its separate review, while the execution
+contract binds the derived offline build selection. Two hosted build
+observations and reviewed prebuilt-artifact hashes must still be retained before
+assembly can consume the outputs. The future executor must derive and verify the
+policy semantics from each produced module. Final assembly still starts from
+the pristine authenticated base and must prove the exact package equation and
 absence of every build input.
 
 The shared Fedora package-discovery workflow exposes a manual
-`headless-selinux` profile. Historical run 46247006776 verified the signed index,
+`headless-selinux` profile. Current run 46593079477 verified the signed index,
 selected and inspected the retained AMD64 child, recomputed the canonical
 692-package inventory, matched the image-owned Fedora key to the reviewed bytes
 and authenticated the nine-RPM GCC delta without installing it. The exact run,
-artifacts, input hashes, manifest and RPMs were bound to the prior launcher.
-They remain in the historical report and test fixture, while the live
-`selinux-build-rpms.lock.json` has no selection. Ordinary P0-07 pushes do not
-start another hosted build. The enclosing 4 GiB unit recorded severe pressure
-(11,779 limit events and a 4,314,144,768-byte accounted peak), while swap and
-all OOM counters stayed zero; the exact result is retained in the
+artifacts, current input hashes, manifest and RPMs are bound in the live lock.
+Historical run 46247006776 remains a report and test fixture for the prior
+launcher and cannot authorize production. Ordinary P0-07 pushes do not start a
+hosted build. The current run's enclosing 4 GiB unit recorded pressure (10,020
+limit events and a 4,307,181,568-byte accounted peak), while swap and all OOM
+counters stayed zero; the exact result is retained in the current
 package-selection report.
 Persistent OCI storage writes are confined to a verified 8 GiB private
 filesystem; retained RPMs are capped at 512 files and 2 GiB with a further 4 GiB
@@ -191,9 +191,10 @@ persistent-storage path, backing removal, unchanged resource limits, zero swap
 and zero OOM events.
 
 The manual-only `headless-selinux-artifact.yml` observation workflow is wired
-to the offline two-pass controller, but its live package and execution
-contracts are pending discovery and cannot presently be dispatched. Before
-either pass it revalidates the producer run and artifact API records, ZIP digest,
+to the offline two-pass controller. Its live package and execution contracts
+now bind the reviewed inputs, so it is eligible for manual dispatch while the
+selected artifact remains available. Before either pass it revalidates the
+producer run and artifact API records, ZIP digest,
 secureblue signature, signed index-to-child relationship and private-store base
 identity. The enclosing unit permits one CPU, caps memory at 4 GiB, disables
 swap, and places all OCI writes on a distinct 8 GiB ext4 filesystem. Each pass
