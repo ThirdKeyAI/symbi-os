@@ -17,7 +17,7 @@ from image.atomic.contract import (create_disk,require_disk,sha256,unique_json,
 from image.atomic.update_contract import (negative_signature_payloads,
                                           validate_controller_identity)
 from image.atomic.update_process import TIMEOUT_SECONDS,run_update_controller
-from image.boot.inputs import require_desktop_image
+from image.boot.inputs import require_desktop_image,require_desktop_producer
 from image.boot.preflight import expected_inputs,validate_loaded_image,validate_report as validate_preflight
 from image.desktop.controller_inputs import load_controller_inputs
 from image.evidence_retention import retain_bounded_path
@@ -73,7 +73,7 @@ RETAINED_PREFLIGHT_KEYS = {
     'prepare': {'schema', 'phase', 'passed', 'source_commit', 'image_source_commit',
                 'variant', 'base', 'expected_inputs', 'guest_booted', 'os_qualified',
                 'installation_attempted', 'lock_sha256', 'limits', 'cgroup_final',
-                'scope', 'commands', 'artifact', 'verified_archive'},
+                'scope', 'commands', 'producer', 'artifact', 'verified_archive'},
     'inspect': {'schema', 'phase', 'passed', 'source_commit', 'image_source_commit',
                 'variant', 'base', 'expected_inputs', 'guest_booted', 'os_qualified',
                 'installation_attempted', 'lock_sha256', 'limits', 'cgroup_final',
@@ -134,6 +134,21 @@ RETAINED_TOOLS = {
 def _exact_hex(value, length):
     return (isinstance(value, str)
             and re.fullmatch(r'[0-9a-f]{' + str(length) + r'}', value) is not None)
+
+
+def _exact_record(actual, expected):
+    """Compare JSON-shaped evidence without bool/integer equality aliases."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return (set(actual) == set(expected)
+                and all(_exact_record(actual[key], value)
+                        for key, value in expected.items()))
+    if isinstance(expected, list):
+        return (len(actual) == len(expected)
+                and all(_exact_record(left, right)
+                        for left, right in zip(actual, expected, strict=True)))
+    return actual == expected
 
 
 def _validate_retained_json(value):
@@ -217,6 +232,8 @@ def _validate_no_oom(final):
 
 def _validate_retained_envelope(item, phase, readiness, selected, manifest,
                                 expected, current_lock):
+    selected_producer = (require_desktop_producer(selected)
+                         if phase == 'prepare' else None)
     if (not isinstance(item, dict) or set(item) != RETAINED_PREFLIGHT_KEYS[phase]
             or type(item.get('schema')) is not int
             or item.get('schema') != 1 or item.get('phase') != phase
@@ -232,7 +249,9 @@ def _validate_retained_envelope(item, phase, readiness, selected, manifest,
             or item.get('lock_sha256') != current_lock
             or item.get('scope') != RETAINED_PREFLIGHT_SCOPE
             or item.get('commands') != (
-                RETAINED_INSPECT_COMMANDS if phase == 'inspect' else [])):
+                RETAINED_INSPECT_COMMANDS if phase == 'inspect' else [])
+            or (phase == 'prepare'
+                and not _exact_record(item.get('producer'), selected_producer))):
         raise ValueError('Exact saved-image preflight has not passed')
     _validate_retained_resources(item, phase)
 

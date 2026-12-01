@@ -125,7 +125,9 @@ from image.atomic.update_hosted import (_lifecycle_observation,
                                         unpack_update_predecessor)
 from image.atomic.hosted import (RETAINED_REPORT_MAX_BYTES,
                                  validate_retained_preflight)
-from image.boot.inputs import require_desktop_image
+from image.boot.inputs import (REPOSITORY as DESKTOP_REPOSITORY,
+                               WORKFLOW as DESKTOP_WORKFLOW,
+                               require_desktop_image)
 from image.boot.preflight import expected_inputs
 
 
@@ -2533,14 +2535,38 @@ class AtomicUpdateTests(unittest.TestCase):
         return root, selected, manifest, expected, readiness
 
     def retained_preflight_fixture(self, destination):
-        source, selected, manifest, expected, readiness = self.retained_preflight_context()
+        source, _, _, _, readiness = self.retained_preflight_context()
         root = Path(destination)
         (root / "image").mkdir()
         fixture = source / "image/tests/fixtures/retained-preflight"
-        shutil.copyfile(fixture / "desktop-images.lock.json",
-                        root / "image/desktop-images.lock.json")
+        lock = json.loads((fixture / "desktop-images.lock.json").read_text())
+        selected = lock["images"]["generic"]
+        selected["producer"] = {
+            "repository": copy.deepcopy(DESKTOP_REPOSITORY),
+            "head_repository": copy.deepcopy(DESKTOP_REPOSITORY),
+            "workflow": copy.deepcopy(DESKTOP_WORKFLOW),
+            "run_id": selected["run_id"],
+            "run_attempt": 1,
+            "event": "workflow_dispatch",
+            "head_sha": selected["tested_commit"],
+            "head_branch": "p0-03-retained-preflight-fixture",
+            "head_tree": selected["tested_commit"],
+            "status": "completed",
+            "conclusion": "success",
+            "job": {
+                "id": 1,
+                "name": "image",
+                "status": "completed",
+                "conclusion": "success",
+            },
+        }
+        lock_path = root / "image/desktop-images.lock.json"
+        lock_path.write_text(json.dumps(lock, indent=2) + "\n")
+        pins = json.loads((source / "image/base-images.json").read_text())
+        manifest = require_desktop_image(lock, pins, "generic")
+        expected = expected_inputs(source, lock, pins, "generic")
         current_lock_sha256 = hashlib.sha256(
-            (root / "image/desktop-images.lock.json").read_bytes()).hexdigest()
+            lock_path.read_bytes()).hexdigest()
         for relative in ("image/boot/probe.py", "image/desktop/verify.py",
                          "image/desktop/controller_inputs.py",
                          "image/fonts/verify.py"):
@@ -2569,6 +2595,7 @@ class AtomicUpdateTests(unittest.TestCase):
         prepare_path = evidence / "prepare.json"
         prepare = json.loads(prepare_path.read_text())
         prepare["lock_sha256"] = current_lock_sha256
+        prepare["producer"] = copy.deepcopy(selected["producer"])
         prepare_raw = (json.dumps(prepare, indent=2) + "\n").encode()
         prepare_path.write_bytes(prepare_raw)
         readiness = copy.deepcopy(readiness)

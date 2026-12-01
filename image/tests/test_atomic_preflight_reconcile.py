@@ -38,6 +38,7 @@ from image.atomic.preflight_reconcile import (
     validate_artifact,
     write_candidate,
 )
+from image.atomic.hosted import _validate_retained_envelope
 from image.boot.inputs import require_desktop_image
 from image.boot.preflight import expected_inputs
 
@@ -141,6 +142,7 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             "head_sha": self.selected["tested_commit"],
         })
         prepare["artifact"] = artifact
+        prepare["producer"] = copy.deepcopy(self.selected["producer"])
         prepare["verified_archive"] = self.manifest["archive"]
 
         image_id = self.manifest["archive"]["image_id"]
@@ -279,6 +281,51 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         staged = json.loads((output / "image/atomic/preflight.lock.json").read_text())
         self.assertEqual(staged, candidate["readiness"])
         self.assertEqual((ROOT / "image/atomic/preflight.lock.json").read_bytes(), before)
+
+    def test_prepare_requires_exact_selected_producer_identity(self):
+        prepare = json.loads(self.prepare)
+        readiness = {"source_commit": self.source}
+        lock_sha = sha256(ROOT / "image/desktop-images.lock.json")
+        _validate_retained_envelope(
+            prepare, "prepare", readiness, self.selected, self.manifest,
+            self.expected, lock_sha)
+
+        cases = {}
+        changed = copy.deepcopy(prepare)
+        del changed["producer"]
+        cases["missing"] = changed
+        changed = copy.deepcopy(prepare)
+        changed["producer"]["unreviewed"] = True
+        cases["extra"] = changed
+        changed = copy.deepcopy(prepare)
+        changed["producer"]["run_id"] += 1
+        cases["mutated"] = changed
+        changed = copy.deepcopy(prepare)
+        changed["producer"]["job"]["id"] += 1
+        cases["nested-mutated"] = changed
+        changed = copy.deepcopy(prepare)
+        changed["producer"]["run_attempt"] = True
+        cases["bool-alias"] = changed
+
+        for name, candidate in cases.items():
+            with self.subTest(name=name), self.assertRaisesRegex(
+                    ValueError, "Exact saved-image preflight has not passed"):
+                _validate_retained_envelope(
+                    candidate, "prepare", readiness, self.selected,
+                    self.manifest, self.expected, lock_sha)
+
+        inspect = json.loads(self.inspect)
+        self.assertNotIn("producer", inspect)
+        _validate_retained_envelope(
+            inspect, "inspect", readiness, self.selected, self.manifest,
+            self.expected, lock_sha)
+        changed = copy.deepcopy(inspect)
+        changed["producer"] = copy.deepcopy(self.selected["producer"])
+        with self.assertRaisesRegex(
+                ValueError, "Exact saved-image preflight has not passed"):
+            _validate_retained_envelope(
+                changed, "inspect", readiness, self.selected, self.manifest,
+                self.expected, lock_sha)
 
     def test_rejects_run_job_artifact_and_source_mismatches(self):
         cases = []
