@@ -2659,8 +2659,8 @@ class AtomicUpdateTests(unittest.TestCase):
         selected = lock["images"]["generic"]
         self.assertEqual((selected["tested_commit"], selected["run_id"],
                           selected["artifact"]["id"]),
-                         ("c3ff681741d4115a121d1ea18b7f5fb2998442b8",
-                          46594762002, 15462300060))
+                         ("60b82ca1215c0ffbdad94694e725b51990ff1131",
+                          46694026092, 15513077566))
         nvidia = lock["images"]["nvidia"]
         self.assertEqual((nvidia["tested_commit"], nvidia["run_id"],
                           nvidia["artifact"]["id"]),
@@ -2673,16 +2673,16 @@ class AtomicUpdateTests(unittest.TestCase):
             "prepare_sha256", "independent_check_sha256",
             "kernel_observation_sha256", "manifest_digest",
         })
-        self.assertEqual(readiness["preflight_run"], 46607350372)
+        self.assertEqual(readiness["preflight_run"], 46697027185)
         self.assertEqual(readiness["source_commit"],
-                         "205025a27ae02551b66c66c5116f7c1c52322b43")
+                         "88f05e602eb08c732edfac955d5fd1d7d462ba8d")
         self.assertEqual((readiness["evidence_artifact_id"],
                           readiness["evidence_artifact_bytes"],
                           readiness["evidence_artifact_sha256"]),
-                         (15467056773, 64940,
-                          "49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9"))
+                         (15513784865, 64899,
+                          "fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88"))
         self.assertEqual(readiness["manifest_digest"],
-                         "sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5")
+                         "sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f")
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
@@ -3137,9 +3137,9 @@ class AtomicUpdateTests(unittest.TestCase):
 
         current_preflight = json.loads(
             (root / "image/atomic/preflight.lock.json").read_text())
-        self.assertEqual(current_preflight["preflight_run"], 46607350372)
+        self.assertEqual(current_preflight["preflight_run"], 46697027185)
         self.assertEqual(current_preflight["source_commit"],
-                         "205025a27ae02551b66c66c5116f7c1c52322b43")
+                         "88f05e602eb08c732edfac955d5fd1d7d462ba8d")
         self.assertNotEqual(current_preflight["preflight_run"],
                             config["preflight"]["run_id"])
         self.assertNotEqual(predecessor_check["image_source_commit"],

@@ -4671,20 +4671,20 @@ class InteractiveApplianceContract(unittest.TestCase):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         readiness = json.loads((ROOT / "image/atomic/preflight.lock.json").read_text())
         selected = lock["images"]["generic"]
-        self.assertEqual(selected["run_id"], 46594762002)
-        self.assertEqual(readiness["preflight_run"], 46607350372)
+        self.assertEqual(selected["run_id"], 46694026092)
+        self.assertEqual(readiness["preflight_run"], 46697027185)
 
         result = validate_appliance_prerequisites(
             ROOT, available_bytes=10**15)
         self.assertEqual(result, {
             "schema": 1,
             "variant": "generic",
-            "preflight_run": 46607350372,
+            "preflight_run": 46697027185,
             "desktop_images_lock_sha256": hashlib.sha256((
                 ROOT / "image/desktop-images.lock.json").read_bytes()).hexdigest(),
-            "artifact_bytes": 4178111956,
+            "artifact_bytes": 4187221464,
             "available_bytes": 10**15,
-            "required_bytes": 69676363220,
+            "required_bytes": 69685472728,
             "os_qualified": False,
             "release_qualified": False,
         })
@@ -4704,10 +4704,10 @@ class InteractiveApplianceContract(unittest.TestCase):
     def test_pre_download_capacity_has_controller_floor_and_working_margin(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
-        self.assertEqual(selected["artifact"]["bytes"], 4178111956)
+        self.assertEqual(selected["artifact"]["bytes"], 4187221464)
         expected = (MINIMUM_DISK_FREE_BYTES + selected["artifact"]["bytes"]
                     + DOWNLOAD_WORKING_MARGIN_BYTES)
-        self.assertEqual(expected, 69676363220)
+        self.assertEqual(expected, 69685472728)
         self.assertEqual(required_free_before_download(selected), expected)
         self.assertEqual(require_download_capacity(selected, expected), expected)
         with self.assertRaisesRegex(ValueError, "before downloading"):
@@ -4771,14 +4771,14 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("Immediately before the successful download upload", readme)
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)
-        self.assertIn("The strict preflight lock now names run `46607350372`",
+        self.assertIn("The strict preflight lock now names run `46697027185`",
                       readme_flat)
-        self.assertIn("selected generic target is image run `46594762002`",
+        self.assertIn("selected generic target is image run `46694026092`",
                       readme_flat.lower())
         self.assertIn(
-            "binds selected image run `46594762002`, source "
-            "`c3ff681741d4115a121d1ea18b7f5fb2998442b8`, artifact "
-            "`15462300060` and its exact manifest",
+            "binds selected image run `46694026092`, source "
+            "`60b82ca1215c0ffbdad94694e725b51990ff1131`, artifact "
+            "`15513077566` and its exact manifest",
             readme_flat)
         self.assertIn("Current HEAD therefore passes the exact pre-download binding gate",
                       readme_flat)

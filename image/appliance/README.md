@@ -4,17 +4,17 @@ This manual hosted producer prepares an **unsigned, HIGHLY EXPERIMENTAL, short-l
 qcow2 so a human can evaluate the current graphical development image. It is not a
 release image, a security-qualified OS, or a safe place for real data or accounts.
 
-The selected generic target is image run `46594762002` at
-`c3ff681741d4115a121d1ea18b7f5fb2998442b8`. Its retained preparation, package
+The selected generic target is image run `46694026092` at
+`60b82ca1215c0ffbdad94694e725b51990ff1131`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
-lock also preserves the NVIDIA entry. Atomic preflight run `46607350372` passed at
-exact source head `205025a27ae02551b66c66c5116f7c1c52322b43` and binds current
-artifact `15462300060` and manifest
-`sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5`.
-Its reviewed evidence artifact `15467056773` has SHA-256
-`49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9`.
+lock also preserves the NVIDIA entry. Atomic preflight run `46697027185` passed at
+exact source head `88f05e602eb08c732edfac955d5fd1d7d462ba8d` and binds current
+artifact `15513077566` and manifest
+`sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f`.
+Its reviewed evidence artifact `15513784865` has SHA-256
+`fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88`.
 The exact pre-download gate is now eligible while the selected image artifact is
-available; that artifact expires at `2026-12-04T07:09:25Z`. The read-only
+available; that artifact expires at `2026-12-04T16:47:46Z`. The read-only
 preflight did not install, boot, update or roll back the image. Installation,
 boot, update, rollback, signature, Landlock, containment, OS and release claims
 all remain false. Hosted appliance runtime, independent reboot and a successful
@@ -398,9 +398,9 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-The strict preflight lock now names run `46607350372`, which binds selected image
-run `46594762002`, source `c3ff681741d4115a121d1ea18b7f5fb2998442b8`,
-artifact `15462300060` and its exact manifest. Current HEAD therefore passes the
+The strict preflight lock now names run `46697027185`, which binds selected image
+run `46694026092`, source `60b82ca1215c0ffbdad94694e725b51990ff1131`,
+artifact `15513077566` and its exact manifest. Current HEAD therefore passes the
 exact pre-download binding gate, and the manual workflow may run before the
 artifact expires. No current appliance build has succeeded; ordinary pushes and
 pull requests never schedule the workflow. A controller failure before the evidence

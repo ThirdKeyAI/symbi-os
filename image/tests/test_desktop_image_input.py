@@ -515,16 +515,16 @@ class DesktopImageInput(unittest.TestCase):
 
         preflight = json.loads((root/"image/atomic/preflight.lock.json").read_text())
         next_gate = summary["next_gate"]
-        self.assertEqual(preflight["preflight_run"], 46607350372)
+        self.assertEqual(preflight["preflight_run"], 46697027185)
         self.assertEqual(preflight["source_commit"],
-                         "205025a27ae02551b66c66c5116f7c1c52322b43")
+                         "88f05e602eb08c732edfac955d5fd1d7d462ba8d")
         reconciliation = json.loads((
             root/"docs/security/reports/P0-03-atomic-preflight"
             /f'{preflight["preflight_run"]}-reconciled.json').read_text())
         self.assertEqual(reconciliation["image_binding"]["image_source_run"],
-                         46594762002)
+                         46694026092)
         self.assertEqual(reconciliation["image_binding"]["image_artifact"]["id"],
-                         15462300060)
+                         15513077566)
         self.assertEqual(reconciliation["image_binding"]["image_source_run"],
                          selected["run_id"])
         self.assertEqual(reconciliation["image_binding"]["image_artifact"],
@@ -532,12 +532,12 @@ class DesktopImageInput(unittest.TestCase):
         # The immutable image summary records the stale preflight selected when
         # this development image was reviewed.
         self.assertEqual(next_gate["current_preflight_lock_run"],
-                         46540377417)
+                         46607350372)
         self.assertEqual(next_gate["current_preflight_lock_source_commit"],
-                         "571b6881b6935c42b7c7d3f510d698d4db047f27")
+                         "205025a27ae02551b66c66c5116f7c1c52322b43")
         self.assertEqual(next_gate["preflight_evidence"],
                          "docs/security/reports/P0-03-atomic-preflight/"
-                         "46540377417-reconciled.json")
+                         "46607350372-reconciled.json")
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
                       False)

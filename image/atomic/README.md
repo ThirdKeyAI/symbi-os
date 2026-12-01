@@ -83,10 +83,10 @@ when staging. Never copy a partial staging directory or invent a selector from
 a run URL.
 
 The selected current generic image is retained run
-[`46594762002`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46594762002)
-at `c3ff681741d4115a121d1ea18b7f5fb2998442b8`, with 217 installed files and
+[`46694026092`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46694026092)
+at `60b82ca1215c0ffbdad94694e725b51990ff1131`, with 218 installed files and
 2,184 packages in its independently reviewed evidence. It is retained as
-artifact `15462300060`. NVIDIA run
+artifact `15513077566`. NVIDIA run
 [`46592299296`](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46592299296)
 at `d86e77d89669c075afab08cb6679d7f9e926d4c9` is retained as artifact
 `15459898876`. The preceding generic image, run
@@ -119,13 +119,13 @@ is retained only at its canonical location under preflight run `46329031662`.
 Desktop run `46296722813` intentionally has no preflight-evidence alias;
 predecessor consumers resolve and authenticate the canonical report through
 `update-base.lock.json`. The separate `preflight.lock.json` now selects current
-image preflight run `46607350372` at exact source head
-`205025a27ae02551b66c66c5116f7c1c52322b43`. It binds image run `46594762002`,
-source `c3ff681741d4115a121d1ea18b7f5fb2998442b8`, artifact `15462300060`, and
+image preflight run `46697027185` at exact source head
+`88f05e602eb08c732edfac955d5fd1d7d462ba8d`. It binds image run `46694026092`,
+source `60b82ca1215c0ffbdad94694e725b51990ff1131`, artifact `15513077566`, and
 manifest digest
-`sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5`.
-The independently reconciled evidence artifact `15467056773` has SHA-256
-`49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9`.
+`sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f`.
+The independently reconciled evidence artifact `15513784865` has SHA-256
+`fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88`.
 This read-only preflight performed no install, boot, update or rollback action.
 Installation, boot, update, rollback, signature, Landlock, containment, OS and
 release claims all remain false. Historical preflight run `46540377417` remains
@@ -961,7 +961,7 @@ The changed launcher, policy and four-artifact inventory invalidated the prior
 controller identities and retained headless build inputs. The live headless
 contracts are reset to pending discovery with every qualification claim false;
 the old package and image evidence remains historical only. Current generic image
-run `46594762002` and exact preflight run `46607350372` now establish the
+run `46694026092` and exact preflight run `46697027185` now establish the
 schema-2 current side. The retained predecessor and its preflight remain
 historical schema-1 evidence and cannot satisfy the fresh equality gate. A fresh
 corrected predecessor image, its exact preflight, and schema-2 controller-identity
