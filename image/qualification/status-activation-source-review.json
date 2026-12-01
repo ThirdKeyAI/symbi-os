@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "scope": "Static source review and one failed hosted observation; not a successful native qualification",
+  "failure_run": {
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46545660602",
+    "source_commit": "83f34b964f487d902a9484208f78063afa0567e0",
+    "requested_qualification": "landlock",
+    "observed_error": "Status: Preparing for write: Ensuring selinux install_t type: fsetxattr(security.selinux): Permission denied (os error 13)",
+    "cause": "q.service made the Python server PID 1; its bootc subprocess was not PID 1"
+  },
+  "bootc": {
+    "repository": "bootc-dev/bootc",
+    "revision": "d01e723ae9480fa53aa9db09a7eff0439548e9f6",
+    "version": "1.17.1",
+    "status_path": "crates/lib/src/status.rs get_host calls prepare_for_write for an OSTree boot",
+    "preparation_path": "crates/lib/src/cli.rs prepare_for_write requires root and CAP_SYS_ADMIN, prepares a mount namespace, then calls selinux_ensure_install",
+    "selinux_path": "crates/lib/src/lsm.rs selinux_ensure_install copies and labels the executable when test_install_t fails",
+    "url": "https://github.com/bootc-dev/bootc/tree/d01e723ae9480fa53aa9db09a7eff0439548e9f6/crates/lib/src"
+  },
+  "systemd": {
+    "repository": "systemd/systemd",
+    "revision": "73612ea502d53baf9b0df4336cfc296a7ee0d524",
+    "tag": "v262.1",
+    "tag_object": "f85dfc5dd463f37b67ce589e511be36f527b19f6",
+    "paths": [
+      "man/systemd.exec.xml",
+      "man/systemd.socket.xml",
+      "man/systemd.service.xml"
+    ],
+    "reviewed_behavior": "PrivatePIDs=yes makes each executed service process PID 1 in its own PID namespace",
+    "activation_behavior": "A single ListenFIFO may activate one non-template service with Accept=no; StandardInput=socket connects that FIFO to the executed commands; FlushPending=yes discards bytes left after the service exits",
+    "trigger_limit_behavior": "TriggerLimitIntervalSec and TriggerLimitBurst are enforced before service activation; exceeding them puts the socket unit into permanent failure until restart",
+    "post_success_behavior": "For Type=oneshot, ExecStartPost runs only after the literal ExecStart command completes successfully; the fixed marker therefore records a successful, closed producer rather than an internal JSON newline",
+    "output_behavior_review": {
+      "path": "image/atomic/status-output-source-review.json",
+      "sha256": "9e3ca9bdc3b185d871b19806a4625aa15fd648f83b78118b22cec7d04436189a",
+      "application": "File-backed standard output opens as 0666 masked by UMask=0022, producing the required root-owned 0644 report"
+    },
+    "urls": [
+      "https://github.com/systemd/systemd/blob/73612ea502d53baf9b0df4336cfc296a7ee0d524/man/systemd.exec.xml",
+      "https://github.com/systemd/systemd/blob/73612ea502d53baf9b0df4336cfc296a7ee0d524/man/systemd.socket.xml",
+      "https://github.com/systemd/systemd/blob/73612ea502d53baf9b0df4336cfc296a7ee0d524/man/systemd.service.xml"
+    ],
+    "distro_equivalence": "The booted package reports 262.1; this static review does not establish Fedora binary/source equivalence"
+  },
+  "firmware_constraint": {
+    "maximum_name_field_bytes": 56,
+    "accepted_name_bytes": 55,
+    "rejected_template_name": "opt/io.systemd.credentials/systemd.extra-unit.q@.service",
+    "rejected_template_name_bytes": 56,
+    "application": "Use one non-template q.service activated through q.socket; do not relax the firmware name bound"
+  },
+  "replacement": {
+    "trigger": "/run/symbi-qualification/status.request",
+    "report": "/run/symbi-qualification/status.records",
+    "service_command": "/usr/bin/bootc status --json",
+    "completion_marker": "SYMBI_STATUS_COMPLETE",
+    "activation_limit": 2,
+    "per_record_limit_bytes": 131072,
+    "per_result_limit_bytes": 131051,
+    "total_file_limit_bytes": 262144,
+    "security": "No shell, Python server, SELinuxContext, runcon, CAP_MAC_ADMIN, permissive fallback or network"
+  },
+  "pending": "Rerun both Landlock and container qualification because the status channel is shared; no qualification claim is made by this source review"
+}

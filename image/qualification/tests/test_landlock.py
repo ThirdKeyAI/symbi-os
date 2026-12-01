@@ -1,13 +1,10 @@
 """Synthetic report validation tests, never runtime qualification evidence."""
-import contextlib
 import copy
-import hashlib
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
-import socket
+import stat
 import tempfile
 import threading
 import time
@@ -22,10 +19,6 @@ class Qualification(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("landlock", ROOT / "image/qualification/landlock.py")
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
-        status_spec = importlib.util.spec_from_file_location(
-            "qualification_status", ROOT / "image/qualification/status_server.py")
-        self.status = importlib.util.module_from_spec(status_spec)
-        status_spec.loader.exec_module(self.status)
         self.binary_hash = "a" * 64
         self.revision = "b" * 40
         self.platform = {"passed": True, "qualified": True, "expected": "usable",
@@ -63,165 +56,214 @@ class Qualification(unittest.TestCase):
             with self.subTest(release=release), self.assertRaises(ValueError):
                 self.module.validate_os_release(release)
 
-    def test_fixed_status_socket_supplies_two_bounded_unique_reports(self):
-        report = {"apiVersion": "org.containers.bootc/v1", "kind": "BootcHost"}
-        raw = (json.dumps(report) + "\n").encode()
+    def test_fixed_status_trigger_supplies_two_fresh_bounded_reports(self):
+        reports = [
+            {"apiVersion": "org.containers.bootc/v1", "kind": "BootcHost", "sample": 1},
+            {"apiVersion": "org.containers.bootc/v1", "kind": "BootcHost", "sample": 2},
+        ]
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "status.sock"
+            trigger = Path(tmp) / "status.request"
+            report = Path(tmp) / "status.records"
+            # The test producer is the same unprivileged process; systemd owns
+            # the read descriptor before applying the production write-only mode.
+            os.mkfifo(trigger, 0o600)
             errors = []
-            def server():
+
+            def producer():
                 try:
-                    self.status.serve(path, lambda: raw, expected_requests=2,
-                                      required_peer_uid=os.geteuid())
+                    for index, value in enumerate(reports):
+                        with trigger.open("rb", buffering=0) as stream:
+                            self.assertEqual(stream.read(1), b"\0")
+                        mode = "ab" if index else "wb"
+                        with report.open(mode) as stream:
+                            raw = (json.dumps(value, indent=2) + "\n").encode()
+                            split = raw.index(b"\n") + 1
+                            stream.write(raw[:split])
+                            stream.flush()
+                            time.sleep(0.06)
+                            stream.write(raw[split:])
+                            stream.write(self.module.STATUS_COMPLETE_MARKER)
                 except Exception as error:
                     errors.append(error)
-            thread = threading.Thread(target=server)
+
+            thread = threading.Thread(target=producer)
             thread.start()
-            deadline = time.monotonic() + 2
-            while not path.exists() and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertEqual(self.module.read_bootc_status(path), report)
-            self.assertEqual(self.module.read_bootc_status(path), report)
+            with (mock.patch.object(self.module, "STATUS_REPORT", report),
+                  mock.patch.object(self.module, "validate_trigger_info"),
+                  mock.patch.object(self.module, "validate_report_info")):
+                self.assertEqual(self.module.read_bootc_status(trigger), reports[0])
+                self.assertEqual(self.module.read_bootc_status(trigger), reports[1])
             thread.join(timeout=2)
             self.assertFalse(thread.is_alive())
             self.assertEqual(errors, [])
-            self.assertFalse(path.exists())
 
-    def test_status_socket_handles_private_pid_namespace_peer_boundary(self):
-        report = {"apiVersion": "org.containers.bootc/v1", "kind": "BootcHost"}
-        raw = (json.dumps(report) + "\n").encode()
-        cases = ((0, 10001, None),
-                 (-1, 10001, "invalid status client credentials"),
-                 (0, 0, "root may not be the qualification client"))
-        for pid, uid, error_message in cases:
-            with self.subTest(pid=pid, uid=uid), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "status.sock"
-                errors = []
+    def test_status_trigger_and_report_metadata_fail_closed(self):
+        fifo = os.stat_result((stat.S_IFIFO | 0o200, 1, 2, 1, 10001, 10001, 0, 0, 0, 0))
+        self.module.validate_trigger_info(fifo)
+        regular = os.stat_result((stat.S_IFREG | 0o644, 2, 3, 1, 0, 0, 17, 0, 0, 0))
+        self.module.validate_report_info(regular)
+        trigger_changes = [
+            os.stat_result((stat.S_IFREG | 0o200, 1, 2, 1, 10001, 10001, 0, 0, 0, 0)),
+            os.stat_result((stat.S_IFIFO | 0o600, 1, 2, 1, 10001, 10001, 0, 0, 0, 0)),
+            os.stat_result((stat.S_IFIFO | 0o200, 1, 2, 1, 0, 10001, 0, 0, 0, 0)),
+            os.stat_result((stat.S_IFIFO | 0o200, 1, 2, 2, 10001, 10001, 0, 0, 0, 0)),
+        ]
+        report_changes = [
+            os.stat_result((stat.S_IFIFO | 0o644, 2, 3, 1, 0, 0, 17, 0, 0, 0)),
+            os.stat_result((stat.S_IFREG | 0o600, 2, 3, 1, 0, 0, 17, 0, 0, 0)),
+            os.stat_result((stat.S_IFREG | 0o644, 2, 3, 1, 10001, 0, 17, 0, 0, 0)),
+            os.stat_result((stat.S_IFREG | 0o644, 2, 3, 2, 0, 0, 17, 0, 0, 0)),
+            os.stat_result((stat.S_IFREG | 0o644, 2, 3, 1, 0, 0,
+                            self.module.MAX_STATUS_REPORT_BYTES + 1, 0, 0, 0)),
+        ]
+        for changed in trigger_changes:
+            with self.subTest(trigger=changed), self.assertRaises(ValueError):
+                self.module.validate_trigger_info(changed)
+        for changed in report_changes:
+            with self.subTest(report=changed), self.assertRaises(ValueError):
+                self.module.validate_report_info(changed)
 
-                def server():
-                    try:
-                        self.status.serve(path, lambda: raw, expected_requests=1)
-                    except Exception as error:
-                        errors.append(error)
+    def test_existing_status_report_is_bound_before_reopening(self):
+        value = {"kind": "BootcHost", "sample": 1}
+        raw = ((json.dumps(value) + "\n").encode()
+               + self.module.STATUS_COMPLETE_MARKER)
+        with tempfile.TemporaryDirectory() as tmp:
+            trigger = Path(tmp) / "status.request"
+            report = Path(tmp) / "status.records"
+            replacement = Path(tmp) / "replacement"
+            os.mkfifo(trigger, 0o600)
+            report.write_bytes(raw)
+            replacement.write_bytes(raw)
+            errors = []
 
-                with mock.patch.object(
-                        self.status.struct, "unpack",
-                        return_value=(pid, uid, 10001)):
-                    thread = threading.Thread(target=server)
-                    thread.start()
-                    deadline = time.monotonic() + 2
-                    while not path.exists() and time.monotonic() < deadline:
-                        time.sleep(0.01)
-                    if error_message is None:
-                        self.assertEqual(self.module.read_bootc_status(path), report)
-                    else:
-                        with self.assertRaises(ConnectionError):
-                            self.module.read_bootc_status(path)
-                    thread.join(timeout=2)
-                self.assertFalse(thread.is_alive())
-                self.assertEqual(len(errors), 0 if error_message is None else 1)
-                if errors:
-                    self.assertEqual(str(errors[0]), error_message)
-                self.assertFalse(path.exists())
+            def producer():
+                try:
+                    with trigger.open("rb", buffering=0) as stream:
+                        self.assertEqual(stream.read(1), b"\0")
+                except Exception as error:
+                    errors.append(error)
 
-    def test_status_socket_rejects_input_invalid_json_duplicates_and_oversize(self):
-        cases = [b"{}{}", b'{"kind":"a","kind":"b"}', b"x" * (128 * 1024 + 1)]
-        for raw in cases:
-            with self.subTest(bytes=len(raw)), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "status.sock"
-                errors = []
-                def server():
-                    try:
-                        self.status.serve(path, lambda: raw, expected_requests=1,
-                                          required_peer_uid=os.geteuid())
-                    except Exception as error:
-                        errors.append(error)
-                thread = threading.Thread(target=server)
-                thread.start()
-                deadline = time.monotonic() + 2
-                while not path.exists() and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                with self.assertRaises((ValueError, ConnectionError)):
-                    self.module.read_bootc_status(path)
-                thread.join(timeout=2)
-                self.assertFalse(thread.is_alive())
-                self.assertEqual(len(errors), 1)
+            real_open = os.open
+            replaced = False
 
-    def test_fixed_status_failure_retains_bounded_redacted_command_diagnostic(self):
-        stdout = (b"partial status\nAPI_TOKEN=not-for-public-evidence\n"
-                  + b"x" * 5000)
-        stderr = b"bootc status failed\nAuthorization: Bearer hidden-value\n\x00"
-        completed = self.status.subprocess.CompletedProcess(
-            self.status.STATUS_COMMAND, 23, stdout, stderr)
-        captured = io.StringIO()
-        with mock.patch.object(self.status.subprocess, "run", return_value=completed) as run:
-            with contextlib.redirect_stderr(captured), self.assertRaisesRegex(
-                    ValueError, "fixed bootc status command failed"):
-                self.status.collect_status()
-        run.assert_called_once_with(
-            self.status.STATUS_COMMAND, stdin=self.status.subprocess.DEVNULL,
-            capture_output=True, timeout=90, env=self.status.STATUS_ENV)
-        line = captured.getvalue().strip()
-        self.assertTrue(line.startswith(self.status.DIAGNOSTIC_PREFIX))
-        diagnostic = json.loads(line.removeprefix(self.status.DIAGNOSTIC_PREFIX))
-        command_raw = json.dumps(
-            self.status.STATUS_COMMAND, separators=(",", ":")).encode()
-        self.assertEqual(
-            {key: diagnostic[key] for key in
-             ("schema", "scope", "command", "command_sha256", "exit_code")},
-            {"schema": 1,
-             "scope": "Fixed bootc status failure; no qualification claim",
-             "command": self.status.STATUS_COMMAND,
-             "command_sha256": hashlib.sha256(command_raw).hexdigest(),
-             "exit_code": 23})
-        for name, raw in (("stdout", stdout), ("stderr", stderr)):
-            observed = diagnostic[name]
-            self.assertEqual(observed["bytes"], len(raw))
-            self.assertEqual(observed["sha256"], hashlib.sha256(raw).hexdigest())
-            self.assertLessEqual(
-                len(observed["excerpt"].encode()),
-                self.status.DIAGNOSTIC_EXCERPT_BYTES)
-        self.assertTrue(diagnostic["stdout"]["truncated"])
-        self.assertTrue(diagnostic["stdout"]["redacted"])
-        self.assertFalse(diagnostic["stderr"]["truncated"])
-        self.assertTrue(diagnostic["stderr"]["redacted"])
-        self.assertIn("bootc status failed", diagnostic["stderr"]["excerpt"])
-        self.assertNotIn("not-for-public-evidence", line)
-        self.assertNotIn("hidden-value", line)
-        self.assertIn("<redacted>", line)
+            def replace_before_open(path, flags, *args, **kwargs):
+                nonlocal replaced
+                if Path(path) == report and not replaced:
+                    replaced = True
+                    replacement.replace(report)
+                return real_open(path, flags, *args, **kwargs)
 
-    def test_fixed_status_success_uses_the_literal_command_without_diagnostic(self):
-        raw = b'{"apiVersion":"org.containers.bootc/v1","kind":"BootcHost"}\n'
-        completed = self.status.subprocess.CompletedProcess(
-            self.status.STATUS_COMMAND, 0, raw, b"")
-        captured = io.StringIO()
-        with mock.patch.object(self.status.subprocess, "run", return_value=completed) as run:
-            with contextlib.redirect_stderr(captured):
-                self.assertEqual(self.status.collect_status(), raw)
-        run.assert_called_once_with(
-            self.status.STATUS_COMMAND, stdin=self.status.subprocess.DEVNULL,
-            capture_output=True, timeout=90, env=self.status.STATUS_ENV)
-        self.assertEqual(captured.getvalue(), "")
+            thread = threading.Thread(target=producer)
+            thread.start()
+            with (mock.patch.object(self.module, "STATUS_REPORT", report),
+                  mock.patch.object(self.module, "validate_trigger_info"),
+                  mock.patch.object(self.module, "validate_report_info"),
+                  mock.patch.object(self.module.os, "open", side_effect=replace_before_open),
+                  self.assertRaisesRegex(ValueError, "changed before reading")):
+                self.module.read_bootc_status(trigger)
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            self.assertTrue(replaced)
 
-    def test_root_status_service_has_one_fixed_command_and_bounded_authority(self):
-        settings = {}
-        for line in (ROOT / "image/qualification/q.service").read_text().splitlines():
-            if "=" in line and not line.startswith("#"):
-                key, value = line.split("=", 1)
-                settings.setdefault(key, []).append(value)
-        self.assertEqual(settings["ExecStart"],
-                         ["/usr/bin/python3 %d/symbi-status-server.py"])
-        self.assertEqual(settings["ImportCredential"], ["symbi-status-server.py"])
-        self.assertEqual(settings["CapabilityBoundingSet"], ["CAP_SYS_ADMIN"])
-        self.assertEqual(settings["AmbientCapabilities"], [""])
-        self.assertEqual(settings["NoNewPrivileges"], ["yes"])
-        self.assertEqual(settings["PrivatePIDs"], ["yes"])
-        self.assertEqual(settings["PrivateMounts"], ["yes"])
-        self.assertEqual(settings["PrivateNetwork"], ["yes"])
-        self.assertEqual(settings["MemoryMax"], ["256M"])
-        self.assertEqual(settings["MemorySwapMax"], ["0"])
-        self.assertEqual(settings["TasksMax"], ["32"])
-        self.assertEqual(settings["StandardError"], ["journal+console"])
+    def test_status_json_rejects_duplicates_and_oversize_delta(self):
+        with self.assertRaisesRegex(ValueError, "duplicate bootc status key"):
+            self.module.decode_status_response(b'{"kind":"a","kind":"b"}\n')
+        for raw in (b"", b"x" * (self.module.MAX_STATUS_BYTES + 1)):
+            with self.subTest(bytes=len(raw)), self.assertRaisesRegex(
+                    ValueError, "response exceeded its bound"):
+                self.module.decode_status_response(raw)
+        with self.assertRaisesRegex(ValueError, "response is incomplete"):
+            self.module.decode_status_response(b'{"kind":"BootcHost"}')
+        for raw in (b'{"kind":"BootcHost"}\n',
+                    b'{"apiVersion":"org.containers.bootc/v1","kind":"Other"}\n'):
+            with self.subTest(raw=raw), self.assertRaisesRegex(
+                    ValueError, "unexpected bootc status schema"):
+                self.module.decode_status_response(raw)
+
+    def test_root_status_service_is_direct_bounded_and_never_relaxes_selinux(self):
+        def settings(name):
+            result = {}
+            for line in (ROOT / "image/qualification" / name).read_text().splitlines():
+                if "=" in line and not line.startswith("#"):
+                    key, value = line.split("=", 1)
+                    result.setdefault(key, []).append(value)
+            return result
+
+        service = settings("q.service")
+        trigger = settings("q.socket")
+        self.assertEqual(service["ExecStart"], ["/usr/bin/bootc status --json"])
+        self.assertEqual(service["ExecStartPre"],
+                         ["/usr/bin/dd if=/dev/stdin of=/dev/null bs=1 count=1 status=none"])
+        self.assertEqual(service["ExecStartPost"],
+                         ["/usr/bin/printf SYMBI_STATUS_COMPLETE"])
+        self.assertNotIn("ImportCredential", service)
+        self.assertEqual(service["CapabilityBoundingSet"], ["CAP_SYS_ADMIN"])
+        self.assertEqual(service["AmbientCapabilities"], [""])
+        self.assertEqual(service["NoNewPrivileges"], ["yes"])
+        self.assertEqual(service["PrivatePIDs"], ["yes"])
+        self.assertEqual(service["PrivateMounts"], ["yes"])
+        self.assertEqual(service["PrivateNetwork"], ["yes"])
+        self.assertEqual(service["MemoryMax"], ["256M"])
+        self.assertEqual(service["MemorySwapMax"], ["0"])
+        self.assertEqual(service["TasksMax"], ["32"])
+        self.assertEqual(service["LimitFSIZE"], ["256K"])
+        self.assertEqual(service["StandardInput"], ["socket"])
+        self.assertEqual(service["StandardOutput"],
+                         ["append:/run/symbi-qualification/status.records"])
+        combined = (ROOT / "image/qualification/q.service").read_text()
+        for forbidden in ("python", "/bin/sh", "/bin/bash", "runcon",
+                          "SELinuxContext", "CAP_MAC_ADMIN", "setenforce"):
+            self.assertNotIn(forbidden, combined)
+        self.assertEqual(trigger["ListenFIFO"],
+                         ["/run/symbi-qualification/status.request"])
+        self.assertEqual(trigger["SocketUser"], ["symbi-qual"])
+        self.assertEqual(trigger["SocketGroup"], ["symbi-qual"])
+        self.assertEqual(trigger["SocketMode"], ["0200"])
+        self.assertEqual(trigger["Accept"], ["no"])
+        self.assertEqual(trigger["Service"], ["q.service"])
+        self.assertEqual(trigger["FlushPending"], ["yes"])
+        self.assertEqual(trigger["TriggerLimitIntervalSec"], ["115min"])
+        self.assertEqual(trigger["TriggerLimitBurst"], ["2"])
+
+    def test_status_activation_review_binds_the_observed_failure_and_sources(self):
+        review = json.loads((
+            ROOT / "image/qualification/status-activation-source-review.json"
+        ).read_text())
+        self.assertEqual(review["schema"], 1)
+        self.assertEqual(review["failure_run"]["source_commit"],
+                         "83f34b964f487d902a9484208f78063afa0567e0")
+        self.assertEqual(review["failure_run"]["requested_qualification"], "landlock")
+        self.assertIn("fsetxattr(security.selinux)",
+                      review["failure_run"]["observed_error"])
+        self.assertEqual(review["bootc"]["revision"],
+                         "d01e723ae9480fa53aa9db09a7eff0439548e9f6")
+        self.assertIn("prepare_for_write", review["bootc"]["status_path"])
+        self.assertEqual(review["systemd"]["tag"], "v262.1")
+        self.assertIn("PID 1", review["systemd"]["reviewed_behavior"])
+        self.assertIn("StandardInput=socket", review["systemd"]["activation_behavior"])
+        self.assertIn("permanent failure", review["systemd"]["trigger_limit_behavior"])
+        self.assertIn("completes successfully",
+                      review["systemd"]["post_success_behavior"])
+        output_review = review["systemd"]["output_behavior_review"]
+        self.assertEqual(output_review["path"],
+                         "image/atomic/status-output-source-review.json")
+        self.assertEqual(output_review["sha256"],
+                         "9e3ca9bdc3b185d871b19806a4625aa15fd648f83b78118b22cec7d04436189a")
+        self.assertEqual(review["firmware_constraint"]["accepted_name_bytes"], 55)
+        self.assertEqual(review["firmware_constraint"]["rejected_template_name_bytes"], 56)
+        self.assertEqual(review["replacement"], {
+            "trigger": "/run/symbi-qualification/status.request",
+            "report": "/run/symbi-qualification/status.records",
+            "service_command": "/usr/bin/bootc status --json",
+            "completion_marker": "SYMBI_STATUS_COMPLETE",
+            "activation_limit": 2,
+            "per_record_limit_bytes": 131072,
+            "per_result_limit_bytes": 131051,
+            "total_file_limit_bytes": 262144,
+            "security": "No shell, Python server, SELinuxContext, runcon, "
+                        "CAP_MAC_ADMIN, permissive fallback or network",
+        })
 
     def test_successful_namespace_refusal_is_not_qualification(self):
         self.platform.update(expected="namespace-refused", qualified=False)

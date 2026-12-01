@@ -1,8 +1,8 @@
 [Unit]
 Description=Disposable non-root Symbiont Landlock qualification
 ConditionPathExists=!/etc/initrd-release
-Requires=p.service u.service q.service
-After=p.service u.service q.service user@10001.service
+Requires=p.service u.service q.socket
+After=p.service u.service q.socket user@10001.service
 
 [Service]
 Type=oneshot

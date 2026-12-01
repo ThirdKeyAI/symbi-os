@@ -244,7 +244,7 @@ def write_report(record):
         os.close(directory_fd)
 
 
-def wait_status_socket(path):
+def wait_status_trigger(path):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         try:
@@ -252,11 +252,11 @@ def wait_status_socket(path):
         except FileNotFoundError:
             time.sleep(0.05)
             continue
-        if (stat.S_ISSOCK(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
-                and stat.S_IMODE(info.st_mode) == 0o666):
+        if (stat.S_ISFIFO(info.st_mode) and info.st_uid == 10001 and info.st_gid == 10001
+                and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o200):
             return
-        raise ValueError("fixed boot status socket has unsafe ownership or mode")
-    raise TimeoutError("fixed boot status socket was not ready within 30 seconds")
+        raise ValueError("fixed boot status trigger has unsafe ownership or mode")
+    raise TimeoutError("fixed boot status trigger was not ready within 30 seconds")
 
 
 def main():
@@ -330,7 +330,7 @@ def main():
                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
         if manager.returncode != 0 or manager.stdout.strip() != "active":
             raise ValueError("delegated systemd user manager is unavailable")
-        wait_status_socket(Path("/run/symbi-qualification/status.sock"))
+        wait_status_trigger(Path("/run/symbi-qualification/status.request"))
         abi = ctypes.CDLL(None).syscall(444, 0, 0, 1)
         if abi < expected.get("minimum_landlock_abi", 6):
             raise ValueError("guest Landlock ABI is below the selected minimum")
@@ -340,7 +340,7 @@ def main():
                    "--expected-revision", expected["source_revision"],
                    "--expected-binary-sha256", expected["binary_sha256"],
                    "--image-ref", expected["image_ref"], "--expected-abi", str(abi),
-                   "--bootc-status-socket", "/run/symbi-qualification/status.sock",
+                   "--bootc-status-trigger", "/run/symbi-qualification/status.request",
                    "--output", str(output)]
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": os.environ["HOME"],
                "USER": "symbi-qual", "LOGNAME": "symbi-qual",

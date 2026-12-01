@@ -487,10 +487,10 @@ class HostedLandlock(unittest.TestCase):
             "opt/io.systemd.credentials/systemd.extra-unit.m.service",
             "opt/io.systemd.credentials/systemd.extra-unit.p.service",
             "opt/io.systemd.credentials/systemd.extra-unit.u.service",
+            "opt/io.systemd.credentials/systemd.extra-unit.q.socket",
             "opt/io.systemd.credentials/systemd.extra-unit.q.service",
             "opt/io.systemd.credentials/systemd.extra-unit.l.service",
             "opt/io.systemd.credentials/systemd.extra-unit.r.service",
-            "opt/io.systemd.credentials/symbi-status-server.py",
             "opt/io.systemd.credentials/symbi-landlock.py",
             "opt/io.systemd.credentials/vertical_slice.py",
             "opt/io.systemd.credentials/symbi-runner.py",
@@ -535,7 +535,7 @@ class HostedLandlock(unittest.TestCase):
         prepare = settings("p.service")
         self.assertEqual(prepare["Requires"], ["m.service"])
         self.assertEqual(prepare["After"], ["m.service"])
-        self.assertEqual(prepare["Before"], ["u.service q.service l.service r.service"])
+        self.assertEqual(prepare["Before"], ["u.service q.socket l.service r.service"])
         self.assertEqual(set(prepare["ImportCredential"]),
                          {"symbi-sysusers.conf", "symbi-prepare.py"})
         self.assertTrue(all("/bin/sh" not in command and "/bin/bash" not in command
@@ -588,7 +588,7 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(prepare["PrivatePIDs"], ["yes"])
         self.assertEqual(activation["Requires"], ["p.service"])
         self.assertEqual(activation["After"], ["p.service"])
-        self.assertEqual(activation["Before"], ["q.service l.service"])
+        self.assertEqual(activation["Before"], ["q.socket l.service"])
         self.assertEqual(activation["ImportCredential"],
                          ["symbi-activate-user.py"])
         self.assertEqual(activation["ExecStart"],
@@ -613,15 +613,18 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(activation["TimeoutStartSec"], ["180"])
         self.assertNotIn("FailureAction", activation)
         self.assertNotIn("OnFailure", activation)
+        status_socket = settings("q.socket")
         status = settings("q.service")
         runner = settings("l.service")
-        self.assertEqual(status["Requires"], ["p.service u.service"])
-        self.assertEqual(status["After"], ["local-fs.target p.service u.service"])
-        self.assertEqual(status["TimeoutStartSec"], ["30"])
-        self.assertEqual(runner["Requires"], ["p.service u.service q.service"])
+        self.assertEqual(status_socket["Requires"], ["p.service u.service"])
+        self.assertEqual(status_socket["After"], ["local-fs.target p.service u.service"])
+        self.assertEqual(status["Requires"], ["p.service u.service q.socket"])
+        self.assertEqual(status["After"], ["local-fs.target p.service u.service q.socket"])
+        self.assertEqual(status["TimeoutStartSec"], ["90"])
+        self.assertEqual(runner["Requires"], ["p.service u.service q.socket"])
         self.assertEqual(
             runner["After"],
-            ["p.service u.service q.service user@10001.service"],
+            ["p.service u.service q.socket user@10001.service"],
         )
         self.assertNotIn("Wants", orchestrator)
         self.assertNotIn("After", orchestrator)
@@ -651,7 +654,7 @@ class HostedLandlock(unittest.TestCase):
         contract = (ROOT / "image/atomic/contract.py").read_text()
         self.assertEqual(contract.count("'--karg=systemd.wants=o.service'"), 1)
         for name in ("d.service", "m.service", "p.service", "u.service",
-                     "q.service", "l.service", "r.service"):
+                     "q.socket", "q.service", "l.service", "r.service"):
             self.assertNotIn("o.service", (ROOT / "image/qualification" / name).read_text())
         self.assertNotIn('"/usr/bin/mount"',
                          (ROOT / "image/qualification/source_mount.py").read_text())
@@ -813,7 +816,7 @@ class HostedLandlock(unittest.TestCase):
               "user-runtime-dir@10001.service"], 30),
             (["/usr/bin/systemctl", "start", "user@10001.service"], 120),
         ])
-        for unit in ("q.service", "l.service"):
+        for unit in ("q.socket", "q.service", "l.service"):
             controls = settings(unit)
             self.assertIn("u.service", controls["Requires"][0].split())
             self.assertIn("u.service", controls["After"][0].split())
@@ -949,8 +952,8 @@ class HostedLandlock(unittest.TestCase):
             "--binary", "/unreachable/symbi", "--expected-revision", "B" * 40,
             "--expected-binary-sha256", "c" * 64,
             "--image-ref", "ghcr.io/thirdkeyai/symbiont-os@sha256:" + "d" * 64,
-            "--expected-abi", "6", "--bootc-status-socket",
-            "/run/symbi-qualification/status.sock", "--output", "/unreachable/output",
+            "--expected-abi", "6", "--bootc-status-trigger",
+            "/run/symbi-qualification/status.request", "--output", "/unreachable/output",
         ]
         output = io.StringIO()
         with mock.patch.object(landlock_driver, "host_details", return_value={"fixture": True}), \
@@ -1012,6 +1015,12 @@ class HostedLandlock(unittest.TestCase):
             self.assertNotIn(forbidden, command)
 
     def test_guest_host_contract_requires_exactly_two_cpus(self):
+        if not __debug__:
+            with self.assertRaisesRegex(ValueError,
+                                        "Python assertions must remain enabled"):
+                landlock_driver.host_details()
+            return
+
         def inspect_host(cpu_count=2, system="Linux", machine="x86_64",
                          euid=10001, virt="qemu", container_return=1,
                          memory_kib=2 * 1024 * 1024, cgroup_v2=True,
@@ -2985,7 +2994,6 @@ class HostedLandlock(unittest.TestCase):
         boot = (ROOT / "image/qualification/boot.py").read_text()
         guest = (ROOT / "image/qualification/guest.py").read_text()
         driver = (ROOT / "image/qualification/landlock.py").read_text()
-        status_server = (ROOT / "image/qualification/status_server.py").read_text()
         atomic_hosted = (ROOT / "image/atomic/hosted.py").read_text()
         landlock_hosted = (ROOT / "image/qualification/hosted.py").read_text()
         runner = settings("l.service")
@@ -2995,6 +3003,7 @@ class HostedLandlock(unittest.TestCase):
         mount = settings("m.service")
         prepare = settings("p.service")
         activation = settings("u.service")
+        status_socket = settings("q.socket")
         status = settings("q.service")
         fstab = (ROOT / "image/qualification/fstab.extra").read_text()
         wrapper = (ROOT / "scripts/check-landlock-qualification.sh").read_text()
@@ -3036,10 +3045,12 @@ class HostedLandlock(unittest.TestCase):
             for node in ast.walk(source_validator))
         status_client = function(driver_tree, "read_bootc_status")
         status_operation_timeout = ast.literal_eval(next(
-            node.args[0] for node in ast.walk(status_client)
-            if (isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "settimeout")))
+            node.value.right for node in status_client.body
+            if (isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == "deadline"
+                        for target in node.targets)
+                and isinstance(node.value, ast.BinOp)
+                and isinstance(node.value.op, ast.Add))))
         self.assertIn("deadline = time.monotonic() + 120", driver)
         driver_main = function(driver_tree, "main")
         source_validation_calls = sum(
@@ -3071,24 +3082,23 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual(driver_local_work_margin, 230)
         self.assertGreaterEqual(driver_local_work_margin, 180)
 
-        status_tree = ast.parse(status_server)
-        status_accept_timeout = ast.literal_eval(next(
-            node.args[0] for node in ast.walk(function(status_tree, "serve"))
-            if (isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "settimeout")))
         between_status_requests = (
             sum(native_driver_timeouts) + source_command_calls * command_timeout)
-        self.assertEqual((status_accept_timeout, between_status_requests),
-                         (6000, 5640))
+        trigger_interval = int(
+            status_socket["TriggerLimitIntervalSec"][0].removesuffix("min")) * 60
+        self.assertEqual((trigger_interval, between_status_requests),
+                         (6900, 5640))
         self.assertGreaterEqual(
-            status_accept_timeout - between_status_requests,
+            trigger_interval - between_status_requests,
             driver_local_work_margin)
+        self.assertEqual(status_socket["TriggerLimitBurst"], ["2"])
+        self.assertEqual(status["TimeoutStartSec"], ["90"])
+        self.assertLess(int(status["TimeoutStartSec"][0]), status_operation_timeout)
 
         guest_tree = ast.parse(guest)
         guest_main = function(guest_tree, "main")
         manager_timeout = call_timeout(guest_main, "run")
-        wait_socket = function(guest_tree, "wait_status_socket")
+        wait_socket = function(guest_tree, "wait_status_trigger")
         socket_wait_timeout = ast.literal_eval(next(
             node.right for node in ast.walk(wait_socket)
             if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
@@ -3102,20 +3112,20 @@ class HostedLandlock(unittest.TestCase):
         self.assertEqual((manager_timeout, socket_wait_timeout, runner_margin),
                          (20, 30, 115))
         self.assertGreaterEqual(runner_margin, 90)
-        units = (diagnostic, mount, prepare, activation, status, runner, relay)
+        units = (diagnostic, mount, prepare, activation, runner, relay)
         activation_budget = sum(int(unit["TimeoutStartSec"][0]) for unit in units)
         stop_budget = sum(int(unit["TimeoutStopSec"][0]) for unit in units)
         device_budget = int(fstab.split("x-systemd.device-timeout=", 1)[1].split("s", 1)[0])
         orchestrator_margin = (orchestrator_timeout - activation_budget
                                - stop_budget - device_budget)
         self.assertEqual((activation_budget, stop_budget, device_budget,
-                          orchestrator_margin), (6975, 100, 30, 155))
+                          orchestrator_margin), (6945, 85, 30, 200))
         self.assertGreaterEqual(orchestrator_margin, 120)
         self.assertGreaterEqual(QEMU_TIMEOUT_SECONDS - orchestrator_timeout, 120)
         self.assertGreaterEqual(TIMEOUT_SECONDS - QEMU_TIMEOUT_SECONDS, 120)
-        self.assertEqual(status["RuntimeMaxSec"], ["115min"])
+        self.assertEqual(status_socket["TriggerLimitIntervalSec"], ["115min"])
         self.assertGreaterEqual(
-            int(status["RuntimeMaxSec"][0].removesuffix("min")) * 60
+            int(status_socket["TriggerLimitIntervalSec"][0].removesuffix("min")) * 60
             - runner_timeout, 120)
 
         def run_timeouts(source, default_timeout):

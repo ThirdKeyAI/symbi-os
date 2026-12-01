@@ -6,7 +6,7 @@ Requires=d.service
 After=systemd-udevd.service
 After=d.service
 RequiresMountsFor=/run/symbi-qualification/source
-Before=p.service q.service l.service
+Before=p.service q.socket l.service
 
 [Service]
 Type=oneshot

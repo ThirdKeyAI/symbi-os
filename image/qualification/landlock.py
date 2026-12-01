@@ -5,6 +5,7 @@ No host-policy changes, downloads, compilation, VM launch or signing are done.
 P0-03 must authenticate the image/binary and provision the bounded guest first.
 """
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -12,7 +13,6 @@ from pathlib import Path
 import platform
 import re
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -31,8 +31,12 @@ REQUIRED_CASES = ("onboarding", "files", "source", "git", "managed", "actions",
 DIGEST_REF = re.compile(r"[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9_./-]+@sha256:[a-f0-9]{64}")
 EXPECTED_OS_RELEASE = {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45",
                        "VARIANT_ID": "sericea-main-hardened", "IMAGE_ID": "sericea-main-hardened"}
-STATUS_SOCKET = Path("/run/symbi-qualification/status.sock")
-MAX_STATUS_BYTES = 128 * 1024
+STATUS_TRIGGER = Path("/run/symbi-qualification/status.request")
+STATUS_REPORT = Path("/run/symbi-qualification/status.records")
+STATUS_COMPLETE_MARKER = b"SYMBI_STATUS_COMPLETE"
+MAX_STATUS_RECORD_BYTES = 128 * 1024
+MAX_STATUS_BYTES = MAX_STATUS_RECORD_BYTES - len(STATUS_COMPLETE_MARKER)
+MAX_STATUS_REPORT_BYTES = 2 * MAX_STATUS_RECORD_BYTES
 
 
 def require(condition, message):
@@ -85,44 +89,133 @@ def validate_os_release(release):
             "selected secureblue Fedora 45 generic image required")
 
 
+def status_identity(info):
+    return (info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode),
+            stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid,
+            info.st_nlink)
+
+
+def validate_trigger_info(info):
+    require(stat.S_ISFIFO(info.st_mode) and info.st_uid == 10001 and info.st_gid == 10001
+            and stat.S_IMODE(info.st_mode) == 0o200 and info.st_nlink == 1,
+            "unsafe bootc status trigger")
+
+
+def validate_report_info(info):
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == 0o644 and info.st_nlink == 1
+            and 0 <= info.st_size <= MAX_STATUS_REPORT_BYTES,
+            "unsafe bootc status report")
+
+
+def decode_status_response(raw):
+    require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_STATUS_BYTES,
+            "bootc status response exceeded its bound")
+    require(raw.endswith(b"\n"), "bootc status response is incomplete")
+    result = unique_json(raw)
+    require(result.get("apiVersion") == "org.containers.bootc/v1"
+            and result.get("kind") == "BootcHost",
+            "unexpected bootc status schema")
+    return result
+
+
 def read_bootc_status(path):
-    """Read one output-only response from the fixed root status service."""
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    """Trigger and read one fresh, bounded status record from the fixed service."""
+    path = Path(path)
     deadline = time.monotonic() + 120
-    client.settimeout(120)
+    report = STATUS_REPORT
+    descriptor = None
+    trigger_descriptor = None
+    expected_report_identity = None
+    invalid_response = False
     try:
-        client.connect(str(path))
-        client.shutdown(socket.SHUT_WR)
-        chunks = []
-        total = 0
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("fixed bootc status response exceeded its deadline")
-            client.settimeout(remaining)
-            chunk = client.recv(16 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_STATUS_BYTES:
+        try:
+            existing = report.lstat()
+        except FileNotFoundError:
+            offset = 0
+        else:
+            validate_report_info(existing)
+            offset = existing.st_size
+            expected_report_identity = status_identity(existing)
+        while trigger_descriptor is None:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("fixed bootc status trigger exceeded its deadline")
+            try:
+                trigger_descriptor = os.open(
+                    path, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW)
+            except OSError as error:
+                if error.errno != errno.ENXIO:
+                    raise
+                time.sleep(0.05)
+        trigger_info = os.fstat(trigger_descriptor)
+        validate_trigger_info(trigger_info)
+        require(status_identity(trigger_info) == status_identity(path.lstat()),
+                "bootc status trigger changed while opening")
+        require(os.write(trigger_descriptor, b"\0") == 1,
+                "bootc status trigger write was incomplete")
+        os.close(trigger_descriptor)
+        trigger_descriptor = None
+        while time.monotonic() < deadline:
+            if descriptor is None:
+                try:
+                    descriptor = os.open(
+                        report, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+                except FileNotFoundError:
+                    time.sleep(0.05)
+                    continue
+            info = os.fstat(descriptor)
+            validate_report_info(info)
+            if expected_report_identity is not None:
+                require(status_identity(info) == expected_report_identity,
+                        "bootc status report changed before reading")
+                expected_report_identity = None
+            require(info.st_size >= offset, "bootc status report was truncated")
+            length = info.st_size - offset
+            if length > MAX_STATUS_RECORD_BYTES:
                 raise ValueError("bootc status response exceeded its bound")
-            chunks.append(chunk)
+            raw = os.pread(descriptor, length, offset) if length else b""
+            if len(raw) != length:
+                time.sleep(0.05)
+                continue
+            if raw.endswith(STATUS_COMPLETE_MARKER):
+                response = raw[:-len(STATUS_COMPLETE_MARKER)]
+                try:
+                    result = decode_status_response(response)
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                    # A partial JSON string can itself end in the fixed marker.
+                    # Wait for the post-success marker that follows process exit.
+                    invalid_response = True
+                    time.sleep(0.05)
+                    continue
+                else:
+                    final_info = os.fstat(descriptor)
+                    named_info = report.lstat()
+                    require(status_identity(final_info) == status_identity(named_info),
+                            "bootc status report changed while reading")
+                    require(final_info.st_size == offset + len(raw),
+                            "bootc status report changed while reading")
+                    return result
+            time.sleep(0.05)
+        if invalid_response:
+            raise ValueError("fixed bootc status service returned an invalid response")
+        raise TimeoutError("fixed bootc status response exceeded its deadline")
     finally:
-        client.close()
-    if not chunks:
-        raise ConnectionError("fixed bootc status service returned no report")
-    return unique_json(b"".join(chunks))
+        if trigger_descriptor is not None:
+            os.close(trigger_descriptor)
+        if descriptor is not None:
+            os.close(descriptor)
 
 
-def validate_status_socket(path):
-    require(path == STATUS_SOCKET and path.parent.resolve(strict=True) == path.parent,
-            "fixed bootc status socket required")
+def validate_status_trigger(path):
+    require(path == STATUS_TRIGGER and path.parent.resolve(strict=True) == path.parent,
+            "fixed bootc status trigger required")
     parent = path.parent.stat()
     info = path.lstat()
     require(parent.st_uid == 0 and parent.st_gid == 0 and parent.st_mode & 0o777 == 0o755,
             "unsafe bootc status parent")
-    require(stat.S_ISSOCK(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
-            and stat.S_IMODE(info.st_mode) == 0o666, "unsafe bootc status socket")
+    validate_trigger_info(info)
+    require(not STATUS_REPORT.exists() and not STATUS_REPORT.is_symlink(),
+            "bootc status report must be absent before qualification")
 
 
 def host_details():
@@ -211,7 +304,7 @@ def main():
     parser.add_argument("--expected-binary-sha256")
     parser.add_argument("--image-ref")
     parser.add_argument("--expected-abi", type=int)
-    parser.add_argument("--bootc-status-socket", type=Path)
+    parser.add_argument("--bootc-status-trigger", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     report = {"card": "P0-04", "passed": False, "qualified": False,
@@ -225,7 +318,7 @@ def main():
             return 0
         require(all((args.source, args.binary, args.expected_revision,
                      args.expected_binary_sha256, args.image_ref,
-                     args.expected_abi, args.bootc_status_socket, args.output)),
+                     args.expected_abi, args.bootc_status_trigger, args.output)),
                 "all qualification inputs are required")
         require(re.fullmatch(r"[a-f0-9]{40}", args.expected_revision),
                 "invalid runtime source revision")
@@ -241,8 +334,8 @@ def main():
         require(not candidate.is_relative_to(source), "keep evidence outside the clean source checkout")
         candidate.mkdir(mode=0o700, parents=True, exist_ok=False)
         output = candidate
-        validate_status_socket(args.bootc_status_socket)
-        bootc = read_bootc_status(args.bootc_status_socket)
+        validate_status_trigger(args.bootc_status_trigger)
+        bootc = read_bootc_status(args.bootc_status_trigger)
         validate_deployment(bootc, args.image_ref)
         (output / "bootc-before.json").write_text(json.dumps(bootc, indent=2) + "\n")
         report.update(runtime_revision=revision, binary_sha256=args.expected_binary_sha256,
@@ -275,7 +368,7 @@ def main():
         (output / "vertical-slice.json").write_text(json.dumps(vertical_slice, indent=2) + "\n")
         validate_source(source, revision)
         require(digest(binary) == args.expected_binary_sha256, "binary changed during qualification")
-        after = read_bootc_status(args.bootc_status_socket)
+        after = read_bootc_status(args.bootc_status_trigger)
         validate_deployment(after, args.image_ref)
         (output / "bootc-after.json").write_text(json.dumps(after, indent=2) + "\n")
         report.update(passed=True, qualified=True, vertical_slice=vertical_slice)

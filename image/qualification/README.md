@@ -26,14 +26,23 @@ are not a qualification of Symbiont, Fedora or any sandbox.
    failure to qualify this image and must be retained separately.
 4. `python3 image/qualification/landlock.py --check-host` performs only the guest
    prerequisite check. It always leaves `qualified: false`. The non-root driver
-   reads bootc status before and after through the fixed output-only
-   `/run/symbi-qualification/status.sock`. The root `q.service` accepts exactly
-   two connections and can execute only `/usr/bin/bootc status --json`; it has a
-   private PID/mount/network namespace, only `CAP_SYS_ADMIN`, bounded output and
-   no request protocol. A client outside that private PID namespace has PID 0 in
-   the collector's `SO_PEERCRED` view, while its UID and GID remain available;
-   the fixed-output socket authorizes the non-root client by UID. It never grants
-   sudo or root execution to the runtime.
+   reads bootc status before and after through the fixed
+   `/run/symbi-qualification/status.request` trigger. `q.socket` owns that FIFO
+   as the disposable qualification user; the fixed client writes one byte. It
+   activates `q.service` at most twice and flushes any pending excess after each
+   run. The service consumes that byte, then its
+   literal main command is `/usr/bin/bootc status --json`; bootc is therefore
+   PID 1 in the service's private PID namespace rather than a child of a server.
+   After a successful exit a fixed post-command appends a completion marker.
+   The two records append to a root-owned file with a 256 KiB file-size limit.
+   The reader waits for that marker, then accepts one fresh, newline-terminated,
+   unique-key JSON result of less than 128 KiB per activation and binds every
+   open file to its device and inode.
+   The service retains only `CAP_SYS_ADMIN`, private mount/network namespaces,
+   no-new-privileges and the existing resource ceilings. It never grants sudo or
+   root execution to the runtime. Another process with the disposable UID can
+   consume an activation and fail qualification, but cannot write the root-owned
+   result or create a successful claim.
    The collector accepts OSTree; composefs needs separate digest semantics
    qualification before support is added.
 5. Run the driver below using the authenticated binary digest and expected ABI
@@ -47,7 +56,7 @@ python3 image/qualification/landlock.py \
   --expected-binary-sha256 "$VERIFIED_BINARY_SHA256" \
   --image-ref "$VERIFIED_IMAGE_REFERENCE_WITH_DIGEST" \
   --expected-abi "$GUEST_LANDLOCK_ABI" \
-  --bootc-status-socket /run/symbi-qualification/status.sock \
+  --bootc-status-trigger /run/symbi-qualification/status.request \
   --output "$NEW_PRIVATE_EVIDENCE_DIRECTORY"
 ```
 
@@ -76,7 +85,7 @@ every OS invariant, real Claude compatibility, or resistance after host compromi
 
 P0-05 uses the same disposable selected Secureblue Fedora 45 guest, authenticated
 runtime source and binary, immutable bootc image reference, and fixed two-read
-`q.service` status socket as P0-04. The fixture image must already be cached by
+`q.socket`/`q.service` status channel as P0-04. The fixture image must already be cached by
 digest, and the authenticated `runsc` executable must already be installed; the
 driver does not pull, build, reconfigure the daemon or grant root to the runtime
 user.
@@ -90,7 +99,7 @@ python3 image/qualification/containers.py \
   --expected-runsc-sha256 "$VERIFIED_RUNSC_SHA256" \
   --fixture-ref "$VERIFIED_FIXTURE_REFERENCE_WITH_DIGEST" \
   --image-ref "$VERIFIED_IMAGE_REFERENCE_WITH_DIGEST" \
-  --bootc-status-socket /run/symbi-qualification/status.sock \
+  --bootc-status-trigger /run/symbi-qualification/status.request \
   --output "$NEW_PRIVATE_EVIDENCE_DIRECTORY"
 ```
 

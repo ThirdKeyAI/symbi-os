@@ -23,7 +23,7 @@ import uuid
 
 from landlock import (ROOT, DIGEST_REF, command_output, digest, host_details,
                       read_bootc_status, require, run_driver, validate_deployment,
-                      validate_source, validate_status_socket)
+                      validate_source, validate_status_trigger)
 
 FIXTURE_DRIVERS = ("test-filesystem-grants.py", "test-source-broker.py", "test-git-source.py")
 SUPPORTED_CASES = {
@@ -526,7 +526,7 @@ def main():
     parser.add_argument("--expected-runsc-sha256")
     parser.add_argument("--fixture-ref")
     parser.add_argument("--image-ref")
-    parser.add_argument("--bootc-status-socket", type=Path)
+    parser.add_argument("--bootc-status-trigger", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     report = {
@@ -549,7 +549,7 @@ def main():
             print(json.dumps(report, indent=2))
             return 0
         require(all((args.source, args.fixture_source, args.binary, args.expected_binary_sha256, args.expected_runsc_sha256,
-                     args.fixture_ref, args.image_ref, args.bootc_status_socket, args.output)),
+                     args.fixture_ref, args.image_ref, args.bootc_status_trigger, args.output)),
                 "all qualification inputs are required")
         for value in (args.expected_binary_sha256, args.expected_runsc_sha256):
             require(re.fullmatch(r"[a-f0-9]{64}", value), "invalid authenticated binary digest")
@@ -581,8 +581,8 @@ def main():
         require(drivers == fixture_lock.get("drivers"), "reviewed fixture driver hashes changed")
         require(digest(binary) == args.expected_binary_sha256, "runtime binary hash mismatch")
         require(digest("/usr/bin/runsc") == args.expected_runsc_sha256, "runsc binary hash mismatch")
-        validate_status_socket(args.bootc_status_socket)
-        bootc = read_bootc_status(args.bootc_status_socket)
+        validate_status_trigger(args.bootc_status_trigger)
+        bootc = read_bootc_status(args.bootc_status_trigger)
         validate_deployment(bootc, args.image_ref)
         candidate = args.output.resolve()
         require(not candidate.is_relative_to("/tmp") and not candidate.is_relative_to(source)
@@ -652,7 +652,7 @@ def main():
                 "reviewed fixture source identity changed")
         require(digest(binary) == args.expected_binary_sha256 and digest("/usr/bin/runsc") == args.expected_runsc_sha256,
                 "qualification binary changed")
-        after = read_bootc_status(args.bootc_status_socket)
+        after = read_bootc_status(args.bootc_status_trigger)
         validate_deployment(after, args.image_ref)
         (output / "bootc-after.json").write_text(json.dumps(after, indent=2) + "\n")
         after_deployment_sha256 = deployment_digest(after)

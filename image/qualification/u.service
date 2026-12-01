@@ -3,7 +3,7 @@ Description=Activate the fixed disposable qualification user manager
 ConditionPathExists=!/etc/initrd-release
 Requires=p.service
 After=p.service
-Before=q.service l.service
+Before=q.socket l.service
 
 [Service]
 Type=oneshot

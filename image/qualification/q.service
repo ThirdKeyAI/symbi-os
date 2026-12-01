@@ -1,19 +1,16 @@
 [Unit]
-Description=Fixed bootc status service for hosted runtime qualification
+Description=Fixed bootc status observation for hosted runtime qualification
 ConditionPathExists=!/etc/initrd-release
-Requires=p.service u.service
-After=local-fs.target p.service u.service
-Before=l.service
+Requires=p.service u.service q.socket
+After=local-fs.target p.service u.service q.socket
 
 [Service]
-Type=simple
-ImportCredential=symbi-status-server.py
-ExecStart=/usr/bin/python3 %d/symbi-status-server.py
-Environment=PYTHONDONTWRITEBYTECODE=1
+Type=oneshot
+ExecStartPre=/usr/bin/dd if=/dev/stdin of=/dev/null bs=1 count=1 status=none
+ExecStart=/usr/bin/bootc status --json
+ExecStartPost=/usr/bin/printf SYMBI_STATUS_COMPLETE
 Environment=LANG=C.UTF-8
-RuntimeDirectory=symbi-qualification
-RuntimeDirectoryMode=0755
-UMask=0077
+UMask=0022
 User=root
 Group=root
 NoNewPrivileges=yes
@@ -29,8 +26,9 @@ MemoryMax=256M
 MemorySwapMax=0
 CPUQuota=50%
 TasksMax=32
-TimeoutStartSec=30
-RuntimeMaxSec=115min
+LimitFSIZE=256K
+TimeoutStartSec=90
 TimeoutStopSec=15
-StandardOutput=journal+console
+StandardInput=socket
+StandardOutput=append:/run/symbi-qualification/status.records
 StandardError=journal+console

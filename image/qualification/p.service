@@ -3,7 +3,7 @@ Description=Prepare the disposable non-root qualification account
 ConditionPathExists=!/etc/initrd-release
 Requires=m.service
 After=m.service
-Before=u.service q.service l.service r.service
+Before=u.service q.socket l.service r.service
 
 [Service]
 Type=oneshot
