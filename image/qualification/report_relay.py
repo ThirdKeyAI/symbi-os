@@ -360,6 +360,8 @@ def failure_report(bindings, failure, stage, code):
 def read_report():
     _relay_require(getattr(os, "O_NOFOLLOW", 0) != 0, "relay", "internal",
                    "kernel no-follow open is unavailable")
+    _relay_require(getattr(os, "O_PATH", 0) != 0, "relay", "internal",
+                   "kernel path-only open is unavailable")
     runtime_fd = directory_fd = report_fd = None
     try:
         try:
@@ -379,7 +381,7 @@ def read_report():
                        "unsafe qualification runtime directory")
         try:
             directory_fd = os.open(
-                "report", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                "report", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
                 dir_fd=runtime_fd)
         except OSError as error:
             _relay_error("spool", "directory-open",

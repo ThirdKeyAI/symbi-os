@@ -3794,6 +3794,38 @@ class HostedLandlock(unittest.TestCase):
             self.assertEqual(
                 (caught.exception.failure_stage, caught.exception.failure_code), pair)
 
+    def test_report_spool_uses_path_only_descriptor_for_search_only_directory(self):
+        def info(mode, uid, gid, *, inode=1, size=0):
+            return mock.Mock(
+                st_dev=1, st_ino=inode, st_mode=mode, st_uid=uid, st_gid=gid,
+                st_nlink=1, st_size=size, st_mtime_ns=1, st_ctime_ns=1)
+
+        runtime = info(stat.S_IFDIR | 0o755, 0, 0)
+        directory = info(stat.S_IFDIR | 0o711, report_relay.UID, report_relay.UID,
+                         inode=2)
+        report = info(stat.S_IFREG | 0o644, report_relay.UID, report_relay.UID,
+                      inode=3, size=3)
+        opener = mock.Mock(side_effect=[10, 11, 12])
+        with mock.patch.object(report_relay.os, "open", opener), \
+                mock.patch.object(report_relay.os, "fstat",
+                                  side_effect=[runtime, directory, report, report]), \
+                mock.patch.object(report_relay.os, "read",
+                                  side_effect=[b"{}\n", b""]), \
+                mock.patch.object(report_relay.os, "stat", return_value=report), \
+                mock.patch.object(report_relay.os, "close"):
+            self.assertEqual(read_report(), b"{}\n")
+
+        directory_open = opener.call_args_list[1]
+        self.assertEqual(directory_open.args[0], "report")
+        self.assertEqual(directory_open.kwargs, {"dir_fd": 10})
+        self.assertEqual(
+            directory_open.args[1],
+            os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        report_open = opener.call_args_list[2]
+        self.assertEqual(report_open.args[0], report_relay.REPORT_NAME)
+        self.assertEqual(report_open.kwargs, {"dir_fd": 11})
+        self.assertFalse(report_open.args[1] & os.O_PATH)
+
     def test_relay_round_trip_retains_only_fixed_diagnostic_not_secret_detail(self):
         bindings = self.relay_bindings()
         secret = "/run/private/key.pem token=do-not-retain"

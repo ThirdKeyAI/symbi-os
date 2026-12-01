@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "run": {
+    "repository_id": 1472078858,
+    "repository": "ThirdKeyAI/symbi-os",
+    "workflow_id": 432176464,
+    "workflow": ".github/workflows/landlock-qualification.yml",
+    "workflow_sha256": "d9a317264b5946eb7aa83a6149cb224c6034047236215864ac5a2f35e1c6bc20",
+    "id": 46759643484,
+    "attempt": 1,
+    "event": "workflow_dispatch",
+    "head_branch": "card/P0-integration-next",
+    "head_sha": "900843b4ff89c87afe1ca69d2874f119f7a5e2fb",
+    "head_tree": "3b62b3b68226838ed3b8eb1ed5cc08fcd5edc5df",
+    "job_id": 143044543361,
+    "job_name": "qualify",
+    "created_at": "2026-12-01T22:26:00Z",
+    "job_started_at": "2026-12-01T22:26:05Z",
+    "job_completed_at": "2026-12-01T22:50:21Z",
+    "completed_at": "2026-12-01T22:50:22Z",
+    "conclusion": "failure",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46759643484"
+  },
+  "artifact": {
+    "id": 15548646834,
+    "name": "fedora-landlock-qualification-generic",
+    "bytes": 79718,
+    "sha256": "b2126ff840dba36f2cf3109082039006a47c675f61b3afa72606dceaec3b35d8",
+    "created_at": "2026-12-01T22:50:18Z",
+    "updated_at": "2026-12-01T22:50:18Z",
+    "expires_at": "2026-12-15T22:50:17Z",
+    "unique_safe_regular_members": 110,
+    "expanded_bytes": 173432,
+    "zip_crc_check_passed": true,
+    "downloaded_zip_digest_matched": true
+  },
+  "bindings": {
+    "image_run": 46728112092,
+    "image_artifact_id": 15533213663,
+    "image_artifact_sha256": "96ed11aad4f8aacd7593d940cc4140acc6d1fba350ad44aff462997f7c19cff1",
+    "image_source_commit": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
+    "image_id": "sha256:48472c2596a6f5e040aa811f0a54127d896919e1e7dd74ae595b9d3cc3202710",
+    "image_manifest_digest": "sha256:4e3908707f74959f4d06e6057c4593ee08d47448b08f9d2d9949d4568ae444e6",
+    "preflight_run": 46755891276,
+    "preflight_artifact_id": 15544863840,
+    "preflight_artifact_sha256": "0f7329952549a52bbc9ebe771a6a1af0311b38667a7aed7df3357a22262056c5",
+    "qualification_source_commit": "900843b4ff89c87afe1ca69d2874f119f7a5e2fb",
+    "runtime_source_revision": "deddb9e997244d2289c217ad76b8fde0e9b0339b",
+    "runtime_source_tree": "d22a931559cbfccdeb78b27eeb9e5008afb4d53b",
+    "runtime_binary_sha256": "1e90af1fe424ec37ad716bbc1e069c0bc7a78f59c49871b7e79506bda69f49c7",
+    "source_disk_sha256": "a8b87bc7afb36438f3be5356949b764a580d04f983ea7ddee2eedb76a0456a6d",
+    "source_manifest_sha256": "9e8754da041704201055ace492fa3dabb99d3430d9687e6626c5a76c68d2879e",
+    "installed_disk_sha256": "bf896dd936c1e95ed9779d02d9709ed8d394c4ce37d7d13ef0376774f231565b"
+  },
+  "observation": {
+    "installation_completed": true,
+    "second_vm_emitted_relay_report": true,
+    "accepted_landlock_guest_boot": false,
+    "controller_exit_code": 1,
+    "qemu_exit_code": 0,
+    "failure": "qualification-runner-report-invalid",
+    "failure_stage": "spool",
+    "failure_code": "directory-open",
+    "resources": {
+      "hosted_parent": {
+        "memory_high_bytes": 4294967296,
+        "memory_max_bytes": 5368709120,
+        "memory_peak_bytes": 4297310208,
+        "memory_high_events": 73623,
+        "memory_max_events": 122773,
+        "memory_swap_max_bytes": 0,
+        "oom_events": 0,
+        "oom_kill_events": 0,
+        "oom_group_kill_events": 0
+      },
+      "guest_controller": {
+        "memory_max_bytes": 3221225472,
+        "memory_peak_bytes": 3221225472,
+        "memory_max_events": 2754,
+        "memory_swap_max_bytes": 0,
+        "oom_events": 0,
+        "oom_kill_events": 0,
+        "oom_group_kill_events": 0
+      }
+    },
+    "cleanup": {
+      "qemu_exit_proven": true,
+      "overlay_removed": true,
+      "all_four_containers_removed_and_absent": true,
+      "loaded_image_removed": true,
+      "loop_devices_absent": true,
+      "private_storage_removed": true,
+      "private_runroot_removed": true,
+      "outer_container_absence_proven_before_retention": true
+    }
+  },
+  "diagnosis": [
+    "The report spool is owned by uid 10001 and mode 0711 so the capability-free root relay has search permission but no read permission.",
+    "The relay opened the directory with O_RDONLY|O_DIRECTORY; root without DAC override capabilities therefore failed at the directory-open predicate before reading the fixed report file.",
+    "The VM booted and emitted a fixed relay failure report, but the controller correctly did not accept or qualify the guest boot.",
+    "Memory pressure was observed, but both cgroups recorded zero swap and zero OOM-family events."
+  ],
+  "correction": {
+    "old_report_relay_sha256": "7cd5467e12c84b8665895bf4e8efede27fd1812cca723b4265c45d32a69235df",
+    "new_report_relay_sha256": "567d4596a449ccf4d629410df2a4b43778f97da2609d01ba671fee4f0c30fdfe",
+    "directory_open_flags": "O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC",
+    "directory_owner_uid": 10001,
+    "directory_mode": "0711",
+    "relay_capability_bounding_set": "empty",
+    "fresh_hosted_rerun_required": true
+  },
+  "retained_evidence": {
+    "controller-result.json": {
+      "bytes": 6148,
+      "sha256": "c69088fd1963d903fd5948e83f38fe6ac6ef797cd308e72efd814e2f8e47e0df"
+    },
+    "guest-report.json": {
+      "bytes": 1049,
+      "sha256": "c30c17be97ea7fc7f6b2abd7da90b431376b5084a4db015d1797b4a8a6d1032e"
+    }
+  },
+  "local_verification": {
+    "focused_tests": 4,
+    "focused_tests_passed": true,
+    "diff_whitespace_check_passed": true,
+    "local_image_vm_container_network_or_rust_build": false
+  },
+  "claims": {
+    "accepted_landlock_guest_boot": false,
+    "landlock_qualified": false,
+    "containment_qualified": false,
+    "signature_qualified": false,
+    "os_qualified": false,
+    "release_qualified": false
+  },
+  "passed": false,
+  "qualified": false
+}
