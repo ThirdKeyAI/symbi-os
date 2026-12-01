@@ -5,6 +5,16 @@ already-tested development artifacts. It does not compile native code. It uses
 the exact BlueBuild CLI to validate the extended recipe and generate the actual
 Containerfile. The original foundation renderer remains unchanged.
 
+The desktop image carries a Symbiont-branded Plymouth two-step theme on the
+Tokyo Night background. Image-owned bootc kernel arguments enable the graphical
+splash while preserving the serial console used by hosted evidence. The build
+regenerates the one embedded kernel's initramfs and verifies the exact brand mark
+inside it. This covers the kernel/initramfs interval through SDDM; machine
+firmware remains outside the OS image. The fresh desktop session starts the
+local `swaybg` already present in the signed base with the shipped Symbiont
+Tokyo Night wallpaper. It does not download artwork or overwrite later user
+configuration.
+
 The image installs the maintained Hyprland compositor and private shared
 libraries, the patched Elephant application provider, Walker, `symbi` and its
 sandbox supervisor, plus the patched Hyprland portal and share picker. It includes

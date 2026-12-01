@@ -4,6 +4,12 @@ This is the shortest hosted path from the selected generic development OCI to a
 downloadable graphical qcow2. It exists for hands-on desktop feedback while the
 full appliance and OS qualification work continues.
 
+Preview images built after the branding change use the image-owned Symbiont
+Plymouth theme from kernel start through SDDM and select the shipped Symbiont
+Tokyo Night wallpaper on the first desktop session. Plymouth does not control
+the VM firmware screen before the kernel starts. The retained run documented
+below predates those two visual defaults.
+
 Hosted run `46709423228` passed this path at commit
 `94a3e050b1240ee1bf469d99d3cc5af72b7f1412` and tree
 `00e853ac7c0423d48cb00d2e826013384a18a510`. The no-NIC guest booted once,

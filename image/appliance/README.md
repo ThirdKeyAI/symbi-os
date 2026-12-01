@@ -4,6 +4,13 @@ This manual hosted producer prepares an **unsigned, HIGHLY EXPERIMENTAL, short-l
 qcow2 so a human can evaluate the current graphical development image. It is not a
 release image, a security-qualified OS, or a safe place for real data or accounts.
 
+Candidates built after the branding change carry an image-owned Symbiont
+Plymouth theme and Tokyo Night wallpaper. The bootc kernel-argument drop-in
+enables the graphical splash while leaving the fixture serial console present,
+and the image build verifies that its regenerated initramfs contains the exact
+brand mark. Plymouth begins with the kernel; hardware or VM firmware shown
+before that point remains outside this appliance.
+
 The selected generic target is image run `46694026092` at
 `60b82ca1215c0ffbdad94694e725b51990ff1131`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image

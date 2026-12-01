@@ -4,9 +4,11 @@ The real pinned Hyprland parser remains the hosted syntax/ABI gate.  These
 checks bind the reviewable defaults to the owner's recorded shortcut meanings
 and to a single local Tokyo Night palette.
 """
+import hashlib
 import json
 from pathlib import Path
 import re
+import struct
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -15,6 +17,11 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULTS = ROOT / "image/overlay/usr/share/symbiont/defaults"
 SESSION = ROOT / "image/desktop/session/usr/share/symbiont/defaults/hypr/hyprland.lua"
+WALLPAPER = ROOT / "image/desktop/session/usr/share/backgrounds/symbi-os/symbiont-tokyo-night.png"
+PLYMOUTH_MARK = ROOT / "image/overlay/usr/share/plymouth/themes/symbi/watermark.png"
+PLYMOUTH_THEME = ROOT / "image/overlay/usr/share/plymouth/themes/symbi/symbi.plymouth"
+PLYMOUTH_DEFAULTS = ROOT / "image/overlay/usr/share/plymouth/plymouthd.defaults"
+BOOT_KARGS = ROOT / "image/overlay/usr/lib/bootc/kargs.d/20-symbi-desktop.toml"
 TOKYO = {
     "background": "#1a1b26",
     "foreground": "#a9b1d6",
@@ -25,6 +32,63 @@ TOKYO = {
 
 
 class TokyoNightDefaults(unittest.TestCase):
+    def test_branded_boot_splash_is_image_owned_and_regenerated(self):
+        mark = PLYMOUTH_MARK.read_bytes()
+        self.assertTrue(mark.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(struct.unpack(">II", mark[16:24]), (256, 256))
+        self.assertEqual(
+            hashlib.sha256(mark).hexdigest(),
+            "b765aaf4ee15571068bf91b3baaa23118859f86c6594a878a414ee3162bd67ad",
+        )
+        theme = PLYMOUTH_THEME.read_text()
+        self.assertIn("ModuleName=two-step", theme)
+        self.assertIn("ImageDir=/usr/share/plymouth/themes/symbi", theme)
+        self.assertIn("BackgroundStartColor=0x1a1b26", theme)
+        self.assertIn("UseFirmwareBackground=false", theme)
+        self.assertIn("Theme=symbi", PLYMOUTH_DEFAULTS.read_text())
+        kargs = tomllib.loads(BOOT_KARGS.read_text())
+        self.assertEqual(
+            kargs,
+            {
+                "kargs": ["rhgb", "quiet", "plymouth.ignore-serial-consoles"],
+                "match-architectures": ["x86_64"],
+            },
+        )
+        hardener = (ROOT / "image/harden-image.sh").read_text()
+        self.assertIn(
+            '/usr/bin/dracut --force --no-hostonly --reproducible '
+            '"$initramfs" "$kernel_version"',
+            hardener,
+        )
+        self.assertIn(
+            "usr/share/plymouth/themes/symbi/symbi.plymouth", hardener
+        )
+        self.assertIn("usr/share/plymouth/plymouthd.defaults", hardener)
+        self.assertIn(
+            hashlib.sha256(PLYMOUTH_THEME.read_bytes()).hexdigest(), hardener
+        )
+        self.assertIn(
+            hashlib.sha256(PLYMOUTH_DEFAULTS.read_bytes()).hexdigest(), hardener
+        )
+
+    def test_branded_wallpaper_is_local_bounded_and_selected(self):
+        raw = WALLPAPER.read_bytes()
+        self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertLessEqual(len(raw), 4 * 1024 * 1024)
+        self.assertEqual(raw[12:16], b"IHDR")
+        width, height = struct.unpack(">II", raw[16:24])
+        self.assertGreaterEqual(width, 1600)
+        self.assertGreaterEqual(height, 900)
+        self.assertLess(abs(width / height - 16 / 9), 0.002)
+        session = SESSION.read_text()
+        command = (
+            "/usr/bin/swaybg --image "
+            "/usr/share/backgrounds/symbi-os/symbiont-tokyo-night.png "
+            "--mode fill --color 1a1b26"
+        )
+        self.assertIn(f'hl.exec_cmd("{command}")', session)
+        self.assertNotRegex(command, r"https?://|/home/|~")
+
     def test_compositor_bar_and_launcher_share_local_palette(self):
         appearance = (DEFAULTS / "hypr/appearance.lua").read_text()
         waybar = (DEFAULTS / "waybar/style.css").read_text()

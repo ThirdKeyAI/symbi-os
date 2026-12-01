@@ -1,0 +1,65 @@
+[Plymouth Theme]
+Name=Symbi OS
+Description=Symbiont shield on a Tokyo Night background
+ModuleName=two-step
+
+[two-step]
+Font=Cantarell 12
+TitleFont=Cantarell Light 30
+ImageDir=/usr/share/plymouth/themes/symbi
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.68
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.68
+HorizontalAlignment=.5
+VerticalAlignment=.68
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.43
+Transition=none
+TransitionDuration=0.0
+BackgroundStartColor=0x1a1b26
+BackgroundEndColor=0x1a1b26
+ProgressBarBackgroundColor=0x414868
+ProgressBarForegroundColor=0x7aa2f7
+DialogClearsFirmwareBackground=true
+MessageBelowAnimation=true
+
+[boot-up]
+UseEndAnimation=false
+UseFirmwareBackground=false
+
+[shutdown]
+UseEndAnimation=false
+UseFirmwareBackground=false
+
+[reboot]
+UseEndAnimation=false
+UseFirmwareBackground=false
+
+[updates]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Installing updates
+SubTitle=Keep the system powered on
+
+[system-upgrade]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Updating Symbi OS
+SubTitle=Keep the system powered on
+
+[firmware-upgrade]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Updating firmware
+SubTitle=Keep the system powered on
+
+[system-reset]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Resetting the system
+SubTitle=Keep the system powered on

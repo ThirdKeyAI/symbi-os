@@ -7,5 +7,6 @@ dofile(config_dir .. "bindings.lua")
 
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 hl.on("hyprland.start", function()
+    hl.exec_cmd("/usr/bin/swaybg --image /usr/share/backgrounds/symbi-os/symbiont-tokyo-night.png --mode fill --color 1a1b26")
     hl.exec_cmd("/usr/libexec/symbi-launch-desktop-services")
 end)

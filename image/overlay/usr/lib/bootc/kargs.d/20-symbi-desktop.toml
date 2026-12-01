@@ -1,0 +1,2 @@
+kargs = ["rhgb", "quiet", "plymouth.ignore-serial-consoles"]
+match-architectures = ["x86_64"]
