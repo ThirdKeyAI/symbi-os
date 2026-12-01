@@ -651,6 +651,21 @@ def _retained_predecessor_controller(config, selected, reports):
         raise ValueError("malformed retained predecessor preflight") from error
 
 
+def load_retained_predecessor_controller(root, config, selected):
+    """Authenticate the retained predecessor controller without image intake."""
+    root = Path(root)
+    load_retained_preflight_evidence(root, config, selected)
+    directory = root / Path(config["preflight"]["evidence"]).parent
+    reports = {}
+    for phase in ("inspect", "prepare"):
+        raw = _read_bounded_regular(directory / (phase + ".json"))
+        expected = config["preflight"][phase + "_sha256"]
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError("retained predecessor preflight evidence changed")
+        reports[phase] = unique_json(raw)
+    return _retained_predecessor_controller(config, selected, reports), reports
+
+
 def require_matching_update_controllers(predecessor, current):
     """Require the complete predecessor and current controller identities."""
     predecessor = validate_controller_identity(predecessor)
@@ -690,25 +705,12 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
     try:
         config = unique_json((root / "image/atomic/update-base.lock.json").read_bytes())
         selected = require_update_base(config, pins, current_lock)
-        preflight_review = root / config["preflight"]["evidence"]
-        load_retained_preflight_evidence(root, config, selected)
-        preflight = preflight_review.parent
-        old_original_policy_sha256 = None
-        retained_reports = {}
-        for phase in ("inspect", "prepare"):
-            report_raw = _read_bounded_regular(
-                preflight / (phase + ".json"))
-            if (hashlib.sha256(report_raw).hexdigest()
-                    != config["preflight"][phase + "_sha256"]):
-                raise ValueError("retained predecessor preflight evidence changed")
-            retained_reports[phase] = unique_json(report_raw)
-            if phase == "inspect":
-                old_original_policy_sha256 = retained_reports[phase][
-                    "expected_inputs"]["trust"]["etc/containers/policy.json"]
+        controller, retained_reports = load_retained_predecessor_controller(
+            root, config, selected)
+        old_original_policy_sha256 = retained_reports["inspect"][
+            "expected_inputs"]["trust"]["etc/containers/policy.json"]
         controller = require_matching_update_controllers(
-            _retained_predecessor_controller(
-                config, selected, retained_reports),
-            current_controller)
+            controller, current_controller)
         if (not isinstance(old_original_policy_sha256, str)
                 or len(old_original_policy_sha256) != 64
                 or any(character not in "0123456789abcdef"

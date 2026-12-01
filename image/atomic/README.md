@@ -960,3 +960,19 @@ attempt. The focused source,
 installed-identity and runtime suites pass 22 tests in both normal and optimized
 Python under a 256 MiB address-space cap on one CPU. These local tests do not
 establish a native SELinux transition or an OS result.
+
+## Pre-download update-controller compatibility
+
+Hosted run `46615755230` authenticated selected current image run
+`46594762002` and passed the fixture signature positive and negative
+controls, then failed closed before predecessor installation. The retained
+predecessor has a schema-1 controller and the current image has the schema-2
+private-interpreter controller. No guest update or rollback action ran.
+
+The workflow now loads the byte-bound predecessor reports and current preflight
+before artifact download, validates each complete controller identity, and
+requires exact schema-2 equality. The production update host repeats that
+comparison before installation. This turns a known incompatible pair into a
+small metadata-only failure while keeping legacy controllers ineligible. The
+next qualifying attempt needs two distinct images with the same schema-2
+controller identity.

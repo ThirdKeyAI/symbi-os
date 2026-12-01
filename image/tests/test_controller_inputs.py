@@ -145,14 +145,18 @@ class ControllerInputs(unittest.TestCase):
     def test_atomic_workflow_checks_current_context_before_artifact_downloads(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/atomic-boot.yml").read_text()
-        guard = "Reject stale selected Atomic controller or preflight context"
+        guard = "Reject stale or incompatible Atomic update inputs"
         download = "Download the exact retained development artifact"
         self.assertIn(guard, workflow)
         self.assertIn("validate_current_context", workflow)
         self.assertIn("validate_retained_preflight", workflow)
+        self.assertIn("load_retained_predecessor_controller", workflow)
+        self.assertIn("require_matching_update_controllers", workflow)
         self.assertIn("image/atomic/preflight.lock.json", workflow)
         self.assertLess(workflow.index(guard), workflow.index(download))
         self.assertLess(workflow.index("validate_retained_preflight"),
+                        workflow.index(download))
+        self.assertLess(workflow.index("require_matching_update_controllers"),
                         workflow.index(download))
 
     def test_complete_package_set_digest_is_order_independent_and_fail_closed(self):

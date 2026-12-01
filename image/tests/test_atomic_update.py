@@ -120,6 +120,7 @@ from image.atomic.update_guest import (UPDATE_COMMAND_TIMEOUT_SECONDS,
                                        fixed_bootc_status,
                                        write_channel)
 from image.atomic.update_hosted import (_lifecycle_observation,
+                                        load_retained_predecessor_controller,
                                         require_matching_update_controllers,
                                         retain_controller_output, run_update,
                                         unpack_update_predecessor)
@@ -3094,6 +3095,12 @@ class AtomicUpdateTests(unittest.TestCase):
             predecessor_inspect["installed_files"]["atomic_update_controller"]
         self.assertEqual(config["preflight"]["controller"],
                          predecessor_controller)
+        loaded_controller, loaded_reports = \
+            load_retained_predecessor_controller(root, config, selected)
+        self.assertEqual(loaded_controller, predecessor_controller)
+        self.assertEqual(loaded_reports["inspect"], predecessor_inspect)
+        self.assertEqual(loaded_reports["prepare"], json.loads(
+            predecessor_prepare_path.read_text()))
 
         current_preflight = json.loads(
             (root / "image/atomic/preflight.lock.json").read_text())
@@ -5418,6 +5425,14 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertIn("require_update_base(lock,pins,current)", workflow)
         self.assertIn("load_retained_preflight_evidence(Path('.'),lock,selected)",
                       workflow)
+        guard = "Reject stale or incompatible Atomic update inputs"
+        download = "Download the exact retained development artifact"
+        self.assertIn(guard, workflow)
+        self.assertIn("load_retained_predecessor_controller", workflow)
+        self.assertIn("require_matching_update_controllers", workflow)
+        self.assertLess(workflow.index(guard), workflow.index(download))
+        self.assertLess(workflow.index("require_matching_update_controllers"),
+                        workflow.index(download))
         self.assertIn(".cache/atomic-update-evidence", workflow)
         self.assertIn("SYMBI_QUALIFICATION=update", script)
         self.assertIn("--property=MemoryMax=5G", script)

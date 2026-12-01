@@ -45,11 +45,16 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Reject stale selected Atomic controller or preflight context
+      - name: Reject stale or incompatible Atomic update inputs
         run: |
           python3 - <<'PY'
           from pathlib import Path
           from image.atomic.hosted import validate_retained_preflight
+          from image.atomic.update_contract import require_update_base
+          from image.atomic.update_hosted import (
+              load_retained_predecessor_controller,
+              require_matching_update_controllers,
+          )
           from image.boot.inputs import require_desktop_image
           from image.boot.preflight import expected_inputs
           from image.desktop.controller_inputs import (
@@ -66,9 +71,17 @@ jobs:
           validate_current_context(root, retained)
           readiness = unique_json(
               (root / 'image/atomic/preflight.lock.json').read_bytes())
-          validate_retained_preflight(
+          reports = validate_retained_preflight(
               root, readiness, lock['images']['generic'], manifest,
               expected_inputs(root, lock, pins, 'generic'))
+          update_lock = unique_json(
+              (root / 'image/atomic/update-base.lock.json').read_bytes())
+          predecessor = require_update_base(update_lock, pins, lock)
+          predecessor_controller, _ = load_retained_predecessor_controller(
+              root, update_lock, predecessor)
+          require_matching_update_controllers(
+              predecessor_controller,
+              reports['inspect']['installed_files']['atomic_update_controller'])
           PY
       - name: Download the exact retained development artifact
         env:
