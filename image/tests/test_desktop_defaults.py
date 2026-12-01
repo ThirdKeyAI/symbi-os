@@ -56,10 +56,13 @@ class TokyoNightDefaults(unittest.TestCase):
         )
         hardener = (ROOT / "image/harden-image.sh").read_text()
         self.assertIn(
-            '/usr/bin/dracut --force --no-hostonly --reproducible '
-            '"$initramfs" "$kernel_version"',
+            "/usr/bin/dracut --force --no-hostonly --reproducible",
             hardener,
         )
+        self.assertIn(
+            '--tmpdir "$dracut_tmp" "$initramfs" "$kernel_version"', hardener
+        )
+        self.assertIn('install -o root -g root -m 0700 -d "$dracut_tmp"', hardener)
         self.assertIn(
             "usr/share/plymouth/themes/symbi/symbi.plymouth", hardener
         )

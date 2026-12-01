@@ -128,7 +128,15 @@ initramfs="$kernel_directory/initramfs.img"
   printf 'Image-owned kernel or initramfs is absent or linked.\n' >&2
   exit 1
 }
-/usr/bin/dracut --force --no-hostonly --reproducible "$initramfs" "$kernel_version"
+dracut_tmp=/tmp/symbi-dracut
+[[ ! -e "$dracut_tmp" && ! -L "$dracut_tmp" ]] || {
+  printf 'Private dracut temporary directory already exists.\n' >&2
+  exit 1
+}
+install -o root -g root -m 0700 -d "$dracut_tmp"
+/usr/bin/dracut --force --no-hostonly --reproducible \
+  --tmpdir "$dracut_tmp" "$initramfs" "$kernel_version"
+rm -rf -- "$dracut_tmp"
 
 require_initramfs_sha256() {
   local path=$1 expected=$2 actual
