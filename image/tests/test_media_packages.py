@@ -1,4 +1,5 @@
 """Closed media-package selection, offline install and playback boundaries."""
+import ast
 import configparser
 import copy
 import hashlib
@@ -7,8 +8,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -33,6 +37,7 @@ from image.desktop_packages.media_contract import (
 from image.desktop_packages.media_closure import (
     PinnedPublicHTTPSHandler,
     PublicAddressResolver,
+    require_media_producer_platform,
     require_public_https,
 )
 from image.desktop_packages.media_inputs import unpack_media_bundle
@@ -357,6 +362,84 @@ class MediaPackageLock(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 require_candidate_manifest(bad, request)
 
+    def test_media_producer_accepts_only_the_selected_fedora_platform(self):
+        require_media_producer_platform(
+            {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45"},
+            "x86_64",
+        )
+        require_media_producer_platform({"ID": "fedora", "VERSION_ID": "45"}, "x86_64")
+        rejected = (
+            ({"ID": "unrelated", "ID_LIKE": "fedora", "VERSION_ID": "45"}, "x86_64"),
+            ({"ID": "secureblue", "ID_LIKE": "not-fedora", "VERSION_ID": "45"}, "x86_64"),
+            ({"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "44"}, "x86_64"),
+            ({"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45"}, "aarch64"),
+        )
+        for release, machine in rejected:
+            with self.subTest(release=release, machine=machine), self.assertRaises(ValueError):
+                require_media_producer_platform(release, machine)
+
+    def test_staged_media_producer_uses_the_standalone_fedora_family_contract(self):
+        hosted_path = ROOT / "image/desktop_packages/media_closure_hosted.py"
+        assignments = [
+            node for node in ast.walk(ast.parse(hosted_path.read_text()))
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "paths"
+                    for target in node.targets)
+        ]
+        self.assertEqual(len(assignments), 1)
+        declared = ast.literal_eval(assignments[0].value)
+        python_inputs = {
+            name: relative for name, relative in declared.items()
+            if name.endswith(".py")
+        }
+        self.assertEqual(python_inputs, {
+            "media_closure.py": "image/desktop_packages/media_closure.py",
+            "media_closure_contract.py":
+                "image/desktop_packages/media_closure_contract.py",
+            "media_contract.py": "image/desktop_packages/media_contract.py",
+            "contract.py": "image/desktop_packages/contract.py",
+            "guest_inventory.py": "image/hyprland/guest_inventory.py",
+            "bounded_process.py": "image/launcher/probes/bounded_process.py",
+        })
+
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            for name, relative in python_inputs.items():
+                shutil.copyfile(ROOT / relative, stage / name)
+            probe = """
+import importlib
+from pathlib import Path
+import sys
+
+stage = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(stage))
+producer = importlib.import_module("media_closure")
+if Path(producer.__file__).resolve().parent != stage:
+    raise RuntimeError("Media producer was not imported from isolated staging")
+if producer.require_fedora_family.__module__ != "guest_inventory":
+    raise RuntimeError("Media producer did not use its standalone fallback import")
+producer.require_media_producer_platform(
+    {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45"},
+    "x86_64",
+)
+try:
+    producer.require_media_producer_platform(
+        {"ID": "unrelated", "ID_LIKE": "fedora", "VERSION_ID": "45"},
+        "x86_64",
+    )
+except ValueError:
+    pass
+else:
+    raise RuntimeError("Unrelated Fedora derivative was accepted")
+"""
+            subprocess.run(
+                [sys.executable, "-I", "-c", probe, str(stage)],
+                cwd=stage,
+                stdin=subprocess.DEVNULL,
+                check=True,
+                timeout=10,
+            )
+
     def test_media_payload_limits_are_one_safe_producer_to_consumer_contract(self):
         self.assertEqual(MAX_MEDIA_ARTIFACT_BYTES, 2 * 1024**3)
         self.assertEqual(MAX_MEDIA_EXPANDED_BYTES + MAX_MEDIA_ARCHIVE_OVERHEAD_BYTES,
@@ -525,6 +608,7 @@ class MediaPackageLock(unittest.TestCase):
         self.assertIn('"repoquery", "--arch=src"', guest)
         self.assertIn("def download_source", guest)
         self.assertIn('package_transaction_attempted": False', guest)
+        self.assertIn('"guest_inventory.py": "image/hyprland/guest_inventory.py"', hosted)
         self.assertIn("require_media_lock(lock, root, pins, trust)", hosted)
 
     def test_exact_source_rpms_must_match_binary_headers_and_signers(self):

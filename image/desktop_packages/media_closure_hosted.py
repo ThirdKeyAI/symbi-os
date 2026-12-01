@@ -66,6 +66,7 @@ def prepare_inputs(root, inputs, base):
         "media_closure_contract.py": "image/desktop_packages/media_closure_contract.py",
         "media_contract.py": "image/desktop_packages/media_contract.py",
         "contract.py": "image/desktop_packages/contract.py",
+        "guest_inventory.py": "image/hyprland/guest_inventory.py",
         "bounded_process.py": "image/launcher/probes/bounded_process.py",
         "fedora-45-primary.asc": "image/hyprland/keys/fedora-45-primary.asc",
         "rpmfusion-free-2020.asc": "image/desktop_packages/rpmfusion-free-2020.asc",

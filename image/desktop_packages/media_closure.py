@@ -19,6 +19,7 @@ try:
         MAX_MEDIA_RPM_PAYLOAD_BYTES)
     from image.desktop_packages.media_closure_contract import (
         require_candidate_manifest, require_candidate_request, require_media_repositories)
+    from image.hyprland.guest_inventory import require_fedora_family
     from image.launcher.probes.bounded_process import run_bounded
 except ModuleNotFoundError:  # Copied standalone into the disposable producer container.
     from contract import FEDORA, FUSION, require_keyring, verified_signer
@@ -27,6 +28,7 @@ except ModuleNotFoundError:  # Copied standalone into the disposable producer co
         MAX_MEDIA_RPM_PAYLOAD_BYTES)
     from media_closure_contract import (
         require_candidate_manifest, require_candidate_request, require_media_repositories)
+    from guest_inventory import require_fedora_family
     from bounded_process import run_bounded
 
 
@@ -195,13 +197,17 @@ def download_source(url, target, resolver=None):
         raise
 
 
+def require_media_producer_platform(release, machine):
+    require_fedora_family(release)
+    if release.get("VERSION_ID") != "45" or machine != "x86_64":
+        raise ValueError("Unexpected media closure distribution or architecture")
+
+
 def main():
     if not Path("/run/.containerenv").exists() or os.geteuid() != 0:
         raise SystemExit("Use the disposable hosted media closure container")
-    release = platform.freedesktop_os_release()
-    if release.get("ID") != "fedora" or release.get("VERSION_ID") != "45" \
-            or platform.machine() != "x86_64":
-        raise ValueError("Unexpected media closure distribution or architecture")
+    require_media_producer_platform(
+        platform.freedesktop_os_release(), platform.machine())
     group = Path("/sys/fs/cgroup") / Path(
         Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
     limits = {name: (group / name).read_text().strip()
