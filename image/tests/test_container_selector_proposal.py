@@ -47,23 +47,27 @@ class ContainerSelectorProposalTests(unittest.TestCase):
             },
         }
 
-    def test_runtime_slot_is_pending_and_selected_fixture_refuses_reproposal(self):
-        runtime = proposal.validate_pending(ROOT, "runtime-image")
-        self.assertEqual(runtime["state"], "pending")
-        self.assertFalse(runtime["selected"])
-        with self.assertRaisesRegex(
-                ValueError, "native-fixture selector is not the reviewed pending slot"):
-            proposal.validate_pending(ROOT, "native-fixture")
+    def test_nonpending_slots_refuse_reproposal_and_keep_claims_false(self):
+        for kind in sorted(proposal.KINDS):
+            with self.subTest(kind=kind), self.assertRaisesRegex(
+                    ValueError, kind + " selector is not the reviewed pending slot"):
+                proposal.validate_pending(ROOT, kind)
+        runtime = json.loads((
+            ROOT / proposal.KINDS["runtime-image"]["lock"]).read_text())
         fixture = json.loads((
             ROOT / proposal.KINDS["native-fixture"]["lock"]).read_text())
+        self.assertEqual(runtime["state"], "stale")
+        self.assertFalse(runtime["selected"])
         self.assertEqual(fixture["state"], "selected")
         self.assertTrue(fixture["selected"])
-        self.assertEqual(fixture["producer"]["run_id"], 46547608569)
-        self.assertEqual(fixture["artifact"]["id"], 15438833920)
         for selected in (runtime, fixture):
             for claim in ("qualified", "os_qualified", "release_qualified",
                           "signature_qualified"):
                 self.assertFalse(selected[claim])
+        self.assertEqual(runtime["producer"]["run_id"], 46585942177)
+        self.assertEqual(runtime["artifact"]["id"], 15458215972)
+        self.assertEqual(fixture["producer"]["run_id"], 46547608569)
+        self.assertEqual(fixture["artifact"]["id"], 15438833920)
 
     def test_exact_same_branch_success_and_unique_artifact_are_required(self):
         run = self.run_record()
@@ -141,14 +145,18 @@ class ContainerSelectorProposalTests(unittest.TestCase):
             run_path.write_text(json.dumps(run) + "\n")
             inventory_path.write_text(json.dumps({
                 "total_count": 1, "artifacts": [artifact]}) + "\n")
-            selected, observed_run = proposal.write_artifact_metadata(
-                ROOT, "runtime-image", run_path, inventory_path, output,
-                run["id"], run["head_branch"])
+            with mock.patch.object(
+                    proposal, "validate_pending", return_value={"state": "pending"}):
+                selected, observed_run = proposal.write_artifact_metadata(
+                    ROOT, "runtime-image", run_path, inventory_path, output,
+                    run["id"], run["head_branch"])
             self.assertEqual(selected, artifact)
             self.assertEqual(observed_run, run)
             self.assertEqual(json.loads(output.read_text()), artifact)
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-            with self.assertRaises(ValueError):
+            with mock.patch.object(
+                    proposal, "validate_pending", return_value={"state": "pending"}), \
+                    self.assertRaises(ValueError):
                 proposal.write_artifact_metadata(
                     ROOT, "runtime-image", run_path, inventory_path, output,
                     run["id"], run["head_branch"])

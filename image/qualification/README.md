@@ -142,17 +142,18 @@ separately, re-verifies the retained signed gVisor Debian repository metadata
 offline, and binds the complete package inventory plus the shared P0-04 fixed
 status-service inputs.
 
-The gate currently has a pending derived-image selector and a selected,
-unqualified native-fixture selector. A fresh Fedora package discovery supersedes
-the stale runtime-image attempt; the derived runtime still must be produced,
-reviewed and selected. `image/container/native-fixture-image.lock.json` binds
+The gate has a selected, unqualified native fixture selector. Producer run
+`46585942177` built a derived runtime from the selected desktop image and selector
+run `46587551574` independently revalidated its retained bytes. The later private
+Atomic interpreter superseded that image identity, so the derived-runtime selector
+is explicitly stale and blocks transfer. `image/container/native-fixture-image.lock.json` binds
 successful producer run `46547608569`, retained artifact `15438833920`, the
 reviewed source merge, tree, all three driver hashes, and exact manifest and
 archive identities. Its separate intake authenticates producer and artifact
 metadata, exact outer and inner bytes, and the bounded manifest, then verifies
 manifest-derived image identity against the OCI. Producer and consumer commits
-are independent exact identities. Selection alone leaves every qualification
-claim false; preflight remains closed until the derived runtime is selected.
+are independent exact identities. A corrected desktop image and derived-runtime
+selection are required before the native managed-route and escape suite can run.
 The separate runtime producer generates
 the derived OCI and `fedora-runtime.lock.json`; that generated contract retains
 the full resolved RPM closure using the fields the discovery job actually

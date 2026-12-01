@@ -97,12 +97,15 @@ fixture runs, managed route, escape suite and required review still block P0-05.
 
 ### Native consumer binding
 
-`fedora-runtime-image.lock.json` is the reviewed selector slot for that
-generated output. The predecessor record was derived from desktop image run
-`46264979084`, while the current generic desktop selection is run
-`46297906894`. The committed schema-2 slot is reset to `pending` with no
-producer, artifact, manifest or source-image identity. All qualification and
-signature claims remain false.
+`fedora-runtime-image.lock.json` is the reviewed selector for generated output.
+Producer run `46585942177` derived artifact `15458215972` from desktop image run
+`46297906894`. Hosted selector run `46587551574` independently revalidated the
+complete hosted bytes and emitted proposal SHA-256
+`fd2435c27ea558b0772102f4aa7fb6b6a05ee56166fb54e9e601a96ba126e7e9`.
+The later private Atomic interpreter changed the required installed controller
+identity, so cold review retained the exact identities but committed the slot as
+`stale` and unselected. It cannot enter transfer or native qualification. Every
+containment, OS, signature and release qualification claim remains false.
 
 The source binding records the exact desktop run, tested commit, artifact,
 manifest, OCI image and controller-input digest used by the producer. Before
@@ -147,8 +150,8 @@ cold review. The workflow never edits
 the committed selector and cannot assert containment, OS, signature or
 release qualification. The same path handles native fixture OCI selection.
 
-With a fresh current-image-derived replacement reviewed, the native workflow
-records a structured pre-transfer result and requires 30 GiB free before transfer: the
+After a corrected image derivative is built and reviewed, the native workflow
+will record a structured pre-transfer result and requires 30 GiB free before transfer: the
 13 GiB maximum artifact ZIP, 12 GiB maximum streamed OCI and a 5 GiB margin. It
 then downloads only the selected attempt record and artifact, and rechecks
 space before extraction. A one-CPU, 1 GiB, zero-swap, 30-minute hosted input
@@ -193,11 +196,12 @@ will record `candidate_boot_passed=true`, run cleanup, and then leave the overal
 qualification workflow nonzero until the six-profile controller and remaining
 gates pass.
 
-The committed selector is a canonical pending slot. A fresh artifact derived
-from the current generic image must be proposed by the bounded hosted selector
-workflow and selected through review before transfer, candidate install/boot or
-the native second qualification boot can begin. No native-containment result
-can be inferred until those stages and the later six-profile controller pass.
+The committed selector retains the superseded candidate as a stale, unselected
+slot. A fresh artifact derived from the corrected generic image must be proposed
+by the bounded hosted selector workflow and selected through review before
+transfer, candidate install/boot or the native second qualification boot can
+begin. No native-containment result can be inferred until those stages and the
+later six-profile controller pass.
 
 `gvisor-inputs.json` fixes release `release-20261123.1`, its commit and tag
 object, the complete x86_64 bzip2 archive, the publisher checksum list, license,
