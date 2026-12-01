@@ -47,6 +47,12 @@ SCOPE = (
     "SELinux artifact observations; both candidates remain unselected and "
     "non-consumable with no image, OS, compatibility, or release qualification"
 )
+FAILURE_CLAIMS = (
+    "base_signature_verified", "package_input_authenticated",
+    "build_executed", "artifacts_produced", "candidates_retained",
+    "selected", "consumable", "compatibility_verified", "os_qualified",
+    "release_qualified",
+)
 
 
 def _require(condition, message):
@@ -522,6 +528,11 @@ def run_hosted(root):
         result["candidate_output"] = publish_candidates(
             workspace, candidates, manifest)
         result["candidates_retained"] = True
+    except build.HostCommandFailure as error:
+        primary_error = error
+        result["failure"] = build.validate_host_command_failure(error.record)
+        for name in FAILURE_CLAIMS:
+            result[name] = False
     except BaseException as error:
         primary_error = error
         result["failure"] = type(error).__name__ + ": " + str(error)

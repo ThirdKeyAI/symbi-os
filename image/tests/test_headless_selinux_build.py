@@ -1,4 +1,5 @@
 """Acceptance tests for offline headless SELinux artifact production."""
+import ast
 import copy
 import hashlib
 import json
@@ -10,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 import warnings
@@ -1335,6 +1337,178 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
             }, timeout=15, maximum=1024)
 
+    def test_host_command_failure_record_redacts_every_transient_input(self):
+        command_secret = "argv-secret-0f755"
+        cwd_secret = "/host/cwd-secret-833e1"
+        environment_secret = "environment-secret-e18b7"
+        stdin_secret = b"stdin-secret-f9d65"
+        stdout_secret = b"stdout-secret-a2b42"
+        stderr_secret = b"stderr-secret-2f291"
+        command = ["/usr/bin/fixture", "--token=" + command_secret]
+
+        def runner(observed, **kwargs):
+            self.assertEqual(observed, command)
+            self.assertEqual(kwargs["cwd"], cwd_secret)
+            self.assertEqual(kwargs["environment"]["TOKEN"],
+                             environment_secret)
+            self.assertEqual(kwargs["stdin_bytes"], stdin_secret)
+            return subprocess.CompletedProcess(
+                observed, 17, stdout_secret, stderr_secret)
+
+        with self.assertRaises(build.HostCommandFailure) as caught:
+            build._host_run(
+                runner, command, stage="builder-build", cwd=cwd_secret,
+                environment={"TOKEN": environment_secret},
+                deadline=time.monotonic() + 30, ceiling=10,
+                stdin_bytes=stdin_secret)
+        record = caught.exception.record
+        self.assertEqual(record, {
+            "schema": 1, "stage": "builder-build",
+            "failure_code": "nonzero-exit", "exit_code": 17,
+            "command_sha256": sha(artifact.canonical_bytes(command)),
+            "stdin": {"bytes": len(stdin_secret),
+                      "sha256": sha(stdin_secret)},
+            "stdout": {"bytes": len(stdout_secret),
+                       "sha256": sha(stdout_secret)},
+            "stderr": {"bytes": len(stderr_secret),
+                       "sha256": sha(stderr_secret)},
+        })
+        serialized = json.dumps(record, sort_keys=True)
+        for secret in (command_secret, cwd_secret, environment_secret,
+                       stdin_secret.decode(), stdout_secret.decode(),
+                       stderr_secret.decode()):
+            self.assertNotIn(secret, serialized)
+        self.assertEqual(str(caught.exception), "offline host command failed")
+        self.assertEqual(set(caught.exception.__dict__), {"record"})
+
+    def test_host_command_failure_validator_is_exact_and_closed(self):
+        self.assertEqual(build.HOST_COMMAND_FAILURE_CODES, {
+            "nonzero-exit", "timeout", "stdout-limit", "stderr-limit",
+            "process-group-survived",
+        })
+        self.assertEqual(build.HOST_COMMAND_FAILURE_STAGES, {
+            "engine-identity", "image-inventory", "base-inspect",
+            "builder-exists", "builder-build", "builder-inspect",
+            "pass-create", "pass-inspect", "pass-start", "pass-remove",
+            "restore-container", "restore-image",
+        })
+        command = ["/usr/bin/fixture", "build"]
+        result = subprocess.CompletedProcess(
+            command, 17, stdout=b"out", stderr=b"err")
+        valid = build._host_command_failure(
+            "builder-build", command, b"input", result, "nonzero-exit")
+        self.assertEqual(build.validate_host_command_failure(valid), valid)
+        mutations = []
+        for name in valid:
+            mutations.append({key: value for key, value in valid.items()
+                              if key != name})
+        mutations.extend([
+            {**valid, "extra": False},
+            {**valid, "schema": True},
+            {**valid, "stage": "caller-controlled-stage"},
+            {**valid, "failure_code": "exception-text"},
+            {**valid, "exit_code": True},
+            {**valid, "exit_code": 0},
+            {**valid, "command_sha256": "0" * 63},
+            {**valid, "stdin": {"bytes": 0, "sha256": sha(b"")}},
+            {**valid, "stdin": {"bytes": 1, "sha256": sha(b"x"),
+                                 "path": "/secret"}},
+            {**valid, "stdout": {"bytes": -1, "sha256": sha(b"")}},
+            {**valid, "stderr": {"bytes": 3, "sha256": "G" * 64}},
+            {**valid, "failure_code": "stdout-limit"},
+            {**valid, "failure_code": "stderr-limit"},
+        ])
+        for index, changed in enumerate(mutations):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                build.validate_host_command_failure(changed)
+
+    def test_every_host_command_call_uses_a_literal_closed_stage(self):
+        source = (ROOT / "image/headless/selinux_artifact_build.py").read_text()
+        tree = ast.parse(source)
+        stages = []
+        for node in ast.walk(tree):
+            if (not isinstance(node, ast.Call)
+                    or not isinstance(node.func, ast.Name)
+                    or node.func.id != "_host_run"):
+                continue
+            values = [keyword.value for keyword in node.keywords
+                      if keyword.arg == "stage"]
+            self.assertEqual(len(values), 1, msg="line " + str(node.lineno))
+            self.assertIsInstance(values[0], ast.Constant)
+            self.assertIs(type(values[0].value), str)
+            self.assertIn(values[0].value, build.HOST_COMMAND_FAILURE_STAGES)
+            stages.append(values[0].value)
+        self.assertEqual(sorted(stages), sorted([
+            "engine-identity", "engine-identity",
+            "image-inventory", "image-inventory",
+            "restore-container", "restore-image", "base-inspect",
+            "builder-exists", "builder-build", "builder-inspect",
+            "pass-create", "pass-inspect", "pass-start", "pass-inspect",
+            "pass-remove",
+        ]))
+
+    def test_host_command_timeout_and_stream_limits_kill_the_process_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            child_pid = Path(directory) / "child.pid"
+            timeout_command = [
+                sys.executable, "-c",
+                ("import pathlib,subprocess,sys,time; "
+                 "p=subprocess.Popen(['/usr/bin/sleep','60']); "
+                 "pathlib.Path(sys.argv[1]).write_text(str(p.pid)); "
+                 "time.sleep(60)"),
+                str(child_pid),
+            ]
+            with self.assertRaises(build.HostCommandFailure) as caught:
+                build._host_run(
+                    None, timeout_command, stage="builder-build", cwd=directory,
+                    environment={"PATH": "/usr/bin:/bin"},
+                    deadline=time.monotonic() + 5, ceiling=0.2)
+            self.assertEqual(caught.exception.record["failure_code"], "timeout")
+            self.assertTrue(child_pid.is_file())
+            pid = int(child_pid.read_text())
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                status = Path("/proc") / str(pid) / "stat"
+                if not status.exists() or status.read_text().split()[2] in {
+                        "Z", "X"}:
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("bounded host command left a live child")
+
+        cases = (
+            ("stdout-limit", "import os; os.write(1, b'x' * 128)"),
+            ("stderr-limit", "import os; os.write(2, b'y' * 128)"),
+        )
+        with mock.patch.object(build, "MAX_HOST_OUTPUT_BYTES", 32):
+            for expected, program in cases:
+                with self.subTest(expected=expected), \
+                        self.assertRaises(build.HostCommandFailure) as caught:
+                    build._host_run(
+                        None, [sys.executable, "-c", program],
+                        stage="builder-build", cwd="/",
+                        environment={"PATH": "/usr/bin:/bin"},
+                        deadline=time.monotonic() + 5, ceiling=2)
+                record = caught.exception.record
+                self.assertEqual(record["failure_code"], expected)
+                self.assertEqual(record[expected.split("-", 1)[0]]["bytes"],
+                                 32)
+
+    def test_successful_host_command_receipt_schema_is_unchanged(self):
+        command = ["/usr/bin/fixture", "--version"]
+        result, record = build._host_run(
+            lambda observed, **_kwargs: subprocess.CompletedProcess(
+                observed, 0, stdout=b"fixture\n", stderr=b""),
+            command, stage="engine-identity", cwd="/",
+            environment={}, deadline=time.monotonic() + 30, ceiling=10)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(set(record), {
+            "command", "exit_code", "stdout_bytes", "stderr_bytes",
+            "stdout_sha256", "stderr_sha256",
+        })
+        self.assertEqual(record["command"], command)
+        self.assertEqual(record["exit_code"], 0)
+
     def test_host_controller_proves_fresh_passes_and_restores_private_store(self):
         with tempfile.TemporaryDirectory() as directory:
             temporary = Path(directory)
@@ -1955,9 +2129,9 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
             images = [base_id]
             containers = []
 
-            def completed(command, code=0, stdout=b""):
+            def completed(command, code=0, stdout=b"", stderr=b""):
                 return subprocess.CompletedProcess(
-                    command, code, stdout=stdout, stderr=b"")
+                    command, code, stdout=stdout, stderr=stderr)
 
             def runner(command, **_kwargs):
                 paths = build._private_engine_paths(storage)
@@ -2002,7 +2176,10 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 if "image" in command and "exists" in command:
                     return completed(command, code=1)
                 if "build" in command:
-                    return completed(command, code=17)
+                    return completed(
+                        command, code=17,
+                        stdout=b"builder stdout secret 6b781",
+                        stderr=b"builder stderr secret 513a0")
                 self.fail("unexpected cleanup command: " + repr(command))
 
             def snapshot(_root, _intake, destination):
@@ -2022,13 +2199,20 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                     mock.patch.object(
                         build, "_remove_intake_snapshot",
                         side_effect=remove_snapshot):
-                with self.assertRaisesRegex(ValueError, "container command failed"):
+                with self.assertRaises(build.HostCommandFailure) as caught:
                     build._run_two_pass_build(
                         self.repository, intake, workspace, storage, {},
                         runner=runner,
                         storage_observer=observe,
                         repository_device_observer=lambda _path:
                         storage.stat().st_dev + 1)
+            self.assertEqual(caught.exception.record["stage"], "builder-build")
+            self.assertEqual(
+                caught.exception.record["failure_code"], "nonzero-exit")
+            self.assertEqual(caught.exception.record["exit_code"], 17)
+            serialized = json.dumps(caught.exception.record, sort_keys=True)
+            self.assertNotIn("builder stdout secret 6b781", serialized)
+            self.assertNotIn("builder stderr secret 513a0", serialized)
             self.assertEqual(images, [base_id])
             self.assertFalse(containers)
             self.assertFalse((workspace / "selected-intake").exists())

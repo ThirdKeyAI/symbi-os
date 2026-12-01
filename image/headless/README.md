@@ -19,11 +19,17 @@ selection. The historical selection for launcher hash
 remains test and report evidence only. The manual hosted artifact build may now
 consume the exact selected archive while it remains available. Its first
 manual attempt, run `46617479412`, stopped before pulling the base because the
-hosted controller decoded bounded JSON output before passing it to a strict
-raw-byte parser. The manifest, child-inspect and image-inventory consumers now
-use `stdout_bytes()`; the parser's size, UTF-8, duplicate-key and canonical JSON
-checks are unchanged. A corrected rerun is pending. No build or
-artifact-production claim follows from selecting its inputs.
+hosted controller decoded bounded JSON output before strict parsing. Corrected
+[run 46621806040](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46621806040)
+authenticated the package input and signed base, then reached the disposable
+builder-image command and received a nonzero exit before either build pass. The
+old generic error discarded the bounded command details. Its private engine and
+storage teardown passed, and the second unit confirmed the mount, loop and
+backing were absent. Failed host commands now retain only a fixed stage and
+failure class plus exit status and byte/hash bindings; they never retain argv,
+working directory, environment, raw streams, host paths, random identifiers or
+exception text. A fresh rerun is pending. No build or artifact-production claim
+follows from either failed observation.
 
 `selinux-artifact.lock.json` is a second, later gate and remains pending. Its
 consumer validates the current execution, RPM and requirements contracts before
@@ -209,11 +215,18 @@ semantic policy evidence; neither candidate is selected or consumable. A
 second bounded unit verifies that no mount, loop device or backing file
 survived cleanup.
 
-That workflow has not been dispatched. There is no hosted build observation,
-retained candidate result or reviewed output lock, so `compatibility_verified`,
-`os_qualified` and `release_qualified` remain false. This qualification-only
-workflow publishes no image and is not triggered by pushes or pull requests.
-The later headless image workflow remains the single assembly workflow.
+Run 46621806040 exercised that workflow through signed-base preparation and the
+builder-image command, where it failed closed before either pass. Its 85-file
+evidence archive is bound by SHA-256
+`0bc3e7e5044b3edd66940c86a36638a86b6269d9e8cbe382cb978bb526e80ae3`;
+normal cleanup and the independent post-unit absence audit passed. The run did
+not produce a candidate and its generic failure was not diagnostic enough to
+support a correction. A fresh run under the closed hash-only failure schema is
+required. There is no successful hosted build observation, retained candidate
+result or reviewed output lock, so `compatibility_verified`, `os_qualified` and
+`release_qualified` remain false. This qualification-only workflow publishes no
+image and is not triggered by pushes or pull requests. The later headless image
+workflow remains the single assembly workflow.
 
 ## Administration and grants
 

@@ -2,7 +2,9 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -376,6 +378,129 @@ class HeadlessSelinuxHostedTests(unittest.TestCase):
         changed = copy.deepcopy(result)
         changed["limits_final"]["memory.swap.max"] = "1"
         self.assertFalse(hosted.final_gate(changed, resources))
+
+    def test_hosted_failure_retains_only_redacted_command_record_and_cleans(self):
+        command_secret = "hosted-argv-secret-798b4"
+        stdin_secret = b"hosted-stdin-secret-0efc8"
+        stdout_secret = b"hosted-stdout-secret-9e1f7"
+        stderr_secret = b"hosted-stderr-secret-ddf29"
+        environment_secret = "hosted-environment-secret-b47a1"
+        command = ["/usr/bin/fixture", "--token=" + command_secret]
+        observed = subprocess.CompletedProcess(
+            command, 17, stdout_secret, stderr_secret)
+        failure = build._host_command_failure(
+            "builder-build", command, stdin_secret, observed,
+            "nonzero-exit")
+        resources = {
+            "memory.current": "4096", "memory.peak": "8192",
+            "memory.swap.current": "0", "cpu.stat": "usage_usec 1",
+            "memory.events": (
+                "low 0\nhigh 0\nmax 1\noom 0\noom_kill 0\n"
+                "oom_group_kill 0\n"),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            evidence = root / hosted.EVIDENCE_RELATIVE
+            inputs = root / hosted.INPUT_RELATIVE
+            evidence.mkdir(parents=True)
+            inputs.mkdir(parents=True)
+            (inputs / "candidate.zip").write_bytes(b"fixture")
+            (inputs / "run.json").write_text("{}")
+            (inputs / "artifact.json").write_text("{}")
+            private = root / "private"
+            private.mkdir()
+            backing = root / "backing.ext4"
+            backing.write_bytes(b"fixture")
+            storage = {
+                "profile": hosted.STORAGE_PROFILE,
+                "backing": backing,
+                "backing_identity": {"bytes": 7},
+                "filesystem_uuid": "fixture-uuid",
+                "mountpoint": private,
+                "loop": Path("/dev/loop-fixture"),
+                "capacity_bytes": 8 * 1024**3,
+                "records": {},
+            }
+            identity = {
+                "run_id": "46621806040", "run_attempt": "1",
+                "source_commit": "c" * 40, "unit": "fixture",
+                "limits": copy.deepcopy(hosted.OUTER_LIMITS),
+                "cgroup": root / "cgroup",
+            }
+
+            def teardown(selected, _evidence, cleanup_confirmed):
+                self.assertIs(selected, storage)
+                self.assertTrue(cleanup_confirmed)
+                backing.unlink()
+                return {"teardown_confirmed": True}
+
+            previous = Path.cwd()
+            os.chdir(root)
+            try:
+                with mock.patch.object(
+                        hosted, "_hosted_identity", return_value=identity), \
+                        mock.patch.object(
+                            hosted.package_inputs, "load_lock",
+                            return_value={}), \
+                        mock.patch.object(
+                            hosted.verify_base, "privatize_mount_namespace",
+                            return_value={}), \
+                        mock.patch.object(
+                            hosted.verify_base, "host_storage_tool_identities",
+                            return_value={}), \
+                        mock.patch.object(
+                            hosted.verify_base, "create_storage",
+                            return_value=storage), \
+                        mock.patch.object(
+                            hosted, "_private_storage_root",
+                            return_value=(private, {})), \
+                        mock.patch.object(
+                            hosted.build, "_prepare_private_engine",
+                            return_value={}), \
+                        mock.patch.object(
+                            hosted.build, "_private_engine_args",
+                            return_value=["/usr/bin/podman"]), \
+                        mock.patch.object(
+                            hosted.build, "_host_environment",
+                            return_value={"TOKEN": environment_secret}), \
+                        mock.patch.object(
+                            hosted.build, "consume_selected_archive",
+                            return_value={}), \
+                        mock.patch.object(
+                            hosted, "prepare_authenticated_base",
+                            return_value={}), \
+                        mock.patch.object(
+                            hosted.build, "run_two_pass_build",
+                            side_effect=build.HostCommandFailure(failure)), \
+                        mock.patch.object(
+                            hosted.verify_base, "cleanup_private_store",
+                            return_value={"passed": True}), \
+                        mock.patch.object(
+                            hosted.verify_base, "teardown_storage",
+                            side_effect=teardown), \
+                        mock.patch.object(
+                            hosted, "_limit_observation",
+                            return_value=copy.deepcopy(hosted.OUTER_LIMITS)), \
+                        mock.patch.object(
+                            hosted, "_resource_observation",
+                            return_value=resources):
+                    with self.assertRaises(build.HostCommandFailure):
+                        hosted.run_hosted(root)
+            finally:
+                os.chdir(previous)
+
+            result = json.loads((evidence / "result.json").read_text())
+            self.assertEqual(result["failure"], failure)
+            self.assertTrue(result["private_engine_cleanup_confirmed"])
+            self.assertTrue(result["storage_teardown_confirmed"])
+            self.assertTrue(result["backing_absent"])
+            self.assertTrue(all(result[name] is False
+                                for name in hosted.FAILURE_CLAIMS))
+            serialized = json.dumps(result, sort_keys=True)
+            for secret in (command_secret, stdin_secret.decode(),
+                           stdout_secret.decode(), stderr_secret.decode(),
+                           environment_secret):
+                self.assertNotIn(secret, serialized)
 
 
 if __name__ == "__main__":

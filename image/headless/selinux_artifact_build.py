@@ -56,6 +56,16 @@ HOST_CLEANUP_RESERVE = 360
 COPY_BYTES = 1024 * 1024
 HEX64 = re.compile(r"[a-f0-9]{64}")
 PASS_NAMES = ("pass-a", "pass-b")
+HOST_COMMAND_FAILURE_STAGES = frozenset({
+    "engine-identity", "image-inventory", "base-inspect",
+    "builder-exists", "builder-build", "builder-inspect",
+    "pass-create", "pass-inspect", "pass-start", "pass-remove",
+    "restore-container", "restore-image",
+})
+HOST_COMMAND_FAILURE_CODES = frozenset({
+    "nonzero-exit", "timeout", "stdout-limit", "stderr-limit",
+    "process-group-survived",
+})
 _RENAME_NOREPLACE = 1
 BUILDER_REPOSITORY = "localhost/symbi-os/headless-selinux-builder"
 SEMANTIC_TOOL_PATHS = {
@@ -111,6 +121,14 @@ RPM_PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+_.~-]{0,255}")
 def _require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+class HostCommandFailure(RuntimeError):
+    """Carry one redacted, strictly validated host-command failure record."""
+
+    def __init__(self, record):
+        super().__init__("offline host command failed")
+        self.record = validate_host_command_failure(record)
 
 
 def _identity(info):
@@ -1296,8 +1314,18 @@ def _command_sequence(selection):
     ]
 
 
+class _HostProcessObservation:
+    __slots__ = ("returncode", "stdout", "stderr", "failure_code")
+
+    def __init__(self, returncode, stdout, stderr, failure_code):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.failure_code = failure_code
+
+
 def _subprocess_bounded(command, *, cwd, environment, timeout, maximum,
-                        stdin_bytes=None):
+                        stdin_bytes=None, retain_failure=False):
     """Run one private process group with live per-stream byte ceilings."""
     _require(stdin_bytes is None or isinstance(stdin_bytes, bytes)
              and 0 < len(stdin_bytes) <= MAX_COMMAND_BYTES,
@@ -1342,6 +1370,9 @@ def _subprocess_bounded(command, *, cwd, environment, timeout, maximum,
                     continue
                 value = content[streams[stream]]
                 if len(value) + len(chunk) > maximum:
+                    remaining_bytes = maximum - len(value)
+                    if remaining_bytes:
+                        value.extend(chunk[:remaining_bytes])
                     failure = streams[stream] + "-limit"
                     break
                 value.extend(chunk)
@@ -1356,7 +1387,8 @@ def _subprocess_bounded(command, *, cwd, environment, timeout, maximum,
             process.wait(timeout=5 if failure is not None else max(
                 0.1, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            failure = failure or "timeout"
+            failure = (
+                "process-group-survived" if failure is not None else "timeout")
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -1373,8 +1405,8 @@ def _subprocess_bounded(command, *, cwd, environment, timeout, maximum,
             except ProcessLookupError:
                 break
             if time.monotonic() >= cleanup_deadline:
-                raise ValueError(
-                    "offline SELinux command process group survived")
+                failure = "process-group-survived"
+                break
             time.sleep(0.01)
     except BaseException:
         if process.poll() is None:
@@ -1391,6 +1423,10 @@ def _subprocess_bounded(command, *, cwd, environment, timeout, maximum,
         for stream in streams:
             if not stream.closed:
                 stream.close()
+    if failure is not None and retain_failure:
+        return _HostProcessObservation(
+            process.returncode, bytes(content["stdout"]),
+            bytes(content["stderr"]), failure)
     _require(failure is None,
              "offline SELinux command exceeded its live resource bound")
     return subprocess.CompletedProcess(
@@ -1993,6 +2029,86 @@ def _host_command_record(command, result):
     }
 
 
+def _digest_record(raw, maximum, label, *, allow_empty=True):
+    _require(isinstance(raw, bytes)
+             and (allow_empty or raw)
+             and len(raw) <= maximum,
+             "offline host " + label + " bytes are invalid")
+    return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def validate_host_command_failure(record):
+    """Validate the only persistent form of a failed offline host command."""
+    _require(isinstance(record, dict) and set(record) == {
+                 "schema", "stage", "failure_code", "exit_code",
+                 "command_sha256", "stdin", "stdout", "stderr",
+             }
+             and type(record["schema"]) is int and record["schema"] == 1
+             and type(record["stage"]) is str
+             and record["stage"] in HOST_COMMAND_FAILURE_STAGES
+             and type(record["failure_code"]) is str
+             and record["failure_code"] in HOST_COMMAND_FAILURE_CODES
+             and (record["exit_code"] is None
+                  or type(record["exit_code"]) is int)
+             and type(record["command_sha256"]) is str
+             and HEX64.fullmatch(record["command_sha256"]),
+             "offline host command failure record changed")
+    stdin = record["stdin"]
+    _require(stdin is None or isinstance(stdin, dict)
+             and set(stdin) == {"bytes", "sha256"}
+             and type(stdin["bytes"]) is int
+             and 0 < stdin["bytes"] <= MAX_COMMAND_BYTES
+             and type(stdin["sha256"]) is str
+             and HEX64.fullmatch(stdin["sha256"]),
+             "offline host command failure stdin record changed")
+    for name in ("stdout", "stderr"):
+        stream = record[name]
+        _require(isinstance(stream, dict)
+                 and set(stream) == {"bytes", "sha256"}
+                 and type(stream["bytes"]) is int
+                 and 0 <= stream["bytes"] <= MAX_HOST_OUTPUT_BYTES
+                 and type(stream["sha256"]) is str
+                 and HEX64.fullmatch(stream["sha256"]),
+                 "offline host command failure stream record changed")
+    if record["failure_code"] == "nonzero-exit":
+        _require(type(record["exit_code"]) is int
+                 and record["exit_code"] != 0,
+                 "offline host nonzero-exit record changed")
+    if record["failure_code"] == "stdout-limit":
+        _require(record["stdout"]["bytes"] == MAX_HOST_OUTPUT_BYTES,
+                 "offline host stdout-limit record changed")
+    if record["failure_code"] == "stderr-limit":
+        _require(record["stderr"]["bytes"] == MAX_HOST_OUTPUT_BYTES,
+                 "offline host stderr-limit record changed")
+    return copy.deepcopy(record)
+
+
+def _host_command_failure(stage, command, stdin_bytes, result, failure_code):
+    _require(type(stage) is str and stage in HOST_COMMAND_FAILURE_STAGES
+             and isinstance(command, (list, tuple)) and command
+             and all(type(value) is str and value for value in command)
+             and failure_code in HOST_COMMAND_FAILURE_CODES,
+             "offline host command failure input changed")
+    stdout = result.stdout if isinstance(result.stdout, bytes) else None
+    stderr = result.stderr if isinstance(result.stderr, bytes) else None
+    _require(stdout is not None and stderr is not None,
+             "offline host command failure streams are invalid")
+    record = {
+        "schema": 1, "stage": stage, "failure_code": failure_code,
+        "exit_code": (result.returncode
+                      if type(result.returncode) is int else None),
+        "command_sha256": hashlib.sha256(
+            artifact.canonical_bytes(list(command))).hexdigest(),
+        "stdin": (None if stdin_bytes is None else _digest_record(
+            stdin_bytes, MAX_COMMAND_BYTES, "stdin", allow_empty=False)),
+        "stdout": _digest_record(
+            stdout, MAX_HOST_OUTPUT_BYTES, "stdout"),
+        "stderr": _digest_record(
+            stderr, MAX_HOST_OUTPUT_BYTES, "stderr"),
+    }
+    return validate_host_command_failure(record)
+
+
 def _validate_host_command_record(record, *, success=True):
     _require(isinstance(record, dict) and set(record) == {
                  "command", "exit_code", "stdout_bytes", "stderr_bytes",
@@ -2026,7 +2142,7 @@ def _require_deadline(deadline, *, reserve=0):
     return remaining
 
 
-def _host_run(runner, command, *, cwd, environment, deadline, ceiling,
+def _host_run(runner, command, *, stage, cwd, environment, deadline, ceiling,
               stdin_bytes=None, reserve=0, success=True):
     remaining = _require_deadline(deadline, reserve=reserve)
     _require(remaining >= 1, "offline host execution exhausted its deadline")
@@ -2034,14 +2150,25 @@ def _host_run(runner, command, *, cwd, environment, deadline, ceiling,
     if runner is None:
         result = _subprocess_bounded(
             command, cwd=cwd, environment=environment, timeout=timeout,
-            maximum=MAX_HOST_OUTPUT_BYTES, stdin_bytes=stdin_bytes)
+            maximum=MAX_HOST_OUTPUT_BYTES, stdin_bytes=stdin_bytes,
+            retain_failure=True)
     else:
         result = runner(
             list(command), cwd=cwd, environment=environment, timeout=timeout,
             maximum=MAX_HOST_OUTPUT_BYTES, stdin_bytes=stdin_bytes)
+    bounded_failure = getattr(result, "failure_code", None)
+    _require(bounded_failure is None
+             or type(bounded_failure) is str
+             and bounded_failure in HOST_COMMAND_FAILURE_CODES
+             and bounded_failure != "nonzero-exit",
+             "offline host bounded failure changed")
+    if bounded_failure is not None or success and result.returncode != 0:
+        failure_code = bounded_failure or "nonzero-exit"
+        failure = _host_command_failure(
+            stage, command, stdin_bytes, result, failure_code)
+        del command, cwd, environment, stdin_bytes, result
+        raise HostCommandFailure(failure) from None
     record = _host_command_record(command, result)
-    _require(not success or result.returncode == 0,
-             "offline host container command failed")
     return result, record
 
 
@@ -2595,7 +2722,8 @@ def _engine_context(runner, storage, engine_base, setup, observation,
     unpinned = _private_engine(
         storage, engine_base, observation, workspace)
     info_result, info_record = _host_run(
-        runner, [*unpinned, "info", "--format=json"], cwd=cwd,
+        runner, [*unpinned, "info", "--format=json"],
+        stage="engine-identity", cwd=cwd,
         environment=environment, deadline=deadline, ceiling=30,
         reserve=HOST_CLEANUP_RESERVE)
     info = artifact.unique_json(info_result.stdout)
@@ -2603,7 +2731,8 @@ def _engine_context(runner, storage, engine_base, setup, observation,
     runtime = _host_executable_identity(
         normalized["runtime_reported"]["path"])
     version_result, version_record = _host_run(
-        runner, [runtime["path"], "--version"], cwd=cwd,
+        runner, [runtime["path"], "--version"], stage="engine-identity",
+        cwd=cwd,
         environment=environment, deadline=deadline, ceiling=30,
         reserve=HOST_CLEANUP_RESERVE)
     _require(version_result.stdout or version_result.stderr,
@@ -2763,11 +2892,11 @@ def _engine_inventory(runner, engine, *, cwd, environment, deadline,
                       reserve=0):
     commands = _inventory_commands(engine)
     containers_result, containers_record = _host_run(
-        runner, commands[0],
+        runner, commands[0], stage="image-inventory",
         cwd=cwd, environment=environment, deadline=deadline, ceiling=30,
         reserve=reserve)
     images_result, images_record = _host_run(
-        runner, commands[1],
+        runner, commands[1], stage="image-inventory",
         cwd=cwd, environment=environment, deadline=deadline, ceiling=30,
         reserve=reserve)
     return {
@@ -3320,7 +3449,8 @@ def _restore_engine(runner, engine, initial_images, *, cwd, environment,
     if inventory["containers"]:
         _, record = _host_run(
             runner, [*engine, "rm", "--force", *inventory["containers"]],
-            cwd=cwd, environment=environment, deadline=deadline, ceiling=60)
+            stage="restore-container", cwd=cwd, environment=environment,
+            deadline=deadline, ceiling=60)
         records.append(record)
     inventory = _engine_inventory(
         runner, engine, cwd=cwd, environment=environment, deadline=deadline)
@@ -3331,7 +3461,8 @@ def _restore_engine(runner, engine, initial_images, *, cwd, environment,
     if remove_images:
         _, record = _host_run(
             runner, [*engine, "rmi", "--force", *remove_images],
-            cwd=cwd, environment=environment, deadline=deadline, ceiling=60)
+            stage="restore-image", cwd=cwd, environment=environment,
+            deadline=deadline, ceiling=60)
         records.append(record)
     final = _engine_inventory(
         runner, engine, cwd=cwd, environment=environment, deadline=deadline)
@@ -3475,7 +3606,8 @@ def _run_two_pass_build(root, intake, workspace, private_storage,
         base_result, base_inspect_record = _host_run(
             runner,
             [*engine_command, "image", "inspect", selection["base"]["child"]],
-            cwd=root, environment=environment, deadline=deadline, ceiling=30,
+            stage="base-inspect", cwd=root, environment=environment,
+            deadline=deadline, ceiling=30,
             reserve=HOST_CLEANUP_RESERVE)
         base_image_id = _validate_base_inspect(
             _json_single(base_result.stdout, "base image"),
@@ -3485,7 +3617,8 @@ def _run_two_pass_build(root, intake, workspace, private_storage,
         exists_result, exists_record = _host_run(
             runner,
             [*engine_command, "image", "exists", builder_reference(selection)],
-            cwd=root, environment=environment, deadline=deadline, ceiling=30,
+            stage="builder-exists", cwd=root, environment=environment,
+            deadline=deadline, ceiling=30,
             reserve=HOST_CLEANUP_RESERVE, success=False)
         _require(exists_result.returncode == 1,
                  "offline disposable builder reference already exists")
@@ -3493,13 +3626,15 @@ def _run_two_pass_build(root, intake, workspace, private_storage,
         build_command = builder_command(
             root, snapshot, selection, engine=engine_command)
         _, build_record = _host_run(
-            runner, build_command, cwd=root, environment=environment,
+            runner, build_command, stage="builder-build", cwd=root,
+            environment=environment,
             deadline=deadline, ceiling=1200, stdin_bytes=containerfile,
             reserve=HOST_CLEANUP_RESERVE)
         builder_result, builder_inspect_record = _host_run(
             runner,
             [*engine_command, "image", "inspect", builder_reference(selection)],
-            cwd=root, environment=environment, deadline=deadline, ceiling=30,
+            stage="builder-inspect", cwd=root, environment=environment,
+            deadline=deadline, ceiling=30,
             reserve=HOST_CLEANUP_RESERVE)
         builder_image_id = _validate_builder_inspect(
             _json_single(builder_result.stdout, "builder image"),
@@ -3523,14 +3658,16 @@ def _run_two_pass_build(root, intake, workspace, private_storage,
                 builder_image_id, execution_id, container_name,
                 engine=engine_command)
             created, create_record = _host_run(
-                runner, create_command, cwd=root, environment=environment,
+                runner, create_command, stage="pass-create", cwd=root,
+                environment=environment,
                 deadline=deadline, ceiling=60,
                 reserve=HOST_CLEANUP_RESERVE)
             container_id = _normal_container_id(
                 created.stdout.decode("ascii", "strict").strip())
             before_result, before_record = _host_run(
                 runner, [*engine_command, "container", "inspect", container_id],
-                cwd=root, environment=environment, deadline=deadline,
+                stage="pass-inspect", cwd=root, environment=environment,
+                deadline=deadline,
                 ceiling=30, reserve=HOST_CLEANUP_RESERVE)
             before_row = _json_single(before_result.stdout, "pass container")
             observed_before = _container_observation(
@@ -3540,11 +3677,13 @@ def _run_two_pass_build(root, intake, workspace, private_storage,
                 root=root, intake=snapshot, output=output, finished=False)
             _, start_record = _host_run(
                 runner, [*engine_command, "start", "--attach", container_id],
-                cwd=root, environment=environment, deadline=deadline,
+                stage="pass-start", cwd=root, environment=environment,
+                deadline=deadline,
                 ceiling=300, reserve=HOST_CLEANUP_RESERVE)
             after_result, after_record = _host_run(
                 runner, [*engine_command, "container", "inspect", container_id],
-                cwd=root, environment=environment, deadline=deadline,
+                stage="pass-inspect", cwd=root, environment=environment,
+                deadline=deadline,
                 ceiling=30, reserve=HOST_CLEANUP_RESERVE)
             after_row = _json_single(after_result.stdout, "finished pass container")
             observed_after = _container_observation(
@@ -3559,7 +3698,8 @@ def _run_two_pass_build(root, intake, workspace, private_storage,
                      "offline pass output is not bound to its host execution")
             _, remove_record = _host_run(
                 runner, [*engine_command, "rm", "--force", container_id],
-                cwd=root, environment=environment, deadline=deadline,
+                stage="pass-remove", cwd=root, environment=environment,
+                deadline=deadline,
                 ceiling=60, reserve=HOST_CLEANUP_RESERVE)
             output_descriptor = _open_directory(output)
             try:
