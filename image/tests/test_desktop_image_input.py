@@ -515,22 +515,22 @@ class DesktopImageInput(unittest.TestCase):
 
         preflight = json.loads((root/"image/atomic/preflight.lock.json").read_text())
         next_gate = summary["next_gate"]
-        self.assertEqual(preflight["preflight_run"], 46540377417)
+        self.assertEqual(preflight["preflight_run"], 46607350372)
         self.assertEqual(preflight["source_commit"],
-                         "571b6881b6935c42b7c7d3f510d698d4db047f27")
+                         "205025a27ae02551b66c66c5116f7c1c52322b43")
         reconciliation = json.loads((
             root/"docs/security/reports/P0-03-atomic-preflight"
             /f'{preflight["preflight_run"]}-reconciled.json').read_text())
         self.assertEqual(reconciliation["image_binding"]["image_source_run"],
-                         46297906894)
+                         46594762002)
         self.assertEqual(reconciliation["image_binding"]["image_artifact"]["id"],
-                         15325470968)
-        self.assertNotEqual(reconciliation["image_binding"]["image_source_run"],
-                            selected["run_id"])
-        self.assertNotEqual(reconciliation["image_binding"]["image_artifact"],
-                            selected["artifact"])
-        # The retained image summary records the stale preflight selected when
-        # the new development image was reviewed.
+                         15462300060)
+        self.assertEqual(reconciliation["image_binding"]["image_source_run"],
+                         selected["run_id"])
+        self.assertEqual(reconciliation["image_binding"]["image_artifact"],
+                         selected["artifact"])
+        # The immutable image summary records the stale preflight selected when
+        # this development image was reviewed.
         self.assertEqual(next_gate["current_preflight_lock_run"],
                          46540377417)
         self.assertEqual(next_gate["current_preflight_lock_source_commit"],

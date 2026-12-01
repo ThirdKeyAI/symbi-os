@@ -2643,7 +2643,7 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_retained_preflight_is_stale_after_current_image_selection(self):
+    def test_retained_preflight_matches_current_image_selection(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
@@ -2666,33 +2666,32 @@ class AtomicUpdateTests(unittest.TestCase):
             "prepare_sha256", "independent_check_sha256",
             "kernel_observation_sha256", "manifest_digest",
         })
-        self.assertEqual(readiness["preflight_run"], 46540377417)
+        self.assertEqual(readiness["preflight_run"], 46607350372)
         self.assertEqual(readiness["source_commit"],
-                         "571b6881b6935c42b7c7d3f510d698d4db047f27")
+                         "205025a27ae02551b66c66c5116f7c1c52322b43")
         self.assertEqual((readiness["evidence_artifact_id"],
                           readiness["evidence_artifact_bytes"],
                           readiness["evidence_artifact_sha256"]),
-                         (15436632574, 64469,
-                          "8df5f2963505e1b6c6aff1f30b912c2adbbf8b0d0634005d81321f7bd5910c74"))
+                         (15467056773, 64940,
+                          "49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9"))
         self.assertEqual(readiness["manifest_digest"],
-                         "sha256:0284640c665dafa900c68caa5753d77acec8e526d8799db2691c1ecd19a6b578")
+                         "sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5")
 
         manifest = require_desktop_image(lock, pins, "generic")
         expected = expected_inputs(root, lock, pins, "generic")
         inspect = json.loads((
             root / "docs/security/reports/P0-03-atomic-preflight"
             / str(readiness["preflight_run"]) / "inspect.json").read_text())
-        legacy = inspect["installed_files"]["atomic_update_controller"]
-        self.assertEqual(
-            validate_controller_identity(legacy, allow_legacy=True), legacy)
-        with self.assertRaisesRegex(ValueError, "requires migration"):
-            validate_controller_identity(legacy)
-        with self.assertRaisesRegex(
-                ValueError, "Exact saved-image preflight has not passed"):
-            validate_retained_preflight(
-                root, readiness, selected, manifest, expected)
+        controller = inspect["installed_files"]["atomic_update_controller"]
+        self.assertEqual(validate_controller_identity(controller), controller)
+        reports = validate_retained_preflight(
+            root, readiness, selected, manifest, expected)
+        self.assertEqual(reports["inspect"]["image_source_commit"],
+                         selected["tested_commit"])
+        self.assertEqual(reports["prepare"]["artifact"]["id"],
+                         selected["artifact"]["id"])
 
-    def test_stale_preflight_has_no_current_image_alias(self):
+    def test_current_preflight_is_canonical_without_desktop_alias(self):
         root = Path(__file__).resolve().parents[2]
         lock = json.loads((root / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
@@ -2716,15 +2715,11 @@ class AtomicUpdateTests(unittest.TestCase):
                          readiness["manifest_digest"])
         self.assertEqual(summary["run"]["id"], selected["run_id"])
         self.assertEqual(check["image_source_commit"],
-                         "eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c")
-        self.assertEqual(check["development_image_artifact"]["id"],
-                         15325470968)
-        self.assertNotEqual(check["image_source_commit"],
-                            selected["tested_commit"])
-        self.assertNotEqual(check["development_image_artifact"],
-                            selected["artifact"])
-        # The selected image summary records the exact stale preflight that
-        # remains outstanding until a fresh hosted run is reviewed.
+                         selected["tested_commit"])
+        self.assertEqual(check["development_image_artifact"],
+                         selected["artifact"])
+        # The immutable image summary records the stale preflight that was
+        # selected when the image itself was reviewed.
         self.assertEqual(summary["next_gate"]["current_preflight_lock_run"],
                          46540377417)
         self.assertEqual(
@@ -3102,7 +3097,9 @@ class AtomicUpdateTests(unittest.TestCase):
 
         current_preflight = json.loads(
             (root / "image/atomic/preflight.lock.json").read_text())
-        self.assertEqual(current_preflight["preflight_run"], 46540377417)
+        self.assertEqual(current_preflight["preflight_run"], 46607350372)
+        self.assertEqual(current_preflight["source_commit"],
+                         "205025a27ae02551b66c66c5116f7c1c52322b43")
         self.assertNotEqual(current_preflight["preflight_run"],
                             config["preflight"]["run_id"])
         self.assertNotEqual(predecessor_check["image_source_commit"],

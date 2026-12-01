@@ -7,13 +7,18 @@ release image, a security-qualified OS, or a safe place for real data or account
 The selected generic target is image run `46594762002` at
 `c3ff681741d4115a121d1ea18b7f5fb2998442b8`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
-lock also preserves the NVIDIA entry. Atomic preflight run `46540377417` passed at exact controller head
-`571b6881b6935c42b7c7d3f510d698d4db047f27` and historically authenticated former
-selected image run `46297906894`. It does not bind the current image. Current HEAD
-therefore refuses this retained preflight before capacity or download; a fresh
-matching preflight is required before the manual workflow is eligible again.
-The historical preflight did not install or boot the image. Hosted appliance
-runtime, independent reboot, OS and release evidence remain outstanding.
+lock also preserves the NVIDIA entry. Atomic preflight run `46607350372` passed at
+exact source head `205025a27ae02551b66c66c5116f7c1c52322b43` and binds current
+artifact `15462300060` and manifest
+`sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5`.
+Its reviewed evidence artifact `15467056773` has SHA-256
+`49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9`.
+The exact pre-download gate is now eligible while the selected image artifact is
+available; that artifact expires at `2026-12-04T07:09:25Z`. The read-only
+preflight did not install, boot, update or roll back the image. Installation,
+boot, update, rollback, signature, Landlock, containment, OS and release claims
+all remain false. Hosted appliance runtime, independent reboot and a successful
+current build remain outstanding.
 
 No downloadable appliance has passed validation yet. Hosted run `46167625881` at
 source commit `42db24b80ac04741fdced8dbce38e72ef45c7962` timed out while selecting the
@@ -393,11 +398,12 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-The strict preflight lock still names historical run `46540377417` for former
-image run `46297906894`. The selected image is now run `46594762002`, so current
-HEAD refuses this pair before capacity or download. A fresh matching preflight
-must be selected before another current-head manual
-run; ordinary pushes and pull requests never schedule the workflow. A controller failure before the evidence
+The strict preflight lock now names run `46607350372`, which binds selected image
+run `46594762002`, source `c3ff681741d4115a121d1ea18b7f5fb2998442b8`,
+artifact `15462300060` and its exact manifest. Current HEAD therefore passes the
+exact pre-download binding gate, and the manual workflow may run before the
+artifact expires. No current appliance build has succeeded; ordinary pushes and
+pull requests never schedule the workflow. A controller failure before the evidence
 upload can retain only a bounded all-false receipt and the systemd record after the
 wrapper validates both files. If the appliance controller produced the receipt, it
 contains a fixed stage, source commit/tree, local cleanup, exact cgroup

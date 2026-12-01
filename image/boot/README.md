@@ -31,11 +31,18 @@ manifest
 `sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221`.
 It binds the exact evidence artifact and bytes, source commit, complete desktop
 image lock, kernel observation and verifier inputs for that predecessor. It
-intentionally does not satisfy the current selector. Preflight run `46540377417`
-binds former generic image run `46297906894` and is also stale for the current
-image. A fresh exact preflight and lock review are required for run `46594762002`.
-These retained results still perform no installation or boot and make no OS or
-release qualification claim.
+intentionally does not satisfy the current selector. Current preflight run
+`46607350372` at exact source head
+`205025a27ae02551b66c66c5116f7c1c52322b43` binds generic image run
+`46594762002`, source `c3ff681741d4115a121d1ea18b7f5fb2998442b8`, artifact
+`15462300060`, and manifest
+`sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5`.
+Evidence artifact `15467056773` has SHA-256
+`49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9`.
+This retained result is read-only and performed no install, boot, update or
+rollback action. Installation, boot, update, rollback, signature, Landlock,
+containment, OS and release claims all remain false. Preflight run `46540377417`
+remains historical evidence for former generic image run `46297906894`.
 
 The retained package identities select bootc 1.17.1 and the exact secureblue kernel
 7.3.4-300.secureblue.1.fc45.x86_64. Configuration observation does not establish

@@ -4513,17 +4513,38 @@ class InteractiveApplianceContract(unittest.TestCase):
         prepare = (ROOT / "scripts/check-atomic-image.sh").read_text()
         self.assertIn("RuntimeMaxSec=15min", prepare)
 
-    def test_pre_download_gate_refuses_stale_preflight_before_capacity(self):
+    def test_pre_download_gate_accepts_current_preflight(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         readiness = json.loads((ROOT / "image/atomic/preflight.lock.json").read_text())
-        self.assertEqual(lock["images"]["generic"]["run_id"], 46594762002)
-        self.assertEqual(readiness["preflight_run"], 46540377417)
+        selected = lock["images"]["generic"]
+        self.assertEqual(selected["run_id"], 46594762002)
+        self.assertEqual(readiness["preflight_run"], 46607350372)
 
+        result = validate_appliance_prerequisites(
+            ROOT, available_bytes=10**15)
+        self.assertEqual(result, {
+            "schema": 1,
+            "variant": "generic",
+            "preflight_run": 46607350372,
+            "desktop_images_lock_sha256": hashlib.sha256((
+                ROOT / "image/desktop-images.lock.json").read_bytes()).hexdigest(),
+            "artifact_bytes": 4178111956,
+            "available_bytes": 10**15,
+            "required_bytes": 69676363220,
+            "os_qualified": False,
+            "release_qualified": False,
+        })
+
+    def test_pre_download_gate_stops_before_capacity_when_validation_fails(self):
+        message = "Exact saved-image preflight has not passed"
         with mock.patch(
+                "image.appliance.prerequisite.validate_retained_preflight",
+                side_effect=ValueError(message)) as validator, mock.patch(
                 "image.appliance.prerequisite.require_download_capacity") as capacity, \
                 self.assertRaisesRegex(
-                    ValueError, "Exact saved-image preflight has not passed"):
+                    ValueError, message):
             validate_appliance_prerequisites(ROOT, available_bytes=10**15)
+        validator.assert_called_once()
         capacity.assert_not_called()
 
     def test_pre_download_capacity_has_controller_floor_and_working_margin(self):
@@ -4596,21 +4617,30 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("Immediately before the successful download upload", readme)
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)
-        self.assertIn("Atomic preflight run `46540377417`", readme_flat)
+        self.assertIn("The strict preflight lock now names run `46607350372`",
+                      readme_flat)
         self.assertIn("selected generic target is image run `46594762002`",
                       readme_flat.lower())
-        self.assertIn("authenticated former selected image run `46297906894`",
-                      documentation_flat)
         self.assertIn(
-            "Current HEAD therefore refuses this retained preflight before "
-            "capacity or download",
-            documentation_flat)
-        self.assertIn("a fresh matching preflight is required",
-                      documentation_flat.lower())
-        self.assertIn("The historical preflight did not install or boot the image",
+            "binds selected image run `46594762002`, source "
+            "`c3ff681741d4115a121d1ea18b7f5fb2998442b8`, artifact "
+            "`15462300060` and its exact manifest",
+            readme_flat)
+        self.assertIn("Current HEAD therefore passes the exact pre-download binding gate",
                       readme_flat)
-        self.assertNotIn("retained-preflight check now passes", documentation_flat)
-        self.assertNotIn("workflow may now be run manually", documentation_flat)
+        self.assertIn("the manual workflow may run", readme_flat.lower())
+        self.assertIn("The fresh preflight now satisfies the exact intake gate",
+                      " ".join(card.split()))
+        self.assertIn(
+            "The read-only preflight did not install, boot, update or roll back "
+            "the image",
+            readme_flat)
+        self.assertNotIn("therefore refuses this retained preflight",
+                         readme_flat.lower())
+        self.assertNotIn("a fresh matching preflight is required",
+                         readme_flat.lower())
+        self.assertNotIn("authenticated former selected image run",
+                         readme_flat.lower())
 
     def test_documented_verifier_rejects_tampering_when_optimized(self):
         readme = (ROOT / "image/appliance/README.md").read_text()

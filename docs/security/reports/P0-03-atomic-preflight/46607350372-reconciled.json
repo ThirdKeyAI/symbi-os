@@ -1,0 +1,147 @@
+{
+  "api_responses": {
+    "artifact": {
+      "bytes": 715,
+      "sha256": "4c97cf9381c6fbc18ada95908754d82b9ac7a85f0fc191d863016f9e819141bb"
+    },
+    "jobs": {
+      "bytes": 2395,
+      "sha256": "8c7382a4e50a763ec901c04884b4908fa8a3ed476eefc53aea5f6d6da5915271"
+    },
+    "run": {
+      "bytes": 12194,
+      "sha256": "77743c318f4807a3dc7ab56cb100fb5cb81d0ffc763a2356c9164733ee40e16c"
+    }
+  },
+  "archive_audit": {
+    "compressed_bytes": 58724,
+    "extracted": false,
+    "regular_members": 41,
+    "uncompressed_bytes": 207996,
+    "unsafe_duplicate_encrypted_special_colliding_or_crc_failed_members": 0
+  },
+  "artifact": {
+    "bytes": 64940,
+    "digest": "sha256:49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9",
+    "downloaded_digest_matched": true,
+    "expires_at": "2026-12-15T08:33:19Z",
+    "id": 15467056773,
+    "name": "atomic-image-preflight-generic"
+  },
+  "candidate_staged": true,
+  "checks": {
+    "cleanup_complete": true,
+    "inspect_passed": true,
+    "installed_files_checked": 217,
+    "installed_package_identities_preserved": true,
+    "prepare_passed": true,
+    "required_workflow_steps": 5
+  },
+  "claims": {
+    "containment_qualified": false,
+    "guest_booted": false,
+    "installation_attempted": false,
+    "landlock_qualified": false,
+    "os_qualified": false,
+    "release_qualified": false,
+    "signature_qualified": false
+  },
+  "image_binding": {
+    "base_images_sha256": "3c22f018716079a063c239f38c03b5a08017ec5d42f478b306a94adb23ce1dfb",
+    "desktop_lock_sha256": "9b1910441f5f29633492791b1cf72683c54592b27e9d3da9eabe4a5c680f27ea",
+    "image_artifact": {
+      "bytes": 4178111956,
+      "id": 15462300060,
+      "name": "desktop-development-image-generic",
+      "sha256": "5a501026e331cc6ca48d51bbd117a474e648269a0b79f4656e62422fa62e5b80"
+    },
+    "image_manifest_sha256": "e2d91eb458c11d69ad33956401f0aa783805c5d77c4b3e329cc003158afbe312",
+    "image_source_commit": "c3ff681741d4115a121d1ea18b7f5fb2998442b8",
+    "image_source_run": 46594762002,
+    "manifest_digest": "sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5",
+    "oci_archive": {
+      "bytes": 4178110938,
+      "image_id": "sha256:b5aaa59c5dda2a28953bd37831ed1151f94b7d5e1eb84695a0daf379e79a8df1",
+      "name": "symbiont-os-generic.oci.tar.gz",
+      "sha256": "861066aa0fd35731889cf86536958a41d041a335ec2b9a018be75a2433d7e7d6"
+    },
+    "workflow_sha256": "4ecec4cf5c453c3693826ec4fca723af80caa2acb227dd40bb3f12ef0b5271da"
+  },
+  "limitations": "This candidate authenticates and validates a read-only hosted preflight. It is not selected until its staged files are reviewed and committed.",
+  "producer": {
+    "head_commit": "205025a27ae02551b66c66c5116f7c1c52322b43",
+    "head_tree": "f4ee12928b0dd10ee2595c1688fc9ec25de49a0b",
+    "input_sha256": {
+      ".github/workflows/atomic-preflight.yml": "4ecec4cf5c453c3693826ec4fca723af80caa2acb227dd40bb3f12ef0b5271da",
+      "image/base-images.json": "3c22f018716079a063c239f38c03b5a08017ec5d42f478b306a94adb23ce1dfb",
+      "image/desktop-images.lock.json": "9b1910441f5f29633492791b1cf72683c54592b27e9d3da9eabe4a5c680f27ea"
+    }
+  },
+  "reconciler": {
+    "head_commit": "479da0f98a2832e7f7370b634eb8c03535c6d5a8",
+    "head_tree": "8fbddedbd3dedf93eb4f3cc7685d95b69ae7a8c2",
+    "input_sha256": {
+      ".github/workflows/atomic-preflight.yml": "4ecec4cf5c453c3693826ec4fca723af80caa2acb227dd40bb3f12ef0b5271da",
+      "docs/security/reports/P0-03-desktop/46594762002/controller-inputs.json": "42aa23719d4d9417e3694a6e84aaf1ee891d11badae63e6596ecdf6efa443bf9",
+      "image/base-images.json": "3c22f018716079a063c239f38c03b5a08017ec5d42f478b306a94adb23ce1dfb",
+      "image/desktop-images.lock.json": "9b1910441f5f29633492791b1cf72683c54592b27e9d3da9eabe4a5c680f27ea",
+      "image/keys/secureblue-2026.pub": "9cbd48de48d467f86e0f31f9454c6e0bb663f3d033ecd92143f62577eb1cb5eb",
+      "image/keys/thirdkey-os-2026.pub": "f95a39bcd37e640d179a1f8f2cb2baeb44162e8d19f5b75e0fe1553f3ef777ac",
+      "image/release-trust.json": "1447ddf75aa552bc2344a033d5eacef8ecaf6e0ad259fc09d67ab03474d7f564"
+    },
+    "validator_sha256": {
+      "image/appliance/contract.py": "8c626faa38843632e474f64ac7ec9e3a6fde1db7e1ff6798ad89a18257a5a4d7",
+      "image/atomic/contract.py": "df2d59daa53a115009f97f66f9217035b96df68c2013113766a92f5c843b98ee",
+      "image/atomic/hosted.py": "f4976c65a0407a3dcd5cbd23d2dae63adfc56e19f219df37ffd7bad53e2cdfed",
+      "image/atomic/preflight_reconcile.py": "7d521b23a5192ce2b35990f3b2fb55c3362aa532c656207cffd163f5b73be982",
+      "image/atomic/selinux/symbi-atomic-update.c": "aec4ffebbc0affa00d186b42f8d1cd9c3018578ac52559a98b627ada32c72404",
+      "image/atomic/selinux/symbi-bootc-transition.c": "3d5166ed9650640bb06b0dc0f03d14f4bd9e2e323da2bfde828effc642975656",
+      "image/atomic/selinux/symbi_atomic_update.fc": "b2ccddbe03b7553105cbd47017456415f7002f5c5d302e08ef17a2ee307dd756",
+      "image/atomic/selinux/symbi_atomic_update.te": "b92f29337d7b5e1dac3e083eb57e68a6849ac4639620579c8cb143a8f9d7b638",
+      "image/atomic/update_contract.py": "7939fd2e68fa2baeaebf5af2b5542299e48a8941c2b76901fcc8ec9c8c4b42df",
+      "image/atomic/update_guest.py": "33c08adb576efd9c55c4a1f3de012bc4c320577e923a3f3cf812687d19a5af23",
+      "image/atomic/update_process.py": "4aea658b349433738b6ef0e10fbeebc5c4b634f73f59a5cef04034c36508aa51",
+      "image/boot/inputs.py": "c93cada95c3f0063288569d30c3727ff43f13b419b9393c9dc201a4ed9f03f80",
+      "image/boot/preflight.py": "6f50c3db3ff8600ef69ba9fa324100c924782c8de6d0dbc2ba5541260f85d85d",
+      "image/boot/probe.py": "8e55f4a9f355662699888fec3081f9965879bbfcb205e8ff2ccc4dfd3c863633",
+      "image/desktop/controller_inputs.py": "f96e9d3a8a4f2fc6ab2443816f263935d7e44e6089481bce72e1453ee28b9f5e",
+      "image/desktop/verify.py": "4d1687fe4f0093fcffcdc429e74aef21be8118547ca6c4f44417594fbfef6e5b",
+      "image/evidence_retention.py": "eedee571f5c0aabb666bb507e1b08411a2285b0cf9079b1b9c50c38640e99551",
+      "image/fonts/verify.py": "34a187baba603c214da07134322efc3c3db92722612dc39254a269d411de5ac7",
+      "image/launcher/probes/bounded_process.py": "f1f8ea68bc82b70b719123e1812d6b0ff01592c6dfcbb385bfd682fe39675356",
+      "image/qualification/hosted_process.py": "4c77cd951a18d282b40adac4ada10503d046b264cb3214566a9b019622de937d",
+      "image/signing.py": "4cbd09cf24bd34b723ea451ef2759697a02b397c4f4dda74ea7ccc4308aec8b2",
+      "image/toolchain/reuse.py": "7cb0fc01cb19e93f300bcd9c46b8a80d30b58d2e2c1f9f86024731ff1597e73d"
+    }
+  },
+  "repository_selected": false,
+  "run": {
+    "attempt": 1,
+    "conclusion": "success",
+    "event": "workflow_dispatch",
+    "head_ref": "card/P0-integration-next",
+    "head_sha": "205025a27ae02551b66c66c5116f7c1c52322b43",
+    "head_tree": "f4ee12928b0dd10ee2595c1688fc9ec25de49a0b",
+    "id": 46607350372,
+    "job_id": 142503426579,
+    "job_name": "preflight",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46607350372",
+    "workflow": "Atomic image preflight"
+  },
+  "schema": 1,
+  "source": {
+    "evidence_artifact_bytes": 64940,
+    "evidence_artifact_id": 15467056773,
+    "evidence_artifact_sha256": "49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9",
+    "independent_check_sha256": "9df45927f55264824a2ac240ad6d81c951d1fb10510590d15db6d6e89da0ee9c",
+    "inspect_sha256": "ade9cc84183eadddf0f3f910faa317f456fa78b2d20c7b65e5c69f8dd64d9054",
+    "kernel_observation_sha256": "2ab9db85f1492ddb0628b0fd8b7552a94f63d228d30a8a94660776506d94cf96",
+    "manifest_digest": "sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5",
+    "preflight_run": 46607350372,
+    "prepare_sha256": "3f9a8eb02445d459a6be0b594fd80825c6a7712382ba08f6a4fe94e43242b777",
+    "repository_id": 1472078858,
+    "schema": 1,
+    "source_commit": "205025a27ae02551b66c66c5116f7c1c52322b43",
+    "variant": "generic"
+  }
+}

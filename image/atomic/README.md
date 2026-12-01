@@ -108,15 +108,18 @@ The independent reconciliation, SHA-256
 is retained only at its canonical location under preflight run `46329031662`.
 Desktop run `46296722813` intentionally has no preflight-evidence alias;
 predecessor consumers resolve and authenticate the canonical report through
-`update-base.lock.json`. The separate `preflight.lock.json` still selects
-historical image preflight run `46540377417` at controller commit
-`571b6881b6935c42b7c7d3f510d698d4db047f27`. It binds former image run
-`46297906894`, artifact `15325470968`, and manifest digest
-`sha256:0284640c665dafa900c68caa5753d77acec8e526d8799db2691c1ecd19a6b578`.
-That image is no longer selected, so current-image preparation refuses the stale
-binding before download. A fresh exact preflight for run `46594762002` is required.
-The historical preflight did not install or boot the image, and it leaves Landlock,
-containment, signature, OS and release qualification false.
+`update-base.lock.json`. The separate `preflight.lock.json` now selects current
+image preflight run `46607350372` at exact source head
+`205025a27ae02551b66c66c5116f7c1c52322b43`. It binds image run `46594762002`,
+source `c3ff681741d4115a121d1ea18b7f5fb2998442b8`, artifact `15462300060`, and
+manifest digest
+`sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5`.
+The independently reconciled evidence artifact `15467056773` has SHA-256
+`49f2a39c638f2a82d72a7c56d0b9cac02788f03e252e538c0c388f9928cfaac9`.
+This read-only preflight performed no install, boot, update or rollback action.
+Installation, boot, update, rollback, signature, Landlock, containment, OS and
+release claims all remain false. Historical preflight run `46540377417` remains
+retained for former image run `46297906894`.
 
 Historical prerequisite `45910498271` remains an archived regression fixture for
 the earlier `d436c6ee8a7ed159afa59db9bd82377ae8ea2389` generic image; it is not a
@@ -881,22 +884,21 @@ domain, and the main process PID and time window. It retains only the existing
 bounded, redacted diagnostic. It does not run an alternate transition or
 authorize a bootc operation.
 
-The installed-image inspection, retained preflight, guest expectation and host
-validator each require a complete launcher, bridge, controller, manifest,
-source-hash, SELinux-label and expanded-policy identity. Predecessor run
-`46296722813` has that complete retained identity. Selected current run
-`46297906894` now has exact current-image preflight `46540377417`, including
-the complete installed controller identity and matching controller and policy
-source hashes. The production host validator compares both complete identities
-before any predecessor artifact validation, unpacking, installation or guest
-update effect. This prerequisite is satisfied; the hosted signed update and
-rollback gate has not yet run. Neither preflight establishes an update,
-rollback, OS or release claim.
+At that revision, the installed-image inspection, retained preflight, guest
+expectation and host validator each required a complete launcher, bridge,
+controller, manifest, source-hash, SELinux-label and expanded-policy identity.
+Predecessor run `46296722813` had that complete retained identity. Then-selected
+current run `46297906894` had exact current-image preflight `46540377417`,
+including the complete installed controller identity and matching controller and
+policy source hashes. The production host validator compared both complete
+identities before any predecessor artifact validation, unpacking, installation or
+guest update effect. That prerequisite was satisfied at the time; neither
+preflight established an update, rollback, OS or release claim.
 
-The hosted update gate may now consume predecessor run `46296722813` and its
-canonical preflight `46329031662` together with selected current run
-`46297906894` and preflight `46540377417` for the signed switch, refusal,
-reboot and rollback attempt.
+At that revision, the hosted update gate could consume predecessor run
+`46296722813` and its canonical preflight `46329031662` together with
+then-selected current run `46297906894` and preflight `46540377417` for the
+signed switch, refusal, reboot and rollback attempt.
 
 The module adds no generic `unconfined_service_t` to `install_t` transition. A
 bounded complete query inventories every process `type_transition` from
@@ -945,15 +947,16 @@ the singleton bridge transition, forbidden controller process permissions,
 policy loading and enforcing-mode changes remain in place. The service
 hardening and no-new-privileges settings are unchanged.
 
-The changed launcher, policy and four-artifact inventory invalidate the prior
+The changed launcher, policy and four-artifact inventory invalidated the prior
 controller identities and retained headless build inputs. The live headless
 contracts are reset to pending discovery with every qualification claim false;
-the old package and image evidence remains historical only. The incompatible
-controller manifest and observation are now schema 2. Schema 1 is accepted only
-while validating named retained evidence and is rejected by the fresh
-predecessor/current equality gate. Two fresh corrected images, exact preflights
-and schema-2 controller-identity equality are required before another signed
-switch/refusal/reboot/rollback attempt. The focused source,
+the old package and image evidence remains historical only. Current generic image
+run `46594762002` and exact preflight run `46607350372` now establish the
+schema-2 current side. The retained predecessor and its preflight remain
+historical schema-1 evidence and cannot satisfy the fresh equality gate. A fresh
+corrected predecessor image, its exact preflight, and schema-2 controller-identity
+equality remain required before another signed switch/refusal/reboot/rollback
+attempt. The focused source,
 installed-identity and runtime suites pass 22 tests in both normal and optimized
 Python under a 256 MiB address-space cap on one CPU. These local tests do not
 establish a native SELinux transition or an OS result.
