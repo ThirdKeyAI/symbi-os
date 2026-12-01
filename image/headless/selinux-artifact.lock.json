@@ -11,7 +11,7 @@
   "inputs": {
     "execution_contract": {
       "path": "image/headless/selinux-artifact-build.json",
-      "sha256": "f68221f1515029ca89deb6f341c03f9d3e1869759e4d92aa1769b53233294bd7"
+      "sha256": "2e3bd928ac66f248d79ed93d97205d3d5e9a147135ff06af55ed7158321d7906"
     },
     "requirements": {
       "path": "image/headless/selinux-build-requirements.json",

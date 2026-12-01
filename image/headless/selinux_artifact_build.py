@@ -66,6 +66,10 @@ HOST_COMMAND_FAILURE_CODES = frozenset({
     "nonzero-exit", "timeout", "stdout-limit", "stderr-limit",
     "process-group-survived",
 })
+HOST_BUILDER_FAILURE_SUBSTAGES = frozenset({
+    "engine", "copy", "rpm-signature", "rpm-install", "finalize",
+    "unclassified",
+})
 _RENAME_NOREPLACE = 1
 BUILDER_REPOSITORY = "localhost/symbi-os/headless-selinux-builder"
 SEMANTIC_TOOL_PATHS = {
@@ -2037,15 +2041,91 @@ def _digest_record(raw, maximum, label, *, allow_empty=True):
     return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
+def _builder_progress_prefix(raw, instructions):
+    """Recognize only an exact, ordered prefix of Podman's build steps."""
+    if not isinstance(raw, bytes):
+        return None
+    total = len(instructions)
+    markers = {
+        ("STEP %d/%d: " % (number, total)).encode("ascii") + instruction:
+        number
+        for number, instruction in enumerate(instructions, 1)
+    }
+    observed = []
+    for line in raw.splitlines():
+        if not line.startswith(b"STEP "):
+            continue
+        number = markers.get(line)
+        if number is None:
+            return None
+        observed.append(number)
+    if not observed:
+        return ()
+    if observed != list(range(1, observed[-1] + 1)):
+        return None
+    return tuple(observed)
+
+
+def _builder_failure_substage(containerfile, stdout, stderr):
+    """Reduce transient Podman progress to one fixed non-secret stage."""
+    if not all(isinstance(value, bytes)
+               for value in (containerfile, stdout, stderr)):
+        return "unclassified"
+    instructions = containerfile.rstrip(b"\n").splitlines()
+    if (len(instructions) != 11
+            or not instructions[0].startswith(b"FROM ")
+            or instructions[1] != b"USER 0:0"
+            or instructions[2] != (
+                b"COPY --chown=0:0 --chmod=0400 rpms/ "
+                b"/tmp/headless-selinux-rpms/")
+            or not instructions[3].startswith(
+                b"RUN /usr/bin/rpmkeys --checksig -- ")
+            or not instructions[4].startswith(
+                b"RUN /usr/bin/rpm -Uvh --replacepkgs -- ")
+            or not instructions[5].startswith(
+                b"RUN /usr/bin/bash -euo pipefail -c ")
+            or instructions[6:] != [
+                b"HEALTHCHECK NONE",
+                b"USER 10001:10001",
+                b"WORKDIR /work",
+                b"LABEL org.symbi-os.profile=headless-selinux-build-only",
+                b"LABEL org.symbi-os.disposable=true",
+            ]):
+        return "unclassified"
+    prefixes = [
+        _builder_progress_prefix(raw, instructions)
+        for raw in (stdout, stderr)
+    ]
+    if any(prefix is None for prefix in prefixes):
+        return "unclassified"
+    observed = [prefix for prefix in prefixes if prefix]
+    if not observed:
+        return "engine"
+    if len(observed) != 1:
+        return "unclassified"
+    last = observed[0][-1]
+    return {
+        3: "copy",
+        4: "rpm-signature",
+        5: "rpm-install",
+        6: "finalize",
+    }.get(last, "engine")
+
+
 def validate_host_command_failure(record):
     """Validate the only persistent form of a failed offline host command."""
     _require(isinstance(record, dict) and set(record) == {
                  "schema", "stage", "failure_code", "exit_code",
-                 "command_sha256", "stdin", "stdout", "stderr",
+                 "builder_substage", "command_sha256", "stdin", "stdout",
+                 "stderr",
              }
-             and type(record["schema"]) is int and record["schema"] == 1
+             and type(record["schema"]) is int and record["schema"] == 2
              and type(record["stage"]) is str
              and record["stage"] in HOST_COMMAND_FAILURE_STAGES
+             and (record["builder_substage"] is None
+                  or type(record["builder_substage"]) is str
+                  and record["builder_substage"]
+                  in HOST_BUILDER_FAILURE_SUBSTAGES)
              and type(record["failure_code"]) is str
              and record["failure_code"] in HOST_COMMAND_FAILURE_CODES
              and (record["exit_code"] is None
@@ -2053,6 +2133,14 @@ def validate_host_command_failure(record):
              and type(record["command_sha256"]) is str
              and HEX64.fullmatch(record["command_sha256"]),
              "offline host command failure record changed")
+    if (record["stage"] == "builder-build"
+            and record["failure_code"] == "nonzero-exit"):
+        _require(record["builder_substage"]
+                 in HOST_BUILDER_FAILURE_SUBSTAGES,
+                 "offline builder failure substage is missing")
+    else:
+        _require(record["builder_substage"] is None,
+                 "offline host failure claimed a builder substage")
     stdin = record["stdin"]
     _require(stdin is None or isinstance(stdin, dict)
              and set(stdin) == {"bytes", "sha256"}
@@ -2094,7 +2182,12 @@ def _host_command_failure(stage, command, stdin_bytes, result, failure_code):
     _require(stdout is not None and stderr is not None,
              "offline host command failure streams are invalid")
     record = {
-        "schema": 1, "stage": stage, "failure_code": failure_code,
+        "schema": 2, "stage": stage,
+        "builder_substage": (
+            _builder_failure_substage(stdin_bytes, stdout, stderr)
+            if stage == "builder-build" and failure_code == "nonzero-exit"
+            else None),
+        "failure_code": failure_code,
         "exit_code": (result.returncode
                       if type(result.returncode) is int else None),
         "command_sha256": hashlib.sha256(

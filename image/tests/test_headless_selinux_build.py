@@ -1363,7 +1363,8 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
                 stdin_bytes=stdin_secret)
         record = caught.exception.record
         self.assertEqual(record, {
-            "schema": 1, "stage": "builder-build",
+            "schema": 2, "stage": "builder-build",
+            "builder_substage": "unclassified",
             "failure_code": "nonzero-exit", "exit_code": 17,
             "command_sha256": sha(artifact.canonical_bytes(command)),
             "stdin": {"bytes": len(stdin_secret),
@@ -1392,6 +1393,10 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
             "pass-create", "pass-inspect", "pass-start", "pass-remove",
             "restore-container", "restore-image",
         })
+        self.assertEqual(build.HOST_BUILDER_FAILURE_SUBSTAGES, {
+            "engine", "copy", "rpm-signature", "rpm-install",
+            "finalize", "unclassified",
+        })
         command = ["/usr/bin/fixture", "build"]
         result = subprocess.CompletedProcess(
             command, 17, stdout=b"out", stderr=b"err")
@@ -1405,7 +1410,12 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
         mutations.extend([
             {**valid, "extra": False},
             {**valid, "schema": True},
+            {**valid, "schema": 1},
             {**valid, "stage": "caller-controlled-stage"},
+            {**valid, "builder_substage": None},
+            {**valid, "builder_substage": "package-path"},
+            {**valid, "stage": "builder-inspect",
+             "builder_substage": "rpm-install"},
             {**valid, "failure_code": "exception-text"},
             {**valid, "exit_code": True},
             {**valid, "exit_code": 0},
@@ -1421,6 +1431,87 @@ class HeadlessSelinuxBuildTests(unittest.TestCase):
         for index, changed in enumerate(mutations):
             with self.subTest(index=index), self.assertRaises(ValueError):
                 build.validate_host_command_failure(changed)
+
+    def test_builder_nonzero_failure_exposes_only_closed_substage(self):
+        containerfile = build.builder_containerfile(self.selection, self.lock)
+        instructions = containerfile.rstrip(b"\n").splitlines()
+        total = len(instructions)
+        stages = {
+            "engine": 2,
+            "copy": 3,
+            "rpm-signature": 4,
+            "rpm-install": 5,
+            "finalize": 6,
+        }
+        command = ["/usr/bin/podman", "build"]
+        for expected, last_step in stages.items():
+            progress = b"\n".join(
+                ("STEP %d/%d: " % (number, total)).encode()
+                + instructions[number - 1]
+                for number in range(1, last_step + 1))
+            stdout = progress + b"\ntransient-package-output-secret-177b\n"
+            result = subprocess.CompletedProcess(
+                command, 17, stdout=stdout,
+                stderr=b"transient-engine-error-secret-8d49")
+            with self.subTest(expected=expected):
+                record = build._host_command_failure(
+                    "builder-build", command, containerfile, result,
+                    "nonzero-exit")
+                self.assertEqual(record["builder_substage"], expected)
+                serialized = json.dumps(record, sort_keys=True)
+                self.assertNotIn("transient-package-output-secret-177b",
+                                 serialized)
+                self.assertNotIn("transient-engine-error-secret-8d49",
+                                 serialized)
+                self.assertNotIn("headless-selinux-rpms", serialized)
+
+        def prefix(start, stop):
+            return b"\n".join(
+                ("STEP %d/%d: " % (number, total)).encode()
+                + instructions[number - 1]
+                for number in range(start, stop + 1))
+
+        stderr_only = subprocess.CompletedProcess(
+            command, 17, stdout=b"ordinary engine output\n",
+            stderr=prefix(1, 5) + b"\n")
+        record = build._host_command_failure(
+            "builder-build", command, containerfile, stderr_only,
+            "nonzero-exit")
+        self.assertEqual(record["builder_substage"], "rpm-install")
+
+        ambiguous = {
+            "out-of-order": (prefix(1, 1) + b"\n" + prefix(4, 4), b""),
+            "duplicate": (prefix(1, 2) + b"\n" + prefix(2, 2), b""),
+            "unknown": (prefix(1, 2) + b"\nSTEP 3/999: COPY fixture\n",
+                        b""),
+            "dual-stream": (prefix(1, 2), prefix(1, 2)),
+            "split-stream": (prefix(1, 2), prefix(3, 4)),
+        }
+        for name, (stdout, stderr) in ambiguous.items():
+            result = subprocess.CompletedProcess(
+                command, 17, stdout=stdout, stderr=stderr)
+            with self.subTest(ambiguous=name):
+                record = build._host_command_failure(
+                    "builder-build", command, containerfile, result,
+                    "nonzero-exit")
+                self.assertEqual(record["builder_substage"], "unclassified")
+
+        invalid_shape = subprocess.CompletedProcess(
+            command, 17, stdout=b"", stderr=b"")
+        changed_later = b"\n".join([
+            *instructions[:-1], b"LABEL org.symbi-os.disposable=false",
+        ]) + b"\n"
+        invalid_containerfiles = {
+            "truncated": b"FROM fixture\n",
+            "appended": containerfile + b"RUN /usr/bin/true\n",
+            "changed-later": changed_later,
+        }
+        for name, invalid_containerfile in invalid_containerfiles.items():
+            with self.subTest(invalid_shape=name):
+                record = build._host_command_failure(
+                    "builder-build", command, invalid_containerfile,
+                    invalid_shape, "nonzero-exit")
+                self.assertEqual(record["builder_substage"], "unclassified")
 
     def test_every_host_command_call_uses_a_literal_closed_stage(self):
         source = (ROOT / "image/headless/selinux_artifact_build.py").read_text()
