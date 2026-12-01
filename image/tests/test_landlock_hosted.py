@@ -29,6 +29,7 @@ from image.atomic.hosted import (LANDLOCK_PARENT_LIMITS,
                                  run_hosted_command)
 from image import evidence_retention as retention
 from image.launcher.probes.bounded_process import run_bounded
+from image.qualification import guest as qualification_guest
 from image.qualification import landlock as landlock_driver
 from image.qualification.boot import (FW_CFG_FILE_SLOTS,
                                       FW_CFG_PLATFORM_FILE_RESERVE,
@@ -3495,6 +3496,67 @@ class HostedLandlock(unittest.TestCase):
                 self.assertFalse(report["passed"])
         self.assertEqual([item[1]["failure"] for item in written],
                          [FAILURE_MISSING_REPORT, FAILURE_INVALID_REPORT])
+
+    def test_guest_failure_envelope_round_trips_through_relay_schema(self):
+        expected = {"schema": 1, **self.expected(), "minimum_landlock_abi": 6}
+        expected["source_disk"] = {
+            "bytes": 2 * 1024**3,
+            "sha256": "9" * 64,
+            **expected["source_disk"],
+        }
+        captured = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            driver = root / "symbi-landlock.py"
+            validator = root / "vertical_slice.py"
+            expected_path = root / "expected.json"
+            driver.write_bytes(b"driver fixture\n")
+            validator.write_bytes(b"validator fixture\n")
+            expected_path.write_text(json.dumps(expected, sort_keys=True) + "\n")
+
+            def file_digest(path):
+                with Path(path).open("rb") as stream:
+                    return hashlib.file_digest(stream, "sha256").hexdigest()
+
+            with mock.patch.object(
+                    sys, "argv", ["symbi-runner.py", str(driver), str(validator),
+                                  str(expected_path)]), \
+                    mock.patch.object(qualification_guest.Path, "read_text",
+                                      side_effect=[
+                                          "Symbi-Hosted-Landlock-Probe\n",
+                                          "CapEff:\t0000000000000000\n"
+                                          "CapPrm:\t0000000000000000\n"
+                                          "CapBnd:\t0000000000000000\n"
+                                          "NoNewPrivs:\t1\n",
+                                      ]), \
+                    mock.patch.object(qualification_guest.os, "geteuid", return_value=0), \
+                    mock.patch.object(qualification_guest, "write_report",
+                                      side_effect=lambda record: captured.append(
+                                          copy.deepcopy(record))), \
+                    mock.patch.object(sys, "stderr", io.StringIO()):
+                self.assertEqual(qualification_guest.main(), 1)
+
+            self.assertEqual(len(captured), 1)
+            report = captured[0]
+            bindings = build_bindings(
+                expected,
+                file_digest(expected_path),
+                file_digest(Path(qualification_guest.__file__)),
+                file_digest(driver),
+                file_digest(validator),
+            )
+            raw = (json.dumps(report, sort_keys=True) + "\n").encode()
+            self.assertEqual(
+                validate_relay_report(
+                    raw, bindings, allow_synthetic_failures=False),
+                report,
+            )
+            self.assertEqual(report, {
+                **bindings["base"],
+                "passed": False,
+                "qualified": False,
+                "failure": FAILURE_RUNNER,
+            })
 
     def test_relay_failure_diagnostic_vocabulary_is_closed(self):
         self.assertEqual(FAILURE_DIAGNOSTIC_PAIRS, frozenset({
