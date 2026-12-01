@@ -4,20 +4,21 @@ This is the shortest hosted path from the selected generic development OCI to a
 downloadable graphical qcow2. It exists for hands-on desktop feedback while the
 full appliance and OS qualification work continues.
 
-Preview images built after the branding change use the image-owned Symbiont
-Plymouth theme from kernel start through SDDM and select the shipped Symbiont
-Tokyo Night wallpaper on the first desktop session. Plymouth does not control
-the VM firmware screen before the kernel starts. The retained run documented
-below predates those two visual defaults.
+The selected image uses the image-owned Symbiont Plymouth theme during early
+userspace through the handoff to SDDM and selects the shipped Symbiont Tokyo Night
+wallpaper on the first desktop session. Plymouth does not control the VM firmware
+screen before the kernel starts.
 
-Hosted run `46709423228` passed this path at commit
-`94a3e050b1240ee1bf469d99d3cc5af72b7f1412` and tree
-`00e853ac7c0423d48cb00d2e826013384a18a510`. The no-NIC guest booted once,
-the workflow accepted its bound report for active SDDM and Hyprland as UID 1000,
+Hosted run `46736550527` passed this path at commit
+`fd37a98e2fb3ce82248ace16c88546859420abb1` and tree
+`e7bf0a59b375785da3b61f6d93da68ee18b09c1d`. The no-NIC guest booted once,
+the workflow accepted its bound report for active SDDM plus a Hyprland process
+whose four Linux UID fields were 1000,
 and the guest shut down cleanly before the source-bound qcow2 was retained. The
-compact evidence is [retained here](../../docs/security/reports/P0-06-preview/46709423228/README.md).
-This one hosted boot makes no qualification claim; every qualification flag
-remains false.
+compact evidence is [retained here](../../docs/security/reports/P0-06-preview/46736550527/README.md).
+The image build verifies the installed branding bytes and initramfs inputs; the
+preview receipt does not visually attest either theme. This one hosted boot makes
+no qualification claim; every qualification flag remains false.
 
 The manual `HIGHLY EXPERIMENTAL desktop preview` workflow verifies the selected
 artifact's exact ID, API-reported size, SHA-256, producer run/source commit,
