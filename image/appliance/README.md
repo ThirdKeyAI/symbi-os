@@ -15,20 +15,19 @@ The selected generic target is image run `46728112092` at
 `81d099c4183228ebfcb39427d8a86cc9c629c41d`, artifact `15533213663`. Its
 retained preparation, package inventory, and reviewed image summary are in the
 repository. The combined image
-lock also preserves the NVIDIA entry. Atomic preflight run `46697027185` passed at
-exact source head `88f05e602eb08c732edfac955d5fd1d7d462ba8d` and binds frozen predecessor
-run `46694026092`, artifact `15513077566`, and manifest
-`sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f`.
-Its reviewed evidence artifact `15513784865` has SHA-256
-`fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88`.
-That preflight is stale for the selected branded image, so the protected
-interactive-appliance workflow must fail before capacity checks or download until
-a fresh exact preflight is selected. The standalone `desktop-preview` workflow
-does not consume this selector and can produce a test qcow2 now. The read-only
-preflight did not install, boot, update or roll back the image. Installation,
-boot, update, rollback, signature, Landlock, containment, OS and release claims
-all remain false. Hosted appliance runtime, independent reboot and a successful
-current build remain outstanding.
+lock also preserves the NVIDIA entry. Atomic preflight run `46755891276` passed at
+exact source head `64c217d634475a3caa8a994c7b667af181110d12` and binds selected branded
+image run `46728112092`, artifact `15533213663`, and manifest
+`sha256:4e3908707f74959f4d06e6057c4593ee08d47448b08f9d2d9949d4568ae444e6`.
+Its reviewed evidence artifact `15544863840` has SHA-256
+`0f7329952549a52bbc9ebe771a6a1af0311b38667a7aed7df3357a22262056c5`.
+That preflight satisfies the protected interactive-appliance workflow's exact
+intake gate before capacity checks and download. The standalone `desktop-preview`
+workflow remains independent of this selector. The read-only preflight did not
+install, boot, update or roll back the image. Installation, boot, update,
+rollback, signature, Landlock, containment, OS and release claims all remain
+false. Hosted appliance runtime, independent reboot and a successful current
+build remain outstanding.
 
 No downloadable appliance has passed validation yet. Hosted run `46167625881` at
 source commit `42db24b80ac04741fdced8dbce38e72ef45c7962` timed out while selecting the
@@ -410,16 +409,15 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-The strict preflight lock names run `46697027185`, which binds frozen predecessor
-run `46694026092`, source `60b82ca1215c0ffbdad94694e725b51990ff1131`,
-artifact `15513077566` and its exact manifest. The selected target is now branded
-image run `46728112092`, so the exact pre-download binding gate rejects the manual
-workflow until a fresh preflight is reconciled. The separate `desktop-preview`
-workflow can still produce a hands-on qcow2. No current appliance build has
-succeeded; ordinary pushes and pull requests never schedule the protected
-workflow. A controller failure before the evidence
-upload can retain only a bounded all-false receipt and the systemd record after the
-wrapper validates both files. If the appliance controller produced the receipt, it
+The strict preflight lock names run `46755891276`, which binds selected branded
+image run `46728112092`, source `81d099c4183228ebfcb39427d8a86cc9c629c41d`,
+artifact `15533213663` and its exact manifest. The current head therefore passes
+the exact pre-download binding gate; capacity and the remaining runtime gates
+still apply. The separate `desktop-preview` workflow can still produce a hands-on
+qcow2. No current appliance build has succeeded; ordinary pushes and pull
+requests never schedule the protected workflow. A controller failure before the
+evidence upload can retain only a bounded all-false receipt and the systemd record
+after the wrapper validates both files. If the appliance controller produced the receipt, it
 contains a fixed stage, source commit/tree, local cleanup, exact cgroup
 receipts, and any source-bound child-result diagnostic. That diagnostic is limited to
 the child-result type, a fixed producer phase and process status, byte counts for the

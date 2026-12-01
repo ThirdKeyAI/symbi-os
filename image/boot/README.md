@@ -34,18 +34,17 @@ manifest
 It binds the exact evidence artifact and bytes, source commit, complete desktop
 image lock, kernel observation and verifier inputs for that predecessor. It
 intentionally does not satisfy the current selector. The live preflight lock names
-`46697027185` at exact source head
-`88f05e602eb08c732edfac955d5fd1d7d462ba8d` and binds generic image run
-`46694026092`, source `60b82ca1215c0ffbdad94694e725b51990ff1131`, artifact
-`15513077566`, and manifest
-`sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f`.
-Evidence artifact `15513784865` has SHA-256
-`fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88`.
-That result remains the exact preflight for the frozen predecessor, but it is stale
-for selected image run `46728112092`. A fresh preflight must be reconciled before
-protected consumers may use the selected image. The retained result is read-only
-and performed no install, boot, update or rollback action. Installation, boot,
-update, rollback, signature, Landlock, containment, OS and release claims all
+`46755891276` at exact source head
+`64c217d634475a3caa8a994c7b667af181110d12` and binds selected branded generic
+image run `46728112092`, source `81d099c4183228ebfcb39427d8a86cc9c629c41d`,
+artifact `15533213663`, and manifest
+`sha256:4e3908707f74959f4d06e6057c4593ee08d47448b08f9d2d9949d4568ae444e6`.
+Evidence artifact `15544863840` has SHA-256
+`0f7329952549a52bbc9ebe771a6a1af0311b38667a7aed7df3357a22262056c5`.
+That result satisfies the selected image's exact protected-consumer intake gate.
+The retained result is read-only and performed no install, boot, update or
+rollback action. Installation, boot, update, rollback, signature, Landlock,
+containment, OS and release claims all
 remain false. Preflight run `46540377417` remains historical evidence for former
 generic image run `46297906894`.
 

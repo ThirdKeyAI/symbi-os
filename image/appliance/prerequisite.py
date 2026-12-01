@@ -44,7 +44,7 @@ def validate_appliance_prerequisites(root, available_bytes=None):
     readiness = unique_json((root / "image/atomic/preflight.lock.json").read_bytes())
 
     # Keep this first: a pending or stale selector fails before disk capacity can
-    # make the workflow appear ready for the 4.177 GB download.
+    # make the workflow appear ready for the multi-gigabyte download.
     validate_retained_preflight(root, readiness, selected, manifest, expected)
 
     if available_bytes is None:

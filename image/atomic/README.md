@@ -118,21 +118,19 @@ The independent reconciliation, SHA-256
 is retained only at its canonical location under preflight run `46329031662`.
 Desktop run `46296722813` intentionally has no preflight-evidence alias;
 predecessor consumers resolve and authenticate the canonical report through
-`update-base.lock.json`. The separate `preflight.lock.json` still names preflight
-run `46697027185` at exact source head
-`88f05e602eb08c732edfac955d5fd1d7d462ba8d`. It binds image run `46694026092`,
-source `60b82ca1215c0ffbdad94694e725b51990ff1131`, artifact `15513077566`, and
-manifest digest
-`sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f`.
-The independently reconciled evidence artifact `15513784865` has SHA-256
-`fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88`.
-This is the exact retained preflight for the frozen predecessor, but it is stale
-for selected image run `46728112092`. Protected consumers must fail before
-capacity checks or download until a fresh preflight is reconciled. This read-only
-preflight performed no install, boot, update or rollback action. Installation,
-boot, update, rollback, signature, Landlock, containment, OS and release claims
-all remain false. Historical preflight run `46540377417` remains retained for
-former image run `46297906894`.
+`update-base.lock.json`. The separate `preflight.lock.json` now names preflight
+run `46755891276` at exact source head
+`64c217d634475a3caa8a994c7b667af181110d12`. It binds selected branded image run
+`46728112092`, source `81d099c4183228ebfcb39427d8a86cc9c629c41d`, artifact
+`15533213663`, and manifest digest
+`sha256:4e3908707f74959f4d06e6057c4593ee08d47448b08f9d2d9949d4568ae444e6`.
+The independently reconciled evidence artifact `15544863840` has SHA-256
+`0f7329952549a52bbc9ebe771a6a1af0311b38667a7aed7df3357a22262056c5`.
+This exact retained preflight satisfies the selected image's protected intake
+gate before capacity checks or download. It performed no install, boot, update or
+rollback action. Installation, boot, update, rollback, signature, Landlock,
+containment, OS and release claims all remain false. Historical preflight run
+`46540377417` remains retained for former image run `46297906894`.
 
 Historical prerequisite `45910498271` remains an archived regression fixture for
 the earlier `d436c6ee8a7ed159afa59db9bd82377ae8ea2389` generic image; it is not a
@@ -966,11 +964,11 @@ contracts are reset to pending discovery with every qualification claim false;
 the old package and image evidence remains historical only. Generic image run
 `46694026092` and exact preflight run `46697027185` establish the frozen schema-2
 predecessor side. Selected successor run `46728112092` has the same canonical
-controller identity, but its exact preflight remains pending. The retained older
-schema-1 predecessor and its preflight cannot satisfy the fresh equality gate. A
-fresh preflight for the selected successor and schema-2 controller-identity
-equality remain required before another signed switch/refusal/reboot/rollback
-attempt. The focused source,
+controller identity, and exact preflight run `46755891276` now binds it. The
+retained older schema-1 predecessor and its preflight cannot satisfy the fresh
+equality gate. Selecting the successor in the update plan and proving schema-2
+controller-identity equality remain required before another signed
+switch/refusal/reboot/rollback attempt. The focused source,
 installed-identity and runtime suites pass 22 tests in both normal and optimized
 Python under a 256 MiB address-space cap on one CPU. These local tests do not
 establish a native SELinux transition or an OS result.

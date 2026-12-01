@@ -4686,17 +4686,20 @@ class InteractiveApplianceContract(unittest.TestCase):
         prepare = (ROOT / "scripts/check-atomic-image.sh").read_text()
         self.assertIn("RuntimeMaxSec=15min", prepare)
 
-    def test_pre_download_gate_rejects_stale_preflight(self):
+    def test_pre_download_gate_accepts_current_preflight(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         readiness = json.loads((ROOT / "image/atomic/preflight.lock.json").read_text())
         selected = lock["images"]["generic"]
         self.assertEqual(selected["run_id"], 46728112092)
-        self.assertEqual(readiness["preflight_run"], 46697027185)
+        self.assertEqual(readiness["preflight_run"], 46755891276)
 
-        with self.assertRaisesRegex(
-                ValueError, "Exact saved-image preflight has not passed"):
-            validate_appliance_prerequisites(
-                ROOT, available_bytes=10**15)
+        result = validate_appliance_prerequisites(
+            ROOT, available_bytes=10**15)
+        self.assertEqual(result["preflight_run"], 46755891276)
+        self.assertEqual(result["artifact_bytes"],
+                         selected["artifact"]["bytes"])
+        self.assertIs(result["os_qualified"], False)
+        self.assertIs(result["release_qualified"], False)
 
     def test_pre_download_gate_stops_before_capacity_when_validation_fails(self):
         message = "Exact saved-image preflight has not passed"
@@ -4780,31 +4783,32 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("Immediately before the successful download upload", readme)
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)
-        self.assertIn("The strict preflight lock names run `46697027185`",
+        self.assertIn("The strict preflight lock names run `46755891276`",
                       readme_flat)
         self.assertIn("selected generic target is image run `46728112092`",
                       readme_flat.lower())
         self.assertIn(
-            "binds frozen predecessor run `46694026092`, source "
-            "`60b82ca1215c0ffbdad94694e725b51990ff1131`, artifact "
-            "`15513077566` and its exact manifest",
+            "binds selected branded image run `46728112092`, source "
+            "`81d099c4183228ebfcb39427d8a86cc9c629c41d`, artifact "
+            "`15533213663` and its exact manifest",
             readme_flat)
-        self.assertIn("exact pre-download binding gate rejects the manual workflow",
+        self.assertIn(
+            "current head therefore passes the exact pre-download binding gate",
                       readme_flat.lower())
         self.assertIn("standalone `desktop-preview` workflow", readme_flat)
-        self.assertIn("stale for selected branded image run `46728112092`",
-                      " ".join(card.split()))
-        self.assertIn("must reject before capacity checks or download",
-                      " ".join(card.split()).lower())
-        self.assertIn("desktop-preview path can run without this selector",
-                      " ".join(card.split()).lower())
+        self.assertIn(
+            "read-only preflight satisfies the guarded manual workflow's exact "
+            "intake gate",
+            " ".join(card.split()))
+        self.assertIn(
+            "standalone desktop-preview path remains independent of this selector",
+            " ".join(card.split()).lower())
         self.assertIn(
             "The read-only preflight did not install, boot, update or roll back "
             "the image",
             readme_flat)
-        self.assertNotIn("current head therefore passes the exact pre-download binding gate",
+        self.assertNotIn("exact pre-download binding gate rejects the manual workflow",
                          readme_flat.lower())
-        self.assertNotIn("the manual workflow may run", readme_flat.lower())
 
     def test_documented_verifier_rejects_tampering_when_optimized(self):
         readme = (ROOT / "image/appliance/README.md").read_text()
