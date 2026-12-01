@@ -25,8 +25,8 @@ MANIFEST_SCOPE = (
     "native containment qualification remains open"
 )
 SELECTION_SCOPE = (
-    "Retained derived development image evidence; a stale source image "
-    "cannot enter native qualification"
+    "Pending or retained derived development image selection; native "
+    "qualification remains open"
 )
 SELECTION_FIELDS = {
     "schema", "state", "selected", "qualified", "os_qualified",

@@ -28,6 +28,8 @@ INSTALL_DIRECT_LIMITS = {
 }
 MAX_CGROUP_PATH_BYTES = 4096
 MAX_CGROUP_IDENTITY_BYTES = MAX_CGROUP_PATH_BYTES + len("0::\n".encode())
+EXPECTED_PACKAGE_COUNT = 108
+EXPECTED_PACKAGE_BYTES = 116891842
 MEMORY_EVENTS_BASELINE = {
     "low", "high", "max", "oom", "oom_kill", "oom_group_kill",
 }
@@ -120,7 +122,8 @@ def validate_selection(root, lock):
             and type(lock["run_attempt"]) is int and lock["run_attempt"] > 0
             and exact_hash(lock["source_commit"], 40),
             "Fedora runtime workflow identity is invalid")
-    require(lock["package_count"] == 108 and lock["package_bytes"] == 116875288,
+    require(lock["package_count"] == EXPECTED_PACKAGE_COUNT
+            and lock["package_bytes"] == EXPECTED_PACKAGE_BYTES,
             "Fedora runtime closure bound changed")
     require(lock["source_package_plan"] == EXPECTED_SOURCE_PACKAGE_PLAN,
             "Fedora source-image package plan changed")
@@ -152,7 +155,8 @@ def validate_workflow_metadata(run, lock):
             and run.get("id") == lock["run_id"]
             and run.get("run_attempt") == lock["run_attempt"]
             and run.get("status") == "completed" and run.get("conclusion") == "success"
-            and run.get("event") == "push" and run.get("path") == lock["workflow"]
+            and run.get("event") == "workflow_dispatch"
+            and run.get("path") == lock["workflow"]
             and run.get("head_sha") == lock["source_commit"]
             and repository.get("id") == lock["repository"]["id"]
             and repository.get("full_name") == lock["repository"]["full_name"]

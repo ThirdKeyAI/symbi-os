@@ -85,7 +85,8 @@ class ContainerRuntimeImage(unittest.TestCase):
         requirements = inputs.validate_selection(ROOT, self.lock)
         self.assertEqual(requirements["packages"], ["moby-engine", "docker-cli", "container-selinux"])
         run = {"id": self.lock["run_id"], "run_attempt": self.lock["run_attempt"],
-               "status": "completed", "conclusion": "success", "event": "push",
+               "status": "completed", "conclusion": "success",
+               "event": "workflow_dispatch",
                "path": self.lock["workflow"], "head_sha": self.lock["source_commit"],
                "repository": self.lock["repository"], "head_repository": self.lock["repository"]}
         inputs.validate_workflow_metadata(run, self.lock)
@@ -102,7 +103,7 @@ class ContainerRuntimeImage(unittest.TestCase):
             ("run_attempt", self.lock["run_attempt"] + 1),
             ("status", "in_progress"),
             ("conclusion", "failure"),
-            ("event", "workflow_dispatch"),
+            ("event", "push"),
             ("path", ".github/workflows/other.yml"),
             ("head_sha", "0" * 40),
             ("repository", {"id": 1, "full_name": "other/repository"}),
@@ -231,7 +232,7 @@ class ContainerRuntimeImage(unittest.TestCase):
                 "id": self.lock["run_id"],
                 "run_attempt": self.lock["run_attempt"],
                 "status": "completed", "conclusion": "success",
-                "event": "push", "path": self.lock["workflow"],
+                "event": "workflow_dispatch", "path": self.lock["workflow"],
                 "head_sha": self.lock["source_commit"],
                 "repository": self.lock["repository"],
                 "head_repository": self.lock["repository"],

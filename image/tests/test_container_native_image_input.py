@@ -164,33 +164,17 @@ class ContainerNativeImageInput(unittest.TestCase):
                     root / "image/desktop-images.lock.json")
         shutil.copy(ROOT / "image/base-images.json", root / "image/base-images.json")
 
-    def test_committed_predecessor_output_is_retained_but_stale(self):
+    def test_committed_selector_is_pending_and_unqualified(self):
         status = inputs.validate_candidate_selection(
             self.selected, self.current_source_image)
         self.assertFalse(status["ready"])
-        self.assertEqual(status["blocker"], "stale-container-runtime-source-image")
+        self.assertEqual(status["blocker"], "pending-container-runtime-image")
         self.assertFalse(self.selected["selected"])
-        self.assertEqual(self.selected["state"], "stale")
+        self.assertEqual(self.selected["state"], "pending")
         for field in ("qualified", "os_qualified", "release_qualified",
                       "signature_qualified"):
             self.assertFalse(self.selected[field])
-        self.assertEqual(self.selected["workflow"]["id"], 434682304)
-        self.assertEqual(self.selected["producer"]["run_id"], 46292257160)
-        self.assertEqual(self.selected["artifact"]["id"], 15323245709)
-        self.assertEqual(
-            self.selected["artifact"]["sha256"],
-            "00a6aff675186295880a6e2bba1ab139eb55c2655c3eeed2ba66507910d37f44",
-        )
-        self.assertEqual(
-            self.selected["manifest"]["archive"]["image_id"],
-            "sha256:15c6694f2d4c42ebde49159ba85743340fad19fa7d7deab35c731464fe998b9d",
-        )
-        self.assertEqual(self.selected["source_image"]["run_id"], 46264979084)
-        self.assertEqual(
-            self.selected["source_image"]["tested_commit"],
-            "9c5dff09e062a17ca1791fe0ec72c0e3cb06fdd3",
-        )
-        self.assertNotEqual(self.selected["source_image"], self.current_source_image)
+        self.assertEqual(self.selected, self.pending)
 
     def test_selection_source_binding_is_exact_and_cannot_be_omitted(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -396,8 +380,11 @@ class ContainerNativeImageInput(unittest.TestCase):
             (root / "image/container").mkdir(parents=True)
             (root / ".cache").mkdir()
             self.install_source_locks(root)
+            retained_stale = self.ready_fixture(root)[0]
+            retained_stale.update(state="stale", selected=False)
+            retained_stale["source_image"]["run_id"] -= 1
             for label, selection, mutate_live in (
-                ("retained-stale", self.selected, False),
+                ("retained-stale", retained_stale, False),
                 ("live-selector-changed", self.ready_fixture(root)[0], True),
             ):
                 with self.subTest(label=label):
@@ -433,8 +420,11 @@ class ContainerNativeImageInput(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             (root / "image/container").mkdir(parents=True)
+            stale = self.ready_fixture(root)[0]
+            stale.update(state="stale", selected=False)
+            stale["source_image"]["run_id"] -= 1
             (root / "image/container/fedora-runtime-image.lock.json").write_text(
-                json.dumps(self.selected) + "\n")
+                json.dumps(stale) + "\n")
             self.install_source_locks(root)
             (root / ".cache").mkdir()
             with mock.patch.object(

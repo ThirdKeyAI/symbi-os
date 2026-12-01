@@ -10,11 +10,11 @@
   },
   "workflow": ".github/workflows/fedora-packages.yml",
   "profile": "container-runtime",
-  "run_id": 45940456063,
+  "run_id": 46548076078,
   "run_attempt": 1,
-  "source_commit": "6927b6514e564f92544c7c24a674738f82b2a09c",
+  "source_commit": "83f34b964f487d902a9484208f78063afa0567e0",
   "package_count": 108,
-  "package_bytes": 116875288,
+  "package_bytes": 116891842,
   "source_package_plan": {
     "inventory": {
       "run_id": 46297906894,
@@ -34,16 +34,16 @@
     "replacements_allowed": false
   },
   "candidate_artifact": {
-    "id": 15172313799,
+    "id": 15439731986,
     "name": "container-runtime-rpm-candidates",
-    "bytes": 117025835,
-    "sha256": "608c986142d351314c2d217c5704a719e3e6fb2596622f3339d35cd30ac07c98"
+    "bytes": 117042382,
+    "sha256": "c733889d9cd9933af06f67af94cde09c7fa3018d5fd67bce8742e344c7f00772"
   },
   "evidence_artifact": {
-    "id": 15173200521,
+    "id": 15439991107,
     "name": "container-runtime-fedora-package-evidence",
-    "bytes": 128889,
-    "sha256": "3dfad18c7bc5cc56f0085e7e02df05b3984446d86d7ba797fb63b6f41d41aa25"
+    "bytes": 129520,
+    "sha256": "28343365c9bf1c3becc5430cfbe9c26dbbaf9b3e65ffdf56e2f5566903fab7dc"
   },
   "source_image_producer": {
     "repository": {

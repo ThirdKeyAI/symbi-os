@@ -1,0 +1,123 @@
+name: Container selector proposal
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Pending selector whose producer artifact will be reviewed
+        required: true
+        type: choice
+        options: [native-fixture, runtime-image]
+      producer_run_id:
+        description: Successful same-branch producer run ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: container-selector-proposal-${{ github.ref }}-${{ inputs.kind }}-${{ inputs.producer_run_id }}
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the reviewed pending selector
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Authenticate the producer and exact artifact metadata
+        id: metadata
+        env:
+          KIND: ${{ inputs.kind }}
+          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
+          SYMBI_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ $GITHUB_REF_TYPE == branch ]]
+          case "$PRODUCER_RUN_ID" in
+            ''|*[!0-9]*|0) echo 'A positive producer run ID is required.' >&2; exit 1 ;;
+          esac
+          github_token=${SYMBI_GITHUB_TOKEN:?}
+          unset SYMBI_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
+          readarray -t limits < <(
+            PYTHONDONTWRITEBYTECODE=1 python3 \
+              -m image.container.selector_proposal --root "$PWD" preflight \
+              --kind "$KIND"
+          )
+          [[ ${#limits[@]} == 2 ]]
+          mkdir -m 0700 .cache
+          download() {
+            local seconds=$1 endpoint=$2 target=$3 maximum=$4
+            local expected_bytes=${5:-} expected_sha256=${6:-}
+            local identity=()
+            if [[ -n "$expected_bytes" && -n "$expected_sha256" ]]; then
+              identity=(--expected-bytes "$expected_bytes" \
+                --expected-sha256 "$expected_sha256")
+            fi
+            if ! GH_TOKEN="$github_token" \
+              timeout --signal=TERM --kill-after=5s "$seconds" gh api "$endpoint" |
+              PYTHONDONTWRITEBYTECODE=1 python3 -m image.container.transfer \
+                --root "$PWD" --output "$PWD/$target" --maximum "$maximum" \
+                "${identity[@]}"; then
+              [[ ! -e $target || ( -f $target && ! -L $target ) ]] && rm -f -- "$target"
+              return 1
+            fi
+          }
+          download 30 "repos/ThirdKeyAI/symbi-os/actions/runs/$PRODUCER_RUN_ID" \
+            .cache/producer-run.json 4194304
+          download 30 "repos/ThirdKeyAI/symbi-os/actions/runs/$PRODUCER_RUN_ID/artifacts?per_page=100" \
+            .cache/producer-artifacts.json 4194304
+          readarray -t selected < <(
+            PYTHONDONTWRITEBYTECODE=1 python3 \
+              -m image.container.selector_proposal --root "$PWD" select-artifact \
+              --kind "$KIND" --run-id "$PRODUCER_RUN_ID" \
+              --expected-branch "$GITHUB_REF_NAME" \
+              --run-metadata "$PWD/.cache/producer-run.json" \
+              --artifact-inventory "$PWD/.cache/producer-artifacts.json" \
+              --output "$PWD/.cache/producer-artifact.json"
+          )
+          [[ ${#selected[@]} == 4 ]]
+          git merge-base --is-ancestor "${selected[3]}" "$GITHUB_SHA"
+          PYTHONDONTWRITEBYTECODE=1 python3 - "${selected[1]}" <<'PY'
+          import shutil
+          import sys
+          required = int(sys.argv[1]) + 5 * 1024**3
+          if shutil.disk_usage('.cache').free < required:
+              raise SystemExit('insufficient disk for the bounded selector proposal')
+          PY
+          download 1800 "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" \
+            .cache/producer-artifact.zip "${limits[1]}" \
+            "${selected[1]}" "${selected[2]}"
+      - name: Validate the complete producer bytes and emit a review proposal
+        env:
+          KIND: ${{ inputs.kind }}
+        run: |
+          set -euo pipefail
+          umask 077
+          nice -n 10 env PYTHONDONTWRITEBYTECODE=1 python3 \
+            -m image.container.selector_proposal --root "$PWD" record \
+            --kind "$KIND" --expected-branch "$GITHUB_REF_NAME" \
+            --run-metadata "$PWD/.cache/producer-run.json" \
+            --artifact-metadata "$PWD/.cache/producer-artifact.json" \
+            --bundle "$PWD/.cache/producer-artifact.zip" \
+            --proposal "$PWD/.cache/selector-proposal.json" \
+            --receipt "$PWD/.cache/selector-proposal-receipt.json"
+          rm -f -- .cache/producer-artifact.zip .cache/producer-artifacts.json
+      - name: Retain only the bounded review proposal
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.kind }}-selector-proposal-${{ inputs.producer_run_id }}
+          path: |
+            .cache/producer-run.json
+            .cache/producer-artifact.json
+            .cache/selector-proposal.json
+            .cache/selector-proposal-receipt.json
+          retention-days: 14
+          if-no-files-found: error
