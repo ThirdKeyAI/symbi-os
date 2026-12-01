@@ -124,9 +124,11 @@ QMP screenshot. That screenshot proves display output during an independent boot
 the first-boot guest report separately proves the graphical desktop components and
 session. Hashes before and after that boot must match. Both hosted boots use
 TCG multi-thread execution with an explicit two-CPU, one-socket, two-core topology
-and have no NIC. Each boot permits only its one boot-indexed virtio disk and uses
-QEMU's strict boot selection, so a missing or unbootable disk fails instead of
-falling through to another firmware device. Each container has an exact 4 GiB
+and have no NIC. The provisioning boot exposes only one virtio disk and leaves
+firmware boot selection implicit. The independent reboot assigns boot index one
+to its only virtio disk and uses QEMU's strict boot selection, so a missing or
+unbootable retained disk fails instead of falling through to another firmware
+device. Each container has an exact 4 GiB
 memory limit, zero swap, two CPUs,
 and 64 tasks. The exact 5 GiB outer transient unit leaves 1 GiB for
 the controller and container monitor while preserving a hard zero-swap boundary.

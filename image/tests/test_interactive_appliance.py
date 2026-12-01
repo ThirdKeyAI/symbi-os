@@ -1483,17 +1483,36 @@ class InteractiveApplianceContract(unittest.TestCase):
                 command[command.index("-smp") + 1],
                 "cpus=2,sockets=1,cores=2,threads=1",
             )
-            self.assertEqual(command[command.index("-boot") + 1], "strict=on")
-            root_devices = [
-                command[index + 1]
-                for index, argument in enumerate(command[:-1])
-                if argument == "-device"
-                and command[index + 1].startswith("virtio-blk-pci,")
-            ]
-            self.assertEqual(root_devices, [
-                "virtio-blk-pci,drive=symbi-disk,id=symbi-root,bootindex=1",
-            ])
             self.assertNotIn("tcg,thread=single", command)
+
+        reboot = reboot_qemu_arguments()
+        self.assertEqual(reboot[reboot.index("-boot") + 1], "strict=on")
+        self.assertEqual([
+            reboot[index + 1]
+            for index, argument in enumerate(reboot[:-1])
+            if argument == "-device"
+            and reboot[index + 1].startswith("virtio-blk-pci,")
+        ], ["virtio-blk-pci,drive=symbi-disk,id=symbi-root,bootindex=1"])
+
+    def test_provision_boot_uses_one_implicit_offline_disk(self):
+        command = provision_qemu_arguments()
+        self.assertEqual(command.count("-nodefaults"), 1)
+        self.assertNotIn("-boot", command)
+        self.assertNotIn("strict=on", command)
+        self.assertEqual(command.count("-net"), 1)
+        self.assertEqual(command[command.index("-net") + 1], "none")
+        self.assertNotIn("-nic", command)
+        self.assertEqual([
+            command[index + 1]
+            for index, argument in enumerate(command[:-1])
+            if argument == "-drive"
+        ], ["file=/output/work/provisioned.qcow2,format=qcow2,if=none,id=symbi-disk"])
+        self.assertEqual([
+            command[index + 1]
+            for index, argument in enumerate(command[:-1])
+            if argument == "-device"
+            and command[index + 1].startswith("virtio-blk-pci,")
+        ], ["virtio-blk-pci,drive=symbi-disk,id=symbi-root"])
 
     def test_first_boot_has_one_bounded_dedicated_lifecycle_channel(self):
         from image.appliance import producer, provision, verify
