@@ -294,17 +294,20 @@ and leaves release, security and OS qualification false.
 ## MPlayer and mpv selection gate
 
 The media package gate now freezes the exact retained MPlayer, companion data
-and mpv binary identities under the separately reviewed RPM Fusion Free and
-Fedora 45 keys. It is intentionally blocked: the retained aggregate desktop
+and mpv binary identities from successful desktop-package run
+[46767734225](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46767734225)
+under the separately reviewed RPM Fusion Free and Fedora 45 keys. It binds that
+run's job, head commit and tree, artifact and full 39-row result through the
+compact desktop-tools lock. It is intentionally blocked: the aggregate desktop
 artifact is not a proof of the media-only dependency closure, and authenticated
-source RPM bytes matching `mplayer-1.5.1-0.26.r38531.20260727.f401198.fc45` and
+source RPM bytes matching `mplayer-1.5.1-0.27.r38544.20261101.7bee813.fc45` and
 `mpv-0.41.0-10.fc45` have not been retained. Closed null metadata slots prevent
 either absence from being mistaken for a source review.
 
-The exact candidate versions are also bound to the retained cve.bz MPlayer and
-mpv product-name search files. Those searches are incomplete and contain
-unrelated results, so they provide neither package-version assessment nor CVE
-clearance. No live API request occurs during assembly.
+The exact candidate identities are recorded beside the retained cve.bz MPlayer
+and mpv product-name search files. Those searches are incomplete and contain
+unrelated results, so they provide no package-version or backport assessment
+and no CVE clearance. No live API request occurs during assembly.
 
 After a dedicated signed closure and the exact source RPMs are retained, the
 offline installer can enter the desktop build. It uses an ephemeral two-key

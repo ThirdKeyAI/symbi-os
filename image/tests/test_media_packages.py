@@ -218,6 +218,23 @@ class MediaPackageLock(unittest.TestCase):
         self.assertFalse(self.lock["install_ready"])
         self.assertFalse(self.lock["closure"]["complete"])
 
+    def test_current_discovery_summary_binds_all_rows_and_keeps_qualification_false(self):
+        discovery = self.lock["discovery"]
+        summary = json.loads((ROOT / discovery["result_path"]).read_text())
+        self.assertEqual(discovery["source_commit"], summary["producer"]["head_sha"])
+        self.assertEqual(discovery["source_tree"], summary["producer"]["head_tree"])
+        self.assertEqual(discovery["run_id"], summary["producer"]["run_id"])
+        self.assertEqual(discovery["candidate_artifact"], summary["artifact"])
+        self.assertEqual(discovery["manifest_sha256"], summary["manifest_sha256"])
+        self.assertEqual(len(summary["packages"]), 39)
+        self.assertEqual(len({row["filename"] for row in summary["packages"]}), 39)
+        roots = {row["name"]: row for row in self.lock["root_packages"]}
+        retained = {row["name"]: row for row in summary["packages"]}
+        self.assertEqual(roots, {name: retained[name] for name in roots})
+        self.assertEqual(roots["mplayer"]["release"], "0.27.r38544.20261101.7bee813.fc45")
+        for field in ("packages_selected", "security_qualified", "os_qualified", "release_qualified"):
+            self.assertFalse(summary[field])
+
     def test_package_source_release_signer_base_and_cve_bindings_fail_closed(self):
         mutations = []
         changed = copy.deepcopy(self.lock); changed["root_packages"][0]["sha256"] = "0" * 64; mutations.append(changed)
@@ -263,6 +280,28 @@ class MediaPackageLock(unittest.TestCase):
             raw = (json.dumps(manifest, indent=2) + "\n").encode()
             manifest_path.write_bytes(raw)
             binding["bytes"] = len(raw); binding["sha256"] = hashlib.sha256(raw).hexdigest()
+            with self.assertRaises(ValueError):
+                require_media_lock(lock, root, self.pins, self.trust)
+
+    def test_rehashed_discovery_summary_cannot_replace_the_successful_run(self):
+        lock = copy.deepcopy(self.lock)
+        paths = [lock["discovery"]["result_path"],
+                 lock["security_evidence"]["request_manifest"]["path"],
+                 *[row["path"] for row in lock["security_evidence"]["packages"]]]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in paths:
+                target = root / relative; target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / relative).read_bytes())
+            binding = lock["discovery"]
+            summary_path = root / binding["result_path"]
+            summary = json.loads(summary_path.read_text())
+            summary["producer"]["run_id"] += 1
+            raw = (json.dumps(summary, indent=2) + "\n").encode()
+            summary_path.write_bytes(raw)
+            binding["result_bytes"] = len(raw)
+            binding["result_sha256"] = hashlib.sha256(raw).hexdigest()
+            binding["run_id"] = summary["producer"]["run_id"]
             with self.assertRaises(ValueError):
                 require_media_lock(lock, root, self.pins, self.trust)
 

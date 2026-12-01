@@ -25,17 +25,21 @@
     }
   ],
   "discovery": {
-    "source_commit": "30d4ab76e316d20921bd9c05bfb085f5959db0b9",
-    "run_id": 45818341284,
-    "job_id": 139903782308,
-    "result_path": "docs/security/reports/P0-03-desktop-packages/45818341284/guest/result.json",
-    "result_bytes": 34613,
-    "result_sha256": "272171f10e32bcfb8387360e12a03a2b397c199ec1d7043ecde5fb27325088ef",
+    "source_commit": "8ce36daa2fc44aad6952276a022498b5f4fe63fe",
+    "source_tree": "03fb3ec9ea5c175a7316a9b9711eea0ab0ecee28",
+    "workflow": ".github/workflows/desktop-packages.yml",
+    "run_id": 46767734225,
+    "job_id": 143072852589,
+    "result_path": "image/desktop_packages/desktop-tools.lock.json",
+    "result_bytes": 53864,
+    "result_sha256": "813ce1a78730eeac8d45d7f60fed5ce45e6250c03e083e087e431ff050555d28",
+    "manifest_sha256": "909c05840a3cc765e2e7b3f8cd5ba430bc18c0895f4468bb9e74b552bd518c22",
     "candidate_artifact": {
-      "id": 15116164474,
-      "bytes": 46648044,
-      "sha256": "7f8f6128f3977caeeea5a3efdb355213570d84acd7d441c3be3e22e9d63e1cbc",
-      "expires_at": "2026-12-03T12:22:01Z"
+      "id": 15551576029,
+      "name": "symbiont-desktop-rpm-candidates",
+      "bytes": 46648600,
+      "sha256": "9795dbb84241952100caa4fc90b346c65db852b2229c88004b25440fa0c07139",
+      "expires_at": "2026-12-08T23:17:46Z"
     },
     "scope": "Aggregate desktop discovery only; the artifact is not a media-only install closure"
   },
@@ -44,15 +48,15 @@
       "name": "mplayer",
       "epoch": "0",
       "version": "1.5.1",
-      "release": "0.26.r38531.20260727.f401198.fc45",
+      "release": "0.27.r38544.20261101.7bee813.fc45",
       "arch": "x86_64",
-      "nevra": "mplayer-1.5.1-0.26.r38531.20260727.f401198.fc45.x86_64",
+      "nevra": "mplayer-1.5.1-0.27.r38544.20261101.7bee813.fc45.x86_64",
       "vendor": "RPM Fusion",
       "license": "GPL-3.0-or-later",
-      "source_rpm": "mplayer-1.5.1-0.26.r38531.20260727.f401198.fc45.src.rpm",
-      "filename": "mplayer-1.5.1-0.26.r38531.20260727.f401198.fc45.x86_64.rpm",
-      "bytes": 1168032,
-      "sha256": "141890e808e37bff2ca6c40c62cc9a1b2a9a38e80015ec2aaa8357f3fd794311",
+      "source_rpm": "mplayer-1.5.1-0.27.r38544.20261101.7bee813.fc45.src.rpm",
+      "filename": "mplayer-1.5.1-0.27.r38544.20261101.7bee813.fc45.x86_64.rpm",
+      "bytes": 1168304,
+      "sha256": "c12253148a3e1720023a4b83d29353e6873bea6780dce1cef80675f9e842543d",
       "signature_verified": true,
       "key_fingerprint": "E9A491A3DE247814E7E067EAE06F8ECDD651FF2E"
     },
@@ -60,15 +64,15 @@
       "name": "mplayer-common",
       "epoch": "0",
       "version": "1.5.1",
-      "release": "0.26.r38531.20260727.f401198.fc45",
+      "release": "0.27.r38544.20261101.7bee813.fc45",
       "arch": "x86_64",
-      "nevra": "mplayer-common-1.5.1-0.26.r38531.20260727.f401198.fc45.x86_64",
+      "nevra": "mplayer-common-1.5.1-0.27.r38544.20261101.7bee813.fc45.x86_64",
       "vendor": "RPM Fusion",
       "license": "GPL-3.0-or-later",
-      "source_rpm": "mplayer-1.5.1-0.26.r38531.20260727.f401198.fc45.src.rpm",
-      "filename": "mplayer-common-1.5.1-0.26.r38531.20260727.f401198.fc45.x86_64.rpm",
-      "bytes": 1215687,
-      "sha256": "cdd6e9b991293260f0481be1e100eb717cc0ea7705d0e26dcec933f6f452329e",
+      "source_rpm": "mplayer-1.5.1-0.27.r38544.20261101.7bee813.fc45.src.rpm",
+      "filename": "mplayer-common-1.5.1-0.27.r38544.20261101.7bee813.fc45.x86_64.rpm",
+      "bytes": 1215970,
+      "sha256": "95fba55118c716ec94c6fb3ac84d071d10214ba977bdfc3c01db0f01cbdf4dce",
       "signature_verified": true,
       "key_fingerprint": "E9A491A3DE247814E7E067EAE06F8ECDD651FF2E"
     },
@@ -97,7 +101,7 @@
   },
   "source_inputs": [
     {
-      "source_rpm": "mplayer-1.5.1-0.26.r38531.20260727.f401198.fc45.src.rpm",
+      "source_rpm": "mplayer-1.5.1-0.27.r38544.20261101.7bee813.fc45.src.rpm",
       "expected_key_fingerprint": "E9A491A3DE247814E7E067EAE06F8ECDD651FF2E",
       "status": "missing-authenticated-source-rpm",
       "filename": null,
@@ -127,8 +131,8 @@
       {
         "name": "mplayer",
         "version": "1.5.1",
-        "release": "0.26.r38531.20260727.f401198.fc45",
-        "source_rpm": "mplayer-1.5.1-0.26.r38531.20260727.f401198.fc45.src.rpm",
+        "release": "0.27.r38544.20261101.7bee813.fc45",
+        "source_rpm": "mplayer-1.5.1-0.27.r38544.20261101.7bee813.fc45.src.rpm",
         "query": "MPlayer",
         "path": "docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/00-search.json",
         "bytes": 63626,
@@ -147,7 +151,7 @@
         "package_version_assessed": false
       }
     ],
-    "scope": "Retained public product-name searches bound to the exact candidate versions; incomplete and not a CVE or backport clearance"
+    "scope": "Retained public product-name searches recorded beside exact candidate identities; no package-version, CVE or backport clearance"
   },
   "install_ready": false,
   "image_source_commit": null,

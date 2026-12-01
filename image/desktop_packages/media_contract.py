@@ -7,6 +7,23 @@ import re
 
 FEDORA = "4F50A6114CD5C6976A7F1179655A4B02F577861E"
 FUSION = "E9A491A3DE247814E7E067EAE06F8ECDD651FF2E"
+DESKTOP_DISCOVERY_COMMIT = "8ce36daa2fc44aad6952276a022498b5f4fe63fe"
+DESKTOP_DISCOVERY_TREE = "03fb3ec9ea5c175a7316a9b9711eea0ab0ecee28"
+DESKTOP_DISCOVERY_RUN = 46767734225
+DESKTOP_DISCOVERY_JOB = 143072852589
+DESKTOP_DISCOVERY_WORKFLOW = ".github/workflows/desktop-packages.yml"
+DESKTOP_DISCOVERY_WORKFLOW_SHA256 = "1e19ac21893a8fc0316a01fe77295f51f24e05fa48a1bca48a8927eba6f47996"
+DESKTOP_DISCOVERY_RESULT_PATH = "image/desktop_packages/desktop-tools.lock.json"
+DESKTOP_DISCOVERY_RESULT_BYTES = 53864
+DESKTOP_DISCOVERY_RESULT_SHA256 = "813ce1a78730eeac8d45d7f60fed5ce45e6250c03e083e087e431ff050555d28"
+DESKTOP_DISCOVERY_MANIFEST_SHA256 = "909c05840a3cc765e2e7b3f8cd5ba430bc18c0895f4468bb9e74b552bd518c22"
+DESKTOP_DISCOVERY_ARTIFACT = {
+    "id": 15551576029,
+    "name": "symbiont-desktop-rpm-candidates",
+    "bytes": 46648600,
+    "sha256": "9795dbb84241952100caa4fc90b346c65db852b2229c88004b25440fa0c07139",
+    "expires_at": "2026-12-08T23:17:46Z",
+}
 HASH = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 RPM_TOKEN = re.compile(r"[A-Za-z0-9+_.~^-]+")
@@ -68,7 +85,7 @@ def _require_binary_row(row):
     fields = {"name", "epoch", "version", "release", "arch", "nevra", "vendor", "license",
               "source_rpm", "filename", "bytes", "sha256", "signature_verified", "key_fingerprint"}
     if (not isinstance(row, dict) or set(row) != fields
-            or not re.fullmatch(r"[a-z][a-z0-9+_.-]*", row.get("name", ""))
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+_.-]*", row.get("name", ""))
             or not RPM_TOKEN.fullmatch(row.get("version", ""))
             or not RPM_TOKEN.fullmatch(row.get("release", ""))
             or row.get("epoch") != "0" or row.get("arch") not in ("x86_64", "noarch")
@@ -86,7 +103,7 @@ def _require_source_row(row):
     fields = {"name", "epoch", "version", "release", "arch", "nevra", "filename", "bytes",
               "sha256", "signature_verified", "key_fingerprint"}
     if (not isinstance(row, dict) or set(row) != fields
-            or not re.fullmatch(r"[a-z][a-z0-9+_.-]*", row.get("name", ""))
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+_.-]*", row.get("name", ""))
             or not RPM_TOKEN.fullmatch(row.get("version", ""))
             or not RPM_TOKEN.fullmatch(row.get("release", ""))
             or row.get("epoch") != "0"
@@ -180,27 +197,77 @@ def require_media_lock(lock, root, pins, trust, require_ready=False):
                 or lock.get("persists_repository_trust") is not False):
             raise ValueError("Media release, base or isolated trust inputs changed")
         discovery = lock["discovery"]
-        if (not COMMIT.fullmatch(discovery.get("source_commit", ""))
-                or type(discovery.get("run_id")) is not int or discovery["run_id"] <= 0
-                or type(discovery.get("job_id")) is not int or discovery["job_id"] <= 0
-                or discovery.get("scope") != "Aggregate desktop discovery only; the artifact is not a media-only install closure"):
+        expected_discovery = {
+            "source_commit": DESKTOP_DISCOVERY_COMMIT,
+            "source_tree": DESKTOP_DISCOVERY_TREE,
+            "workflow": DESKTOP_DISCOVERY_WORKFLOW,
+            "run_id": DESKTOP_DISCOVERY_RUN,
+            "job_id": DESKTOP_DISCOVERY_JOB,
+            "result_path": DESKTOP_DISCOVERY_RESULT_PATH,
+            "result_bytes": DESKTOP_DISCOVERY_RESULT_BYTES,
+            "result_sha256": DESKTOP_DISCOVERY_RESULT_SHA256,
+            "manifest_sha256": DESKTOP_DISCOVERY_MANIFEST_SHA256,
+            "candidate_artifact": DESKTOP_DISCOVERY_ARTIFACT,
+            "scope": "Aggregate desktop discovery only; the artifact is not a media-only install closure",
+        }
+        if discovery != expected_discovery:
             raise ValueError("Media discovery binding changed")
         result_binding = {"path": discovery["result_path"], "bytes": discovery["result_bytes"],
                           "sha256": discovery["result_sha256"]}
         result = json.loads(_bound_file(root, result_binding).read_text())
-        artifact = discovery["candidate_artifact"]
-        if (artifact != {"id": 15116164474, "bytes": 46648044,
-                         "sha256": "7f8f6128f3977caeeea5a3efdb355213570d84acd7d441c3be3e22e9d63e1cbc",
-                         "expires_at": "2026-12-03T12:22:01Z"}
-                or result.get("passed") is not True or result.get("packages_selected") is not False
-                or result.get("security_qualified") is not False or result.get("os_qualified") is not False):
+        expected_producer = {
+            "repository": "ThirdKeyAI/symbi-os",
+            "repository_id": 1472078858,
+            "workflow_id": 431574432,
+            "workflow_name": "Desktop signed package discovery",
+            "workflow_path": DESKTOP_DISCOVERY_WORKFLOW,
+            "workflow_sha256": DESKTOP_DISCOVERY_WORKFLOW_SHA256,
+            "run_id": DESKTOP_DISCOVERY_RUN,
+            "run_attempt": 1,
+            "event": "workflow_dispatch",
+            "head_sha": DESKTOP_DISCOVERY_COMMIT,
+            "head_tree": DESKTOP_DISCOVERY_TREE,
+            "head_branch": "card/P0-integration-next",
+            "status": "completed",
+            "conclusion": "success",
+        }
+        expected_result_fields = {
+            "schema", "scope", "producer", "artifact", "manifest_sha256", "manifest", "packages",
+            "base_inventory", "selected_roots", "selected_packages", "excluded_packages",
+            "development_image_included", "packages_selected", "security_qualified", "os_qualified",
+            "release_qualified",
+        }
+        manifest = result.get("manifest", {})
+        retained_rows = result.get("packages")
+        if (set(result) != expected_result_fields or result.get("schema") != 1
+                or result.get("scope") != "Exact signed Fedora desktop tools included only in highly experimental images; no package, security, OS or release qualification"
+                or result.get("producer") != expected_producer
+                or result.get("artifact") != DESKTOP_DISCOVERY_ARTIFACT
+                or result.get("manifest_sha256") != DESKTOP_DISCOVERY_MANIFEST_SHA256
+                or result.get("development_image_included") is not True
+                or result.get("packages_selected") is not False
+                or result.get("security_qualified") is not False
+                or result.get("os_qualified") is not False
+                or result.get("release_qualified") is not False
+                or not isinstance(manifest, dict) or manifest.get("schema") != 1
+                or manifest.get("passed") is not True or manifest.get("packages_selected") is not False
+                or manifest.get("security_qualified") is not False or manifest.get("os_qualified") is not False
+                or manifest.get("installed_packages_unchanged") is not True
+                or manifest.get("scope") != "Signed candidate discovery only; no package transaction or candidate program execution"
+                or manifest.get("trust", {}).get("base") != lock["resolution_base"]
+                or manifest.get("trust", {}).get("keys") != lock["trusted_keys"]
+                or not isinstance(retained_rows, list) or len(retained_rows) != 39
+                or len({row.get("name") for row in retained_rows if isinstance(row, dict)}) != 39
+                or len({row.get("filename") for row in retained_rows if isinstance(row, dict)}) != 39):
             raise ValueError("Aggregate discovery scope or artifact identity changed")
+        for row in retained_rows:
+            _require_binary_row(row)
         roots = lock["root_packages"]
         if [row.get("name") for row in roots] != ["mplayer", "mplayer-common", "mpv"]:
             raise ValueError("Expected only the three frozen media roots")
         for row in roots:
             _require_binary_row(row)
-        retained = {row["name"]: row for row in result["packages"]}
+        retained = {row["name"]: row for row in retained_rows}
         if roots != [retained[name] for name in ("mplayer", "mplayer-common", "mpv")]:
             raise ValueError("Media root metadata differs from retained native RPM inspection")
         if ([row["key_fingerprint"] for row in roots] != [FUSION, FUSION, FEDORA]
@@ -210,7 +277,7 @@ def require_media_lock(lock, root, pins, trust, require_ready=False):
         security = lock["security_evidence"]
         if (security.get("status") != "incomplete-product-name-search-only"
                 or security.get("cleared") is not False
-                or security.get("scope") != "Retained public product-name searches bound to the exact candidate versions; incomplete and not a CVE or backport clearance"):
+                or security.get("scope") != "Retained public product-name searches recorded beside exact candidate identities; no package-version, CVE or backport clearance"):
             raise ValueError("Media security evidence overstates its scope")
         request_path = _bound_file(root, security["request_manifest"])
         requests = json.loads(request_path.read_text())

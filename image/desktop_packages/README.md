@@ -105,10 +105,13 @@ evidence-only follow-up; INV-12 remains a release requirement.
 ## Closed MPlayer and mpv install gate
 
 [`media-rpms.lock.json`](media-rpms.lock.json) freezes the three authenticated
-root RPMs already observed in discovery: MPlayer and `mplayer-common` from the
-exact RPM Fusion Free fingerprint, and mpv from the exact Fedora 45
-fingerprint. It also binds both target base digests and the retained discovery
-manifest. This is a candidate-root lock, not an install selection.
+root RPMs observed by successful desktop-package run
+[46767734225](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46767734225):
+MPlayer `1.5.1-0.27.r38544.20261101.7bee813.fc45` and its companion data from
+the exact RPM Fusion Free fingerprint, and mpv `0.41.0-10.fc45` from the exact
+Fedora 45 fingerprint. It binds the run, job, head commit and tree, workflow,
+artifact, full 39-row manifest and both target base digests through the compact
+desktop-tools lock. This is a candidate-root lock, not an install selection.
 
 Installation remains closed for two concrete missing inputs. The aggregate
 desktop artifact does not prove the minimal additive dependency closure for
@@ -129,9 +132,10 @@ The producer manifest keeps package selection, security qualification and OS
 qualification false. This route is implemented but has not run at this source
 revision; the current lock remains pending and no image consumes its output.
 
-The lock also binds the retained 26 November cve.bz MPlayer and mpv product-name
-search responses to these exact candidate versions and source-RPM names. Those
-responses are incomplete text searches with unrelated matches. The lock keeps
+The lock records those exact candidate identities beside the retained 26
+November cve.bz MPlayer and mpv product-name responses. Those responses are
+incomplete text searches with unrelated matches; they did not assess either
+package version or Fedora/RPM Fusion backports. The lock keeps
 `package_version_assessed=false` and `cleared=false`; image assembly performs no
 live security lookup and cannot turn the searches into a clearance claim.
 
