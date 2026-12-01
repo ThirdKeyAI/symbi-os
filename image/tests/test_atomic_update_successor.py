@@ -26,8 +26,8 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
             ROOT, "generic", require_current=True)
         predecessor = plan["predecessor"]
         self.assertEqual(predecessor["preflight"]["controller"]["schema"], 2)
-        self.assertEqual(predecessor["image"]["run_id"], 46594762002)
-        self.assertEqual(predecessor["preflight"]["run_id"], 46607350372)
+        self.assertEqual(predecessor["image"]["run_id"], 46694026092)
+        self.assertEqual(predecessor["preflight"]["run_id"], 46697027185)
         self.assertEqual(
             predecessor["controller_identity_sha256"],
             hashlib.sha256(json.dumps(
