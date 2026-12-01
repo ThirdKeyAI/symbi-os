@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from image.desktop.update_successor import stage_successor_marker
 from image.assembly.inputs import unpack_runtime
 from image.assembly.runtime_install import require_runtime_rpms
 from image.desktop.files import copy_regular, inventory, release_file_cache
@@ -266,6 +267,9 @@ def main():
                 copy_regular(source, payload/'usr/share/licenses/symbiont-os'/source.name)
         checkpoint('prepare-image-trust')
         record['image_trust'] = prepare_trust(root, payload)
+        if variant == 'generic':
+            record['update_successor'] = stage_successor_marker(
+                root, payload, record['source_commit'], variant)
         sources_doc = payload/'usr/share/doc/symbiont-os'
         sources_doc.mkdir(parents=True)
         (sources_doc/'development-inputs.json').write_text(json.dumps(record, indent=2)+'\n')

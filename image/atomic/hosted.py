@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 import secrets
 import shutil
@@ -15,6 +16,7 @@ from image.atomic.contract import (create_disk,require_disk,sha256,unique_json,
                                    directory_source,installer_policy,
                                    publish_controller_inputs)
 from image.atomic.update_contract import (negative_signature_payloads,
+                                          publish_update_control_report,
                                           validate_controller_identity)
 from image.atomic.update_process import TIMEOUT_SECONDS,run_update_controller
 from image.boot.inputs import require_desktop_image,require_desktop_producer
@@ -1112,6 +1114,22 @@ def main():
         events=dict(line.split() for line in record['cgroup_final']['memory.events'].splitlines())
         if (any(record['cgroup_final'][n]!=v for n,v in limits.items())
                 or any(events.get(n)!='0' for n in ('oom','oom_kill','oom_group_kill'))): record['passed']=False
+        if qualification=='update':
+            try:
+                update=record.get('update')
+                summary=update.get('summary') if isinstance(update,dict) else None
+                inputs=(update.get('control_report_inputs')
+                        if isinstance(update,dict) else None)
+                published=publish_update_control_report(
+                    root/'.cache/atomic-update-evidence',
+                    record['passed'] is True,summary,inputs,
+                    record['source_commit'],
+                    datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
+                if published is not None:
+                    update['control_report']=published
+            except (OSError,ValueError,KeyError,TypeError) as error:
+                record['update_control_report_error']=type(error).__name__+': '+str(error)
+                record['passed']=False
         save()
         appliance_cleanup_complete=(
             stopped

@@ -870,6 +870,22 @@ def run_update(root, group, podman, image_id, storage, containers, run, pins,
         summary = validate_report(report, old_digest, current_digest)
         if sha256(disk) != old_disk_hash or sha256(update_disk) != source_disk["sha256"]:
             raise ValueError("read-only predecessor or update disk changed")
+        configuration = {
+            "schema": 1,
+            "predecessor": config,
+            "successor": current_lock["images"]["generic"],
+            "guest_expected": expected,
+            "release_policy_sha256": policy_hash,
+        }
+        record["control_report_inputs"] = {
+            "configuration_digest": hashlib.sha256(json.dumps(
+                configuration, sort_keys=True,
+                separators=(",", ":")).encode()).hexdigest(),
+            "driver_sha256": sha256(root / "image/atomic/update_boot.py"),
+            "verifier_sha256": sha256(
+                root / "image/atomic/update_contract.py"),
+            "platform": "Fedora Atomic x86_64 disposable VM",
+        }
         shutil.copytree(old_signing / "evidence", evidence / "predecessor-authentication")
         (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         record.update(passed=True, guest_booted=True, source_authentication=authentication,

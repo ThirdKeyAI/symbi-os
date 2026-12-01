@@ -1,6 +1,7 @@
 """Contracts for the signed installed-image update and booted rollback gate."""
 import copy
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,9 @@ from image.atomic.update_contract import (NEGATIVE_UPDATE_SOURCE, POSITIVE_OVERL
                                           validate_artifact_metadata,
                                           validate_controller_identity,
                                           load_retained_preflight_evidence,
-                                          validate_retained_preflight_evidence)
+                                          validate_retained_preflight_evidence,
+                                          publish_update_control_report,
+                                          update_control_report)
 from image.atomic.update_boot import (DISPOSABLE_PHASE_TIMEOUT_SECONDS,
                                       TRANSITION_COLLECTOR_STAGES,
                                       TRANSITION_COLLECTOR_STAGE_OPERATION_SHA256,
@@ -130,6 +133,9 @@ from image.boot.inputs import (REPOSITORY as DESKTOP_REPOSITORY,
                                WORKFLOW as DESKTOP_WORKFLOW,
                                require_desktop_image)
 from image.boot.preflight import expected_inputs
+
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class AtomicUpdateTests(unittest.TestCase):
@@ -5575,6 +5581,85 @@ class AtomicUpdateTests(unittest.TestCase):
         self.assertTrue(result["signed_update"])
         self.assertTrue(result["booted_rollback"])
         self.assertTrue(result["same_path_signature_acceptance"])
+        self.assertNotIn("control_ids", result)
+
+    def test_guest_and_failed_reports_cannot_claim_control_evidence(self):
+        report = self.report()
+        report["control_ids"] = ["OSI-012"]
+        with self.assertRaisesRegex(ValueError, "cannot claim OS controls"):
+            validate_report(report, self.old, self.new)
+        report = self.report()
+        report["passed"] = False
+        report["control_ids"] = ["OSI-012"]
+        with self.assertRaises(ValueError):
+            validate_report(report, self.old, self.new)
+
+    def test_outer_success_publishes_strict_scoped_osi_012_report(self):
+        summary = validate_report(self.report(), self.old, self.new)
+        inputs = {
+            "configuration_digest": "1" * 64,
+            "driver_sha256": "2" * 64,
+            "verifier_sha256": "3" * 64,
+            "platform": "Fedora Atomic x86_64 disposable VM",
+        }
+        timestamp = "2026-12-01T12:34:56Z"
+        source_revision = "4" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            self.assertIsNone(publish_update_control_report(
+                root, False, None, None, source_revision, timestamp))
+            self.assertEqual(list(root.iterdir()), [])
+            published = publish_update_control_report(
+                root, True, summary, inputs, source_revision, timestamp)
+            path = root / published["path"]
+            raw = path.read_bytes()
+            self.assertEqual(published["bytes"], len(raw))
+            self.assertEqual(
+                published["sha256"], hashlib.sha256(raw).hexdigest())
+            report = json.loads(raw)
+
+            checker_path = ROOT / "scripts/check-security-controls.py"
+            spec = importlib.util.spec_from_file_location(
+                "update_control_checker", checker_path)
+            self.assertIsNotNone(spec)
+            self.assertIsNotNone(spec.loader)
+            checker = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(checker)
+            self.assertEqual(set(report), checker.REPORT_FIELDS)
+            control = {
+                "id": "OSI-012",
+                "routes": ["atomic_update"],
+                "backends": ["bootc", "containers_image_policy"],
+            }
+            reference = {
+                "report": published["path"],
+                "sha256": published["sha256"],
+                "routes": ["atomic_update"],
+                "backends": ["bootc", "containers_image_policy"],
+            }
+            passed, coverage = checker.validate_report(
+                root, control, reference)
+            self.assertTrue(passed)
+            self.assertEqual(coverage, {
+                ("atomic_update", "bootc"),
+                ("atomic_update", "containers_image_policy"),
+            })
+
+        changed = copy.deepcopy(summary)
+        changed["passed"] = False
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            update_control_report(
+                changed, inputs, source_revision, timestamp)
+
+    def test_control_report_is_after_outer_cleanup_and_resource_gates(self):
+        source = (ROOT / "image/atomic/hosted.py").read_text()
+        final_resources = source.rindex("record['cgroup_final']")
+        publication = source.index(
+            "published=publish_update_control_report", final_resources)
+        final_save = source.index("save()", publication)
+        self.assertLess(final_resources, publication)
+        self.assertLess(publication, final_save)
+        self.assertIn("record['passed'] is True", source[publication:final_save])
 
     def test_missing_phase_or_signature_control_fails(self):
         cases = []

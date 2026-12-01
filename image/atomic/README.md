@@ -976,3 +976,50 @@ comparison before installation. This turns a known incompatible pair into a
 small metadata-only failure while keeping legacy controllers ineligible. The
 next qualifying attempt needs two distinct images with the same schema-2
 controller identity.
+
+## Frozen schema-2 successor path
+
+`image/desktop/update-successor.json` freezes generic image run `46594762002`
+and its exact preflight `46607350372` as the proposed predecessor. The plan
+binds the complete development-image record, both source-lock hashes, manifest
+digest, canonical preflight reports and the full schema-2 controller identity.
+Its successor image and preflight slots remain explicitly unselected, and every
+qualification claim remains false. The existing schema-1
+`update-base.lock.json` remains selected
+until a complete replacement pair is reviewable.
+
+The next generic desktop build validates the frozen image and preflight before
+assembly. It adds `/usr/share/symbi-os/update-successor.json` to the prepared
+payload. That bounded marker binds the new source commit to the predecessor's
+source, run, artifact, image, manifest and controller identities. The marker
+deliberately changes the successor filesystem, so the new image cannot reuse the
+predecessor image ID. It grants no runtime authority and does not change any of
+the five controller sources. NVIDIA builds do not receive this generic-only
+marker.
+
+After the successor image evidence is reviewed and selected in
+`desktop-images.lock.json`, run and reconcile its read-only Atomic preflight.
+Only then may a reviewer run:
+
+```sh
+python3 -m image.desktop.update_successor --root "$PWD" propose \
+  --output /absolute/fresh/update-successor-proposal
+```
+
+The proposal command authenticates the frozen predecessor again, validates the
+selected successor and its image-owned marker, requires distinct source, run,
+artifact, image and manifest identities, and requires exact equality of both
+complete schema-2 controller identities. It emits a private-mode candidate
+`update-base.lock.json` and a false-claim receipt into a fresh directory. It does
+not modify the checkout. The reviewed candidate must be committed before the
+existing Atomic workflow can download either large image or attempt the signed
+switch, four refusal cases, updated boot and booted rollback.
+
+Only an all-gates-passed hosted result may emit the strict OS-control report.
+That separate report identifies `OSI-012`, route `atomic_update`, and only the
+`bootc` and `containers_image_policy` backends. It is scoped supporting evidence
+for signed and pinned Atomic image handling, not a full control promotion. The
+guest report cannot make that claim, and neither the frozen plan nor a
+rollback-lock proposal carries a control ID. `docs/security/controls.json`
+remains `untested` until the hosted report exists, is independently reviewed and
+is attached as partial evidence through the catalogue's exact report schema.

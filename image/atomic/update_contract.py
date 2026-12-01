@@ -36,6 +36,23 @@ CONTROLLER_IDENTITY = {
 }
 CONTROLLER_IDENTITY_SCHEMA = 2
 LEGACY_CONTROLLER_IDENTITY_SCHEMA = 1
+UPDATE_CONTROL_IDS = ("OSI-012",)
+UPDATE_CONTROL_ROUTES = ("atomic_update",)
+UPDATE_CONTROL_BACKENDS = ("bootc", "containers_image_policy")
+UPDATE_CONTROL_FIELDS = frozenset({"control_ids"})
+UPDATE_CONTROL_REPORT = "control-qualification.json"
+UPDATE_CONTROL_CHECKS = (
+    "signed predecessor installation source accepted",
+    "signed successor update source accepted",
+    "same-path valid signature accepted",
+    "unsigned update source refused",
+    "wrong-key update source refused",
+    "wrong-reference update source refused",
+    "altered-signature update source refused",
+    "successor digest booted",
+    "predecessor digest booted after rollback",
+    "update source disks remained unchanged",
+)
 NEGATIVE_CONTROLS = {
     case: True for case in NEGATIVE_CASES
 }
@@ -407,6 +424,8 @@ def validate_report(report, old_digest, new_digest):
     """Require a signed old-to-new switch, new boot, and old boot after rollback."""
     require(_digest(old_digest) and _digest(new_digest) and old_digest != new_digest,
             "distinct exact update digests are required")
+    require(not UPDATE_CONTROL_FIELDS.intersection(report),
+            "guest update report cannot claim OS controls")
     require(report.get("schema") == 1 and report.get("passed") is True
             and report.get("guest_booted") is True
             and report.get("release_qualified") is False,
@@ -450,4 +469,95 @@ def validate_report(report, old_digest, new_digest):
         "installed_digest": old_digest,
         "updated_digest": new_digest,
         "rolled_back_digest": old_digest,
+    }
+
+
+def update_control_report(summary, inputs, source_revision, timestamp):
+    """Render strict scoped OSI-012 evidence from a completed hosted result."""
+    expected_summary = {
+        "passed", "signed_update", "booted_rollback",
+        "same_path_signature_acceptance", "bootc_signature_rejections",
+        "installed_digest", "updated_digest", "rolled_back_digest",
+    }
+    require(isinstance(summary, dict) and set(summary) == expected_summary
+            and summary["passed"] is True
+            and summary["signed_update"] is True
+            and summary["booted_rollback"] is True
+            and summary["same_path_signature_acceptance"] is True
+            and summary["bootc_signature_rejections"] is True
+            and _digest(summary["installed_digest"])
+            and _digest(summary["updated_digest"])
+            and summary["installed_digest"] != summary["updated_digest"]
+            and summary["rolled_back_digest"] == summary["installed_digest"],
+            "incomplete hosted update control summary")
+    require(isinstance(inputs, dict) and set(inputs) == {
+                "configuration_digest", "driver_sha256", "verifier_sha256",
+                "platform",
+            }
+            and all(exact_hash(inputs.get(name)) for name in (
+                "configuration_digest", "driver_sha256", "verifier_sha256"))
+            and inputs.get("platform") == "Fedora Atomic x86_64 disposable VM",
+            "invalid hosted update control inputs")
+    require(exact_hash(source_revision, 40)
+            and isinstance(timestamp, str)
+            and re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T"
+                r"[0-9]{2}:[0-9]{2}:[0-9]{2}Z", timestamp) is not None,
+            "invalid hosted update control source or timestamp")
+    return {
+        "schema_version": 1,
+        "control_ids": list(UPDATE_CONTROL_IDS),
+        "source_revision": source_revision,
+        "image_digest": summary["updated_digest"],
+        "configuration_digest": inputs["configuration_digest"],
+        "driver_sha256": inputs["driver_sha256"],
+        "verifier_sha256": inputs["verifier_sha256"],
+        "platform": inputs["platform"],
+        "timestamp": timestamp,
+        "routes": list(UPDATE_CONTROL_ROUTES),
+        "backends": list(UPDATE_CONTROL_BACKENDS),
+        "checks": [
+            {"name": name, "passed": True}
+            for name in UPDATE_CONTROL_CHECKS
+        ],
+        "passed": True,
+        "errors": [],
+    }
+
+
+def publish_update_control_report(directory, passed, summary, inputs,
+                                  source_revision, timestamp):
+    """Publish the canonical report only after the outer hosted gate passes."""
+    require(type(passed) is bool, "invalid hosted update gate status")
+    if not passed:
+        return None
+    directory = Path(directory).resolve(strict=True)
+    target = directory / UPDATE_CONTROL_REPORT
+    report = update_control_report(
+        summary, inputs, source_revision, timestamp)
+    raw = (json.dumps(report, indent=2) + "\n").encode()
+    require(0 < len(raw) <= 64 * 1024,
+            "hosted update control report exceeds its bound")
+    descriptor = os.open(
+        target, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        pending = memoryview(raw)
+        while pending:
+            written = os.write(descriptor, pending)
+            require(written > 0,
+                    "hosted update control report write made no progress")
+            pending = pending[written:]
+        os.fsync(descriptor)
+        result = os.fstat(descriptor)
+        require(stat.S_ISREG(result.st_mode) and result.st_nlink == 1
+                and result.st_uid == os.geteuid()
+                and result.st_size == len(raw),
+                "hosted update control report identity changed")
+    finally:
+        os.close(descriptor)
+    return {
+        "path": UPDATE_CONTROL_REPORT,
+        "bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
     }

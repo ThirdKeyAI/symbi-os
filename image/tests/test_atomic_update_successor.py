@@ -1,0 +1,244 @@
+"""Fail-closed tests for the schema-2 Atomic update successor path."""
+import copy
+import fnmatch
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+from image.desktop import update_successor as successor
+from image.toolchain.reuse import unique_json
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class AtomicUpdateSuccessorTests(unittest.TestCase):
+    def plan(self):
+        return unique_json((ROOT / successor.PLAN).read_bytes())
+
+    def test_frozen_plan_is_exact_schema_two_current_predecessor(self):
+        plan = successor.validate_plan(ROOT, require_current=True)
+        predecessor = plan["predecessor"]
+        self.assertEqual(predecessor["preflight"]["controller"]["schema"], 2)
+        self.assertEqual(predecessor["image"]["run_id"], 46594762002)
+        self.assertEqual(predecessor["preflight"]["run_id"], 46607350372)
+        self.assertEqual(
+            predecessor["controller_identity_sha256"],
+            hashlib.sha256(json.dumps(
+                predecessor["preflight"]["controller"], sort_keys=True,
+                separators=(",", ":")).encode()).hexdigest())
+        self.assertEqual(plan["successor"], {
+            "image": None, "preflight": None, "selected": False})
+        self.assertTrue(all(value is False for value in plan["claims"].values()))
+        self.assertNotIn("control_ids", plan)
+
+    def test_plan_rejects_aliases_claims_and_controller_changes(self):
+        original = successor._direct_bytes
+        changes = (
+            ("state", "selected"),
+            ("selected", True),
+            ("claim", True),
+            ("controller", "0" * 64),
+            ("lock", "0" * 64),
+        )
+        for kind, value in changes:
+            plan = self.plan()
+            if kind == "state":
+                plan["state"] = value
+            elif kind == "selected":
+                plan["successor"]["selected"] = value
+            elif kind == "claim":
+                plan["claims"]["update_qualified"] = value
+            elif kind == "controller":
+                plan["predecessor"]["preflight"]["controller"][
+                    "controller_sha256"] = value
+            else:
+                plan["predecessor"]["desktop_lock_sha256"] = value
+            raw = (json.dumps(plan, indent=2) + "\n").encode()
+
+            def read(path, maximum, description):
+                if Path(path) == ROOT / successor.PLAN:
+                    return raw
+                return original(path, maximum, description)
+
+            with self.subTest(kind=kind), mock.patch.object(
+                    successor, "_direct_bytes", side_effect=read), \
+                    self.assertRaises(ValueError):
+                successor.validate_plan(ROOT, require_current=True)
+
+    def test_marker_binds_new_source_and_makes_payload_identity_distinct(self):
+        commit = "f" * 40
+        raw = successor.render_successor_marker(ROOT, commit)
+        marker = unique_json(raw)
+        plan = self.plan()
+        self.assertEqual(marker["source_commit"], commit)
+        self.assertEqual(marker["predecessor"]["image_id"],
+                         plan["predecessor"]["image"]["manifest"]
+                             ["archive"]["image_id"])
+        self.assertEqual(marker["predecessor"]["controller_identity_sha256"],
+                         plan["predecessor"]["controller_identity_sha256"])
+        self.assertTrue(all(value is False for value in marker["claims"].values()))
+        with self.assertRaisesRegex(ValueError, "distinct source commit"):
+            successor.render_successor_marker(
+                ROOT, plan["predecessor"]["image"]["tested_commit"])
+        with self.assertRaisesRegex(ValueError, "generic-only"):
+            successor.successor_marker(ROOT, commit, "nvidia")
+
+    def test_staged_marker_is_direct_bounded_and_recorded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory).resolve()
+            record = successor.stage_successor_marker(
+                ROOT, payload, "f" * 40, "generic")
+            target = payload / successor.MARKER
+            self.assertTrue(target.is_file())
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(record["bytes"], target.stat().st_size)
+            self.assertEqual(record["sha256"],
+                             hashlib.sha256(target.read_bytes()).hexdigest())
+            self.assertFalse(record["selected"])
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                successor.stage_successor_marker(
+                    ROOT, payload, "f" * 40, "generic")
+        self.assertIsNone(successor.stage_successor_marker(
+            ROOT, ROOT, "f" * 40, "nvidia"))
+
+    def synthetic_successor(self):
+        plan = self.plan()
+        candidate = successor._update_base_from_plan(plan)
+        current = {
+            "schema": 1,
+            "os_qualified": False,
+            "signature_qualified": False,
+            "images": {"generic": copy.deepcopy(candidate["image"])},
+        }
+        selected = current["images"]["generic"]
+        selected["tested_commit"] = "f" * 40
+        selected["run_id"] += 100
+        selected["producer"]["run_id"] = selected["run_id"]
+        selected["producer"]["head_sha"] = selected["tested_commit"]
+        selected["producer"]["head_tree"] = "e" * 40
+        selected["producer"]["job"]["id"] += 100
+        selected["manifest"]["source_commit"] = selected["tested_commit"]
+        selected["manifest"]["archive"]["image_id"] = "sha256:" + "d" * 64
+        selected["artifact"]["id"] += 100
+        selected["artifact"]["sha256"] = "c" * 64
+        selected["evidence"] = (
+            "docs/security/reports/P0-03-desktop/"
+            + str(selected["run_id"]) + "/summary.json")
+        pins = unique_json((ROOT / "image/base-images.json").read_bytes())
+        controller = candidate["preflight"]["controller"]
+        marker = {"sha256": "a" * 64, "bytes": 1, "mode": 0o644}
+        return candidate, current, pins, controller, marker
+
+    def test_pair_contract_requires_distinct_images_marker_and_exact_controller(self):
+        candidate, current, pins, controller, marker = self.synthetic_successor()
+        observed = successor.require_pair_contract(
+            candidate, current, pins, controller, controller,
+            marker, copy.deepcopy(marker), "sha256:" + "b" * 64)
+        self.assertEqual(observed, controller)
+        mutations = ("same-image", "old-run", "marker", "controller", "digest")
+        for kind in mutations:
+            args = list(self.synthetic_successor())
+            candidate, current, pins, controller, marker = args
+            other = copy.deepcopy(controller)
+            expected_marker = copy.deepcopy(marker)
+            manifest_digest = "sha256:" + "b" * 64
+            if kind == "same-image":
+                current["images"]["generic"]["manifest"]["archive"]["image_id"] = \
+                    candidate["image"]["manifest"]["archive"]["image_id"]
+            elif kind == "old-run":
+                current["images"]["generic"]["run_id"] = \
+                    candidate["image"]["run_id"]
+                current["images"]["generic"]["producer"]["run_id"] = \
+                    candidate["image"]["run_id"]
+            elif kind == "marker":
+                expected_marker["sha256"] = "0" * 64
+            elif kind == "controller":
+                other["controller_sha256"] = "0" * 64
+            else:
+                manifest_digest = candidate["manifest_digest"]
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                successor.require_pair_contract(
+                    candidate, current, pins, controller, other,
+                    marker, expected_marker, manifest_digest)
+
+    def test_current_selection_cannot_be_proposed_as_its_own_successor(self):
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            successor.require_successor_pair(ROOT)
+
+    def test_proposal_writer_is_fresh_bounded_and_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            output = root / "proposal"
+            successor._write_proposal(output, {"schema": 2}, {"schema": 1})
+            self.assertEqual(
+                {path.name for path in output.iterdir()},
+                {"update-base.lock.json", "proposal-receipt.json"})
+            self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600
+                                for path in output.iterdir()))
+            with self.assertRaises(ValueError):
+                successor._write_proposal(output, {}, {})
+            alias = root / "alias"
+            alias.symlink_to(output, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                successor._write_proposal(alias, {}, {})
+
+    def test_proposal_writer_refuses_same_user_directory_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            output = root / "proposal"
+            moved = root / "moved"
+            replaced = False
+            real_write = os.write
+
+            def swap_after_write(descriptor, raw):
+                nonlocal replaced
+                written = real_write(descriptor, raw)
+                if not replaced:
+                    output.rename(moved)
+                    output.mkdir(mode=0o700)
+                    (output / "attacker-owned").write_text("leave me\n")
+                    replaced = True
+                return written
+
+            with mock.patch.object(
+                    successor.os, "write", side_effect=swap_after_write), \
+                    self.assertRaisesRegex(ValueError, "changed while writing"):
+                successor._write_proposal(
+                    output, {"schema": 2}, {"schema": 1})
+            self.assertTrue(replaced)
+            self.assertEqual((output / "attacker-owned").read_text(),
+                             "leave me\n")
+            self.assertEqual(list(moved.iterdir()), [])
+
+    def test_desktop_preparation_stages_the_authenticated_generic_marker(self):
+        source = (ROOT / "image/desktop/prepare.py").read_text()
+        self.assertIn("stage_successor_marker", source)
+        self.assertIn("if variant == 'generic':", source)
+        self.assertIn("record['update_successor']", source)
+
+    def test_desktop_workflow_watches_the_plan_and_validator_without_hash_drift(self):
+        import yaml
+        workflow = ROOT / ".github/workflows/desktop-image.yml"
+        document = yaml.safe_load(workflow.read_text())
+        for event in ("push", "pull_request"):
+            patterns = document[True][event]["paths"]
+            for relative in (successor.PLAN.as_posix(),
+                             "image/desktop/update_successor.py"):
+                self.assertTrue(any(fnmatch.fnmatch(relative, pattern)
+                                    for pattern in patterns),
+                                (event, relative))
+        selected = unique_json(
+            (ROOT / "image/desktop-images.lock.json").read_bytes())[
+                "images"]["generic"]
+        self.assertEqual(selected["producer"]["workflow"]["sha256"],
+                         hashlib.sha256(workflow.read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main()
