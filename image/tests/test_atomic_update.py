@@ -133,6 +133,7 @@ from image.boot.inputs import (REPOSITORY as DESKTOP_REPOSITORY,
                                WORKFLOW as DESKTOP_WORKFLOW,
                                require_desktop_image)
 from image.boot.preflight import expected_inputs
+from image.tests.retained_image_fixture import retained_desktop_selection
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -3052,7 +3053,13 @@ class AtomicUpdateTests(unittest.TestCase):
         config = json.loads((root / "image/atomic/update-base.lock.json").read_text())
         pins = json.loads((root / "image/base-images.json").read_text())
         current = json.loads((root / "image/desktop-images.lock.json").read_text())
-        selected = require_update_base(config, pins, current)
+        with self.assertRaisesRegex(
+                ValueError, "schema-2 update-base is retained only"):
+            require_update_base(config, pins, current)
+        legacy_current = copy.deepcopy(current)
+        legacy_current["images"]["generic"] = retained_desktop_selection(
+            root, 46594762002)
+        selected = require_update_base(config, pins, legacy_current)
         self.assertEqual(config["schema"], 2)
         self.assertEqual(selected["run_id"], 46296722813)
         self.assertEqual(config["manifest_digest"],
@@ -3063,12 +3070,12 @@ class AtomicUpdateTests(unittest.TestCase):
         nvidia_legacy["variant"] = "nvidia"
         with self.assertRaisesRegex(
                 ValueError, "schema-2 update-base is retained only"):
-            require_update_base(nvidia_legacy, pins, current, "nvidia")
+            require_update_base(nvidia_legacy, pins, legacy_current, "nvidia")
         changed_legacy = copy.deepcopy(config)
         changed_legacy["image"]["expires_at"] = "2026-12-03T18:50:36Z"
         with self.assertRaisesRegex(
                 ValueError, "schema-2 update-base is retained only"):
-            require_update_base(changed_legacy, pins, current)
+            require_update_base(changed_legacy, pins, legacy_current)
         current_mutations = (
             ("artifact-sha256",
              lambda image: image["artifact"].__setitem__("sha256", "0" * 64)),
@@ -3080,7 +3087,7 @@ class AtomicUpdateTests(unittest.TestCase):
                  "head_tree", "0" * 40)),
         )
         for label, mutate in current_mutations:
-            changed_current = copy.deepcopy(current)
+            changed_current = copy.deepcopy(legacy_current)
             mutate(changed_current["images"]["generic"])
             with self.subTest(label=label), self.assertRaisesRegex(
                     ValueError, "schema-2 update-base is retained only"):
@@ -3139,9 +3146,9 @@ class AtomicUpdateTests(unittest.TestCase):
 
         current_preflight = json.loads(
             (root / "image/atomic/preflight.lock.json").read_text())
-        self.assertEqual(current_preflight["preflight_run"], 46697027185)
+        self.assertEqual(current_preflight["preflight_run"], 46755891276)
         self.assertEqual(current_preflight["source_commit"],
-                         "88f05e602eb08c732edfac955d5fd1d7d462ba8d")
+                         "64c217d634475a3caa8a994c7b667af181110d12")
         self.assertNotEqual(current_preflight["preflight_run"],
                             config["preflight"]["run_id"])
         self.assertNotEqual(predecessor_check["image_source_commit"],
@@ -3167,12 +3174,12 @@ class AtomicUpdateTests(unittest.TestCase):
                          current["images"]["generic"]["artifact"]["id"])
         self.assertEqual(evidence["image_artifact"]["server_digest"],
                          "sha256:" + current["images"]["generic"]["artifact"]["sha256"])
-        self.assertEqual(evidence["checks"]["installed_files_checked"], 217)
+        self.assertEqual(evidence["checks"]["installed_files_checked"], 223)
 
         changed = copy.deepcopy(config)
         changed["image"]["tested_commit"] = current["images"]["generic"]["tested_commit"]
         with self.assertRaises(ValueError):
-            require_update_base(changed, pins, current)
+            require_update_base(changed, pins, legacy_current)
 
         for field, value in (
                 ("entrypoint_sha256", True),
@@ -3181,7 +3188,7 @@ class AtomicUpdateTests(unittest.TestCase):
             changed = copy.deepcopy(config)
             changed["preflight"]["controller"][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
-                require_update_base(changed, pins, current)
+                require_update_base(changed, pins, legacy_current)
 
         for case in ("old schema", "review alias"):
             changed = copy.deepcopy(config)
@@ -3190,7 +3197,7 @@ class AtomicUpdateTests(unittest.TestCase):
             else:
                 changed["preflight"]["evidence"] = selected["evidence"]
             with self.subTest(case=case), self.assertRaises(ValueError):
-                require_update_base(changed, pins, current)
+                require_update_base(changed, pins, legacy_current)
 
         for case in ("workflow run", "image source", "artifact",
                      "qualification", "extra claim"):
@@ -3225,8 +3232,20 @@ class AtomicUpdateTests(unittest.TestCase):
         with patch(
                 "image.atomic.update_hosted.unpack_desktop_image",
                 return_value=config["image"]["manifest"]) as unpack:
+            with self.assertRaisesRegex(
+                    ValueError, "schema-2 update-base is retained only"):
+                unpack_update_predecessor(
+                    archive, config, pins, current, destination)
+            unpack.assert_not_called()
+
+        legacy_current = copy.deepcopy(current)
+        legacy_current["images"]["generic"] = retained_desktop_selection(
+            root, 46594762002)
+        with patch(
+                "image.atomic.update_hosted.unpack_desktop_image",
+                return_value=config["image"]["manifest"]) as unpack:
             selected = unpack_update_predecessor(
-                archive, config, pins, current, destination)
+                archive, config, pins, legacy_current, destination)
         self.assertEqual(selected, config["image"])
         unpack.assert_called_once()
         self.assertEqual(unpack.call_args.args,
@@ -3244,9 +3263,9 @@ class AtomicUpdateTests(unittest.TestCase):
                 return_value={**config["image"]["manifest"],
                               "source_commit": "0" * 40}):
             with self.assertRaisesRegex(
-                    ValueError, "unpacked predecessor manifest"):
+                ValueError, "unpacked predecessor manifest"):
                 unpack_update_predecessor(
-                    archive, config, pins, current, destination)
+                    archive, config, pins, legacy_current, destination)
 
     def test_retained_predecessor_review_refuses_links(self):
         repository = Path(__file__).resolve().parents[2]

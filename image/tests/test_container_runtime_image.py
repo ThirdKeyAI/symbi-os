@@ -13,6 +13,7 @@ from image.container import package_inventory
 from image.container import runtime_image_build
 from image.container import runtime_image_inputs as inputs
 from image.qualification import container_hosted
+from image.tests.retained_image_fixture import retained_container_source_root
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +22,10 @@ ROOT = Path(__file__).resolve().parents[2]
 class ContainerRuntimeImage(unittest.TestCase):
     def setUp(self):
         self.lock = inputs.unique_json(ROOT / "image/container/fedora-runtime-candidates.lock.json")
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.fixture_root, self.fixture_images = retained_container_source_root(
+            ROOT, self.temporary.name)
 
     def artifact(self, path, identity):
         identity.update(bytes=path.stat().st_size, sha256=inputs.digest(path))
@@ -83,7 +88,11 @@ class ContainerRuntimeImage(unittest.TestCase):
         return summary, bindings, guest, guest_raw, bindings_raw
 
     def test_selected_artifacts_and_workflow_metadata_are_exact(self):
-        requirements = inputs.validate_selection(ROOT, self.lock, "generic")
+        with self.assertRaisesRegex(
+                ValueError, "desktop image producer selection changed"):
+            inputs.validate_selection(ROOT, self.lock, "generic")
+        requirements = inputs.validate_selection(
+            self.fixture_root, self.lock, "generic")
         self.assertEqual(requirements["packages"], ["moby-engine", "docker-cli", "container-selinux"])
         run = {"id": self.lock["run_id"], "run_attempt": self.lock["run_attempt"],
                "status": "completed", "conclusion": "success",
@@ -136,7 +145,7 @@ class ContainerRuntimeImage(unittest.TestCase):
                 inputs.validate_artifact_metadata(candidate, selected, self.lock)
 
     def test_source_image_producer_and_artifact_metadata_are_exact(self):
-        images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
+        images = self.fixture_images
         current = images["images"]["generic"]
         producer = current["producer"]
         run = {
@@ -169,7 +178,7 @@ class ContainerRuntimeImage(unittest.TestCase):
         self.assertEqual(producer["run_id"], retained_producer["run_id"])
         self.assertIs(
             inputs.require_current_source_image(
-                ROOT, self.lock, images, variant="generic"),
+                self.fixture_root, self.lock, images, variant="generic"),
             current,
         )
         run_mutations = (
@@ -217,10 +226,11 @@ class ContainerRuntimeImage(unittest.TestCase):
         changed_lock = copy.deepcopy(self.lock)
         changed_lock["source_image_producer"]["run_id"] += 1
         with self.assertRaisesRegex(ValueError, "producer selection changed"):
-            inputs.validate_selection(ROOT, changed_lock, "generic")
+            inputs.validate_selection(
+                self.fixture_root, changed_lock, "generic")
 
     def test_download_gate_rejects_live_metadata_before_any_zip(self):
-        images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
+        images = self.fixture_images
         source = images["images"]["generic"]
         producer = source["producer"]
 
@@ -270,7 +280,7 @@ class ContainerRuntimeImage(unittest.TestCase):
         }
         self.assertIs(
             inputs.validate_download_metadata(
-                ROOT, self.lock, images, records, "generic"),
+                self.fixture_root, self.lock, images, records, "generic"),
             source,
         )
         for name in records:
@@ -282,7 +292,7 @@ class ContainerRuntimeImage(unittest.TestCase):
             with self.subTest(record=name), self.assertRaisesRegex(
                     ValueError, "metadata differs"):
                 inputs.validate_download_metadata(
-                    ROOT, self.lock, images, changed, "generic")
+                    self.fixture_root, self.lock, images, changed, "generic")
 
     def test_inventory_canonicalization_accepts_order_only_and_rejects_bad_rows(self):
         rows = ["zstd\t0\t1.6.0\t1.fc45\tx86_64",
@@ -359,7 +369,7 @@ class ContainerRuntimeImage(unittest.TestCase):
             for path in paths:
                 target = root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes((ROOT / path).read_bytes())
+                target.write_bytes((self.fixture_root / path).read_bytes())
             controller = inputs.unique_json(root / relative)
             first = sorted(controller["payload"])[0]
             controller["payload"][first]["sha256"] = "0" * 64
@@ -427,7 +437,7 @@ class ContainerRuntimeImage(unittest.TestCase):
     def test_discovery_evidence_rejects_mutated_bindings_closure_and_claims(self):
         values = self.discovery_records()
         inputs.validate_discovery_records(
-            ROOT, self.lock, *values, "generic")
+            self.fixture_root, self.lock, *values, "generic")
         summary, bindings, guest, guest_raw, bindings_raw = values
         mutations = []
         changed = copy.deepcopy(summary); changed["os_qualified"] = True
@@ -447,7 +457,7 @@ class ContainerRuntimeImage(unittest.TestCase):
         for candidate in mutations:
             with self.subTest(case=len(candidate[2].get("packages", []))), self.assertRaises(ValueError):
                 inputs.validate_discovery_records(
-                    ROOT, self.lock, *candidate, "generic")
+                    self.fixture_root, self.lock, *candidate, "generic")
 
     def test_candidate_zip_streams_only_exact_members(self):
         packages = [
@@ -541,7 +551,7 @@ class ContainerRuntimeImage(unittest.TestCase):
         runsc = container_hosted.load_authenticated_runsc(ROOT, verify=lambda *args: None)
         summary, _, _, _, _ = self.discovery_records()
         packages = self.package_rows()
-        images = inputs.unique_json(ROOT / "image/desktop-images.lock.json")
+        images = self.fixture_images
         selected = images["images"]["generic"]
         package_plan = inputs.validate_source_package_plan(
             ROOT, self.lock,
@@ -556,10 +566,11 @@ class ContainerRuntimeImage(unittest.TestCase):
             "daemon_configuration_sha256": inputs.digest(ROOT / "image/container/daemon.json"),
         }
         contract = inputs.build_contract(
-            ROOT, self.lock, summary, packages, install_record, runsc,
+            self.fixture_root, self.lock, summary, packages, install_record, runsc,
             "generic")
         container_hosted.validate_fedora_contract(
-            contract, runsc, ROOT, selected["tested_commit"], "generic")
+            contract, runsc, self.fixture_root,
+            selected["tested_commit"], "generic")
         self.assertTrue(contract["installed"])
         self.assertFalse(contract["qualified"])
         self.assertFalse(contract["os_qualified"])
@@ -575,13 +586,15 @@ class ContainerRuntimeImage(unittest.TestCase):
             changed["discovery"][field] = value
             with self.subTest(binding=field), self.assertRaises(ValueError):
                 container_hosted.validate_fedora_contract(
-                    changed, runsc, ROOT, selected["tested_commit"],
+                    changed, runsc, self.fixture_root,
+                    selected["tested_commit"],
                     "generic")
         changed = copy.deepcopy(contract)
         changed["installation"]["image_producer"]["run_attempt"] += 1
         with self.assertRaises(ValueError):
             container_hosted.validate_fedora_contract(
-                changed, runsc, ROOT, selected["tested_commit"], "generic")
+                changed, runsc, self.fixture_root,
+                selected["tested_commit"], "generic")
 
     def test_nested_build_resources_bind_observed_path_and_requested_parent(self):
         clean_events = ("low 0\nhigh 0\nmax 3\noom 0\noom_kill 0\n"

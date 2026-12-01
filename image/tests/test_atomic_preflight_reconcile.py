@@ -158,7 +158,9 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
             "expected.json": hashlib.sha256(
                 (json.dumps(self.expected) + "\n").encode()).hexdigest(),
         }
-        inspect["installed_files"]["installed_files_checked"] = 217
+        summary = json.loads((ROOT / self.selected["evidence"]).read_text())
+        inspect["installed_files"]["installed_files_checked"] = \
+            summary["checks"]["installed_files_checked"]
         return ((json.dumps(prepare, indent=2) + "\n").encode(),
                 (json.dumps(inspect, indent=2) + "\n").encode())
 

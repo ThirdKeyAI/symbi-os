@@ -151,7 +151,7 @@ class FontDefaults(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify_font_payload({"source_commit": selected["tested_commit"]})
         self.assertEqual(sources, {
-            "c3ff681741d4115a121d1ea18b7f5fb2998442b8",
+            "81d099c4183228ebfcb39427d8a86cc9c629c41d",
             "d86e77d89669c075afab08cb6679d7f9e926d4c9",
         })
         with self.assertRaises(ValueError):
