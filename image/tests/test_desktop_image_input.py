@@ -545,6 +545,45 @@ class DesktopImageInput(unittest.TestCase):
                       False)
         self.assertIs(next_gate["landlock_ready"], False)
 
+    def test_selected_images_include_vm_guest_packages(self):
+        """Bind VM package rows to both selected complete inventories."""
+        retained_inventories = {
+            "generic": (
+                ROOT / "docs/security/reports/P0-03-desktop/46107995231"
+                / "install/installed-after-stdout.log"
+            ),
+            "nvidia": (
+                ROOT / "docs/security/reports/P0-03-desktop/45908299514"
+                / "install/installed-after-stdout.log"
+            ),
+        }
+        required = {
+            "spice-vdagent\t0\t0.23.0\t3.fc45\tx86_64",
+            "qemu-guest-agent\t2\t11.1.3\t1.fc45\tx86_64",
+        }
+        lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
+
+        for variant, evidence in retained_inventories.items():
+            with self.subTest(variant=variant):
+                self.assertTrue(evidence.is_file())
+                self.assertFalse(evidence.is_symlink())
+                raw = evidence.read_bytes()
+                rows = raw.decode("utf-8").splitlines()
+                selected = lock["images"][variant]
+                controller = json.loads((
+                    ROOT / "docs/security/reports/P0-03-desktop"
+                    / str(selected["run_id"]) / "controller-inputs.json"
+                ).read_text())
+                inventory = controller["package_inventory"]
+
+                self.assertEqual(sha(raw), inventory["raw_sha256"])
+                self.assertEqual(len(rows), inventory["entries"])
+                self.assertEqual(len(set(rows)), inventory["unique_entries"])
+                canonical = ("\n".join(sorted(rows)) + "\n").encode()
+                self.assertEqual(sha(canonical), inventory["sorted_sha256"])
+                for package in required:
+                    self.assertEqual(rows.count(package), 1)
+
 
 
 if __name__ == '__main__': unittest.main()

@@ -366,7 +366,7 @@ qemu-system-x86_64 -machine q35 -accel kvm -cpu host \
   -device virtio-keyboard-pci,id=symbi-keyboard \
   -device virtio-tablet-pci,id=symbi-pointer \
   -device virtio-rng-pci,id=symbi-rng \
-  -display gtk,gl=off
+  -display gtk,gl=off,grab-on-hover=on
 ```
 
 If KVM is unavailable, the slower TCG form is:
@@ -380,8 +380,30 @@ qemu-system-x86_64 -machine q35 -accel tcg,thread=multi -cpu max \
   -device virtio-keyboard-pci,id=symbi-keyboard \
   -device virtio-tablet-pci,id=symbi-pointer \
   -device virtio-rng-pci,id=symbi-rng \
-  -display gtk,gl=off
+  -display gtk,gl=off,grab-on-hover=on
 ```
+
+### Send host shortcuts to the guest
+
+The GTK frontend toggles its mouse-and-keyboard grab with `CTRL + ALT + G`.
+The commands above also enable QEMU's `grab-on-hover` option so moving the
+pointer into the VM asks GTK to grab keyboard input. Use `CTRL + ALT + G` to
+toggle the grab explicitly when needed, and confirm QEMU shows input as grabbed
+before testing shortcuts. Toggle it off and move the pointer outside the window
+before returning to host applications.
+
+A Hyprland host handles its own bindings before an ordinary application, so a
+QEMU grab alone may not deliver guest `SUPER` shortcuts. The optional
+[host passthrough submap](host-hyprland-vm-passthrough.conf) disables host
+bindings while it is active. Review and copy that small snippet into the
+**host's** Hyprland configuration only if needed; the repository never
+installs it and it does not change the appliance. `SUPER + CTRL + Escape`
+enters the submap and the same chord leaves it. Release QEMU with
+`CTRL + ALT + G` before leaving the submap. If the host remains in the submap,
+run `hyprctl dispatch submap reset` from another terminal in that Hyprland
+session. A fresh TTY does not inherit the compositor instance. From a TTY, run
+`hyprctl instances`, identify the intended host session, then pass its index or
+signature explicitly, for example `hyprctl -i 0 dispatch submap reset`.
 
 The hosted producer independently reboots the retained bytes under headless TCG and
 checks a screenshot. It does not exercise either human GTK launch command above, a

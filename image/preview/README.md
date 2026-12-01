@@ -128,4 +128,12 @@ qemu-system-x86_64 -machine q35 -enable-kvm -cpu host -m 4096 -smp 4 \
 That command needs local QEMU SDL, OpenGL, virglrenderer and Mesa software-renderer
 support. Keep `-net none` for the disposable preview.
 
+Click the VM window and press `CTRL + ALT + G` to toggle QEMU's keyboard and
+pointer grab before testing guest `SUPER` shortcuts. On a Hyprland host, a
+compositor binding may still take precedence. If that happens, review the
+optional host-only
+[VM passthrough submap](../appliance/host-hyprland-vm-passthrough.conf); the OS
+does not install or activate it. Use the same chord in that snippet to enter and
+leave the submap, and release QEMU with `CTRL + ALT + G` when finished.
+
 Use it only with disposable data and accounts.

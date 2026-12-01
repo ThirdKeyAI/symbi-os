@@ -23,6 +23,47 @@ bindings, downstream patches and desktop defaults. The application service start
 from the compositor session, with its display environment imported into the user
 service manager. No service or UI gains approval authority.
 
+## VM guest integration
+
+Both selected desktop images contain `spice-vdagent` and `qemu-guest-agent`.
+The generic and NVIDIA controller inputs bind the complete installed-package
+inventories by byte and sorted-content SHA-256. Matching retained inventories
+contain exactly one of each package identity; the selected-image tests recheck
+that binding and the exact rows. Installing either package does not create a
+host-to-guest transport.
+
+To expose QEMU Guest Agent, add one virtio-serial controller, a private host
+socket and the well-known guest port. If the VM already defines the named
+controller, keep that existing line rather than adding a duplicate:
+
+```text
+-device virtio-serial-pci,id=symbi-serial
+-chardev socket,id=symbi-qga,path=/run/user/1000/symbi-qga.sock,server=on,wait=off
+-device virtserialport,bus=symbi-serial.0,chardev=symbi-qga,name=org.qemu.guest_agent.0
+```
+
+Create the socket's parent directory with mode `0700`, substitute the actual
+user runtime directory, and attach this channel only when host control through
+Guest Agent is intended. The guest sees
+`/dev/virtio-ports/org.qemu.guest_agent.0`; package installation alone does not
+show that the service is running or that `guest-ping` succeeds.
+
+QEMU has a SPICE server only when `-spice` is configured. Guest integration
+additionally requires the vdagent port, and a user-facing SPICE session exists
+only while a SPICE client uses that display. A local Unix-socket configuration
+using the same single virtio-serial controller has this shape:
+
+```text
+-spice unix=on,addr=/run/user/1000/symbi-spice.sock,disable-ticketing=on
+-chardev spicevmc,id=symbi-vdagent,name=vdagent
+-device virtserialport,bus=symbi-serial.0,chardev=symbi-vdagent,name=com.redhat.spice.0
+```
+
+The disposable desktop preview currently uses `-display sdl,gl=on` and supplies
+neither of these ports. In that path SPICE is not active and QEMU Guest Agent is
+not connected, even though both guest packages are installed. The existing
+`org.symbi.preview` report port is separate and must not be repurposed.
+
 Six signed Fedora runtime libraries are checked for offline installation: libeis,
 muParser, tomlplusplus, gtk4-layer-shell, openssl3-libs and iniparser. Every package is checked again
 against the pinned full Fedora fingerprint, payload digest and complete RPM

@@ -103,6 +103,11 @@ class DesktopPreviewContractTests(unittest.TestCase):
         )
         self.assertIn("virtio-vga-gl,id=symbi-display", command)
         self.assertEqual(command[command.index("-display") + 1], "sdl,gl=on")
+        self.assertNotIn("-spice", command)
+        self.assertFalse(any("org.qemu.guest_agent.0" in item
+                             for item in command))
+        self.assertFalse(any("com.redhat.spice.0" in item
+                             for item in command))
 
     def test_qemu_uses_only_the_fixed_software_gl_environment(self):
         from image.preview.producer import qemu_environment
@@ -1229,6 +1234,9 @@ class DesktopPreviewStaticAcceptanceTests(unittest.TestCase):
         procedure = (ROOT / "image/preview/README.md").read_text()
         self.assertIn("-device virtio-vga-gl -display sdl,gl=on", procedure)
         self.assertNotIn("-device virtio-vga -device", procedure)
+        self.assertIn("`CTRL + ALT + G`", procedure)
+        self.assertIn("host-hyprland-vm-passthrough.conf", procedure)
+        self.assertIn("the OS\ndoes not install or activate it", procedure)
 
     def test_existing_qualification_workflow_is_untouched_by_preview(self):
         appliance = (ROOT / ".github/workflows/interactive-appliance.yml").read_text()

@@ -4810,6 +4810,31 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertNotIn("exact pre-download binding gate rejects the manual workflow",
                          readme_flat.lower())
 
+    def test_manual_keyboard_grab_guide_is_explicit_and_host_only(self):
+        readme = (ROOT / "image/appliance/README.md").read_text()
+        snippet = (
+            ROOT / "image/appliance/host-hyprland-vm-passthrough.conf"
+        ).read_text()
+
+        self.assertEqual(
+            readme.count("-display gtk,gl=off,grab-on-hover=on"), 2)
+        self.assertIn("`CTRL + ALT + G`", readme)
+        self.assertIn("host-hyprland-vm-passthrough.conf", readme)
+        self.assertIn("the repository never\ninstalls it", readme)
+        active = [
+            line.strip() for line in snippet.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        self.assertEqual(active, [
+            "bind = SUPER CTRL, Escape, submap, symbi-vm-passthrough",
+            "submap = symbi-vm-passthrough",
+            "bind = SUPER CTRL, Escape, submap, reset",
+            "submap = reset",
+        ])
+        self.assertIn("`hyprctl dispatch submap reset`", readme)
+        self.assertIn("`hyprctl instances`", readme)
+        self.assertIn("`hyprctl -i 0 dispatch submap reset`", readme)
+
     def test_documented_verifier_rejects_tampering_when_optimized(self):
         readme = (ROOT / "image/appliance/README.md").read_text()
         marker = "python3 - <<'PY'\n"
