@@ -15,6 +15,7 @@ from image.desktop.recipe import render_desktop, review_containerfile
 from image.desktop.trust import prepare_trust
 from image.desktop_packages.media_contract import media_selection_digest, require_media_lock
 from image.desktop_packages.media_inputs import unpack_media_bundle
+from image.desktop_packages.tool_inputs import unpack_selected_tool_rpms
 from image.fonts.install import prepare_font_payload
 from image.hyprland.build_inputs import require_current_requirements, unpack_rpms
 from image.hyprland.prefix_input import unpack_prefix
@@ -215,10 +216,41 @@ def main():
         record['portal']['runtime_package'] = package
         if len(packages) != 6 or len({row['filename'] for row in packages}) != 6:
             raise ValueError('Expected six distinct reviewed runtime libraries')
-        combined = {'schema': 1, 'qualified': False, 'target_base': record['base'],
-                    'resolution_base': build_base, 'key': trust['key'], 'packages': packages}
+        runtime_packages = list(packages)
+        checkpoint('select-experimental-desktop-tools')
+        tool_lock = artifact('desktop-tools', 'image/desktop_packages/desktop-tools.lock.json')
+        if tool_lock['base_inventory']['base'] != build_base:
+            raise ValueError('Desktop tool discovery base differs from the selected resolution base')
+        tool_result = unpack_selected_tool_rpms(
+            root/'.cache/desktop-rpm-candidates.zip', tool_lock, storage/'desktop-tool-rpms')
+        tool_packages = tool_result['selected_packages']
+        for row in tool_packages:
+            copy_regular(storage/'desktop-tool-rpms/rpms'/row['filename'],
+                         install/'rpms'/row['filename'])
+        packages.extend(tool_packages)
+        if len(packages) != 30 or len({row['filename'] for row in packages}) != 30:
+            raise ValueError('Expected six runtime and 24 distinct desktop tool packages')
+        record['desktop_tools'] = {
+            'development_image_included': True,
+            'packages_selected': False,
+            'security_qualified': False,
+            'os_qualified': False,
+            'release_qualified': False,
+            'roots_already_in_base': tool_lock['base_inventory']['present_roots'],
+            'selected_roots': tool_lock['selected_roots'],
+            'selected_packages': tool_packages,
+            'excluded_packages': tool_result['excluded_packages'],
+        }
+        combined = {'schema': 2, 'qualified': False, 'packages_selected': False,
+                    'security_qualified': False, 'os_qualified': False,
+                    'release_qualified': False, 'development_image_included': True,
+                    'target_base': record['base'], 'resolution_base': build_base,
+                    'key': trust['key'], 'runtime_packages': runtime_packages,
+                    'development_packages': tool_packages, 'packages': packages,
+                    'required_base_packages': tool_lock['base_inventory']['present_roots']}
         (install/'combined-lock.json').write_text(json.dumps(combined, indent=2)+'\n')
         files = {'install.py': 'image/desktop/install.py', 'inputs.py': 'image/desktop/inputs.py',
+                 'repository_trust.py': 'image/desktop/repository_trust.py',
                  'runtime_install.py': 'image/assembly/runtime_install.py', 'package_identity.py': 'image/walker/inputs.py',
                  'guest_inventory.py': 'image/hyprland/guest_inventory.py', 'resolve_packages.py': 'image/hyprland/resolve_packages.py',
                  'bounded_process.py': 'image/launcher/probes/bounded_process.py', 'fedora-45-primary.asc': trust['key']['path']}

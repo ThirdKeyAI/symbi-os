@@ -8,6 +8,8 @@ on:
       - "image/fonts/**"
       - "image/desktop_packages/media*"
       - "image/desktop_packages/contract.py"
+      - "image/desktop_packages/desktop-tools.lock.json"
+      - "image/desktop_packages/tool_inputs.py"
       - "image/desktop_packages/trust.json"
       - "image/desktop_packages/rpmfusion-free-2020.asc"
       - "docs/security/reports/P0-03-desktop-packages/45818341284/guest/result.json"
@@ -76,6 +78,8 @@ on:
       - "image/fonts/**"
       - "image/desktop_packages/media*"
       - "image/desktop_packages/contract.py"
+      - "image/desktop_packages/desktop-tools.lock.json"
+      - "image/desktop_packages/tool_inputs.py"
       - "image/desktop_packages/trust.json"
       - "image/desktop_packages/rpmfusion-free-2020.asc"
       - "docs/security/reports/P0-03-desktop-packages/45818341284/guest/result.json"
@@ -192,6 +196,8 @@ jobs:
           echo 'd96d07ce422a3de7f12bb75f32a77f7df3f40e6386ee4ada644b7a5d7f92aa40  .cache/portal-consent-prefix.zip' | sha256sum --check --strict
           timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15092560593/zip > .cache/portal-build-rpms.zip
           echo 'ce26dda0cab7e61de9c888503d2e5d3ff87e23f74e859fbfd270dd9de74c2565  .cache/portal-build-rpms.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15551576029/zip > .cache/desktop-rpm-candidates.zip
+          echo '9795dbb84241952100caa4fc90b346c65db852b2229c88004b25440fa0c07139  .cache/desktop-rpm-candidates.zip' | sha256sum --check --strict
       - name: Authenticate and passively inventory exact font inputs
         run: bash scripts/check-font-intake.sh
       - name: Fetch the exact media-only closure only after its lock is complete

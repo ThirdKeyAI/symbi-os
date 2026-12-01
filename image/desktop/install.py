@@ -1,15 +1,83 @@
-"""Verify and install the six signed runtime libraries inside the image build."""
+"""Verify and install the exact runtime libraries and experimental desktop tools."""
 import json
 import os
 from pathlib import Path
 import platform
 
-from inputs import required_package_delta, require_transaction
-from package_identity import require_package_identity
-from runtime_install import digest, snapshot_crypto_configuration
-from resolve_packages import require_keyring, require_verified_rpm
-from guest_inventory import require_fedora_family
-from bounded_process import run_bounded
+try:
+    from image.desktop.inputs import required_package_delta, require_transaction
+    from image.desktop.repository_trust import repository_trust_snapshot
+    from image.walker.inputs import require_package_identity
+    from image.assembly.runtime_install import digest, snapshot_crypto_configuration
+    from image.hyprland.resolve_packages import require_keyring, require_verified_rpm
+    from image.hyprland.guest_inventory import require_fedora_family
+    from image.launcher.probes.bounded_process import run_bounded
+except ModuleNotFoundError:  # Copied standalone into the image-build input mount.
+    from inputs import required_package_delta, require_transaction
+    from repository_trust import repository_trust_snapshot
+    from package_identity import require_package_identity
+    from runtime_install import digest, snapshot_crypto_configuration
+    from resolve_packages import require_keyring, require_verified_rpm
+    from guest_inventory import require_fedora_family
+    from bounded_process import run_bounded
+
+
+RUNTIME_NAMES = {'libeis', 'muParser', 'tomlplusplus', 'gtk4-layer-shell',
+                 'openssl3-libs', 'iniparser'}
+TOOL_NAMES = {
+    'bat', 'btop', 'compat-lua-libs', 'eza', 'fastfetch', 'fd-find', 'jemalloc',
+    'lazygit', 'libgit2_1.9', 'libluv', 'libtree-sitter', 'libutempter', 'libvterm',
+    'llhttp', 'lua5.1-lpeg', 'luajit', 'luajit2.1-luv', 'neovim', 'pamixer',
+    'ripgrep', 'tmux', 'unibilium', 'yyjson', 'zoxide',
+}
+BASE_PRESENT_NAMES = {'bash-completion', 'brightnessctl', 'ffmpegthumbnailer', 'fzf',
+                      'grim', 'imv', 'jq', 'playerctl', 'slurp', 'wl-clipboard'}
+BASE_PRESENT_ROWS = {
+    'bash-completion\t1\t2.18\t1.fc45\tnoarch',
+    'brightnessctl\t0\t0.5.1\t17.fc45\tx86_64',
+    'ffmpegthumbnailer\t0\t2.3.0\t4.fc45\tx86_64',
+    'fzf\t0\t0.75.0\t2.fc45\tx86_64',
+    'grim\t0\t1.5.0\t4.fc45\tx86_64',
+    'imv\t0\t5.0.1\t4.fc45\tx86_64',
+    'jq\t0\t1.8.2\t5.fc45\tx86_64',
+    'playerctl\t0\t2.4.1\t13.fc45\tx86_64',
+    'slurp\t0\t1.5.0\t7.fc45\tx86_64',
+    'wl-clipboard\t0\t2.3.0\t2.fc45\tx86_64',
+}
+
+
+def require_combined_lock(lock):
+    if (not isinstance(lock, dict) or lock.get('schema') != 2
+            or any(lock.get(flag) is not False for flag in
+                   ('qualified', 'packages_selected', 'security_qualified',
+                    'os_qualified', 'release_qualified'))
+            or lock.get('development_image_included') is not True):
+        raise ValueError('Expected an unqualified experimental desktop package selection')
+    runtime = lock.get('runtime_packages')
+    tools = lock.get('development_packages')
+    packages = lock.get('packages')
+    base_packages = lock.get('required_base_packages')
+    runtime_names = set()
+    if isinstance(runtime, list):
+        for row in runtime:
+            if not isinstance(row, dict):
+                continue
+            matches = [name for name in RUNTIME_NAMES
+                       if row.get('name') == name or row.get('nevra', '').startswith(name + '-')]
+            if len(matches) == 1:
+                runtime_names.add(matches[0])
+    if (not isinstance(runtime, list) or len(runtime) != 6
+            or not isinstance(tools, list) or len(tools) != 24
+            or not isinstance(packages, list) or packages != runtime + tools
+            or not isinstance(base_packages, list) or len(base_packages) != 10
+            or {row.split('\t')[0] for row in base_packages
+                if isinstance(row, str) and len(row.split('\t')) == 5} != BASE_PRESENT_NAMES
+            or set(base_packages) != BASE_PRESENT_ROWS
+            or len({row.get('filename') for row in packages if isinstance(row, dict)}) != 30
+            or runtime_names != RUNTIME_NAMES
+            or {row.get('name') for row in tools} != TOOL_NAMES):
+        raise ValueError('Expected six runtime and 24 exact desktop tool packages')
+    return runtime, tools, packages, base_packages
 
 
 def main():
@@ -29,13 +97,14 @@ def main():
     if sorted(p.name for p in Path('/sys/class/net').iterdir()) != ['lo']:
         raise ValueError('Offline image assembly must have only loopback')
     lock = json.loads((inputs/'combined-lock.json').read_text())
-    if lock.get('schema') != 1 or lock.get('qualified') is not False or len(lock.get('packages', [])) != 6:
-        raise ValueError('Expected the reviewed six-package runtime selection')
+    runtime_packages, tool_packages, selected_packages, base_packages = require_combined_lock(lock)
     key = inputs/'fedora-45-primary.asc'
     if digest(key) != lock['key']['sha256']: raise ValueError('Fedora key changed')
-    record = {'passed': False, 'os_qualified': False, 'crypto_policy_qualified': False,
+    record = {'passed': False, 'os_qualified': False, 'security_qualified': False,
+              'release_qualified': False, 'packages_selected': False,
+              'development_image_included': True, 'crypto_policy_qualified': False,
               'limits': limits, 'commands': [], 'target_base': lock['target_base'],
-              'scope': 'Actual image package installation; dynamic TLS and boot/containment acceptance remain separate'}
+              'scope': 'Exact offline runtime and experimental desktop-tool installation; package, security, boot and release acceptance remain separate'}
 
     def save(): (output/'result.json').write_text(json.dumps(record, indent=2)+'\n')
 
@@ -49,15 +118,21 @@ def main():
     try:
         before_config = snapshot_crypto_configuration(Path('/'))
         (output/'crypto-before.json').write_text(json.dumps(before_config, indent=2)+'\n')
+        before_trust = repository_trust_snapshot(Path('/'))
+        (output/'repository-trust-before.json').write_text(json.dumps(before_trust, indent=2)+'\n')
         fmt = '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n'
         before = sorted(run('installed-before', ['rpm', '-qa', '--qf', fmt]).stdout.splitlines())
+        if not set(base_packages).issubset(before):
+            raise ValueError('Selected-base desktop roots changed or are missing from the target image')
+        gpg_before = sorted(run('installed-gpg-before', ['rpm', '-qa', 'gpg-pubkey*', '--qf',
+                                                          '%{NAME}\t%{VERSION}\t%{RELEASE}\n']).stdout.splitlines())
         for name in ('keyring', 'rpmdb', 'empty-repos', 'dnf-cache'): (output/name).mkdir(mode=0o700)
         rpmkeys = ['rpmkeys', '--define', '_keyring fs', '--define', '_keyringpath '+str(output/'keyring'),
                    '--dbpath', str(output/'rpmdb'), '--define', '_pkgverify_level all']
         run('import-key', rpmkeys+['--import', str(key)])
         require_keyring(run('keyring', rpmkeys+['--list']).stdout, lock['key']['fingerprint'])
         identities, packages = [], {}
-        for index, row in enumerate(lock['packages']):
+        for index, row in enumerate(selected_packages):
             path = inputs/'rpms'/row['filename']
             if (path.name != row['filename'] or path.is_symlink() or not path.is_file()
                     or path.stat().st_size != row['bytes'] or digest(path) != row['sha256']
@@ -69,8 +144,10 @@ def main():
             if len(rows) != 1: raise ValueError('Ambiguous package identity')
             require_package_identity(rows[0], row['nevra'])
             identities.append(rows[0]); packages[rows[0]] = str(path)
-        if {row.split('\t')[0] for row in identities} != {'libeis', 'muParser', 'tomlplusplus', 'gtk4-layer-shell', 'openssl3-libs', 'iniparser'}:
+        if {row.split('\t')[0] for row in identities[:len(runtime_packages)]} != RUNTIME_NAMES:
             raise ValueError('Unexpected runtime package provider')
+        if {row.split('\t')[0] for row in identities[len(runtime_packages):]} != TOOL_NAMES:
+            raise ValueError('Unexpected desktop tool package provider')
         delta = required_package_delta(before, identities)
         if delta:
             run('offline-install', ['dnf5', '--assumeyes', '--disable-plugin=*', '--setopt=reposdir='+str(output/'empty-repos'),
@@ -78,17 +155,27 @@ def main():
                                    '--setopt=install_weak_deps=False', '--setopt=tsflags=nodocs',
                                    'install', '--', *[packages[row] for row in delta]], 600)
         after = sorted(run('installed-after', ['rpm', '-qa', '--qf', fmt]).stdout.splitlines())
+        gpg_after = sorted(run('installed-gpg-after', ['rpm', '-qa', 'gpg-pubkey*', '--qf',
+                                                        '%{NAME}\t%{VERSION}\t%{RELEASE}\n']).stdout.splitlines())
         require_transaction(before, after, identities)
         after_config = snapshot_crypto_configuration(Path('/'))
         (output/'crypto-after.json').write_text(json.dumps(after_config, indent=2)+'\n')
         if any(after_config.get(k) != v for k, v in before_config.items()):
             raise ValueError('Original base crypto configuration changed')
+        after_trust = repository_trust_snapshot(Path('/'))
+        (output/'repository-trust-after.json').write_text(json.dumps(after_trust, indent=2)+'\n')
+        if gpg_after != gpg_before or after_trust != before_trust:
+            raise ValueError('Offline desktop transaction changed repository or key configuration')
         compatibility = Path('/etc/pki/tls/openssl3.cnf')
         if compatibility.is_symlink() or not compatibility.is_file() or compatibility.stat().st_size > 65536:
             raise ValueError('Expected bounded compatibility configuration')
         (output/'openssl3.cnf').write_bytes(compatibility.read_bytes())
         record.update(base_package_count=len(before), required_packages=identities, added_packages=delta,
                       all_base_packages_unchanged=True, base_crypto_configuration_unchanged=True,
+                      repository_and_key_configuration_unchanged=True,
+                      runtime_packages_verified=len(runtime_packages),
+                      desktop_tool_packages_verified=len(tool_packages),
+                      required_base_packages=base_packages,
                       compatibility_configuration_sha256=digest(compatibility), passed=True)
     except Exception as error:
         record['failure'] = type(error).__name__+': '+str(error)
