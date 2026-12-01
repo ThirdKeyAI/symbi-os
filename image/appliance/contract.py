@@ -139,8 +139,17 @@ PRODUCER_FAILURE_STATUS_SENTINELS = frozenset({
     }.items()
     for kind in kinds
 })
+PRODUCER_LIFECYCLE_STATES = frozenset({
+    "disconnected", "connected-empty", "connected-data", "overflow",
+    "reader-error",
+})
+PRODUCER_LIFECYCLE_STATUS_SENTINELS = frozenset({
+    "producer-lifecycle-state:" + state
+    for state in PRODUCER_LIFECYCLE_STATES
+})
 FAILURE_STATUS_SENTINELS = (
     GUEST_FAILURE_STATUS_SENTINELS | PRODUCER_FAILURE_STATUS_SENTINELS
+    | PRODUCER_LIFECYCLE_STATUS_SENTINELS
 )
 FAILURE_CONSOLE_PREFIX = re.compile(
     rb"\A\[[ ]*[0-9]{1,10}\.[0-9]{6}\][ ]+"
@@ -496,19 +505,46 @@ def _validate_log_inventory(logs, rejected, allowed):
     )
 
 
+def _validate_parent_lifecycle_state(value):
+    """Bind one optional state to exactly one retained allowlisted marker."""
+    logs = value.get("logs")
+    if not isinstance(logs, dict):
+        return False
+    markers = [
+        sentinel
+        for item in logs.values()
+        for sentinel in item["observed_sentinels"]
+        if sentinel in PRODUCER_LIFECYCLE_STATUS_SENTINELS
+    ]
+    if "lifecycle_state" not in value:
+        # Legacy diagnostics predate this field and cannot have emitted one of
+        # its markers. Omission plus a marker is therefore never compatible.
+        return not markers
+    state = value["lifecycle_state"]
+    if state is None:
+        return not markers
+    return (
+        isinstance(state, str)
+        and state in PRODUCER_LIFECYCLE_STATES
+        and markers == ["producer-lifecycle-state:" + state]
+    )
+
+
 def _validate_producer_parent_diagnostic(value, source, producer_container):
     """Validate fixed parent-log observations against their controller binding."""
+    base_keys = {
+        "authority", "source_binding", "producer_container", "logs", "rejected",
+    }
     return (
         isinstance(value, dict)
-        and set(value) == {
-            "authority", "source_binding", "producer_container", "logs", "rejected",
-        }
+        and set(value) in (base_keys, base_keys | {"lifecycle_state"})
         and value.get("authority") == "controller-bound-parent-log-observation"
         and value.get("source_binding") == source
         and value.get("producer_container") == producer_container
         and _validate_log_inventory(
             value.get("logs"), value.get("rejected"), PRODUCER_PARENT_LOG_BOUNDS,
         )
+        and _validate_parent_lifecycle_state(value)
     )
 
 

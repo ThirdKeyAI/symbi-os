@@ -14,23 +14,27 @@ try:
                            FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS,
                            GUEST_LIFECYCLE_BUFFER_BYTES,
                            GUEST_FAILURE_STATUS_SENTINELS, SCOPE,
+                           PRODUCER_LIFECYCLE_STATES,
                            PRODUCER_INITIALIZATION_FAILURE_TYPES,
                            PRODUCER_INITIALIZATION_PHASES,
                            VIRTUAL_DISK_BYTES, failure_record,
                            failure_status_sentinels,
                            provision_qemu_arguments, sha256, unique_json,
-                           validate_guest_report, validate_source_binding)
+                           validate_guest_report, validate_lifecycle_capture,
+                           validate_source_binding)
 except ImportError:  # Copied as a standalone hosted-container program.
     from contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                           FAILURE_STATUS_SENTINELS, FIRST_BOOT_TIMEOUT_SECONDS,
                           GUEST_LIFECYCLE_BUFFER_BYTES,
                           GUEST_FAILURE_STATUS_SENTINELS, SCOPE,
+                          PRODUCER_LIFECYCLE_STATES,
                           PRODUCER_INITIALIZATION_FAILURE_TYPES,
                           PRODUCER_INITIALIZATION_PHASES,
                           VIRTUAL_DISK_BYTES, failure_record,
                           failure_status_sentinels,
                           provision_qemu_arguments, sha256, unique_json,
-                          validate_guest_report, validate_source_binding)
+                          validate_guest_report, validate_lifecycle_capture,
+                          validate_source_binding)
 
 
 def bounded(path, maximum):
@@ -252,6 +256,31 @@ def emit_progress(outcome, operation, kind=None):
     else:
         return False
     return emit_status_sentinel(sentinel)
+
+
+def lifecycle_failure_state(summary):
+    """Reduce the bounded reader summary to one fixed content-free state."""
+    if not validate_lifecycle_capture(summary):
+        raise ValueError("Invalid appliance lifecycle capture summary")
+    if summary["reader_error"]:
+        state = "reader-error"
+    elif summary["overflow"]:
+        state = "overflow"
+    elif summary["bytes"] > 0:
+        state = "connected-data"
+    elif summary["connected"]:
+        state = "connected-empty"
+    else:
+        state = "disconnected"
+    if state not in PRODUCER_LIFECYCLE_STATES:
+        raise ValueError("Unknown appliance lifecycle capture state")
+    return state
+
+
+def emit_lifecycle_failure_state(summary):
+    """Emit only the allowlisted state, never captured bytes or their count."""
+    state = lifecycle_failure_state(summary)
+    return emit_status_sentinel("producer-lifecycle-state:" + state)
 
 
 def replay_guest_progress_bytes(raw):
@@ -568,6 +597,12 @@ def main():
                            "graphical_desktop_observed": False, "artifact_retained": False})
         if lifecycle is not None:
             lifecycle_raw, lifecycle_summary = lifecycle.finish()
+            if phase == "first-boot" and result.get("passed") is not True:
+                try:
+                    emit_lifecycle_failure_state(lifecycle_summary)
+                except (TypeError, ValueError):
+                    # A diagnostic must never replace the original boot failure.
+                    pass
         result["lifecycle_capture"] = lifecycle_summary
         if result.get("passed") is not True:
             replay_guest_progress_bytes(lifecycle_raw)

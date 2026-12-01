@@ -2009,6 +2009,51 @@ class InteractiveApplianceContract(unittest.TestCase):
             sentinel = raw.decode().strip().split(":", 1)[1]
             self.assertIn(sentinel, FAILURE_STATUS_SENTINELS)
 
+    def test_failed_lifecycle_state_has_fixed_precedence_and_no_content(self):
+        from image.appliance import producer
+
+        cases = (
+            ({"connected": False, "bytes": 0, "overflow": False,
+              "reader_error": False}, "disconnected"),
+            (lifecycle_capture(bytes=0), "connected-empty"),
+            (lifecycle_capture(bytes=319), "connected-data"),
+            (lifecycle_capture(bytes=producer.GUEST_LIFECYCLE_BUFFER_BYTES,
+                               overflow=True), "overflow"),
+            (lifecycle_capture(bytes=producer.GUEST_LIFECYCLE_BUFFER_BYTES,
+                               overflow=True, reader_error=True), "reader-error"),
+        )
+        writes = []
+
+        def capture(descriptor, raw):
+            writes.append((descriptor, raw))
+            return len(raw)
+
+        with mock.patch.object(producer.os, "write", side_effect=capture):
+            for summary, expected in cases:
+                with self.subTest(expected=expected):
+                    self.assertEqual(
+                        producer.lifecycle_failure_state(summary), expected,
+                    )
+                    self.assertTrue(
+                        producer.emit_lifecycle_failure_state(summary),
+                    )
+        self.assertEqual(writes, [
+            (2, ("SYMBI_APPLIANCE_STATUS:producer-lifecycle-state:"
+                 + expected + "\n").encode("ascii"))
+            for _summary, expected in cases
+        ])
+        emitted = b"".join(raw for _descriptor, raw in writes)
+        self.assertNotIn(b"319", emitted)
+        self.assertNotIn(b"65536", emitted)
+        self.assertNotIn(b"/output", emitted)
+        self.assertNotIn(b"private", emitted)
+        with mock.patch.object(producer.os, "write") as write:
+            with self.assertRaisesRegex(ValueError, "lifecycle capture summary"):
+                producer.emit_lifecycle_failure_state(
+                    {**lifecycle_capture(), "raw": "private"},
+                )
+        write.assert_not_called()
+
     def test_guest_progress_replay_is_bounded_exact_and_content_free(self):
         from image.appliance import producer
 
@@ -2688,7 +2733,9 @@ class InteractiveApplianceContract(unittest.TestCase):
             stderr = (
                 b"SYMBI_APPLIANCE_STATUS:producer-operation-start:first-boot\n"
                 b"SYMBI_APPLIANCE_STATUS:producer-operation-failure:first-boot:"
-                b"controller-timeout\n" + stderr
+                b"controller-timeout\n"
+                b"SYMBI_APPLIANCE_STATUS:producer-lifecycle-state:connected-data\n"
+                + stderr
             )
             (logs / "interactive-appliance-producer-stdout.log").write_bytes(stdout)
             (logs / "interactive-appliance-producer-stderr.log").write_bytes(stderr)
@@ -2702,6 +2749,7 @@ class InteractiveApplianceContract(unittest.TestCase):
                 "authority": "controller-bound-parent-log-observation",
                 "source_binding": source_binding(),
                 "producer_container": container,
+                "lifecycle_state": "connected-data",
                 "logs": {
                     "stdout": {
                         "bytes": len(stdout),
@@ -2713,6 +2761,7 @@ class InteractiveApplianceContract(unittest.TestCase):
                         "bytes": len(stderr),
                         "authority": "untrusted-log-observation",
                         "observed_sentinels": [
+                            "producer-lifecycle-state:connected-data",
                             "producer-operation-failure:first-boot:controller-timeout",
                             "producer-operation-start:first-boot",
                         ],
@@ -2729,6 +2778,59 @@ class InteractiveApplianceContract(unittest.TestCase):
                 maximum == 1024**2
                 for maximum in PRODUCER_PARENT_LOG_BOUNDS.values()
             ))
+
+    def test_parent_lifecycle_state_rejects_malformed_and_duplicate_markers(self):
+        marker = b"SYMBI_APPLIANCE_STATUS:producer-lifecycle-state:"
+        cases = {
+            "unknown": marker + b"private-state\n",
+            "suffix": marker + b"connected-data:319\n",
+            "missing-colon": marker[:-1] + b"\n",
+            "non-ascii": marker + b"connected-data\xff\n",
+            "leading-whitespace": b" " + marker + b"connected-data\n",
+            "trailing-whitespace": marker + b"connected-data \n",
+            "duplicate": (marker + b"connected-data\n") * 2,
+        }
+        for label, raw in cases.items():
+            with self.subTest(label=label), \
+                    tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                logs = root / ".cache/atomic-disk-evidence"
+                logs.mkdir(parents=True)
+                (logs / "interactive-appliance-producer-stdout.log").write_bytes(
+                    b"ordinary output\n",
+                )
+                (logs / "interactive-appliance-producer-stderr.log").write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, "lifecycle state"):
+                    _producer_parent_diagnostic(
+                        root, source_binding(), producer_container_evidence(),
+                    )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            logs = root / ".cache/atomic-disk-evidence"
+            logs.mkdir(parents=True)
+            for channel in ("stdout", "stderr"):
+                (logs / f"interactive-appliance-producer-{channel}.log").write_bytes(
+                    marker + b"connected-empty\n",
+                )
+            with self.assertRaisesRegex(ValueError, "Duplicate.*lifecycle state"):
+                _producer_parent_diagnostic(
+                    root, source_binding(), producer_container_evidence(),
+                )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            logs = root / ".cache/atomic-disk-evidence"
+            logs.mkdir(parents=True)
+            states = {"stdout": "connected-data", "stderr": "reader-error"}
+            for channel, state in states.items():
+                (logs / f"interactive-appliance-producer-{channel}.log").write_bytes(
+                    marker + state.encode("ascii") + b"\n",
+                )
+            with self.assertRaisesRegex(ValueError, "Duplicate.*lifecycle state"):
+                _producer_parent_diagnostic(
+                    root, source_binding(), producer_container_evidence(),
+                )
 
     def test_initialization_marker_failure_never_masks_the_guard_failure(self):
         from image.appliance import producer
@@ -3470,6 +3572,7 @@ class InteractiveApplianceContract(unittest.TestCase):
             "authority": "controller-bound-parent-log-observation",
             "source_binding": source_binding(),
             "producer_container": container,
+            "lifecycle_state": None,
             "logs": {
                 name: {
                     "bytes": 1,
@@ -3494,6 +3597,31 @@ class InteractiveApplianceContract(unittest.TestCase):
                 "release_qualified", "signature_qualified"):
             self.assertIs(valid[claim], False)
 
+        legacy = copy.deepcopy(diagnostic)
+        legacy.pop("lifecycle_state")
+        legacy_valid = controller_failure_record(
+            source_binding(), "producer", "CalledProcessError", cleanup, {},
+            child_results={"producer": "missing", "reboot": "missing"},
+            producer_container=container,
+            producer_parent_diagnostic=legacy,
+        )
+        self.assertEqual(legacy_valid["producer_parent_diagnostic"], legacy)
+
+        matching = copy.deepcopy(diagnostic)
+        matching["lifecycle_state"] = "connected-data"
+        matching["logs"]["stderr"]["observed_sentinels"] = [
+            "producer-lifecycle-state:connected-data",
+        ]
+        matching_valid = controller_failure_record(
+            source_binding(), "producer", "CalledProcessError", cleanup, {},
+            child_results={"producer": "missing", "reboot": "missing"},
+            producer_container=container,
+            producer_parent_diagnostic=matching,
+        )
+        self.assertEqual(
+            matching_valid["producer_parent_diagnostic"], matching,
+        )
+
         invalid = []
         wrong_source = copy.deepcopy(diagnostic)
         wrong_source["source_binding"]["source_commit"] = "0" * 40
@@ -3504,6 +3632,31 @@ class InteractiveApplianceContract(unittest.TestCase):
         raw = copy.deepcopy(diagnostic)
         raw["logs"]["stderr"]["raw"] = "private"
         invalid.append(("raw", raw, {}))
+        unknown_lifecycle = copy.deepcopy(diagnostic)
+        unknown_lifecycle["lifecycle_state"] = "private-state"
+        invalid.append(("lifecycle", unknown_lifecycle, {}))
+        state_without_marker = copy.deepcopy(diagnostic)
+        state_without_marker["lifecycle_state"] = "connected-data"
+        invalid.append(("state-without-marker", state_without_marker, {}))
+        marker_without_state = copy.deepcopy(matching)
+        marker_without_state["lifecycle_state"] = None
+        invalid.append(("marker-without-state", marker_without_state, {}))
+        mismatched_marker = copy.deepcopy(matching)
+        mismatched_marker["lifecycle_state"] = "connected-empty"
+        invalid.append(("mismatched-marker", mismatched_marker, {}))
+        duplicate_marker = copy.deepcopy(matching)
+        duplicate_marker["logs"]["stdout"]["observed_sentinels"] = [
+            "producer-lifecycle-state:connected-data",
+        ]
+        invalid.append(("duplicate-marker", duplicate_marker, {}))
+        conflicting_marker = copy.deepcopy(matching)
+        conflicting_marker["logs"]["stdout"]["observed_sentinels"] = [
+            "producer-lifecycle-state:reader-error",
+        ]
+        invalid.append(("conflicting-marker", conflicting_marker, {}))
+        omitted_with_marker = copy.deepcopy(matching)
+        omitted_with_marker.pop("lifecycle_state")
+        invalid.append(("legacy-marker", omitted_with_marker, {}))
         invalid.append(("stage", diagnostic, {"stage": "reboot"}))
         invalid.append(("child", diagnostic, {
             "child_results": {"producer": "unreadable", "reboot": "missing"},
@@ -3732,6 +3885,7 @@ class InteractiveApplianceContract(unittest.TestCase):
             diagnostic = retained["producer_parent_diagnostic"]
             self.assertEqual(diagnostic["source_binding"], source_binding())
             self.assertEqual(diagnostic["producer_container"], container)
+            self.assertIsNone(diagnostic["lifecycle_state"])
             self.assertEqual(diagnostic["logs"]["stdout"], {
                 "bytes": len(stdout),
                 "authority": "untrusted-log-observation",

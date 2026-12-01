@@ -21,6 +21,7 @@ from image.appliance.contract import (APPLIANCE_CONTAINER_LIMITS, ARTIFACT_NAME,
                                       PRODUCER_COMMAND_TIMEOUT_SECONDS,
                                       PRODUCER_INITIALIZATION_FAILURE_TYPES,
                                       PRODUCER_INITIALIZATION_PHASES,
+                                      PRODUCER_LIFECYCLE_STATES,
                                       PRODUCER_PARENT_LOG_BOUNDS,
                                       PRODUCER_PARENT_COMMAND_NAME,
                                       REBOOT_COMMAND_TIMEOUT_SECONDS,
@@ -434,10 +435,10 @@ def _failure_input(path, maximum):
         return None, "changed"
 
 
-def _failure_log(path, maximum):
-    raw, refused = _failure_input(path, maximum)
-    if refused is not None:
-        return None, refused
+def _failure_log_observation(raw):
+    """Classify one already bounded log without retaining its raw bytes."""
+    if not isinstance(raw, bytes):
+        raise TypeError("Appliance failure log must be bytes")
     lines = raw.splitlines()
     observed = failure_status_sentinels(raw)
     error_prefixes = {
@@ -463,7 +464,42 @@ def _failure_log(path, maximum):
         "bytes": len(raw), "authority": "untrusted-log-observation",
         "observed_sentinels": list(observed),
         "observed_error_classes": errors,
-    }, None
+    }
+
+
+def _failure_log(path, maximum):
+    raw, refused = _failure_input(path, maximum)
+    if refused is not None:
+        return None, refused
+    return _failure_log_observation(raw), None
+
+
+def _producer_lifecycle_states(raw):
+    """Strictly parse fixed parent-visible lifecycle-state markers."""
+    if not isinstance(raw, bytes):
+        raise TypeError("Appliance producer parent log must be bytes")
+    stem = b"SYMBI_APPLIANCE_STATUS:producer-lifecycle-state"
+    prefix = stem + b":"
+    observed = []
+    for line in raw.splitlines():
+        candidate = failure_log_payload(line)
+        stripped = failure_log_payload(line.strip())
+        if not candidate.startswith(stem) and not stripped.startswith(stem):
+            continue
+        if candidate != stripped:
+            raise ValueError("Whitespace around appliance producer lifecycle state")
+        if not candidate.startswith(prefix):
+            raise ValueError("Malformed appliance producer lifecycle state")
+        try:
+            state = candidate[len(prefix):].decode("ascii")
+        except UnicodeError as error:
+            raise ValueError(
+                "Malformed appliance producer lifecycle state"
+            ) from error
+        if state not in PRODUCER_LIFECYCLE_STATES:
+            raise ValueError("Unknown appliance producer lifecycle state")
+        observed.append(state)
+    return observed
 
 
 def _guest_report_state(output):
@@ -590,19 +626,26 @@ def _producer_parent_diagnostic(root, source, producer_container):
     """Classify fixed parent logs without retaining raw or unrecognized text."""
     directory = root / ".cache/atomic-disk-evidence"
     logs, rejected = {}, {}
+    lifecycle_states = []
     for channel, maximum in PRODUCER_PARENT_LOG_BOUNDS.items():
-        item, refused = _failure_log(
+        raw, refused = _failure_input(
             directory / f"{PRODUCER_PARENT_COMMAND_NAME}-{channel}.log",
             maximum,
         )
         if refused is None:
-            logs[channel] = item
+            logs[channel] = _failure_log_observation(raw)
+            lifecycle_states.extend(_producer_lifecycle_states(raw))
         else:
             rejected[channel] = refused
+    if len(lifecycle_states) > 1:
+        raise ValueError("Duplicate appliance producer lifecycle state")
     return {
         "authority": "controller-bound-parent-log-observation",
         "source_binding": source,
         "producer_container": producer_container,
+        "lifecycle_state": (
+            lifecycle_states[0] if lifecycle_states else None
+        ),
         "logs": logs,
         "rejected": rejected,
     }

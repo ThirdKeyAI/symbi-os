@@ -436,6 +436,23 @@ success-gated workflow step, so an earlier failure cannot publish it. Artifact
 service behavior after a failure inside that final upload remains controlled by the
 hosting platform.
 
+Run `46615241247` at `d144b4e8a4f08e8e4f3641aaad37d5cf99bf3db2`
+reached first-boot timeout after input validation and raw conversion. Its all-false
+artifact `15473271177` contains no child result, qcow2, or reboot claim, so the prior
+parent observation cannot distinguish a disconnected lifecycle socket from an empty,
+active, overflowing, or failed reader. On the diagnostic rerun, a failed first boot
+emits one fixed state after the bounded reader closes: `disconnected`,
+`connected-empty`, `connected-data`, `overflow`, or `reader-error`. Reader error has
+precedence over overflow, which has precedence over buffered data, an empty
+connection, and no connection. The parent parser rejects malformed or duplicate
+markers, surrounding whitespace, field/marker mismatches, and cross-log conflicts.
+It retains the state only when the child result is missing. A legacy parent
+diagnostic without the field remains valid only when neither retained log inventory
+contains a lifecycle-state marker. It never retains
+captured bytes, their count, a socket path, or authority to satisfy a boot or release
+gate. The 4 GiB child limit, 5 GiB outer limit, zero swap, timeouts, and all success
+conditions remain unchanged.
+
 Provisioning and verification also write only exact allowlisted lifecycle tokens
 to a dedicated virtio-serial port. Its QEMU chardev connects to a producer-owned
 local Unix socket, so this diagnostic stream never enters a host file. A concurrent
