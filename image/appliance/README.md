@@ -11,17 +11,20 @@ and the image build verifies that its regenerated initramfs contains the exact
 brand mark. Plymouth begins with the kernel; hardware or VM firmware shown
 before that point remains outside this appliance.
 
-The selected generic target is image run `46694026092` at
-`60b82ca1215c0ffbdad94694e725b51990ff1131`. Its retained preparation, package
-inventory, and reviewed image summary are in the repository. The combined image
+The selected generic target is image run `46728112092` at
+`81d099c4183228ebfcb39427d8a86cc9c629c41d`, artifact `15533213663`. Its
+retained preparation, package inventory, and reviewed image summary are in the
+repository. The combined image
 lock also preserves the NVIDIA entry. Atomic preflight run `46697027185` passed at
-exact source head `88f05e602eb08c732edfac955d5fd1d7d462ba8d` and binds current
-artifact `15513077566` and manifest
+exact source head `88f05e602eb08c732edfac955d5fd1d7d462ba8d` and binds frozen predecessor
+run `46694026092`, artifact `15513077566`, and manifest
 `sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f`.
 Its reviewed evidence artifact `15513784865` has SHA-256
 `fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88`.
-The exact pre-download gate is now eligible while the selected image artifact is
-available; that artifact expires at `2026-12-04T16:47:46Z`. The read-only
+That preflight is stale for the selected branded image, so the protected
+interactive-appliance workflow must fail before capacity checks or download until
+a fresh exact preflight is selected. The standalone `desktop-preview` workflow
+does not consume this selector and can produce a test qcow2 now. The read-only
 preflight did not install, boot, update or roll back the image. Installation,
 boot, update, rollback, signature, Landlock, containment, OS and release claims
 all remain false. Hosted appliance runtime, independent reboot and a successful
@@ -70,7 +73,7 @@ disk.
 
 Before any download, the workflow invokes the same retained-preflight validator as
 the controller and requires a preflight selected by the current strict lock. It also
-requires the 60 GiB controller floor plus the exact 4,178,111,956-byte retained ZIP
+requires the 60 GiB controller floor plus the exact 4,430,184,332-byte retained ZIP
 and a 1 GiB preparation margin after a matching preflight is selected. The nine
 workflow steps have hard limits of 5, 1, 2, 20, 20, 215, 10, 10, and 30 minutes:
 313 minutes total inside a 360-minute job, leaving 47
@@ -407,12 +410,14 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-The strict preflight lock now names run `46697027185`, which binds selected image
+The strict preflight lock names run `46697027185`, which binds frozen predecessor
 run `46694026092`, source `60b82ca1215c0ffbdad94694e725b51990ff1131`,
-artifact `15513077566` and its exact manifest. Current HEAD therefore passes the
-exact pre-download binding gate, and the manual workflow may run before the
-artifact expires. No current appliance build has succeeded; ordinary pushes and
-pull requests never schedule the workflow. A controller failure before the evidence
+artifact `15513077566` and its exact manifest. The selected target is now branded
+image run `46728112092`, so the exact pre-download binding gate rejects the manual
+workflow until a fresh preflight is reconciled. The separate `desktop-preview`
+workflow can still produce a hands-on qcow2. No current appliance build has
+succeeded; ordinary pushes and pull requests never schedule the protected
+workflow. A controller failure before the evidence
 upload can retain only a bounded all-false receipt and the systemd record after the
 wrapper validates both files. If the appliance controller produced the receipt, it
 contains a fixed stage, source commit/tree, local cleanup, exact cgroup

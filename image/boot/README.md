@@ -24,25 +24,30 @@ zero swap. The 4.19/5.17 GB archives stay hosted; only bounded public logs and
 reports are retained. Existing live preflights are never cancelled by another run.
 Six acceptance tests refuse policy/package/kernel drift, missing observations,
 unsafe isolation, false qualification claims, wrong loaded images and local use.
-The selected current generic image is retained run `46694026092`; NVIDIA run
-`46592299296` is retained separately. Successful preflight run `46329031662`
+The selected current generic image is retained run `46728112092` at
+`81d099c4183228ebfcb39427d8a86cc9c629c41d`, artifact `15533213663`, with 223
+installed files; NVIDIA run `46592299296` is retained separately. Successful
+preflight run `46329031662`
 instead binds predecessor image run `46296722813` and
 manifest
 `sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221`.
 It binds the exact evidence artifact and bytes, source commit, complete desktop
 image lock, kernel observation and verifier inputs for that predecessor. It
-intentionally does not satisfy the current selector. Current preflight run
+intentionally does not satisfy the current selector. The live preflight lock names
 `46697027185` at exact source head
-`88f05e602eb08c732edfac955d5fd1d7d462ba8d` binds generic image run
+`88f05e602eb08c732edfac955d5fd1d7d462ba8d` and binds generic image run
 `46694026092`, source `60b82ca1215c0ffbdad94694e725b51990ff1131`, artifact
 `15513077566`, and manifest
 `sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f`.
 Evidence artifact `15513784865` has SHA-256
 `fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88`.
-This retained result is read-only and performed no install, boot, update or
-rollback action. Installation, boot, update, rollback, signature, Landlock,
-containment, OS and release claims all remain false. Preflight run `46540377417`
-remains historical evidence for former generic image run `46297906894`.
+That result remains the exact preflight for the frozen predecessor, but it is stale
+for selected image run `46728112092`. A fresh preflight must be reconciled before
+protected consumers may use the selected image. The retained result is read-only
+and performed no install, boot, update or rollback action. Installation, boot,
+update, rollback, signature, Landlock, containment, OS and release claims all
+remain false. Preflight run `46540377417` remains historical evidence for former
+generic image run `46297906894`.
 
 The retained package identities select bootc 1.17.1 and the exact secureblue kernel
 7.3.4-300.secureblue.1.fc45.x86_64. Configuration observation does not establish

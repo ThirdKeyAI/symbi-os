@@ -525,19 +525,19 @@ class DesktopImageInput(unittest.TestCase):
                          46694026092)
         self.assertEqual(reconciliation["image_binding"]["image_artifact"]["id"],
                          15513077566)
-        self.assertEqual(reconciliation["image_binding"]["image_source_run"],
-                         selected["run_id"])
-        self.assertEqual(reconciliation["image_binding"]["image_artifact"],
-                         selected["artifact"])
+        self.assertNotEqual(reconciliation["image_binding"]["image_source_run"],
+                            selected["run_id"])
+        self.assertNotEqual(reconciliation["image_binding"]["image_artifact"],
+                            selected["artifact"])
         # The immutable image summary records the stale preflight selected when
         # this development image was reviewed.
         self.assertEqual(next_gate["current_preflight_lock_run"],
-                         46607350372)
+                         46697027185)
         self.assertEqual(next_gate["current_preflight_lock_source_commit"],
-                         "205025a27ae02551b66c66c5116f7c1c52322b43")
+                         "88f05e602eb08c732edfac955d5fd1d7d462ba8d")
         self.assertEqual(next_gate["preflight_evidence"],
                          "docs/security/reports/P0-03-atomic-preflight/"
-                         "46607350372-reconciled.json")
+                         "46697027185-reconciled.json")
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
                       False)

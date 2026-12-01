@@ -4,8 +4,8 @@
   "signature_qualified": false,
   "images": {
     "generic": {
-      "tested_commit": "60b82ca1215c0ffbdad94694e725b51990ff1131",
-      "run_id": 46694026092,
+      "tested_commit": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
+      "run_id": 46728112092,
       "producer": {
         "repository": {
           "id": 1472078858,
@@ -21,51 +21,51 @@
           "path": ".github/workflows/desktop-image.yml",
           "sha256": "43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea"
         },
-        "run_id": 46694026092,
+        "run_id": 46728112092,
         "event": "workflow_dispatch",
         "run_attempt": 1,
-        "head_sha": "60b82ca1215c0ffbdad94694e725b51990ff1131",
+        "head_sha": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
         "head_branch": "card/P0-integration-next",
-        "head_tree": "eed1ed072b2a737df699176bdd8a82771b704122",
+        "head_tree": "959e8e4c0ab03c0224f37002615be44688cb71e3",
         "status": "completed",
         "conclusion": "success",
         "job": {
-          "id": 142808950895,
+          "id": 142931657037,
           "name": "image",
           "status": "completed",
           "conclusion": "success"
         }
       },
-      "manifest_sha256": "6c4e020b58e84e4258ff625d56d0dec69609631cdd12ffdb6680233e1bf76918",
+      "manifest_sha256": "ff7dee98b1236f773b57e034e568d5059f280a942211ce082added6f818b134e",
       "manifest": {
         "schema": 1,
         "built": true,
         "os_qualified": false,
-        "source_commit": "60b82ca1215c0ffbdad94694e725b51990ff1131",
+        "source_commit": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
         "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
         "variant": "generic",
         "archive": {
           "name": "symbiont-os-generic.oci.tar.gz",
-          "bytes": 4187220446,
-          "sha256": "8419672b6c35213229b738ce4a2140c9aec115b5ec9e22bee10eef620b3d61bf",
-          "image_id": "sha256:8751de6cb33ffb9c11e6ed29774ec12b75590e08ac8bcf93d545b9d0594b3ba8"
+          "bytes": 4430183202,
+          "sha256": "6b5b26cc1443f6088e2730433aab163e1b0ce7138376defef4e809a908bd50b0",
+          "image_id": "sha256:48472c2596a6f5e040aa811f0a54127d896919e1e7dd74ae595b9d3cc3202710"
         },
-        "preparation_sha256": "d0bd9cb4a0b2598b738ad14f53ac36a6521372914386808c9e34a4ade3a0f8d6",
-        "controller_inputs_sha256": "8ce9fe1f49f34443feb401b1152dd51d4f837b085effc43715fc5179c2964058"
+        "preparation_sha256": "a6e6af96518c6bd29a3a088bb282218067e647856cadd4db6d6f4ee3ca081bae",
+        "controller_inputs_sha256": "f47a9fbd850106194970080300e17d82e2712736df789b7ff81a67b49e122d2c"
       },
       "artifact": {
-        "id": 15513077566,
+        "id": 15533213663,
         "name": "desktop-development-image-generic",
-        "bytes": 4187221464,
-        "sha256": "2daeca3e5cfccad4392bbad2c7733a58acef46ac98491c113039959a1f979faf"
+        "bytes": 4430184332,
+        "sha256": "96ed11aad4f8aacd7593d940cc4140acc6d1fba350ad44aff462997f7c19cff1"
       },
       "controller_inputs": {
-        "bytes": 55208,
-        "sha256": "8ce9fe1f49f34443feb401b1152dd51d4f837b085effc43715fc5179c2964058",
+        "bytes": 56134,
+        "sha256": "f47a9fbd850106194970080300e17d82e2712736df789b7ff81a67b49e122d2c",
         "producer_bound": true
       },
-      "expires_at": "2026-12-04T16:47:46Z",
-      "evidence": "docs/security/reports/P0-03-desktop/46694026092/summary.json"
+      "expires_at": "2026-12-04T19:47:33Z",
+      "evidence": "docs/security/reports/P0-03-desktop/46728112092/summary.json"
     },
     "nvidia": {
       "tested_commit": "d86e77d89669c075afab08cb6679d7f9e926d4c9",

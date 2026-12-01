@@ -21,9 +21,12 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
     def plan(self):
         return unique_json((ROOT / successor.PLAN).read_bytes())
 
-    def test_frozen_plan_is_exact_schema_two_current_predecessor(self):
+    def test_frozen_plan_is_exact_schema_two_stale_predecessor(self):
+        with self.assertRaisesRegex(
+                ValueError, "selected predecessor changed"):
+            successor.validate_plan(ROOT, "generic", require_current=True)
         plan = successor.validate_plan(
-            ROOT, "generic", require_current=True)
+            ROOT, "generic", require_current=False)
         predecessor = plan["predecessor"]
         self.assertEqual(predecessor["preflight"]["controller"]["schema"], 2)
         self.assertEqual(predecessor["image"]["run_id"], 46694026092)
@@ -45,7 +48,7 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
             ("selected", True),
             ("claim", True),
             ("controller", "0" * 64),
-            ("lock", "0" * 64),
+            ("lock", "bad"),
         )
         for kind, value in changes:
             plan = self.plan()
@@ -71,13 +74,16 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                     successor, "_direct_bytes", side_effect=read), \
                     self.assertRaises(ValueError):
                 successor.validate_plan(
-                    ROOT, "generic", require_current=True)
+                    ROOT, "generic", require_current=False)
 
     def test_marker_binds_new_source_and_makes_payload_identity_distinct(self):
         commit = "f" * 40
-        raw = successor.render_successor_marker(ROOT, commit, "generic")
-        marker = unique_json(raw)
         plan = self.plan()
+        with self.assertRaisesRegex(
+                ValueError, "selected predecessor changed"):
+            successor.render_successor_marker(ROOT, commit, "generic")
+        raw = successor._render_successor_marker(plan, commit, "generic")
+        marker = unique_json(raw)
         self.assertEqual(marker["source_commit"], commit)
         self.assertEqual(marker["predecessor"]["image_id"],
                          plan["predecessor"]["image"]["manifest"]
@@ -86,8 +92,8 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                          plan["predecessor"]["controller_identity_sha256"])
         self.assertTrue(all(value is False for value in marker["claims"].values()))
         with self.assertRaisesRegex(ValueError, "distinct source commit"):
-            successor.render_successor_marker(
-                ROOT, plan["predecessor"]["image"]["tested_commit"],
+            successor._render_successor_marker(
+                plan, plan["predecessor"]["image"]["tested_commit"],
                 "generic")
         with self.assertRaisesRegex(ValueError, "unavailable"):
             successor.successor_marker(ROOT, commit, "nvidia")
@@ -100,10 +106,19 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
             successor._successor_marker(nvidia_plan, commit, "generic")
 
     def test_staged_marker_is_direct_bounded_and_recorded(self):
+        plan = self.plan()
+        raw = successor._render_successor_marker(
+            plan, "f" * 40, "generic")
+        with self.assertRaisesRegex(
+                ValueError, "selected predecessor changed"):
+            successor.stage_successor_marker(
+                ROOT, ROOT, "f" * 40, "generic")
         with tempfile.TemporaryDirectory() as directory:
             payload = Path(directory).resolve()
-            record = successor.stage_successor_marker(
-                ROOT, payload, "f" * 40, "generic")
+            with mock.patch.object(
+                    successor, "render_successor_marker", return_value=raw):
+                record = successor.stage_successor_marker(
+                    ROOT, payload, "f" * 40, "generic")
             target = payload / successor.MARKER
             self.assertTrue(target.is_file())
             self.assertFalse(target.is_symlink())
@@ -112,7 +127,9 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
             self.assertEqual(record["sha256"],
                              hashlib.sha256(target.read_bytes()).hexdigest())
             self.assertFalse(record["selected"])
-            with self.assertRaisesRegex(ValueError, "already exists"):
+            with mock.patch.object(
+                    successor, "render_successor_marker", return_value=raw), \
+                    self.assertRaisesRegex(ValueError, "already exists"):
                 successor.stage_successor_marker(
                     ROOT, payload, "f" * 40, "generic")
         self.assertIsNone(successor.stage_successor_marker(
@@ -201,8 +218,9 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                     candidate, current, pins, controller, other,
                     marker, expected_marker, manifest_digest, "generic")
 
-    def test_current_selection_cannot_be_proposed_as_its_own_successor(self):
-        with self.assertRaisesRegex(ValueError, "distinct"):
+    def test_current_selection_cannot_be_proposed_without_matching_preflight(self):
+        with self.assertRaisesRegex(
+                ValueError, "Exact saved-image preflight has not passed"):
             successor.require_successor_pair(
                 ROOT,
                 ROOT / git_ancestry.receipt_path(

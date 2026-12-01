@@ -13,12 +13,16 @@ are complete. Generic and NVIDIA development OCI images now build with maintaine
 Hyprland, Walker, the restricted Elephant application provider, Symbiont 3.0
 and its sandbox supervisor, plus the patched Hyprland portal and share picker.
 Their installed-file, package, loader, CLI and configuration checks pass; see
-the currently selected [generic evidence](docs/security/reports/P0-03-desktop/46694026092/summary.json)
+the currently selected [generic evidence](docs/security/reports/P0-03-desktop/46728112092/summary.json)
 and [NVIDIA evidence](docs/security/reports/P0-03-desktop/46592299296/summary.json).
-A current generic desktop preview booted through SDDM into Hyprland and shut down
-cleanly in hosted run `46709423228`; its checked, short-lived qcow2 is recorded in
+A preview of the preceding generic image booted through SDDM into Hyprland and
+shut down cleanly in hosted run `46709423228`; its checked, short-lived qcow2 is recorded in
 the [preview evidence](docs/security/reports/P0-06-preview/46709423228/README.md).
-That is one disposable, offline boot rather than OS qualification. Human desktop
+The selected generic image now carries the Symbiont Plymouth splash and Tokyo
+Night wallpaper. Its standalone preview workflow can produce a new test qcow2
+without the retained-preflight selector. The stricter interactive-appliance route
+is blocked until a fresh preflight is selected for this image. The earlier boot is
+one disposable, offline result rather than OS qualification. Human desktop
 interaction, an independent second boot, Fedora sandbox qualification, and signed
 updates/rollback remain open. No OS release has been published. The desktop trusted
 approval surface and OS agent services are planned in later phases.
