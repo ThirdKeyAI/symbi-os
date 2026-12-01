@@ -37,6 +37,7 @@ sudo systemd-run --unit="$unit" --wait --pipe --working-directory="$root" \
   --property="ReadWritePaths=$root/.cache" --property=UMask=0077 \
   /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
   GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted "GITHUB_SHA=$GITHUB_SHA" \
+  "GITHUB_RUN_ID=$GITHUB_RUN_ID" "GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT" \
   python3 -m image.fonts.intake 2>&1 | tee "$hosted_log"
 pipeline_status=("${PIPESTATUS[@]}")
 set -e

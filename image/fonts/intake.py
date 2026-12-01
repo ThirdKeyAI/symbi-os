@@ -113,6 +113,16 @@ def require_checksum_index(text, assets):
     return rows
 
 
+def download_url(pinned_url, run_id, run_attempt):
+    """Keep the pinned asset identity while preventing reuse of an expired CDN redirect."""
+    if not re.fullmatch(r"[0-9]+", run_id) or not re.fullmatch(r"[0-9]+", run_attempt):
+        raise ValueError("Invalid hosted font-intake run identity")
+    return pinned_url + "?" + urllib.parse.urlencode({
+        "symbi_run_id": run_id,
+        "symbi_run_attempt": run_attempt,
+    })
+
+
 def main():
     if (os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.geteuid() == 0):
@@ -174,7 +184,8 @@ def main():
                     or not 0 < asset["bytes"] <= 16 * 1024**2):
                 raise ValueError("Unexpected font asset pin")
             target = private / asset["name"]
-            request = urllib.request.Request(asset["url"], headers={
+            request = urllib.request.Request(download_url(
+                asset["url"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]), headers={
                 "User-Agent": "SymbiOS-P0-font-intake/1", "Accept-Encoding": "identity"})
             start = time.monotonic()
             size = 0

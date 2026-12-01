@@ -46,6 +46,8 @@ class FontInputs(unittest.TestCase):
         self.assertIn('! -e "$hosted_log"', script)
         self.assertIn('pipeline_status=("${PIPESTATUS[@]}")', script)
         self.assertIn('pipeline_status[1]', script)
+        self.assertIn('"GITHUB_RUN_ID=$GITHUB_RUN_ID"', script)
+        self.assertIn('"GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT"', script)
         self.assertLess(script.index("systemd-run"),
                         script.index('mv -- "$hosted_log" "$evidence/hosted-intake.log"'))
 
@@ -149,6 +151,17 @@ class PassiveFontArchive(unittest.TestCase):
                         text + text.splitlines()[0] + "\n"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 mod.require_checksum_index(invalid, assets)
+
+    def test_download_url_busts_redirect_cache_without_changing_pinned_path(self):
+        mod = self.module()
+        pinned = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.tar.xz"
+        self.assertEqual(
+            mod.download_url(pinned, "46593832857", "2"),
+            pinned + "?symbi_run_id=46593832857&symbi_run_attempt=2",
+        )
+        for run_id, attempt in (("", "1"), ("run", "1"), ("1", "attempt")):
+            with self.subTest(run_id=run_id, attempt=attempt), self.assertRaises(ValueError):
+                mod.download_url(pinned, run_id, attempt)
 
     def test_pin_json_rejects_duplicate_keys_at_any_depth(self):
         mod = self.module()
