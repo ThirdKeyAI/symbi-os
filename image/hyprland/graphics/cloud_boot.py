@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Boot a signed Fedora cloud input on hosted virtual graphics, without networking."""
+
 import hashlib
 import json
 import os
@@ -12,6 +13,11 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def decode_report(raw):
@@ -102,8 +108,8 @@ def prepare_cloud_input(root, inputs, evidence):
     candidate = json.loads((root / 'image/hyprland/graphics/fedora-cloud/candidate.json').read_text())
     checksum = candidate['checksum']
     key, signed = root / checksum['key_path'], root / checksum['path']
-    assert hashlib.sha256(key.read_bytes()).hexdigest() == checksum['key_sha256']
-    assert hashlib.sha256(signed.read_bytes()).hexdigest() == checksum['sha256']
+    require((hashlib.sha256(key.read_bytes()).hexdigest() == checksum['key_sha256']), "Validation failed: hashlib.sha256(key.read_bytes()).hexdigest() == checksum['key_sha256']")
+    require((hashlib.sha256(signed.read_bytes()).hexdigest() == checksum['sha256']), "Validation failed: hashlib.sha256(signed.read_bytes()).hexdigest() == checksum['sha256']")
     home = inputs / 'gpg-home'
     home.mkdir(mode=0o700)
     keyring = home / 'fedora.gpg'
@@ -117,27 +123,27 @@ def prepare_cloud_input(root, inputs, evidence):
 
     verified = verify(signed, keyring)
     (evidence / 'cloud-checksum-signature.log').write_text(verified.stdout + verified.stderr)
-    assert verified.returncode == 0
+    require((verified.returncode == 0), 'Validation failed: verified.returncode == 0')
     fingerprint = checksum['signing_fingerprint']
-    assert re.search(r'^\[GNUPG:\] VALIDSIG ' + re.escape(fingerprint) + r' ', verified.stdout, re.M)
+    require((re.search(r'^\[GNUPG:\] VALIDSIG ' + re.escape(fingerprint) + r' ', verified.stdout, re.M)), "Validation failed: re.search('^\\\\[GNUPG:\\\\] VALIDSIG ' + re.escape(fingerprint) + ' ', verified.stdout, re.M)")
     image = candidate['image']
     url = urllib.parse.urlparse(image['url'])
-    assert url.scheme == 'https' and url.netloc == 'dl.fedoraproject.org'
+    require((url.scheme == 'https' and url.netloc == 'dl.fedoraproject.org'), "Validation failed: url.scheme == 'https' and url.netloc == 'dl.fedoraproject.org'")
     filename = Path(url.path).name
     expected_line = f"SHA256 ({filename}) = {image['sha256']}"
     lines = signed.read_text().splitlines()
-    assert lines.count(expected_line) == 1
-    assert lines.count(f"# {filename}: {image['bytes']} bytes") == 1
+    require((lines.count(expected_line) == 1), 'Validation failed: lines.count(expected_line) == 1')
+    require((lines.count(f"# {filename}: {image['bytes']} bytes") == 1), 'Validation failed: lines.count(f"# {filename}: {image[\'bytes\']} bytes") == 1')
     changed = home / 'changed-CHECKSUM'
     changed.write_bytes(signed.read_bytes().replace(image['sha256'].encode(), b'0'*64, 1))
     missing_ring = home / 'empty.gpg'
     missing_ring.write_bytes(b'')
     for name, response in [('changed', verify(changed, keyring)), ('missing-key', verify(signed, missing_ring))]:
         (evidence / ('cloud-checksum-' + name + '.log')).write_text(response.stdout + response.stderr)
-        assert response.returncode != 0, 'Checksum negative control accepted: ' + name
+        require((response.returncode != 0), 'Checksum negative control accepted: ' + name)
     with urllib.request.urlopen(image['url'], timeout=90) as response:
         final = urllib.parse.urlparse(response.geturl())
-        assert final.scheme == 'https' and final.netloc == 'dl.fedoraproject.org'
+        require((final.scheme == 'https' and final.netloc == 'dl.fedoraproject.org'), "Validation failed: final.scheme == 'https' and final.netloc == 'dl.fedoraproject.org'")
         copy_verified(response, inputs / 'fedora.qcow2', image)
     (evidence / 'cloud-input.json').write_text(json.dumps({
         'image': image, 'checksum_sha256': checksum['sha256'], 'signing_fingerprint': fingerprint,
@@ -153,7 +159,7 @@ def main():
         raise SystemExit('Selected authenticated secureblue QEMU base required')
     group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     limits = {name: (group / name).read_text().strip() for name in ('memory.max', 'memory.swap.max', 'cpu.max')}
-    assert limits == {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '200000 100000'}
+    require((limits == {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '200000 100000'}), "Validation failed: limits == {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '200000 100000'}")
     inputs, output = Path('/inputs'), Path('/output')
     source = (inputs / 'cloud_probe.py').read_bytes()
     source_hash = hashlib.sha256(source).hexdigest()
@@ -228,15 +234,15 @@ def main():
                     time.sleep(0.5)
             item['exit_code'] = child.returncode
             item['elapsed_seconds'] = time.monotonic() - start
-            assert child.returncode == 0, 'QEMU failed; inspect case logs'
+            require((child.returncode == 0), 'QEMU failed; inspect case logs')
             raw_path = directory / 'report.json'
-            assert raw_path.is_file() and not raw_path.is_symlink() and raw_path.stat().st_size <= 65536
+            require((raw_path.is_file() and not raw_path.is_symlink() and raw_path.stat().st_size <= 65536), 'Validation failed: raw_path.is_file() and (not raw_path.is_symlink()) and (raw_path.stat().st_size <= 65536)')
             report = decode_report(raw_path.read_bytes())
             validate_report(report, nonce, source_hash, case)
             item['boot_id'] = report['boot_id']
             item['passed'] = True
             record['guest_booted'] = True
-        assert len({item['boot_id'] for item in record['cases']}) == 2, 'Controls must use distinct boots'
+        require((len({item['boot_id'] for item in record['cases']}) == 2), 'Controls must use distinct boots')
         record.update(passed=True, guest_booted=True)
     except Exception as error:
         record['failure'] = type(error).__name__ + ': ' + str(error)

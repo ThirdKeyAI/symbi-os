@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check shipped Lua defaults with the actual bounded Fedora compositor parser."""
+
 import argparse
 import hashlib
 import json
@@ -9,6 +10,11 @@ import platform
 import shutil
 import subprocess
 import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def digest(path):
@@ -49,7 +55,7 @@ def main():
             raise SystemExit('Defaults may contain only regular files and directories')
         if path.is_file():
             files[str(path.relative_to(source))] = digest(path)
-    assert {'hyprland.lua', 'input.lua', 'appearance.lua'} <= files.keys()
+    require(({'hyprland.lua', 'input.lua', 'appearance.lua'} <= files.keys()), "Validation failed: {'hyprland.lua', 'input.lua', 'appearance.lua'} <= files.keys()")
     work.mkdir(mode=0o700)
     for name in ('home', 'runtime', 'config'):
         (work / name).mkdir(mode=0o700)
@@ -82,8 +88,8 @@ def main():
         invalid.write_text('this is not valid Lua syntax !!!\n')
         check('invalid-lua-control-rejected', invalid, False)
         check('shipped-session-defaults-repeat', config / 'hyprland.lua', True)
-        assert digest(binary) == result['hyprland_sha256']
-        assert all(digest(source / name) == value for name, value in files.items())
+        require((digest(binary) == result['hyprland_sha256']), "Validation failed: digest(binary) == result['hyprland_sha256']")
+        require((all(digest(source / name) == value for name, value in files.items())), 'Validation failed: all((digest(source / name) == value for name, value in files.items()))')
         result['passed'] = True
     finally:
         save()

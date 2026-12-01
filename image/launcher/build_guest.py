@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Download locked modules, then compile actual launcher controls offline."""
+
 import hashlib
 import json
 import os
@@ -8,6 +9,11 @@ import shutil
 import subprocess
 import sys
 from go_identity import require_compiler
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def digest(path):
@@ -22,10 +28,10 @@ def main():
     inputs, output = Path('/inputs'), Path('/output')
     group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     limits = {name: (group/name).read_text().strip() for name in ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')}
-    assert limits == {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '128'}
+    require((limits == {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '128'}), "Validation failed: limits == {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '128'}")
     pins = json.loads((inputs/'elephant-source.json').read_text())
     patch = json.loads((inputs/'provider-patch.json').read_text())
-    assert pins['revision'] == patch['upstream_revision']
+    require((pins['revision'] == patch['upstream_revision']), "Validation failed: pins['revision'] == patch['upstream_revision']")
     evidence = output/(mode+'-evidence')
     evidence.mkdir()
     source = output/'source'
@@ -83,13 +89,13 @@ def main():
                                                    '/inputs/probes/native_marker.go'], timeout=1200)
             patched = output/'patched'
             shutil.copytree(source, patched)
-            assert digest(patched/'internal/providers/load.go') == patch['preimage_sha256']
+            require((digest(patched/'internal/providers/load.go') == patch['preimage_sha256']), "Validation failed: digest(patched / 'internal/providers/load.go') == patch['preimage_sha256']")
             patch_file = inputs/'provider.patch'
-            assert digest(patch_file) == patch['patch_sha256']
+            require((digest(patch_file) == patch['patch_sha256']), "Validation failed: digest(patch_file) == patch['patch_sha256']")
             run('check-provider-patch', ['git', 'apply', '--check', str(patch_file)], patched, 30)
             run('apply-provider-patch', ['git', 'apply', str(patch_file)], patched, 30)
             run('provider-format', ['gofmt', '-l', 'internal/providers/load.go', 'internal/providers/symbi_provider_linux.go'], patched, 30)
-            assert not (evidence/'provider-format.log').read_text().strip()
+            require((not (evidence/'provider-format.log').read_text().strip()), "Validation failed: not (evidence / 'provider-format.log').read_text().strip()")
             locks(patched)
             run('build-patched', flags+['-o', str(binaries/'patched'), './cmd/elephant'], patched, 2400)
             # The provider imports internal/providers too. Go requires its copy
@@ -107,7 +113,7 @@ def main():
             for name in ('baseline', 'patched', 'desktopapplications', 'marker'):
                 run(name+'-provenance', ['go', 'version', '-m', str(binaries/name)], timeout=30)
                 run(name+'-needed-libraries', ['ldd', str(binaries/name)], timeout=30)
-                assert 'not found' not in (evidence/(name+'-needed-libraries.log')).read_text()
+                require(('not found' not in (evidence/(name+'-needed-libraries.log')).read_text()), "Validation failed: 'not found' not in (evidence / (name + '-needed-libraries.log')).read_text()")
         locks(source)
         record['module_locks_unchanged'] = True
         record['passed'] = True

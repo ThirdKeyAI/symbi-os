@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Resolve candidate RPMs in the authenticated base on a hosted runner only."""
+
 import argparse
 import hashlib
 import json
@@ -10,6 +11,11 @@ import shutil
 import stat
 import subprocess
 import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 FEDORA_45_FINGERPRINT = '4F50A6114CD5C6976A7F1179655A4B02F577861E'
@@ -808,16 +814,16 @@ def main():
     evidence = root / '.cache/fedora-package-evidence'
     evidence.mkdir(parents=True, exist_ok=True)
     process_group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
-    assert process_group.name == 'supervisor'
+    require((process_group.name == 'supervisor'), "Validation failed: process_group.name == 'supervisor'")
     group = process_group.parent
-    assert group.name.startswith('symbi-fedora-packages-') and group.name.endswith('.service')
-    assert not (group / 'cgroup.procs').read_text().strip()
+    require((group.name.startswith('symbi-fedora-packages-') and group.name.endswith('.service')), "Validation failed: group.name.startswith('symbi-fedora-packages-') and group.name.endswith('.service')")
+    require((not (group / 'cgroup.procs').read_text().strip()), "Validation failed: not (group / 'cgroup.procs').read_text().strip()")
     names = ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')
     limits = {name: (group / name).read_text().strip() for name in names}
     (evidence / 'cgroup-limits.json').write_text(json.dumps(limits, indent=2) + '\n')
     expected_memory = '4294967296' if headless else '3221225472'
-    assert limits == {'memory.max': expected_memory, 'memory.swap.max': '0',
-                      'cpu.max': '200000 100000', 'pids.max': '256'}
+    require((limits == {'memory.max': expected_memory, 'memory.swap.max': '0',
+                      'cpu.max': '200000 100000', 'pids.max': '256'}), "Validation failed: limits == {'memory.max': expected_memory, 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}")
     output = root / '.cache/fedora-package-output'
     run_output = output
     private_storage = None
@@ -900,7 +906,7 @@ def main():
                     or trust.get('os_qualified') is not False):
                 raise ValueError('Headless Fedora trust is not base-bound')
         else:
-            assert trust['source']['image'] == pin['image']
+            require((trust['source']['image'] == pin['image']), "Validation failed: trust['source']['image'] == pin['image']")
         cosign = bootstrap(root, evidence)
         verified = subprocess.check_output([str(cosign), 'verify', '--key', str(verification_key),
                                             '--output', 'json', pin['image']], text=True, timeout=180)
@@ -933,14 +939,14 @@ def main():
                 allowed_root = root / 'image/container'
             else:
                 allowed_root = root / 'image/hyprland'
-            assert source.is_relative_to(allowed_root)
+            require((source.is_relative_to(allowed_root)), 'Validation failed: source.is_relative_to(allowed_root)')
             target = inputs / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
             bindings[name] = digest(target)
-        assert bindings['fedora-45-primary.asc'] == trust['key']['sha256']
+        require((bindings['fedora-45-primary.asc'] == trust['key']['sha256']), "Validation failed: bindings['fedora-45-primary.asc'] == trust['key']['sha256']")
         repo_pin = json.loads((root / 'image/hyprland/package-repository-inputs.json').read_text())
-        assert bindings['repos/fedora-build.repo'] == repo_pin['selected_configuration_sha256']
+        require((bindings['repos/fedora-build.repo'] == repo_pin['selected_configuration_sha256']), "Validation failed: bindings['repos/fedora-build.repo'] == repo_pin['selected_configuration_sha256']")
         bindings_path = evidence / 'input-bindings.json'
         bindings_path.write_text(json.dumps({'source_commit': os.environ['GITHUB_SHA'], 'profile': args.profile,
                                              'requirements_source': selected_requirements, 'files': bindings}, indent=2) + '\n')
@@ -1105,9 +1111,9 @@ def main():
         else:
             for row in result['packages']:
                 name = row['filename']
-                assert Path(name).name == name and name.endswith('.rpm')
+                require((Path(name).name == name and name.endswith('.rpm')), "Validation failed: Path(name).name == name and name.endswith('.rpm')")
                 package = run_output / 'rpms' / name
-                assert not package.is_symlink() and digest(package) == row['sha256']
+                require((not package.is_symlink() and digest(package) == row['sha256']), "Validation failed: not package.is_symlink() and digest(package) == row['sha256']")
         summary = {
             'passed': False,
             'base': result['base'] if headless else pin['image'],

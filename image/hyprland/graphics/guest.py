@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Probe virtual graphics initialization, without a guest disk or guest boot."""
+
 import hashlib
 import json
 import os
@@ -8,6 +9,11 @@ import platform
 import socket
 import subprocess
 import time
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def message(stream):
@@ -44,7 +50,7 @@ def main():
         raise SystemExit('Selected secureblue base required')
     group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     limits = {name: (group / name).read_text().strip() for name in ('memory.max', 'memory.swap.max', 'cpu.max')}
-    assert limits == {'memory.max': '1073741824', 'memory.swap.max': '0', 'cpu.max': '100000 100000'}
+    require((limits == {'memory.max': '1073741824', 'memory.swap.max': '0', 'cpu.max': '100000 100000'}), "Validation failed: limits == {'memory.max': '1073741824', 'memory.swap.max': '0', 'cpu.max': '100000 100000'}")
     output = Path('/output')
     binary = Path('/usr/bin/qemu-system-x86_64')
     with binary.open('rb') as stream:
@@ -78,7 +84,7 @@ def main():
         result['negative_control'] = {'exit_code': negative.returncode,
                                       'passed': negative.returncode != 0 and 'opengl' in negative.stderr.lower()}
         save()
-        assert result['negative_control']['passed'], 'GL device must refuse a display without OpenGL'
+        require((result['negative_control']['passed']), 'GL device must refuse a display without OpenGL')
         command = common + ['-display', 'sdl,gl=on', '-qmp', 'unix:/output/qmp.sock,server=on,wait=off']
         result['commands'].append(command)
         with (output / 'qemu.log').open('w') as log:
@@ -93,16 +99,16 @@ def main():
                 channel.connect('/output/qmp.sock')
                 with channel.makefile('rwb') as stream:
                     greeting = message(stream)
-                    assert 'QMP' in greeting
+                    require(('QMP' in greeting), "Validation failed: 'QMP' in greeting")
                     result['greeting'] = greeting
                     request(stream, 'qmp_capabilities')
                     result['status'] = request(stream, 'query-status')
                     result['device_realized'] = request(stream, 'qom-get',
                         {'path': '/machine/peripheral/symbi-gpu', 'property': 'realized'})
-                    assert result['status']['running'] is False and result['device_realized'] is True
+                    require((result['status']['running'] is False and result['device_realized'] is True), "Validation failed: result['status']['running'] is False and result['device_realized'] is True")
                     request(stream, 'quit')
             child.wait(timeout=10)
-            assert child.returncode == 0
+            require((child.returncode == 0), 'Validation failed: child.returncode == 0')
         result['passed'] = True
     except Exception as error:
         result['failure'] = type(error).__name__ + ': ' + str(error)

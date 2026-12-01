@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build the pinned launcher and execute provider controls only on hosted CI."""
+
 import hashlib
 import json
 import os
@@ -8,6 +9,11 @@ import re
 import shutil
 import subprocess
 import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def digest(path):
@@ -23,10 +29,10 @@ def main():
     from image.evidence_retention import retain_bounded_path
     process = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     group = process.parent
-    assert process.name == 'supervisor' and group.name.startswith('symbi-elephant-')
-    assert not (group/'cgroup.procs').read_text().strip()
+    require((process.name == 'supervisor' and group.name.startswith('symbi-elephant-')), "Validation failed: process.name == 'supervisor' and group.name.startswith('symbi-elephant-')")
+    require((not (group/'cgroup.procs').read_text().strip()), "Validation failed: not (group / 'cgroup.procs').read_text().strip()")
     limits = {name: (group/name).read_text().strip() for name in ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')}
-    assert limits == {'memory.max': '4294967296', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}
+    require((limits == {'memory.max': '4294967296', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}), "Validation failed: limits == {'memory.max': '4294967296', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}")
     evidence = root/'.cache/elephant-build-evidence'
     evidence.mkdir(parents=True, exist_ok=True)
     storage = root/'.cache/elephant-build-storage'
@@ -35,7 +41,7 @@ def main():
     inputs.mkdir(mode=0o755)
     output.mkdir(mode=0o755)
     runroot = Path('/run')/group.name.removesuffix('.service')
-    assert len(os.fsencode(runroot)) <= 50
+    require((len(os.fsencode(runroot)) <= 50), 'Validation failed: len(os.fsencode(runroot)) <= 50')
     runroot.mkdir(mode=0o700)
     podman = ['podman', '--cgroup-manager=cgroupfs', '--root', str(storage/'root'), '--runroot', str(runroot)]
     record = {'passed': False, 'os_qualified': False, 'source_commit': os.environ['GITHUB_SHA'],
@@ -87,7 +93,7 @@ def main():
         record['base'] = base['image']
         lock = json.loads((root/'image/launcher/build-rpms.lock.json').read_text())
         require_current_requirements(lock, json.loads((root/'image/launcher/elephant-build-requirements.json').read_text()))
-        assert lock['base'] == base['image']
+        require((lock['base'] == base['image']), "Validation failed: lock['base'] == base['image']")
         unpack_rpms(root/'.cache/elephant-build-rpms.zip', lock, inputs/'packages')
         for name in ('build-rpms.lock.json', 'elephant-source.json', 'provider-patch.json', 'build_guest.py', 'toolchain_guest.py', 'go_identity.py'):
             shutil.copyfile(root/'image/launcher'/name, inputs/name)
@@ -97,8 +103,8 @@ def main():
             shutil.copyfile(root/'image/hyprland'/name, inputs/name)
         shutil.copyfile(root/lock['key']['path'], inputs/'fedora-45-primary.asc')
         source_pins = json.loads((inputs/'elephant-source.json').read_text())
-        assert re.fullmatch(r'[a-f0-9]{40}', source_pins['revision'])
-        assert source_pins['repository'] == 'https://github.com/abenz1267/elephant'
+        require((re.fullmatch(r'[a-f0-9]{40}', source_pins['revision'])), "Validation failed: re.fullmatch('[a-f0-9]{40}', source_pins['revision'])")
+        require((source_pins['repository'] == 'https://github.com/abenz1267/elephant'), "Validation failed: source_pins['repository'] == 'https://github.com/abenz1267/elephant'")
         source = inputs/'source'
         source.mkdir()
         git = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.file.allow=never',
@@ -106,11 +112,11 @@ def main():
         run('source-init', git+['init'], 30)
         run('source-fetch', git+['fetch', '--depth=1', '--no-tags', source_pins['repository'], source_pins['revision']], 300)
         run('source-checkout', git+['checkout', '--detach', 'FETCH_HEAD'], 30)
-        assert subprocess.check_output(git+['rev-parse', 'HEAD'], text=True).strip() == source_pins['revision']
+        require((subprocess.check_output(git+['rev-parse', 'HEAD'], text=True).strip() == source_pins['revision']), "Validation failed: subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip() == source_pins['revision']")
         modes = subprocess.check_output(git+['ls-tree', '-r', 'HEAD'], text=True).splitlines()
-        assert all(row.startswith(('100644 ', '100755 ')) for row in modes)
+        require((all(row.startswith(('100644 ', '100755 ')) for row in modes)), "Validation failed: all((row.startswith(('100644 ', '100755 ')) for row in modes))")
         for name in ('go.mod', 'go.sum'):
-            assert digest(source/name) == source_pins[name.replace('.', '_')+'_sha256']
+            require((digest(source/name) == source_pins[name.replace('.', '_')+'_sha256']), "Validation failed: digest(source / name) == source_pins[name.replace('.', '_') + '_sha256']")
         record['upstream_revision'] = source_pins['revision']
         auth = storage/'auth.json'
         auth.write_text('{"auths": {}}\n')
@@ -126,10 +132,10 @@ def main():
             base['image'], '/inputs/toolchain_guest.py'], 600)
         retain_tree(output/'toolchain-evidence', 'toolchain')
         installed = json.loads((evidence/'toolchain/result.json').read_text())
-        assert installed['passed'] and installed['all_base_packages_unchanged']
+        require((installed['passed'] and installed['all_base_packages_unchanged']), "Validation failed: installed['passed'] and installed['all_base_packages_unchanged']")
         compiler = subprocess.check_output(podman+['commit', 'symbi-elephant-compiler'], text=True, timeout=300).strip()
         match = re.fullmatch(r'(?:sha256:)?([a-f0-9]{64})', compiler)
-        assert match
+        require((match), 'Validation failed: match')
         compiler = 'sha256:'+match[1]
         record['compiler_image_id'] = compiler
         os.chown(output, 10001, 10001)
@@ -141,11 +147,11 @@ def main():
             completion = run(mode, command, 1500 if mode == 'download' else 5400, check=mode == 'download')
             retain_tree(output/(mode+'-evidence'), mode)
         built = json.loads((evidence/'compile/result.json').read_text())
-        assert built.get('compiled') and not built['os_qualified']
+        require((built.get('compiled') and not built['os_qualified']), "Validation failed: built.get('compiled') and (not built['os_qualified'])")
         binaries = {name: output/'binaries'/name for name in ('baseline', 'patched', 'desktopapplications', 'marker')}
-        assert set(built['binaries']) == set(binaries)
+        require((set(built['binaries']) == set(binaries)), "Validation failed: set(built['binaries']) == set(binaries)")
         for name, path in binaries.items():
-            assert path.is_file() and not path.is_symlink() and digest(path) == built['binaries'][name]
+            require((path.is_file() and not path.is_symlink() and digest(path) == built['binaries'][name]), "Validation failed: path.is_file() and (not path.is_symlink()) and (digest(path) == built['binaries'][name])")
         # Retain immutable bytes before acceptance so a failed probe does not force a rebuild.
         payload = root/'.cache/elephant-build-payload'
         payload.mkdir()
@@ -160,7 +166,7 @@ def main():
         (payload/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
         shutil.copyfile(payload/'manifest.json', evidence/'compiled-manifest.json')
         completion.check_returncode()
-        assert built['passed'] and built['module_locks_unchanged']
+        require((built['passed'] and built['module_locks_unchanged']), "Validation failed: built['passed'] and built['module_locks_unchanged']")
         record['upstream_tests_passed'] = True
         save()
         sys.path.insert(0, str(root/'image/launcher/probes'))

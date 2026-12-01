@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Discover and authenticate candidate build RPMs without installing any package."""
+
 import hashlib
 import json
 import os
@@ -10,6 +11,11 @@ import shutil
 import stat
 import subprocess
 import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def digest(path):
@@ -341,15 +347,15 @@ def main():
     require_fedora_family(platform.freedesktop_os_release())
     group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     limits = {name: (group / name).read_text().strip() for name in ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')}
-    assert limits == {'memory.max': '2147483648', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '128'}
+    require((limits == {'memory.max': '2147483648', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '128'}), "Validation failed: limits == {'memory.max': '2147483648', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '128'}")
     inputs, output = Path('/inputs'), Path('/output')
     trust = json.loads((inputs / 'fedora-package-trust.json').read_text())
     requirements = json.loads((inputs / 'build-requirements.json').read_text())
     headless = is_headless_selinux(requirements)
-    assert trust['release'] == platform.freedesktop_os_release()['VERSION_ID'] == '45'
-    assert trust['architecture'] == platform.machine() == 'x86_64'
+    require((trust['release'] == platform.freedesktop_os_release()['VERSION_ID'] == '45'), "Validation failed: trust['release'] == platform.freedesktop_os_release()['VERSION_ID'] == '45'")
+    require((trust['architecture'] == platform.machine() == 'x86_64'), "Validation failed: trust['architecture'] == platform.machine() == 'x86_64'")
     key = inputs / 'fedora-45-primary.asc'
-    assert digest(key) == trust['key']['sha256']
+    require((digest(key) == trust['key']['sha256']), "Validation failed: digest(key) == trust['key']['sha256']")
     evidence = output / 'evidence'
     evidence.mkdir()
     if headless:
@@ -400,7 +406,7 @@ def main():
         (output / name).mkdir(mode=0o700)
     gpg = run('public-key', ['gpg', '--homedir', str(output / 'gnupg'), '--batch', '--no-options',
                              '--with-colons', '--show-keys', str(key)])
-    assert [line.split(':')[9] for line in gpg.stdout.splitlines() if line.startswith('fpr:')] == [fingerprint]
+    require(([line.split(':')[9] for line in gpg.stdout.splitlines() if line.startswith('fpr:')] == [fingerprint]), "Validation failed: [line.split(':')[9] for line in gpg.stdout.splitlines() if line.startswith('fpr:')] == [fingerprint]")
     rpmkeys = ['rpmkeys', '--define', '_keyring fs', '--define', '_keyringpath /output/keyring',
                '--dbpath', '/output/rpmdb', '--define', '_pkgverify_level all']
     try:
@@ -435,7 +441,7 @@ def main():
             raise ValueError('Unexpected empty or excessive candidate package set')
         downloaded_nevras = []
         for index, package in enumerate(packages):
-            assert package.is_file() and not package.is_symlink()
+            require((package.is_file() and not package.is_symlink()), 'Validation failed: package.is_file() and (not package.is_symlink())')
             verified = run(f'rpm-{index:03}-signature', rpmkeys + ['--checksig', '--verbose', str(package)], check=False)
             require_verified_rpm(verified.returncode, verified.stdout, fingerprint)
             query_format = ('%{NAME}\t%{NEVRA}\t%{VENDOR}\t%{LICENSE}\n'
@@ -489,7 +495,7 @@ def main():
         empty = rpmkeys.copy()
         empty[empty.index('_keyringpath /output/keyring')] = '_keyringpath /output/empty-keyring'
         missing = run('missing-key-control', empty + ['--checksig', '--verbose', str(probe)], check=False)
-        assert missing.returncode != 0, 'An untrusted key must fail real RPM verification'
+        require((missing.returncode != 0), 'An untrusted key must fail real RPM verification')
         tampered = output / 'tampered.rpm'
         shutil.copyfile(probe, tampered)
         with tampered.open('r+b') as stream:
@@ -498,10 +504,10 @@ def main():
             stream.seek(-1, 1)
             stream.write(bytes([byte[0] ^ 1]))
         invalid = run('tampered-package-control', rpmkeys + ['--checksig', '--verbose', str(tampered)], check=False)
-        assert invalid.returncode != 0, 'Changed package bytes must fail real RPM verification'
+        require((invalid.returncode != 0), 'Changed package bytes must fail real RPM verification')
         tampered.unlink()
         after = sorted(run('installed-after', rpm_query).stdout.splitlines())
-        assert before == after, 'Discovery must not change installed packages'
+        require((before == after), 'Discovery must not change installed packages')
         if headless:
             if (canonical_rpm_inventory(after) !=
                     requirements['base']['rpm_inventory']
@@ -519,7 +525,7 @@ def main():
     finally:
         final = {name: (group / name).read_text().strip() for name in (*limits, 'memory.peak', 'memory.events', 'cpu.stat')}
         (evidence / 'cgroup-final.json').write_text(json.dumps(final, indent=2) + '\n')
-        assert all(final[name] == value for name, value in limits.items())
+        require((all(final[name] == value for name, value in limits.items())), 'Validation failed: all((final[name] == value for name, value in limits.items()))')
 
 
 if __name__ == '__main__':

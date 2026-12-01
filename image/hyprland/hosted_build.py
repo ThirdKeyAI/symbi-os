@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and probe Hyprland only on a disposable capped hosted runner."""
+
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,11 @@ import subprocess
 import sys
 
 from build_inputs import digest, require_current_requirements, unpack_rpms
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def main():
@@ -26,13 +32,13 @@ def main():
     evidence = root / '.cache/hyprland-build-evidence'
     evidence.mkdir(parents=True, exist_ok=True)
     process_group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
-    assert process_group.name == 'supervisor'
+    require((process_group.name == 'supervisor'), "Validation failed: process_group.name == 'supervisor'")
     group = process_group.parent
-    assert group.name.startswith('symbi-hyprland-build-') and group.name.endswith('.service')
-    assert not (group / 'cgroup.procs').read_text().strip()
+    require((group.name.startswith('symbi-hyprland-build-') and group.name.endswith('.service')), "Validation failed: group.name.startswith('symbi-hyprland-build-') and group.name.endswith('.service')")
+    require((not (group / 'cgroup.procs').read_text().strip()), "Validation failed: not (group / 'cgroup.procs').read_text().strip()")
     names = ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')
     limits = {name: (group / name).read_text().strip() for name in names}
-    assert limits == {'memory.max': '8589934592', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}
+    require((limits == {'memory.max': '8589934592', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}), "Validation failed: limits == {'memory.max': '8589934592', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '256'}")
     (evidence / 'cgroup-limits.json').write_text(json.dumps(limits, indent=2) + '\n')
     output = root / '.cache/hyprland-build-output'
     record = {'passed': False, 'os_qualified': False, 'commands': [], 'source_commit': os.environ['GITHUB_SHA'],
@@ -57,7 +63,7 @@ def main():
         base = pins['variants']['generic']
         lock = json.loads((root / 'image/hyprland/build-rpms.lock.json').read_text())
         require_current_requirements(lock, json.loads((root / 'image/hyprland/build-requirements.json').read_text()))
-        assert lock['base'] == base['image']
+        require((lock['base'] == base['image']), "Validation failed: lock['base'] == base['image']")
         record['base'] = base['image']
         cosign = bootstrap(root, evidence)
         signature = subprocess.check_output([str(cosign), 'verify', '--key', str(root / base['public_key']),
@@ -85,21 +91,21 @@ def main():
         sources = [{'name': 'Hyprland', 'url': 'https://github.com/hyprwm/Hyprland.git',
                     'rev': source_pins['hyprland_revision']}]
         for library in source_pins['libraries']:
-            assert library['owner'] == 'hyprwm' and library['name'] == library['repo']
-            assert re.fullmatch(r'[a-z][a-z0-9-]+', library['repo'])
+            require((library['owner'] == 'hyprwm' and library['name'] == library['repo']), "Validation failed: library['owner'] == 'hyprwm' and library['name'] == library['repo']")
+            require((re.fullmatch(r'[a-z][a-z0-9-]+', library['repo'])), "Validation failed: re.fullmatch('[a-z][a-z0-9-]+', library['repo'])")
             sources.append({'name': library['name'], 'url': f"https://github.com/hyprwm/{library['repo']}.git", 'rev': library['rev']})
         sources += [{'name': 'glaze', 'url': 'https://github.com/stephenberry/glaze.git', 'rev': source_pins['glaze']['revision']},
                     {'name': 'Hyprland/subprojects/udis86', 'url': 'https://github.com/canihavesomecoffee/udis86.git',
                      'rev': next(item['revision'] for item in source_pins['submodules'] if item['path'] == 'subprojects/udis86')}]
         for index, source in enumerate(sources):
-            assert re.fullmatch(r'[a-f0-9]{40}', source['rev'])
+            require((re.fullmatch(r'[a-f0-9]{40}', source['rev'])), "Validation failed: re.fullmatch('[a-f0-9]{40}', source['rev'])")
             destination = inputs / 'sources' / source['name']
             destination.mkdir(parents=True, exist_ok=True)
             git = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.file.allow=never', '-c', 'protocol.ext.allow=never', '-C', str(destination)]
             run(f'source-{index}-init', git + ['init'], 30)
             run(f'source-{index}-fetch', git + ['fetch', '--depth=1', '--no-tags', source['url'], source['rev']], 300)
             run(f'source-{index}-checkout', git + ['checkout', '--detach', 'FETCH_HEAD'], 60)
-            assert subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip() == source['rev']
+            require((subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip() == source['rev']), "Validation failed: subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip() == source['rev']")
         (inputs / 'source-revisions.json').write_text(json.dumps(sources, indent=2) + '\n')
         shutil.copyfile(inputs / 'source-revisions.json', evidence / 'source-revisions.json')
         output.mkdir()
@@ -121,7 +127,7 @@ def main():
         run('offline-build', build, 7200)
         committed = subprocess.check_output(podman + ['commit', 'symbi-hyprland-build'], text=True, timeout=300).strip()
         match = re.fullmatch(r'(?:sha256:)?([a-f0-9]{64})', committed)
-        assert match, 'Podman must return an immutable image identifier'
+        require((match), 'Podman must return an immutable image identifier')
         image_id = 'sha256:' + match[1]
         record['development_image_id'] = image_id
         payload = root / '.cache/hyprland-build-payload'
@@ -130,7 +136,7 @@ def main():
         run('archive-prefix', ['tar', '-C', str(payload), '-czf', str(payload / 'hyprland-prefix.tar.gz'), 'hyprland'], 180)
         record['payload_sha256'] = digest(payload / 'hyprland-prefix.tar.gz')
         compiled = json.loads((output / 'evidence/compile.json').read_text())
-        assert compiled['passed'] is True and compiled['os_qualified'] is False
+        require((compiled['passed'] is True and compiled['os_qualified'] is False), "Validation failed: compiled['passed'] is True and compiled['os_qualified'] is False")
         # Retain reusable build output even if a later acceptance gate fails.
         # This manifest never authorizes installation or publication of an OS.
         manifest = {'schema': 1, 'compiled': True, 'os_qualified': False,
@@ -154,7 +160,7 @@ def main():
                                   '--report', '/output/session-result.json']
         run('session-defaults-probe', session_probe, 120)
         session = json.loads((output / 'session-result.json').read_text())
-        assert session['passed'] is True and session['os_qualified'] is False
+        require((session['passed'] is True and session['os_qualified'] is False), "Validation failed: session['passed'] is True and session['os_qualified'] is False")
         # The RPM transaction belongs only to the throwaway compiler image.
         # Repeat the real probes against the authenticated, unchanged base,
         # mounting just our private prefix read-only. No Mesa or other system
@@ -168,15 +174,15 @@ def main():
             log_name = 'base-' + name + '-needed-libraries'
             run(log_name, base_probe + ['--entrypoint=/usr/bin/ldd', base['image'],
                                         '/usr/lib/symbi/hyprland/bin/' + name], 30)
-            assert 'not found' not in (evidence / (log_name + '.log')).read_text()
+            require(('not found' not in (evidence / (log_name + '.log')).read_text()), "Validation failed: 'not found' not in (evidence / (log_name + '.log')).read_text()")
         run('base-session-defaults-probe', base_probe + [
             '--entrypoint=/usr/bin/python3', base['image'], '/inputs/tests/qualify_session_defaults.py',
             '--hyprland', '/usr/lib/symbi/hyprland/bin/Hyprland', '--defaults', '/inputs/session-defaults',
             '--work-dir', '/output/bs', '--report', '/output/base-session-result.json'], 120)
         base_session = json.loads((output / 'base-session-result.json').read_text())
-        assert base_session['passed'] is True and base_session['os_qualified'] is False
-        assert base_session['hyprland_sha256'] == session['hyprland_sha256']
-        assert base_session['defaults_sha256'] == session['defaults_sha256']
+        require((base_session['passed'] is True and base_session['os_qualified'] is False), "Validation failed: base_session['passed'] is True and base_session['os_qualified'] is False")
+        require((base_session['hyprland_sha256'] == session['hyprland_sha256']), "Validation failed: base_session['hyprland_sha256'] == session['hyprland_sha256']")
+        require((base_session['defaults_sha256'] == session['defaults_sha256']), "Validation failed: base_session['defaults_sha256'] == session['defaults_sha256']")
         probe = podman + ['run', '--rm', '--read-only', '--user=10001:10001', '--cap-drop=ALL',
                           '--memory=2g', '--memory-swap=2g', '--cpus=1', '--pids-limit=64', *common,
                           '--entrypoint=/usr/bin/python3', image_id, '/inputs/tests/qualify_native_loading.py',
@@ -185,16 +191,16 @@ def main():
                           '--work-dir', '/output/n', '--report', '/output/native-result.json']
         run('native-loading-probe', probe, 180)
         native = json.loads((output / 'native-result.json').read_text())
-        assert native['passed'] is True and native['os_qualified'] is False
+        require((native['passed'] is True and native['os_qualified'] is False), "Validation failed: native['passed'] is True and native['os_qualified'] is False")
         run('base-native-loading-probe', base_probe + [
             '--entrypoint=/usr/bin/python3', base['image'], '/inputs/tests/qualify_native_loading.py',
             '--hyprland', '/usr/lib/symbi/hyprland/bin/Hyprland',
             '--hyprctl', '/usr/lib/symbi/hyprland/bin/hyprctl',
             '--work-dir', '/output/bn', '--report', '/output/base-native-result.json'], 180)
         base_native = json.loads((output / 'base-native-result.json').read_text())
-        assert base_native['passed'] is True and base_native['os_qualified'] is False
+        require((base_native['passed'] is True and base_native['os_qualified'] is False), "Validation failed: base_native['passed'] is True and base_native['os_qualified'] is False")
         for name in ('hyprland_sha256', 'hyprctl_sha256'):
-            assert base_native[name] == native[name]
+            require((base_native[name] == native[name]), 'Validation failed: base_native[name] == native[name]')
         record['selected_base_compatibility_passed'] = True
         record['base_package_inventory_sha256'] = digest(evidence / 'base-runtime-packages.log')
         record['passed'] = True
@@ -227,7 +233,7 @@ def main():
         save()
         final = {name: (group / name).read_text().strip() for name in (*names, 'memory.peak', 'memory.events', 'cpu.stat')}
         (evidence / 'cgroup-final.json').write_text(json.dumps(final, indent=2) + '\n')
-        assert all(final[name] == value for name, value in limits.items())
+        require((all(final[name] == value for name, value in limits.items())), 'Validation failed: all((final[name] == value for name, value in limits.items()))')
 
 
 if __name__ == '__main__':

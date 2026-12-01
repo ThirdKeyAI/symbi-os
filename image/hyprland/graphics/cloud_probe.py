@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run inside the disposable Fedora cloud guest and report over virtio serial."""
+
 import ctypes
 import fcntl
 import hashlib
@@ -12,6 +13,11 @@ import stat
 import subprocess
 import sys
 import time
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 class DrmVersion(ctypes.Structure):
@@ -86,7 +92,7 @@ def main():
     except Exception as error:
         record['failure'] = type(error).__name__ + ': ' + str(error)
     raw = (json.dumps(record, sort_keys=True) + '\n').encode()
-    assert len(raw) < 65536
+    require((len(raw) < 65536), 'Validation failed: len(raw) < 65536')
     # A dedicated output-only channel avoids scraping the boot console.
     channel = Path('/dev/virtio-ports/org.symbi.graphics')
     with channel.open('wb', buffering=0) as stream:

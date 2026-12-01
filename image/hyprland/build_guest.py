@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Install exact signed build RPMs offline, then drop root for compilation."""
+
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import subprocess
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def digest(path):
@@ -25,10 +31,10 @@ def main():
     group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     names = ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')
     limits = {name: (group / name).read_text().strip() for name in names}
-    assert limits == {'memory.max': '6442450944', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '128'}
+    require((limits == {'memory.max': '6442450944', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '128'}), "Validation failed: limits == {'memory.max': '6442450944', 'memory.swap.max': '0', 'cpu.max': '200000 100000', 'pids.max': '128'}")
     lock = json.loads((inputs / 'build-rpms.lock.json').read_text())
     key = inputs / 'fedora-45-primary.asc'
-    assert digest(key) == lock['key']['sha256']
+    require((digest(key) == lock['key']['sha256']), "Validation failed: digest(key) == lock['key']['sha256']")
     record = {'passed': False, 'os_qualified': False, 'limits': limits, 'commands': [],
               'scope': 'Disposable build stage only; its package transaction is not a product layer'}
 
@@ -58,15 +64,15 @@ def main():
         packages = []
         for index, row in enumerate(lock['packages']):
             name = row['filename']
-            assert Path(name).name == name and name.endswith('.rpm')
+            require((Path(name).name == name and name.endswith('.rpm')), "Validation failed: Path(name).name == name and name.endswith('.rpm')")
             path = inputs / 'packages/rpms' / name
-            assert not path.is_symlink() and path.stat().st_size == row['bytes'] and digest(path) == row['sha256']
+            require((not path.is_symlink() and path.stat().st_size == row['bytes'] and digest(path) == row['sha256']), "Validation failed: not path.is_symlink() and path.stat().st_size == row['bytes'] and (digest(path) == row['sha256'])")
             checked = run(f'rpm-{index:03}-signature', rpmkeys + ['--checksig', '--verbose', str(path)])
             require_verified_rpm(checked.returncode, checked.stdout, lock['key']['fingerprint'])
             packages.append(str(path))
         # This container has --network=none and no product output mount. DNF is
         # allowed to change its disposable build filesystem only.
-        assert not any((output / 'empty-repos').iterdir())
+        require((not any((output / 'empty-repos').iterdir())), "Validation failed: not any((output / 'empty-repos').iterdir())")
         run('offline-install', ['dnf5', '--assumeyes', '--disable-plugin=*',
                                 '--setopt=reposdir=/output/empty-repos', '--setopt=localpkg_gpgcheck=True',
                                 '--setopt=install_weak_deps=False', '--setopt=tsflags=nodocs',
@@ -79,7 +85,7 @@ def main():
         os.chown(prefix, 10001, 10001)
         (output / 'home').mkdir(mode=0o700)
         for path in [output, *output.rglob('*')]:
-            assert not path.is_symlink()
+            require((not path.is_symlink()), 'Validation failed: not path.is_symlink()')
             os.chown(path, 10001, 10001)
         command = ['runuser', '-u', 'symbi-build', '--', 'env', '-i',
                    'HOME=/output/home', 'PATH=/usr/lib/symbi/hyprland/bin:/usr/bin:/bin',

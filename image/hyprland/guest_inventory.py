@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read public package inputs inside the authenticated base, without networking."""
+
 import hashlib
 import json
 import os
@@ -9,6 +10,11 @@ import shutil
 import stat
 import subprocess
 import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def require_fedora_family(fields):
@@ -111,7 +117,7 @@ def main():
         raise SystemExit("Run inside the authenticated inventory container")
     group = Path("/sys/fs/cgroup") / Path(Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
     limits = {name: (group / name).read_text().strip() for name in ("memory.max", "memory.swap.max", "cpu.max", "pids.max")}
-    assert limits == {"memory.max": "536870912", "memory.swap.max": "0", "cpu.max": "50000 100000", "pids.max": "64"}, limits
+    require((limits == {"memory.max": "536870912", "memory.swap.max": "0", "cpu.max": "50000 100000", "pids.max": "64"}), limits)
     release = platform.freedesktop_os_release()
     require_fedora_family(release)
     owned = subprocess.check_output(["rpm", "-ql", "fedora-repos", "fedora-gpg-keys"], text=True).splitlines()
@@ -128,8 +134,8 @@ def main():
         if not path.is_file():
             continue
         data = path.read_bytes()
-        assert len(data) <= 262144, str(path)
-        assert b"PRIVATE KEY" not in data, str(path)
+        require((len(data) <= 262144), str(path))
+        require((b"PRIVATE KEY" not in data), str(path))
         files[str(path)] = {"sha256": hashlib.sha256(data).hexdigest(), "text": data.decode()}
     packages = subprocess.check_output(["rpm", "-qa", "--qf", "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n"], text=True)
     keys = subprocess.run(["rpm", "-q", "gpg-pubkey", "--qf", "%{NAME}-%{VERSION}-%{RELEASE}\n"], capture_output=True, text=True)

@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Inventory the authenticated Fedora base on a disposable hosted runner."""
+
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def require_subject(signatures, image):
@@ -49,14 +55,14 @@ def main():
     process_group = Path("/sys/fs/cgroup") / Path(Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
     # DelegateSubgroup keeps the supervising process out of the unit's internal
     # cgroup, so Podman's sibling container can receive domain controllers.
-    assert process_group.name == "supervisor"
+    require((process_group.name == "supervisor"), "Validation failed: process_group.name == 'supervisor'")
     cgroup = process_group.parent
-    assert cgroup.name.startswith("symbi-fedora-base-") and cgroup.name.endswith(".service")
-    assert not (cgroup / "cgroup.procs").read_text().strip()
+    require((cgroup.name.startswith("symbi-fedora-base-") and cgroup.name.endswith(".service")), "Validation failed: cgroup.name.startswith('symbi-fedora-base-') and cgroup.name.endswith('.service')")
+    require((not (cgroup / "cgroup.procs").read_text().strip()), "Validation failed: not (cgroup / 'cgroup.procs').read_text().strip()")
     names = ("memory.max", "memory.swap.max", "cpu.max", "pids.max")
     limits = {name: (cgroup / name).read_text().strip() for name in names}
     (evidence / "cgroup-limits.json").write_text(json.dumps(limits, indent=2) + "\n")
-    assert limits == {"memory.max": "2147483648", "memory.swap.max": "0", "cpu.max": "100000 100000", "pids.max": "256"}
+    require((limits == {"memory.max": "2147483648", "memory.swap.max": "0", "cpu.max": "100000 100000", "pids.max": "256"}), "Validation failed: limits == {'memory.max': '2147483648', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '256'}")
     try:
         pins = json.loads((root / "image/base-images.json").read_text())
         render(pins, "generic", root)  # Reuse digest and committed-key validation.
@@ -92,7 +98,7 @@ def main():
     finally:
         final = {name: (cgroup / name).read_text().strip() for name in (*names, "memory.peak", "memory.events", "cpu.stat")}
         (evidence / "cgroup-final.json").write_text(json.dumps(final, indent=2) + "\n")
-        assert all(final[name] == value for name, value in limits.items())
+        require((all(final[name] == value for name, value in limits.items())), 'Validation failed: all((final[name] == value for name, value in limits.items()))')
 
 
 if __name__ == "__main__":

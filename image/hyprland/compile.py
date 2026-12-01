@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile reviewed compositor sources without network or root privileges."""
+
 import hashlib
 import json
 import os
@@ -7,6 +8,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 PREFIX = Path('/usr/lib/symbi/hyprland')
@@ -40,14 +46,14 @@ def main():
 
     pin = json.loads((inputs / 'patch-inputs.json').read_text())
     patch = inputs / 'native-loading.patch'
-    assert hashlib.sha256(patch.read_bytes()).hexdigest() == pin['patch_sha256']
+    require((hashlib.sha256(patch.read_bytes()).hexdigest() == pin['patch_sha256']), "Validation failed: hashlib.sha256(patch.read_bytes()).hexdigest() == pin['patch_sha256']")
     hyprland = sources / 'Hyprland'
     for name, hashes in pin['files'].items():
-        assert hashlib.sha256((hyprland / name).read_bytes()).hexdigest() == hashes['source_sha256']
+        require((hashlib.sha256((hyprland / name).read_bytes()).hexdigest() == hashes['source_sha256']), "Validation failed: hashlib.sha256((hyprland / name).read_bytes()).hexdigest() == hashes['source_sha256']")
     run('apply-check', ['git', 'apply', '--check', str(patch)], hyprland, 30)
     run('apply-patch', ['git', 'apply', str(patch)], hyprland, 30)
     for name, hashes in pin['files'].items():
-        assert hashlib.sha256((hyprland / name).read_bytes()).hexdigest() == hashes['patched_sha256']
+        require((hashlib.sha256((hyprland / name).read_bytes()).hexdigest() == hashes['patched_sha256']), "Validation failed: hashlib.sha256((hyprland / name).read_bytes()).hexdigest() == hashes['patched_sha256']")
     common = ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX=' + str(PREFIX),
               '-DCMAKE_INSTALL_LIBDIR=lib', '-DCMAKE_INSTALL_RPATH=' + str(PREFIX / 'lib'),
               '-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON', '-DCMAKE_PREFIX_PATH=' + str(PREFIX),
@@ -67,12 +73,12 @@ def main():
             run(name + '-configure', ['cmake', '-S', str(source), '-B', str(build), *common, *options], timeout=300)
             run(name + '-build', ['cmake', '--build', str(build), '--parallel', '1'], timeout=5400)
             run(name + '-install', ['cmake', '--install', str(build)], timeout=300)
-        assert not (PREFIX / 'bin/hyprpm').exists()
+        require((not (PREFIX / 'bin/hyprpm').exists()), "Validation failed: not (PREFIX / 'bin/hyprpm').exists()")
         for name in ('Hyprland', 'hyprctl'):
             path = PREFIX / 'bin' / name
-            assert path.is_file() and not path.is_symlink()
+            require((path.is_file() and not path.is_symlink()), 'Validation failed: path.is_file() and (not path.is_symlink())')
             run(name + '-needed-libraries', ['ldd', str(path)], timeout=30)
-            assert 'not found' not in (evidence / (name + '-needed-libraries.log')).read_text()
+            require(('not found' not in (evidence / (name + '-needed-libraries.log')).read_text()), "Validation failed: 'not found' not in (evidence / (name + '-needed-libraries.log')).read_text()")
         record['passed'] = True
     finally:
         save()

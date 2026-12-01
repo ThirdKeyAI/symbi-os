@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Add only reviewed runtime libraries to the authenticated disposable base."""
+
 import hashlib
 import json
 import os
@@ -7,6 +8,11 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def digest(path):
@@ -32,11 +38,11 @@ def main():
     evidence.mkdir()
     group = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     limits = {name: (group / name).read_text().strip() for name in ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')}
-    assert limits == {'memory.max': '2147483648', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '128'}
+    require((limits == {'memory.max': '2147483648', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '128'}), "Validation failed: limits == {'memory.max': '2147483648', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '128'}")
     lock = json.loads((inputs / 'runtime-rpms.lock.json').read_text())
     prefix = json.loads((inputs / 'prefix-manifest.json').read_text())
     key = inputs / 'fedora-45-primary.asc'
-    assert digest(key) == lock['key']['sha256']
+    require((digest(key) == lock['key']['sha256']), "Validation failed: digest(key) == lock['key']['sha256']")
     record = {'passed': False, 'os_qualified': False, 'limits': limits, 'commands': [],
               'scope': 'Additive runtime packaging and library resolution; no boot or native-loading acceptance'}
 
@@ -67,15 +73,15 @@ def main():
         packages, expected = [], []
         for index, row in enumerate(lock['packages']):
             path = inputs / 'packages/rpms' / row['filename']
-            assert path.name == row['filename'] and path.is_file() and not path.is_symlink()
-            assert path.stat().st_size == row['bytes'] and digest(path) == row['sha256']
+            require((path.name == row['filename'] and path.is_file() and not path.is_symlink()), "Validation failed: path.name == row['filename'] and path.is_file() and (not path.is_symlink())")
+            require((path.stat().st_size == row['bytes'] and digest(path) == row['sha256']), "Validation failed: path.stat().st_size == row['bytes'] and digest(path) == row['sha256']")
             response = run(f'rpm-{index:03}-signature', rpmkeys + ['--checksig', '--verbose', str(path)])
             require_verified_rpm(response.returncode, response.stdout, lock['key']['fingerprint'])
             identities = run(f'rpm-{index:03}-identity', ['rpm', '-qp', '--qf', format_string, str(path)]).stdout.splitlines()
-            assert len(identities) == 1 and identities[0] not in before
+            require((len(identities) == 1 and identities[0] not in before), 'Validation failed: len(identities) == 1 and identities[0] not in before')
             expected += identities
             packages.append(str(path))
-        assert len(packages) == 3 and not any((output / 'empty-repos').iterdir())
+        require((len(packages) == 3 and not any((output / 'empty-repos').iterdir())), "Validation failed: len(packages) == 3 and (not any((output / 'empty-repos').iterdir()))")
         run('offline-runtime-install', ['dnf5', '--assumeyes', '--disable-plugin=*',
                                        '--setopt=reposdir=/output/empty-repos', '--setopt=localpkg_gpgcheck=True',
                                        '--setopt=install_weak_deps=False', '--setopt=tsflags=nodocs',
@@ -85,13 +91,13 @@ def main():
         record['added_packages'] = sorted(expected)
         record['all_base_packages_unchanged'] = True
         destination = Path('/usr/lib/symbi/hyprland')
-        assert not destination.exists() and not destination.is_symlink()
+        require((not destination.exists() and not destination.is_symlink()), 'Validation failed: not destination.exists() and (not destination.is_symlink())')
         shutil.copytree(inputs / 'prefix/hyprland', destination, symlinks=True)
         for name in ('Hyprland', 'hyprctl'):
             binary = destination / 'bin' / name
-            assert digest(binary) == prefix['binaries'][name]
+            require((digest(binary) == prefix['binaries'][name]), "Validation failed: digest(binary) == prefix['binaries'][name]")
             result = run(name + '-needed-libraries', ['ldd', str(binary)])
-            assert 'not found' not in result.stdout + result.stderr
+            require(('not found' not in result.stdout + result.stderr), "Validation failed: 'not found' not in result.stdout + result.stderr")
         record['binary_hashes'] = prefix['binaries']
         record['passed'] = True
     except Exception as error:

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Initialize hosted software GL, optionally booting the signed cloud test guest."""
+
 import hashlib
 import json
 import os
@@ -9,6 +10,11 @@ import shutil
 import socket
 import subprocess
 import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def main():
@@ -22,13 +28,13 @@ def main():
     root = Path.cwd()
     process = Path('/sys/fs/cgroup') / Path(Path('/proc/self/cgroup').read_text().strip().split('::', 1)[1]).relative_to('/')
     group = process.parent
-    assert process.name == 'supervisor' and group.name.startswith('symbi-graphics-') and group.name.endswith('.service')
-    assert not (group / 'cgroup.procs').read_text().strip()
+    require((process.name == 'supervisor' and group.name.startswith('symbi-graphics-') and group.name.endswith('.service')), "Validation failed: process.name == 'supervisor' and group.name.startswith('symbi-graphics-') and group.name.endswith('.service')")
+    require((not (group / 'cgroup.procs').read_text().strip()), "Validation failed: not (group / 'cgroup.procs').read_text().strip()")
     names = ('memory.max', 'memory.swap.max', 'cpu.max', 'pids.max')
     limits = {name: (group / name).read_text().strip() for name in names}
     expected = {'memory.max': '4294967296' if cloud_boot else '2147483648', 'memory.swap.max': '0',
                 'cpu.max': '200000 100000' if cloud_boot else '100000 100000', 'pids.max': '256'}
-    assert limits == expected
+    require((limits == expected), 'Validation failed: limits == expected')
     label = 'cloud' if cloud_boot else 'graphics'
     evidence = root / f'.cache/hyprland-{label}-evidence'
     storage = root / f'.cache/hyprland-{label}-storage'
@@ -37,17 +43,17 @@ def main():
     # Ubuntu 24.04's Podman limits runroot to 50 characters. Keep image layers
     # in the workspace, but use a fresh root-owned per-unit runtime directory.
     runroot = Path('/run') / group.name.removesuffix('.service')
-    assert len(os.fsencode(runroot)) <= 50
+    require((len(os.fsencode(runroot)) <= 50), 'Validation failed: len(os.fsencode(runroot)) <= 50')
     podman = ['podman', '--cgroup-manager=cgroupfs', '--root', str(storage / 'root'), '--runroot', str(runroot)]
 
     if arguments == ['--inside-xvfb']:
         # xvfb-run created a fresh cookie; it is never part of retained evidence.
         display = os.environ['DISPLAY']
-        assert re.fullmatch(r':[0-9]+', display)
+        require((re.fullmatch(r':[0-9]+', display)), "Validation failed: re.fullmatch(':[0-9]+', display)")
         x_socket = Path('/tmp/.X11-unix') / ('X' + display[1:])
-        assert x_socket.is_socket() and not x_socket.is_symlink()
+        require((x_socket.is_socket() and not x_socket.is_symlink()), 'Validation failed: x_socket.is_socket() and (not x_socket.is_symlink())')
         authority = Path(os.environ['XAUTHORITY'])
-        assert authority.is_file() and not authority.is_symlink() and authority.stat().st_size <= 4096
+        require((authority.is_file() and not authority.is_symlink() and authority.stat().st_size <= 4096), 'Validation failed: authority.is_file() and (not authority.is_symlink()) and (authority.stat().st_size <= 4096)')
         shutil.copyfile(authority, inputs / 'xauthority')
         os.chmod(inputs / 'xauthority', 0o600)
         os.chown(inputs / 'xauthority', 10001, 10001)
@@ -76,7 +82,7 @@ def main():
         # Use only the runner's existing display tools. No mutable package install.
         for name in ('Xvfb', 'xvfb-run', 'xauth'):
             tool = shutil.which(name)
-            assert tool, 'Runner lacks required display tool: ' + name
+            require((tool), 'Runner lacks required display tool: ' + name)
             with Path(tool).open('rb') as stream:
                 record.setdefault('host_tools', {})[name] = {'path': tool, 'sha256': hashlib.file_digest(stream, 'sha256').hexdigest()}
         record['host_tool_packages'] = subprocess.check_output(
@@ -121,7 +127,7 @@ def main():
                             str(Path(__file__).resolve()), *(['--boot-cloud'] if cloud_boot else []), '--inside-xvfb'],
                            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=2050 if cloud_boot else 180)
         guest = json.loads((output / 'result.json').read_text())
-        assert guest['passed'] and not guest['os_qualified'] and guest['guest_booted'] is cloud_boot
+        require((guest['passed'] and not guest['os_qualified'] and guest['guest_booted'] is cloud_boot), "Validation failed: guest['passed'] and (not guest['os_qualified']) and (guest['guest_booted'] is cloud_boot)")
         record['guest_booted'] = guest['guest_booted']
         record['passed'] = True
     except Exception as error:
@@ -148,7 +154,7 @@ def main():
         (inputs / 'xauthority').unlink(missing_ok=True)
         record['cgroup_final'] = {name: (group / name).read_text().strip()
                                   for name in (*names, 'memory.peak', 'memory.events', 'cpu.stat')}
-        assert all(record['cgroup_final'][name] == value for name, value in limits.items())
+        require((all(record['cgroup_final'][name] == value for name, value in limits.items())), "Validation failed: all((record['cgroup_final'][name] == value for name, value in limits.items()))")
         (evidence / 'result.json').write_text(json.dumps(record, indent=2) + '\n')
     if not record['passed']:
         raise RuntimeError('Graphics probe or evidence publication failed')
