@@ -100,9 +100,14 @@ The independent reconciliation, SHA-256
 is retained only at its canonical location under preflight run `46329031662`.
 Desktop run `46296722813` intentionally has no preflight-evidence alias;
 predecessor consumers resolve and authenticate the canonical report through
-`update-base.lock.json`. `preflight.lock.json` still names that older image, so
-it is deliberately stale for selected current run `46297906894`. Current-image
-preparation fails closed until a new exact preflight is reviewed and selected.
+`update-base.lock.json`. The separate `preflight.lock.json` now selects current
+image preflight run `46540377417` at controller commit
+`571b6881b6935c42b7c7d3f510d698d4db047f27`. It binds selected image run
+`46297906894`, artifact `15325470968`, and manifest digest
+`sha256:0284640c665dafa900c68caa5753d77acec8e526d8799db2691c1ecd19a6b578`.
+Current-image preparation accepts that exact binding. The preflight did not
+install or boot the image, and it leaves Landlock, containment, signature, OS
+and release qualification false.
 
 Historical prerequisite `45910498271` remains an archived regression fixture for
 the earlier `d436c6ee8a7ed159afa59db9bd82377ae8ea2389` generic image; it is not a
@@ -871,19 +876,18 @@ The installed-image inspection, retained preflight, guest expectation and host
 validator each require a complete launcher, bridge, controller, manifest,
 source-hash, SELinux-label and expanded-policy identity. Predecessor run
 `46296722813` has that complete retained identity. Selected current run
-`46297906894` has independently reviewed build evidence with matching
-controller and policy source hashes, but its installed complete identity has
-not yet passed an exact current-image preflight. The production host validator
-requires that fresh evidence and compares both complete identities before any
-predecessor artifact validation, unpacking, installation or guest update
-effect. The hosted signed update and rollback gate is therefore blocked. The
-older preflight establishes no update, rollback, OS or release claim.
+`46297906894` now has exact current-image preflight `46540377417`, including
+the complete installed controller identity and matching controller and policy
+source hashes. The production host validator compares both complete identities
+before any predecessor artifact validation, unpacking, installation or guest
+update effect. This prerequisite is satisfied; the hosted signed update and
+rollback gate has not yet run. Neither preflight establishes an update,
+rollback, OS or release claim.
 
-The recovery sequence now requires a new exact-head preflight for selected
-generic image run `46297906894`, followed by review and rotation of
-`preflight.lock.json`. Only then may the hosted update gate consume predecessor
-run `46296722813` and its canonical preflight `46329031662` for the signed
-switch, refusal, reboot and rollback attempt.
+The hosted update gate may now consume predecessor run `46296722813` and its
+canonical preflight `46329031662` together with selected current run
+`46297906894` and preflight `46540377417` for the signed switch, refusal,
+reboot and rollback attempt.
 
 The module adds no generic `unconfined_service_t` to `install_t` transition. A
 bounded complete query inventories every process `type_transition` from

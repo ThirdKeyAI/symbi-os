@@ -165,16 +165,18 @@ class DesktopImageInput(unittest.TestCase):
 
         preflight = json.loads((root/"image/atomic/preflight.lock.json").read_text())
         next_gate = summary["next_gate"]
-        self.assertEqual(preflight["preflight_run"], 46329031662)
+        self.assertEqual(preflight["preflight_run"], 46540377417)
         self.assertEqual(preflight["source_commit"],
-                         "ee42457a705d7bfcf0307d3a33efc7e75cf0635d")
+                         "571b6881b6935c42b7c7d3f510d698d4db047f27")
         reconciliation = json.loads((
             root/"docs/security/reports/P0-03-atomic-preflight"
             /f'{preflight["preflight_run"]}-reconciled.json').read_text())
-        self.assertNotEqual(reconciliation["image_binding"]["image_source_run"],
-                            selected["run_id"])
-        self.assertNotEqual(reconciliation["image_binding"]["image_artifact"],
-                            selected["artifact"])
+        self.assertEqual(reconciliation["image_binding"]["image_source_run"],
+                         selected["run_id"])
+        self.assertEqual(reconciliation["image_binding"]["image_artifact"],
+                         selected["artifact"])
+        # The retained image summary is immutable and records the predecessor
+        # preflight that was selected when this image was produced.
         self.assertEqual(next_gate["current_preflight_lock_run"],
                          46329031662)
         self.assertEqual(next_gate["current_preflight_lock_source_commit"],

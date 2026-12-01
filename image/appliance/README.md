@@ -7,12 +7,13 @@ release image, a security-qualified OS, or a safe place for real data or account
 The selected generic target is image run `46297906894` at
 `eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c`. Its retained preparation, package
 inventory, and reviewed image summary are in the repository. The combined image
-lock also preserves the NVIDIA entry. Atomic preflight run `46329031662` passed at
-exact controller head `ee42457a705d7bfcf0307d3a33efc7e75cf0635d`, but it
-authenticates predecessor image run `46296722813`. It intentionally does not match
-selected current image run `46297906894`, so the pre-download gate fails closed.
-A fresh exact preflight must be reviewed and selected before this manual workflow
-can run; hosted runtime evidence remains outstanding.
+lock also preserves the NVIDIA entry. Atomic preflight run `46540377417` passed at
+exact controller head `571b6881b6935c42b7c7d3f510d698d4db047f27` and
+authenticates selected current image run `46297906894`. The retained-preflight
+check now passes; runner capacity is still checked before any download, so this
+manual workflow may now be run manually. The preflight did not install or boot
+the image. Hosted appliance runtime, independent reboot, OS and release evidence
+remain outstanding.
 
 No downloadable appliance has passed validation yet. Hosted run `46167625881` at
 source commit `42db24b80ac04741fdced8dbce38e72ef45c7962` timed out while selecting the
@@ -389,12 +390,11 @@ clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM
 no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
 exercise physical NVIDIA hardware.
 
-The current strict preflight lock intentionally names predecessor preflight run
-`46329031662`. It does not match selected current image run `46297906894`, so the
-pre-download gate fails closed before capacity checking or download. Do not run the
-`HIGHLY EXPERIMENTAL interactive appliance` workflow until a fresh exact preflight
-for the selected image has been reviewed and selected. Ordinary pushes and pull
-requests never schedule it. A controller failure before the evidence
+The current strict preflight lock names current-image preflight run
+`46540377417`. It matches selected current image run `46297906894`; the
+retained-preflight check now passes, and runner capacity is still checked before
+any download. The `HIGHLY EXPERIMENTAL interactive appliance` workflow may now
+be run manually; ordinary pushes and pull requests never schedule it. A controller failure before the evidence
 upload can retain only a bounded all-false receipt and the systemd record after the
 wrapper validates both files. If the appliance controller produced the receipt, it
 contains a fixed stage, source commit/tree, local cleanup, exact cgroup
