@@ -125,6 +125,40 @@ uinput result is a device-absence check without a positive-controlled target.
 These results are recorded as `controller_escape_negatives_passed`. They do not
 exercise the shipping managed route and can never set `escape_suite_qualified`.
 
+The second-boot source now also prepares an installed `/usr/bin/symbi` route
+through the authenticated persistent supervisor, Moby and explicit `runsc`.
+Its controller inspects the exact inherited-plus-runtime environment, literal
+argv, ulimits, sole read-only broker channel and live broker file/socket
+inventory. The disposable child exercises inference and its MCP capability,
+replay and forged-`CallParams` identity boundaries. The escape attempt includes
+an exact bounded DNS TXT query observed by a positive-controlled host listener.
+Separate held workers exercise two independent cleanup causes. The cancellation
+case observes the live lease, sends `SIGTERM` to the runtime and requires that
+exact signal exit and empty supervisor capacity within 15 seconds of the signal
+and 35 seconds of launch. Its agent, budget and supervisor deadlines are all 60
+seconds; the record retains those inputs, their derived earliest alternative,
+and both launch-to-cleanup and signal-to-cleanup latency. The expiry case observes
+the live lease, synchronously stops the runtime with `SIGSTOP`, and requires the
+independent supervisor to remove the worker on its 10-second deadline while the
+agent and budget remain at 45 seconds and the runtime remains stopped; the
+controller resumes it only after cleanup. An image
+with a declared `VOLUME` must be rejected before provider use. All three paths
+require container absence, empty supervisor capacity and no durable lease.
+Provider credentials are checked against the live inspect value, argv,
+environment and broker scripts, then against retained output and state.
+
+This controller is not yet called by the real hosted second-boot transport, and
+the host validator therefore cannot consume a report from that flow. Reaching
+that validator requires a second offline boot after the candidate boot, a
+read-only runtime-source disk and reviewed fixture-source disk bound into that
+guest, authenticated transfer of the native fixture OCI, a bounded invocation
+of `containers.py`, retention of only its compact `qualification.json`, and a
+host-side call to `validate_native_qualification` against the original
+preflight bindings after the VM stops and cleanup completes. Its validated
+record is an observation only: `managed_route_qualified` and
+`escape_suite_qualified` stay false with their blockers present even when every
+prepared case passes.
+
 Only `qualification.json` is public evidence from this stage. It records exact
 case names, runtime observations, input and report hashes, and cleanup results.
 Raw driver reports, console logs and synthetic private controls remain in the
@@ -183,8 +217,9 @@ bytes while every qualification field remains false. The installed-image boot,
 six-profile native matrix, managed route, escape suite and review are still
 blockers; the controller fails before allocating its 60 GiB disk while either
 required OCI is unavailable. Its second-boot transport and invocation are also
-still unimplemented, as are the fixture producer output and shipping managed
-route.
+still unimplemented. The shipping managed-route controller is source-prepared
+but remains unreachable from that transport, so it cannot promote either narrow
+claim.
 
 ## Hosted Landlock execution
 

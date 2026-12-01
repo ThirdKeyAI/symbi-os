@@ -552,3 +552,154 @@ def run_container_preflight(root, source_commit, image_source_commit):
         raise
     finally:
         (evidence / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+def validate_native_qualification(root, result, preflight):
+    """Independently validate the compact report emitted by the second boot."""
+    from image.qualification.managed_route import (
+        ESCAPE_CASES, supervisor_protocol_identity, validate_managed_route_record)
+
+    root = Path(root)
+    fields = {
+        "schema", "card", "passed", "qualified", "container_qualified",
+        "os_qualified", "release_qualified", "signature_qualified",
+        "native_fixture_matrix_passed", "controller_escape_negatives_passed",
+        "managed_route_qualified", "escape_suite_qualified", "review_complete",
+        "remaining_blockers", "runtime_revision", "source_tree", "binary_sha256",
+        "fixture_source_revision", "fixture_source_tree",
+        "fixture_source_lock_sha256", "fixture_ref", "fixture_id", "runsc_sha256",
+        "image_ref", "deployment_sha256", "bootc_before_sha256",
+        "bootc_after_sha256", "runs", "escape_negatives", "managed_route", "scope",
+    }
+    require(isinstance(result, dict) and set(result) == fields
+            and result.get("schema") == 1 and result.get("card") == "P0-05"
+            and result.get("passed") is True
+            and result.get("native_fixture_matrix_passed") is True
+            and result.get("controller_escape_negatives_passed") is True
+            and result.get("managed_route_qualified") is False
+            and result.get("escape_suite_qualified") is False
+            and result.get("qualified") is False
+            and result.get("container_qualified") is False
+            and result.get("os_qualified") is False
+            and result.get("release_qualified") is False
+            and result.get("signature_qualified") is False
+            and result.get("review_complete") is False
+            and result.get("remaining_blockers") == [
+                "managed-route-evidence", "escape-suite-evidence", "required-review"]
+            and result.get("scope")
+            == "Native observations prepared; hosted transfer and independent review remain open",
+            "native container report claims or schema changed")
+
+    runtime = unique_json(root / "image/assembly/runtime-development.lock.json")
+    fixture = preflight.get("fixture_source") if isinstance(preflight, dict) else None
+    fixture_checkout = preflight.get("fixture_checkout") if isinstance(preflight, dict) else None
+    native = preflight.get("native_fixture_image") if isinstance(preflight, dict) else None
+    runsc = preflight.get("runsc") if isinstance(preflight, dict) else None
+    boot = preflight.get("container_boot") if isinstance(preflight, dict) else None
+    require(runtime.get("schema") == 1 and runtime.get("qualified") is False
+            and runtime.get("product_installation") is False
+            and isinstance(runtime.get("binaries"), dict)
+            and isinstance(fixture, dict) and isinstance(fixture_checkout, dict)
+            and fixture_checkout.get("revision") == fixture.get("revision")
+            and fixture_checkout.get("tree") == fixture.get("tree")
+            and fixture_checkout.get("drivers") == fixture.get("drivers")
+            and isinstance(native, dict)
+            and isinstance(native.get("image"), dict) and isinstance(runsc, dict)
+            and isinstance(boot, dict), "native report lacks its validated preflight bindings")
+    expected_fixture_ref = native["image"].get("repo_digest")
+    manifest_digest = boot.get("archive", {}).get("manifest_digest")
+    require(re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", expected_fixture_ref or "")
+            and re.fullmatch(r"sha256:[a-f0-9]{64}", manifest_digest or ""),
+            "native preflight image references are invalid")
+    expected_image_ref = "ghcr.io/thirdkeyai/symbiont-os@" + manifest_digest
+    require(result.get("runtime_revision") == runtime.get("source_revision")
+            == fixture.get("runtime_source_revision")
+            and result.get("binary_sha256") == runtime["binaries"]["symbi"]["sha256"]
+            and result.get("fixture_source_revision") == fixture.get("revision")
+            and result.get("fixture_source_tree") == fixture.get("tree")
+            and result.get("fixture_source_lock_sha256")
+            == preflight.get("fixture_source_lock_sha256")
+            and result.get("fixture_ref") == expected_fixture_ref
+            and result.get("fixture_id") == native["image"].get("generated_target_digest")
+            and result.get("runsc_sha256") == runsc.get("runsc_sha256")
+            and result.get("image_ref") == expected_image_ref,
+            "native report differs from the authenticated preflight inputs")
+    for name in ("runtime_revision", "source_tree", "fixture_source_revision",
+                 "fixture_source_tree"):
+        require(re.fullmatch(r"[a-f0-9]{40}", result.get(name, "")),
+                f"native report {name} is invalid")
+    for name in ("binary_sha256", "fixture_source_lock_sha256", "runsc_sha256",
+                 "deployment_sha256", "bootc_before_sha256", "bootc_after_sha256"):
+        require(re.fullmatch(r"[a-f0-9]{64}", result.get(name, "")),
+                f"native report {name} is invalid")
+    require(re.fullmatch(r"sha256:[a-f0-9]{64}", result.get("fixture_id", "")),
+            "native fixture image ID is invalid")
+    runtime_source = root / ".cache/runtime-source"
+    require(_git(runtime_source, "rev-parse", "HEAD") == result["runtime_revision"]
+            and _git(runtime_source, "rev-parse", "HEAD^{tree}") == result["source_tree"]
+            and not _git(runtime_source, "status", "--porcelain", "--untracked-files=all"),
+            "native runtime source checkout differs from the reported clean tree")
+
+    driver_order = ("test-filesystem-grants.py", "test-source-broker.py",
+                    "test-git-source.py")
+    expected_pairs = [(backend, driver) for backend in ("runc", "runsc")
+                      for driver in driver_order]
+    runs = result.get("runs")
+    require(isinstance(runs, list) and len(runs) == 6
+            and [(run.get("backend"), run.get("driver")) for run in runs
+                 if isinstance(run, dict)] == expected_pairs,
+            "native six-run fixture matrix changed")
+    supported = {
+        "test-filesystem-grants.py": (
+            "granted", "undeclared", "parser", "oversize", "existing", "symlink",
+            "nested", "descendant", "substitution"),
+        "test-source-broker.py": (
+            "read", "list", "grep", "traversal", "symlink", "hardlink",
+            "no_ceiling", "denied", "scratch"),
+        "test-git-source.py": (
+            "log", "staged", "diff", "status", "sha256", "snapshot", "denied",
+            "alternates", "pointer", "oversize", "extension", "capacity",
+            "prepare_crash", "crash"),
+    }
+    for run in runs:
+        backend, driver = run["backend"], run["driver"]
+        require(set(run) == {"backend", "driver", "passed", "cleanup_confirmed",
+                             "driver_sha256", "report_sha256", "observed_runtimes", "cases"}
+                and run["passed"] is True and run["cleanup_confirmed"] is True
+                and run["driver_sha256"] == fixture["drivers"][driver]
+                and re.fullmatch(r"[a-f0-9]{64}", run["report_sha256"])
+                and run["observed_runtimes"] == [backend]
+                and run["cases"] == list(supported[driver]),
+                "native fixture run evidence changed")
+    escapes = result.get("escape_negatives")
+    require(isinstance(escapes, dict) and set(escapes) == {"runc", "runsc"},
+            "native escape-negative backend set changed")
+    for value in escapes.values():
+        require(isinstance(value, dict)
+                and set(value) == {"passed", "cleanup_confirmed", "positive_controls",
+                                   "observer_effects", "cases", "report_sha256"}
+                and value["passed"] is True and value["cleanup_confirmed"] is True
+                and value["positive_controls"] is True
+                and value["observer_effects"] == {
+                    "tcp": False, "udp": False, "abstract": False, "pipewire": False}
+                and value["cases"] == list(ESCAPE_CASES)
+                and re.fullmatch(r"[a-f0-9]{64}", value["report_sha256"]),
+                "native escape-negative evidence changed")
+
+    managed = result["managed_route"]
+    claims = validate_managed_route_record(managed)
+    expected_protocol = supervisor_protocol_identity(root / ".cache/runtime-source")
+    require(claims == {"managed_route_observed": True, "escape_suite_observed": True}
+            and managed["binary_sha256"] == result["binary_sha256"]
+            and managed["supervisor_sha256"]
+            == runtime["binaries"]["symbi-sandbox-supervisor"]["sha256"]
+            and managed["supervisor_protocol"] == expected_protocol
+            and managed["fixture_script_sha256"]
+            == sha256(root / "image/qualification/managed_route_fixture.py")
+            and managed["base_image_id"] == result["fixture_id"]
+            and managed["runsc_sha256"] == result["runsc_sha256"],
+            "installed managed route evidence differs from reviewed inputs")
+    return {"passed": True, "managed_route_qualified": False,
+            "escape_suite_qualified": False, "review_complete": False,
+            "remaining_blockers": ["managed-route-evidence",
+                                   "escape-suite-evidence", "required-review"]}

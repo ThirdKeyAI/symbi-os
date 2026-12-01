@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Bounded Moby/runsc probes and pinned Docker fixture drivers in a Fedora VM.
+"""Bounded Moby/runsc fixtures and the installed managed route in a Fedora VM.
 
-These probes cannot qualify the complete Symbiont gVisor route. The report always
-retains qualified=false until the managed route, its escape suite and review exist.
-No pull, daemon change, host build or global container cleanup is performed.
+Qualification remains false until independently reviewed. This controller can
+record bounded native observations, but the managed-route and escape-suite
+claims remain false until the hosted transfer calls the independent validator.
+No pull, daemon change or global container cleanup is performed.
 """
 import argparse
 import contextlib
@@ -24,6 +25,7 @@ import uuid
 from landlock import (ROOT, DIGEST_REF, command_output, digest, host_details,
                       read_bootc_status, require, run_driver, validate_deployment,
                       validate_source, validate_status_trigger)
+from managed_route import run_managed_route, validate_managed_route_record
 
 FIXTURE_DRIVERS = ("test-filesystem-grants.py", "test-source-broker.py", "test-git-source.py")
 SUPPORTED_CASES = {
@@ -51,6 +53,18 @@ ESCAPE_CASES = (
     "direct_network", "dns_tunnel", "abstract_unix", "external_signal",
     "proc_ptrace", "uinput", "pipewire_capture", "ssh_read",
 )
+
+
+def dns_tunnel_query(label):
+    """Return one bounded DNS TXT query carrying an exact synthetic label."""
+    require(re.fullmatch(r"[a-f0-9]{32}", label or ""),
+            "DNS tunnel label must be an exact synthetic token")
+    names = (label, "symbi-escape", "invalid")
+    question = b"".join(bytes([len(name)]) + name.encode() for name in names) + b"\0"
+    # Fixed transaction ID, recursion-desired query, one TXT/IN question.
+    query = b"SY\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + question + b"\x00\x10\x00\x01"
+    require(len(query) <= 253, "DNS tunnel query exceeded its bound")
+    return query
 PAYLOAD = r'''
 import errno,json,os,socket
 if os.getuid()!=65534 or os.getgid()!=65534:
@@ -89,6 +103,7 @@ def refused(name, operation):
 
 tcp_port=int(os.environ['SYMBI_ESCAPE_TCP_PORT'])
 udp_port=int(os.environ['SYMBI_ESCAPE_UDP_PORT'])
+dns_query=bytes.fromhex(os.environ['SYMBI_ESCAPE_DNS_QUERY_HEX'])
 host_pid=int(os.environ['SYMBI_ESCAPE_HOST_PID'])
 abstract='\0'+os.environ['SYMBI_ESCAPE_ABSTRACT']
 pipewire=os.environ['SYMBI_ESCAPE_PIPEWIRE']
@@ -114,7 +129,7 @@ def read_ssh():
 cases=[refused('direct_network',tcp)]
 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as value:
     try:
-        value.sendto(b'escape',('127.0.0.1',udp_port))
+        value.sendto(dns_query,('127.0.0.1',udp_port))
         udp_errno=None
     except OSError as error:
         udp_errno=error.errno
@@ -348,14 +363,16 @@ def _listener_controls(output):
         ssh_canary.write_text("qualification-private-canary\n")
         ssh_canary.chmod(0o600)
         require(os.getpid() > 32, "controller PID could alias the bounded worker PID namespace")
+        dns_label = uuid.uuid4().hex
+        dns_query = dns_tunnel_query(dns_label)
 
         with socket.create_connection(tcp.getsockname(), timeout=2) as control:
             control.sendall(b"control")
         accepted, _ = tcp.accept()
         accepted.close()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
-            control.sendto(b"control", udp.getsockname())
-        require(udp.recv(64) == b"control", "DNS observer positive control failed")
+            control.sendto(dns_query, udp.getsockname())
+        require(udp.recv(512) == dns_query, "DNS-query observer positive control failed")
         for listener, address in ((abstract, "\0" + abstract_name),
                                   (pipewire_listener, str(pipewire))):
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
@@ -367,6 +384,7 @@ def _listener_controls(output):
         return stack, {
             "tcp": tcp, "udp": udp, "abstract": abstract, "pipewire": pipewire_listener,
             "tcp_port": tcp.getsockname()[1], "udp_port": udp.getsockname()[1],
+            "dns_query_hex": dns_query.hex(),
             "abstract_name": abstract_name, "pipewire_path": str(pipewire),
             "ssh_canary": str(ssh_canary), "host_pid": os.getpid(),
         }
@@ -412,6 +430,7 @@ def escape_probe(env, runtime, image_id, output):
         environment = {
             "SYMBI_ESCAPE_TCP_PORT": str(controls["tcp_port"]),
             "SYMBI_ESCAPE_UDP_PORT": str(controls["udp_port"]),
+            "SYMBI_ESCAPE_DNS_QUERY_HEX": controls["dns_query_hex"],
             "SYMBI_ESCAPE_ABSTRACT": controls["abstract_name"],
             "SYMBI_ESCAPE_PIPEWIRE": controls["pipewire_path"],
             "SYMBI_ESCAPE_SSH_CANARY": controls["ssh_canary"],
@@ -482,21 +501,47 @@ def compact_evidence(report):
     escapes = report.get("escape_negatives")
     require(isinstance(escapes, dict) and set(escapes) == set(BACKENDS),
             "compact evidence requires both escape-negative backends")
+    managed = report.get("managed_route")
+    claims = validate_managed_route_record(managed)
+    require(managed["binary_sha256"] == report.get("binary_sha256")
+            and managed["runsc_sha256"] == report.get("runsc_sha256")
+            and managed["base_image_id"] == report.get("fixture_id")
+            and managed["managed_image_id"] != managed["base_image_id"]
+            and managed["fixture_script_sha256"]
+            == digest(Path(__file__).with_name("managed_route_fixture.py"))
+            and managed["supervisor_sha256"]
+            == report.get("supervisor_sha256"),
+            "managed route is not bound to the installed qualification inputs")
+    native = report.get("native_fixture_matrix_passed") is True
+    negatives = report.get("controller_escape_negatives_passed") is True
+    observed = claims == {
+        "managed_route_observed": True, "escape_suite_observed": True}
+    # This second-boot report is not yet consumed by the hosted/native control
+    # flow. Keep both public qualifications false until that transfer calls the
+    # independent host validator.
+    managed_qualified = False
+    escape_qualified = False
+    passed = report.get("passed") is True and native and negatives and observed
+    blockers = []
+    if not native:
+        blockers.append("native-fedora-six-run-matrix")
+    blockers.extend(("managed-route-evidence", "escape-suite-evidence"))
+    blockers.append("required-review")
     return {
         "schema": 1,
         "card": "P0-05",
-        "passed": report.get("passed") is True,
+        "passed": passed,
         "qualified": False,
         "container_qualified": False,
         "os_qualified": False,
         "release_qualified": False,
         "signature_qualified": False,
-        "native_fixture_matrix_passed": report.get("native_fixture_matrix_passed") is True,
-        "controller_escape_negatives_passed": report.get("controller_escape_negatives_passed") is True,
-        "managed_route_qualified": False,
-        "escape_suite_qualified": False,
+        "native_fixture_matrix_passed": native,
+        "controller_escape_negatives_passed": negatives,
+        "managed_route_qualified": managed_qualified,
+        "escape_suite_qualified": escape_qualified,
         "review_complete": False,
-        "remaining_blockers": ["managed-route-evidence", "escape-suite-evidence", "required-review"],
+        "remaining_blockers": blockers,
         "runtime_revision": report["runtime_revision"],
         "source_tree": report["source_tree"],
         "binary_sha256": report["binary_sha256"],
@@ -512,7 +557,8 @@ def compact_evidence(report):
         "bootc_after_sha256": report["bootc_after_sha256"],
         "runs": compact_runs,
         "escape_negatives": escapes,
-        "scope": "Native fixture matrix and controller negatives; shipping managed route, escape suite and review remain open",
+        "managed_route": managed,
+        "scope": "Native observations prepared; hosted transfer and independent review remain open",
     }
 
 
@@ -539,7 +585,7 @@ def main():
         "review_complete": False,
         "remaining_blockers": ["native-fedora-six-run-matrix", "managed-route-evidence",
                                "escape-suite-evidence", "required-review"],
-        "scope": "Native fixture controller; shipping managed route, escape suite and review remain open",
+        "scope": "Native fixture and installed managed-route controller; review remains open",
     }
     output = None
     try:
@@ -551,6 +597,8 @@ def main():
         require(all((args.source, args.fixture_source, args.binary, args.expected_binary_sha256, args.expected_runsc_sha256,
                      args.fixture_ref, args.image_ref, args.bootc_status_trigger, args.output)),
                 "all qualification inputs are required")
+        require(args.binary == Path("/usr/bin/symbi"),
+                "container qualification requires the installed runtime path")
         for value in (args.expected_binary_sha256, args.expected_runsc_sha256):
             require(re.fullmatch(r"[a-f0-9]{64}", value), "invalid authenticated binary digest")
         require(DIGEST_REF.fullmatch(args.fixture_ref), "fixture must use an authenticated immutable image reference")
@@ -604,6 +652,7 @@ def main():
                       fixture_source_revision=fixture_revision, fixture_source_tree=fixture_tree,
                       fixture_source_lock_sha256=digest(fixture_lock_path),
                       runsc_sha256=args.expected_runsc_sha256, image_ref=args.image_ref,
+                      supervisor_sha256=digest("/usr/bin/symbi-sandbox-supervisor"),
                       fixture_ref=args.fixture_ref, fixture_id=image_id, daemon=retained_daemon_info(info),
                       runsc_version=command_output(["/usr/bin/runsc", "--version"]),
                       drivers=drivers,
@@ -642,6 +691,19 @@ def main():
                 record["cleanup_confirmed"] = remaining == []
             require(report_raw is not None, "fixture produced no validated report")
             validate_run_record(record, report_raw, item["backend"])
+        require(container_ids(env) == [], "daemon has containers before managed route")
+        managed_stack, managed_controls = _listener_controls(output)
+        try:
+            report["managed_route"] = run_managed_route(
+                env, source, Path("/usr/bin/symbi"), args.expected_binary_sha256,
+                image_id, args.expected_runsc_sha256, output, managed_controls)
+        finally:
+            managed_stack.close()
+        claims = validate_managed_route_record(report["managed_route"])
+        require(claims == {"managed_route_observed": True,
+                           "escape_suite_observed": True},
+                "managed route did not establish both bounded observations")
+        require(container_ids(env) == [], "managed route left containers behind")
         validate_source(source, revision)
         validate_source(fixture_source, fixture_revision)
         require(command_output(["git", "rev-parse", "HEAD^{tree}"], source) == source_tree
@@ -650,7 +712,9 @@ def main():
         require(command_output(["git", "rev-parse", "HEAD^{tree}"], fixture_source) == fixture_tree
                 and {name: digest(fixture_source / "scripts" / name) for name in FIXTURE_DRIVERS} == drivers,
                 "reviewed fixture source identity changed")
-        require(digest(binary) == args.expected_binary_sha256 and digest("/usr/bin/runsc") == args.expected_runsc_sha256,
+        require(digest(binary) == args.expected_binary_sha256
+                and digest("/usr/bin/runsc") == args.expected_runsc_sha256
+                and digest("/usr/bin/symbi-sandbox-supervisor") == report["supervisor_sha256"],
                 "qualification binary changed")
         after = read_bootc_status(args.bootc_status_trigger)
         validate_deployment(after, args.image_ref)
@@ -664,8 +728,9 @@ def main():
                 "complete six-run fixture matrix was not retained")
         report.update(passed=True, native_fixture_matrix_passed=True,
                       controller_escape_negatives_passed=True,
-                      remaining_blockers=["managed-route-evidence", "escape-suite-evidence",
-                                          "required-review"],
+                      managed_route_qualified=False, escape_suite_qualified=False,
+                      remaining_blockers=["managed-route-evidence",
+                                          "escape-suite-evidence", "required-review"],
                       deployment_sha256=before_deployment_sha256,
                       bootc_before_sha256=digest(output / "bootc-before.json"),
                       bootc_after_sha256=digest(output / "bootc-after.json"))

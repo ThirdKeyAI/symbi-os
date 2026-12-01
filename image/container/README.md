@@ -268,11 +268,11 @@ lease and container state after every run. Failure is retained; discard the VM
 after an uncertain creation/cleanup or timeout. No global Docker prune, daemon
 restart or host-policy change is performed.
 
-These are infrastructure probes and bounded tool-worker fixtures. The report
-keeps `qualified: false` even if all six runs pass. The reviewed drivers now have
+These six runs are infrastructure probes and bounded tool-worker fixtures. The
+report keeps `qualified: false` even if all six runs pass. The reviewed drivers now have
 an explicit gVisor selector and must observe runsc; the daemon default remains
-runc. This still does not exercise the shipping managed route, its broker socket
-transport or the OS escape suite.
+runc. Those six runs alone do not exercise the shipping managed route, its broker
+socket transport or the OS escape suite.
 
 The controller source now pairs each backend with a narrower observed-negative
 probe. It owns positive-control TCP, UDP, abstract Unix and filesystem Unix
@@ -455,10 +455,14 @@ and OOM state remain observable.
   `sandbox::docker::tests::e2e::` ignored tests explicitly with **one test thread**.
   Preserve the required synthetic ambient canary and cached-image binding. Do not
   compile the large runtime while a qualification VM runs on this workstation.
-- Add/qualify the actual shipping gVisor managed route with prepared-call tools,
-  broker socket interoperability, image-volume rejection, cancellation/revoke,
-  cleanup and the OS escape suite. Runtime changes and reusable runtime-driver
-  changes go upstream first; retain the updated source pin and report.
+- Execute and retain the source-prepared shipping gVisor managed-route controller
+  in the real native second boot, then pass its independent host validator. It
+  covers the prepared-call MCP capability, exact broker socket/argv/environment
+  boundary, image-volume rejection, signal-driven runtime cancellation,
+  signal-to-cleanup timing before every 60-second cancellation alternative,
+  supervisor expiry while the runtime is stopped, cleanup and the
+  controller-observed escape suite. Keep both narrow claims false until that
+  hosted transport and validation are wired.
 - Retain engine/RPM/runsc/fixture/binary/OS digests, policy and namespace settings,
   complete case results and cleanup evidence for **both** tiers. Attach the report
   to the scoped upstream controls; do not infer gVisor success from Docker success.
