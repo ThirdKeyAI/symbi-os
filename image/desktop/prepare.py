@@ -246,7 +246,7 @@ def main():
             raise ValueError('Expected six runtime and 24 distinct desktop tool packages')
         if media_ready:
             record['media_packages']['shared_desktop_packages'] = \
-                require_media_desktop_overlap(media_lock['closure']['packages'], packages)
+                require_media_desktop_overlap(media_lock['closure']['packages'], tool_packages)
         record['desktop_tools'] = {
             'development_image_included': True,
             'packages_selected': False,

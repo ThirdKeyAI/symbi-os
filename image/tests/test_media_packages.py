@@ -1275,6 +1275,15 @@ else:
 
     def test_desktop_pipeline_stages_and_runs_media_only_after_the_gate_opens(self):
         prepare = (ROOT / "image/desktop/prepare.py").read_text()
+        overlap_calls = [
+            node for node in ast.walk(ast.parse(prepare))
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "require_media_desktop_overlap")
+        ]
+        self.assertEqual(len(overlap_calls), 1)
+        self.assertEqual(len(overlap_calls[0].args), 2)
+        self.assertIsInstance(overlap_calls[0].args[1], ast.Name)
+        self.assertEqual(overlap_calls[0].args[1].id, "tool_packages")
         recipe = (ROOT / "image/desktop/recipe.py").read_text()
         build = (ROOT / "image/desktop/build.py").read_text()
         workflow = (ROOT / ".github/workflows/desktop-image.yml").read_text()
