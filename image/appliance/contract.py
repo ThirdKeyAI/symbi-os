@@ -325,7 +325,7 @@ def user_launch_arguments(filename=ARTIFACT_NAME):
         "qemu-system-x86_64", "-machine", "q35", "-accel", "kvm", "-cpu", "host",
         "-m", "4096M", "-smp", "4", "-nodefaults", "-no-user-config", "-net", "none",
         "-drive", f"file={filename},format=qcow2,if=virtio",
-        *interactive_devices(), "-display", "gtk,gl=off",
+        *interactive_devices(), "-display", "gtk,gl=off,grab-on-hover=on",
     ]
 
 

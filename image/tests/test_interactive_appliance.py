@@ -1474,7 +1474,7 @@ class InteractiveApplianceContract(unittest.TestCase):
             self.assertIn("-net none", joined)
             self.assertNotIn("-nic ", joined)
             self.assertNotIn("user,", joined)
-        self.assertIn("gtk,gl=off", user_launch_arguments())
+        self.assertIn("gtk,gl=off,grab-on-hover=on", user_launch_arguments())
 
     def test_both_hosted_boots_use_reviewed_tcg_topology(self):
         for command in (provision_qemu_arguments(), reboot_qemu_arguments()):
