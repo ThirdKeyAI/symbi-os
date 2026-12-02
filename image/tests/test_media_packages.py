@@ -22,6 +22,8 @@ import zipfile
 from image.desktop_packages.media_contract import (
     FEDORA,
     FUSION,
+    MEDIA_PROMOTED_ARTIFACT_NAME,
+    MEDIA_RECOVERY_SOURCE,
     MAX_MEDIA_ARCHIVE_OVERHEAD_BYTES,
     MAX_MEDIA_ARTIFACT_BYTES,
     MAX_MEDIA_EXPANDED_BYTES,
@@ -34,6 +36,11 @@ from image.desktop_packages.media_contract import (
     require_media_image_binding,
     require_media_lock,
     require_source_release_match,
+)
+from image.desktop_packages.media_closure_recovery import (
+    EXPECTED_STEPS,
+    recover,
+    require_recovery_producer_metadata,
 )
 from image.desktop_packages.media_closure import (
     PinnedPublicHTTPSHandler,
@@ -67,6 +74,62 @@ from image.desktop_packages.media_playback import (
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def recovery_api_fixtures(selected):
+    def artifact(evidence=False):
+        prefix = "evidence_" if evidence else "artifact_"
+        return {
+            "id": (selected[prefix + "artifact_id"] if evidence
+                   else selected["artifact_id"]),
+            "name": ("media-closure-evidence" if evidence
+                     else selected["artifact_name"]),
+            "size_in_bytes": (selected[prefix + "artifact_bytes"] if evidence
+                              else selected["artifact_bytes"]),
+            "digest": "sha256:" + (selected[prefix + "artifact_sha256"] if evidence
+                                    else selected["artifact_sha256"]),
+            "expired": False,
+            "created_at": (selected[prefix + "artifact_created_at"] if evidence
+                           else selected["artifact_created_at"]),
+            "expires_at": (selected[prefix + "artifact_expires_at"] if evidence
+                           else selected["artifact_expires_at"]),
+            "workflow_run": {
+                "id": selected["run_id"],
+                "head_sha": selected["head_sha"],
+                "repository_id": 1472078858,
+                "head_repository_id": 1472078858,
+                "head_branch": "card/P0-integration-next",
+            },
+        }
+
+    run = {
+        "id": selected["run_id"],
+        "run_attempt": 1,
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "failure",
+        "head_sha": selected["head_sha"],
+        "head_branch": "card/P0-integration-next",
+        "path": ".github/workflows/media-closure.yml",
+        "workflow_id": 433486442,
+        "repository": {"id": 1472078858, "full_name": "ThirdKeyAI/symbi-os"},
+    }
+    jobs = {
+        "total_count": 1,
+        "jobs": [{
+            "id": selected["job_id"],
+            "run_id": selected["run_id"],
+            "run_attempt": 1,
+            "head_sha": selected["head_sha"],
+            "name": "produce",
+            "status": "completed",
+            "conclusion": "failure",
+            "steps": [{"number": number, "name": name, "status": "completed",
+                       "conclusion": conclusion}
+                      for number, name, conclusion in EXPECTED_STEPS],
+        }],
+    }
+    return artifact(), artifact(True), run, jobs
 
 
 class MediaPackageLock(unittest.TestCase):
@@ -122,6 +185,7 @@ class MediaPackageLock(unittest.TestCase):
             "id": artifact["id"],
             "name": artifact["name"],
             "size_in_bytes": artifact["bytes"],
+            "digest": "sha256:" + artifact["sha256"],
             "expired": False,
             "workflow_run": {
                 "id": artifact["producer"]["run_id"],
@@ -358,6 +422,7 @@ class MediaPackageLock(unittest.TestCase):
         for target, field, value in (
                 ("artifact", "name", "other"),
                 ("artifact", "size_in_bytes", 99),
+                ("artifact", "digest", "sha256:" + "0" * 64),
                 ("artifact", "expired", True),
                 ("run", "path", ".github/workflows/other.yml"),
                 ("run", "head_sha", "d" * 40),
@@ -389,6 +454,27 @@ class MediaPackageLock(unittest.TestCase):
             else: artifact["resolution_base"] = bad["target_bases"]["nvidia"]
             with self.subTest(change=change), self.assertRaises(ValueError):
                 require_media_lock(bad, ROOT, self.pins, self.trust, require_ready=True)
+
+    def test_promoted_artifact_contract_binds_the_exact_recovery_lineage(self):
+        lock = self.ready_fixture()
+        artifact = lock["closure"]["artifact"]
+        artifact["name"] = MEDIA_PROMOTED_ARTIFACT_NAME
+        artifact["producer"]["recovered_from"] = {
+            "run_id": MEDIA_RECOVERY_SOURCE["run_id"],
+            "head_sha": MEDIA_RECOVERY_SOURCE["head_sha"],
+            "artifact_id": MEDIA_RECOVERY_SOURCE["artifact_id"],
+            "artifact_sha256": MEDIA_RECOVERY_SOURCE["artifact_sha256"],
+        }
+        require_media_lock(lock, ROOT, self.pins, self.trust, require_ready=True)
+        for field, value in (
+                ("run_id", MEDIA_RECOVERY_SOURCE["run_id"] + 1),
+                ("head_sha", "0" * 40),
+                ("artifact_id", MEDIA_RECOVERY_SOURCE["artifact_id"] + 1),
+                ("artifact_sha256", "0" * 64)):
+            changed = copy.deepcopy(lock)
+            changed["closure"]["artifact"]["producer"]["recovered_from"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                require_media_lock(changed, ROOT, self.pins, self.trust, require_ready=True)
 
     def test_media_only_producer_request_and_manifest_preserve_closed_claims(self):
         request = self.producer_request_fixture()
@@ -672,7 +758,8 @@ else:
                              HOSTED_SERVICE_TIMEOUT_SECONDS)
         self.assertEqual(HOSTED_SERVICE_TIMEOUT_SECONDS, 95 * 60)
         workflow = (ROOT / ".github/workflows/media-closure.yml").read_text()
-        deadlines = [int(value) for value in re.findall(r"timeout-minutes: (\d+)", workflow)]
+        producer = workflow.split("\n  recover:\n", 1)[0]
+        deadlines = [int(value) for value in re.findall(r"timeout-minutes: (\d+)", producer)]
         self.assertEqual(deadlines, [130, 3, 98, 12, 2, 5])
         self.assertEqual(sum(deadlines[1:]), 120)
         self.assertEqual(deadlines[0] - sum(deadlines[1:]), 10)
@@ -694,6 +781,159 @@ else:
         self.assertIn('package_transaction_attempted": False', guest)
         self.assertIn('"guest_inventory.py": "image/hyprland/guest_inventory.py"', hosted)
         self.assertIn("require_media_lock(lock, root, pins, trust)", hosted)
+
+    def test_recovery_pins_the_only_post_upload_failure_and_keeps_claims_closed(self):
+        selected = MEDIA_RECOVERY_SOURCE
+        source, evidence, run, jobs = recovery_api_fixtures(selected)
+        require_recovery_producer_metadata(source, evidence, run, jobs)
+        mutations = []
+        changed = copy.deepcopy(source); changed["digest"] = "sha256:" + "0" * 64
+        mutations.append((changed, evidence, run, jobs))
+        changed = copy.deepcopy(evidence); changed["expired"] = True
+        mutations.append((source, changed, run, jobs))
+        changed = copy.deepcopy(run); changed["conclusion"] = "success"
+        mutations.append((source, evidence, changed, jobs))
+        for step in (3, 4, 5):
+            changed = copy.deepcopy(jobs)
+            changed["jobs"][0]["steps"][step - 1]["conclusion"] = "success" if step == 5 else "failure"
+            mutations.append((source, evidence, run, changed))
+        for source_row, evidence_row, run_row, jobs_row in mutations:
+            with self.assertRaises(ValueError):
+                require_recovery_producer_metadata(
+                    source_row, evidence_row, run_row, jobs_row)
+        workflow = (ROOT / ".github/workflows/media-closure.yml").read_text()
+        recovery = (ROOT / "image/desktop_packages/media_closure_recovery.py").read_text()
+        self.assertIn("recover-pinned-artifact", workflow)
+        self.assertIn(str(selected["artifact_id"]), workflow)
+        self.assertIn("media-rpms-fedora-45-x86_64-recovered-46776877070", workflow)
+        self.assertGreaterEqual(workflow.count('digest = "sha256:" + digest'), 2)
+        self.assertIn("unpack_media_bundle", recovery)
+        self.assertIn('"packages_selected": False', recovery)
+        self.assertIn('"security_qualified": False', recovery)
+        self.assertIn('"os_qualified": False', recovery)
+        self.assertIn('"release_qualified": False', recovery)
+
+    def test_synthetic_recovery_checks_hashes_evidence_ready_lock_and_symlink_paths(self):
+        request = self.producer_request_fixture()
+        manifest = self.producer_manifest_fixture(request)
+        manifest_raw = (json.dumps(manifest, indent=2) + "\n").encode()
+        selected = copy.deepcopy(MEDIA_RECOVERY_SOURCE)
+        selected.update({
+            "run_id": 101,
+            "job_id": 102,
+            "head_sha": "a" * 40,
+            "artifact_id": 103,
+            "artifact_created_at": "2026-01-01T00:00:00Z",
+            "artifact_expires_at": "2026-01-15T00:00:00Z",
+            "evidence_artifact_id": 104,
+            "evidence_artifact_created_at": "2026-01-01T00:00:01Z",
+            "evidence_artifact_expires_at": "2026-01-15T00:00:01Z",
+            "source_lock_sha256": hashlib.sha256(
+                (ROOT / "image/desktop_packages/media-rpms.lock.json").read_bytes()).hexdigest(),
+            "manifest_sha256": hashlib.sha256(manifest_raw).hexdigest(),
+            "expanded_payload_bytes": len(manifest_raw),
+        })
+
+        def evidence_rows(passed=True):
+            host = {
+                "schema": 1,
+                "passed": passed,
+                "packages_selected": False,
+                "security_qualified": False,
+                "os_qualified": False,
+                "source_commit": selected["head_sha"],
+                "packages": len(manifest["packages"]),
+                "source_packages": len(manifest["source_packages"]),
+                "manifest_sha256": selected["manifest_sha256"],
+                "expanded_payload_bytes": selected["expanded_payload_bytes"],
+                "container_absent": True,
+                "image_removed": True,
+                "private_storage_removed": True,
+                "staged_inputs_removed": True,
+                "cgroup_final": {"memory.events": "oom 0\noom_kill 0\n"},
+            }
+            guest = {
+                "schema": 1,
+                "passed": True,
+                "package_transaction_attempted": False,
+                "installed_packages_unchanged": True,
+                "packages_selected": False,
+                "security_qualified": False,
+                "os_qualified": False,
+                "packages": len(manifest["packages"]),
+                "source_packages": len(manifest["source_packages"]),
+                "manifest_sha256": selected["manifest_sha256"],
+            }
+            return host, guest
+
+        def write_evidence(path, passed=True):
+            host, guest = evidence_rows(passed)
+            with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as bundle:
+                bundle.writestr("result.json", json.dumps(host))
+                bundle.writestr("guest/result.json", json.dumps(guest))
+                bundle.writestr("manifest.json", manifest_raw)
+
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            archive = temporary / "media.zip"
+            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
+                bundle.writestr("manifest.json", manifest_raw)
+            evidence_archive = temporary / "evidence.zip"
+            write_evidence(evidence_archive)
+            selected.update({
+                "artifact_bytes": archive.stat().st_size,
+                "artifact_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                "evidence_artifact_bytes": evidence_archive.stat().st_size,
+                "evidence_artifact_sha256": hashlib.sha256(
+                    evidence_archive.read_bytes()).hexdigest(),
+            })
+            archive_raw = archive.read_bytes()
+            artifact, evidence, run, jobs = recovery_api_fixtures(selected)
+
+            def unpack(_archive, ready, root, pins, trust, destination):
+                self.assertTrue(require_media_lock(
+                    ready, root, pins, trust, require_ready=True))
+                destination.mkdir()
+                (destination / "manifest.json").write_bytes(manifest_raw)
+                return manifest
+
+            with mock.patch.dict(MEDIA_RECOVERY_SOURCE, selected, clear=True), \
+                    mock.patch("image.desktop_packages.media_closure_recovery.unpack_media_bundle",
+                               side_effect=unpack) as unpacked:
+                ready = recover(
+                    ROOT, archive, evidence_archive, artifact, evidence, run, jobs,
+                    temporary / "output", temporary / "recovery-evidence")
+                self.assertTrue(ready["install_ready"])
+                self.assertEqual(ready["closure"]["packages"], manifest["packages"])
+                unpacked.assert_called_once()
+
+                link = temporary / "linked-media.zip"
+                link.symlink_to(archive)
+                with self.assertRaises(ValueError):
+                    recover(ROOT, link, evidence_archive, artifact, evidence, run, jobs,
+                            temporary / "linked-output", temporary / "linked-evidence")
+
+                with archive.open("ab") as stream:
+                    stream.write(b"tamper")
+                with self.assertRaises(ValueError):
+                    recover(ROOT, archive, evidence_archive, artifact, evidence, run, jobs,
+                            temporary / "tampered-output", temporary / "tampered-evidence")
+                archive.write_bytes(archive_raw)
+
+            bad_evidence = temporary / "bad-evidence.zip"
+            write_evidence(bad_evidence, passed=False)
+            changed = copy.deepcopy(selected)
+            changed["evidence_artifact_bytes"] = bad_evidence.stat().st_size
+            changed["evidence_artifact_sha256"] = hashlib.sha256(
+                bad_evidence.read_bytes()).hexdigest()
+            bad_artifact, bad_metadata, bad_run, bad_jobs = recovery_api_fixtures(changed)
+            with mock.patch.dict(MEDIA_RECOVERY_SOURCE, changed, clear=True), \
+                    mock.patch("image.desktop_packages.media_closure_recovery.unpack_media_bundle",
+                               side_effect=AssertionError("invalid evidence reached unpack")):
+                with self.assertRaises(ValueError):
+                    recover(ROOT, temporary / "media.zip", bad_evidence,
+                            bad_artifact, bad_metadata, bad_run, bad_jobs,
+                            temporary / "bad-output", temporary / "bad-recovery-evidence")
 
     def test_exact_source_rpms_must_match_binary_headers_and_signers(self):
         roots = self.lock["root_packages"]

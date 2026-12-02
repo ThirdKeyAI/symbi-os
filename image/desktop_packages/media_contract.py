@@ -28,8 +28,28 @@ HASH = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 RPM_TOKEN = re.compile(r"[A-Za-z0-9+_.~^-]+")
 MEDIA_ARTIFACT_NAME = "media-rpms-fedora-45-x86_64"
+MEDIA_PROMOTED_ARTIFACT_NAME = "media-rpms-fedora-45-x86_64-recovered-46776877070"
 MEDIA_ARTIFACT_REPOSITORY = "ThirdKeyAI/symbi-os"
 MEDIA_ARTIFACT_WORKFLOW = ".github/workflows/media-closure.yml"
+MEDIA_RECOVERY_SOURCE = {
+    "run_id": 46776877070,
+    "job_id": 143104573188,
+    "head_sha": "76197c94af016aa0fe2b672afc99a4650446a3f0",
+    "artifact_id": 15555122261,
+    "artifact_name": MEDIA_ARTIFACT_NAME,
+    "artifact_bytes": 20473876,
+    "artifact_sha256": "62ddf3ad561941b49012c7a2b990c19006fedcdd23af9b053d1dab1736c9470a",
+    "artifact_created_at": "2026-12-02T00:16:18Z",
+    "artifact_expires_at": "2026-12-16T00:16:17Z",
+    "evidence_artifact_id": 15554597872,
+    "evidence_artifact_bytes": 82269,
+    "evidence_artifact_sha256": "bf70c7243b28d4adb80c9bbe99e113e417497b3e6845f652a3988c43c4aa51b9",
+    "evidence_artifact_created_at": "2026-12-02T00:16:19Z",
+    "evidence_artifact_expires_at": "2026-12-16T00:16:18Z",
+    "source_lock_sha256": "e0b2ba038649fcf85c42a040d2595592a0c4e5d05e864cd774e334ac61d345da",
+    "manifest_sha256": "47339ad2d01d2cb97950cf3ef9d1d3ac58e402519abfd99fd677af24a704e4e6",
+    "expanded_payload_bytes": 20471184,
+}
 MAX_MEDIA_ARTIFACT_BYTES = 2 * 1024**3
 # upload-artifact stores the files in a ZIP. Keep a fixed margin for ZIP records,
 # uncompressed-deflate framing and filenames so its retained archive remains
@@ -169,20 +189,31 @@ def _require_artifact(value, resolution_base):
                 "id", "name", "producer", "resolution_base", "bytes", "sha256",
                 "manifest_sha256"}
             or type(value["id"]) is not int or value["id"] <= 0
-            or value["name"] != MEDIA_ARTIFACT_NAME
+            or value["name"] not in (MEDIA_ARTIFACT_NAME, MEDIA_PROMOTED_ARTIFACT_NAME)
             or value["resolution_base"] != resolution_base
             or type(value["bytes"]) is not int
             or not 0 < value["bytes"] <= MAX_MEDIA_ARTIFACT_BYTES
             or not HASH.fullmatch(value["sha256"]) or not HASH.fullmatch(value["manifest_sha256"])):
         raise ValueError("Invalid media-only hosted artifact binding")
     producer = value["producer"]
+    base_fields = {"repository", "workflow", "run_id", "head_sha"}
+    expected_fields = (base_fields if value["name"] == MEDIA_ARTIFACT_NAME
+                       else base_fields | {"recovered_from"})
     if (not isinstance(producer, dict)
-            or set(producer) != {"repository", "workflow", "run_id", "head_sha"}
+            or set(producer) != expected_fields
             or producer["repository"] != MEDIA_ARTIFACT_REPOSITORY
             or producer["workflow"] != MEDIA_ARTIFACT_WORKFLOW
             or type(producer["run_id"]) is not int or producer["run_id"] <= 0
             or not COMMIT.fullmatch(producer["head_sha"])):
         raise ValueError("Invalid media-only artifact producer binding")
+    if (value["name"] == MEDIA_PROMOTED_ARTIFACT_NAME
+            and producer["recovered_from"] != {
+                "run_id": MEDIA_RECOVERY_SOURCE["run_id"],
+                "head_sha": MEDIA_RECOVERY_SOURCE["head_sha"],
+                "artifact_id": MEDIA_RECOVERY_SOURCE["artifact_id"],
+                "artifact_sha256": MEDIA_RECOVERY_SOURCE["artifact_sha256"],
+            }):
+        raise ValueError("Invalid promoted media artifact lineage")
 
 
 def require_media_artifact_metadata(lock, artifact_metadata, run_metadata):
@@ -196,6 +227,7 @@ def require_media_artifact_metadata(lock, artifact_metadata, run_metadata):
         if (artifact_metadata.get("id") != artifact["id"]
                 or artifact_metadata.get("name") != artifact["name"]
                 or artifact_metadata.get("size_in_bytes") != artifact["bytes"]
+                or artifact_metadata.get("digest") != "sha256:" + artifact["sha256"]
                 or artifact_metadata.get("expired") is not False
                 or workflow_run.get("id") != producer["run_id"]
                 or workflow_run.get("head_sha") != producer["head_sha"]

@@ -2,6 +2,15 @@ name: Media signed closure and source RPMs
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Run the producer or promote the one pinned post-upload recovery artifact
+        required: true
+        default: produce
+        type: choice
+        options:
+          - produce
+          - recover-pinned-artifact
 
 permissions:
   contents: read
@@ -12,6 +21,7 @@ concurrency:
 
 jobs:
   produce:
+    if: inputs.mode == 'produce'
     runs-on: ubuntu-26.04
     # 3 + 98 + 12 + 2 + 5 = 120 minutes of step caps. The job keeps a
     # further ten minutes for action startup and runner scheduling overhead.
@@ -52,6 +62,9 @@ jobs:
           from pathlib import Path
           import re
 
+          digest = os.environ["ARTIFACT_DIGEST"]
+          if re.fullmatch(r"[0-9a-f]{64}", digest):
+              digest = "sha256:" + digest
           identity = {
               "schema": 1,
               "repository": os.environ["GITHUB_REPOSITORY"],
@@ -59,7 +72,7 @@ jobs:
               "run_id": int(os.environ["GITHUB_RUN_ID"]),
               "head_sha": os.environ["GITHUB_SHA"],
               "artifact_id": int(os.environ["ARTIFACT_ID"]),
-              "artifact_digest": os.environ["ARTIFACT_DIGEST"],
+              "artifact_digest": digest,
           }
           if (identity["repository"] != "ThirdKeyAI/symbi-os"
                   or not re.fullmatch(r"[0-9a-f]{40}", identity["head_sha"])
@@ -75,5 +88,106 @@ jobs:
         with:
           name: media-closure-evidence
           path: .cache/media-closure-evidence/
+          retention-days: 14
+          if-no-files-found: error
+
+  recover:
+    if: inputs.mode == 'recover-pinned-artifact'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out recovery implementation
+        timeout-minutes: 3
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Initialize bounded recovery evidence
+        run: |
+          mkdir -p .cache/media-closure-recovery-evidence
+          printf '{"schema":1,"passed":false,"status":"started"}\n' \
+            > .cache/media-closure-recovery-evidence/result.json
+      - name: Fetch the exact retained closure, evidence and API records
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 .cache/media-closure-recovery-input
+          timeout 60 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15555122261 \
+            > .cache/media-closure-recovery-input/artifact.json
+          timeout 60 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15554597872 \
+            > .cache/media-closure-recovery-input/evidence-artifact.json
+          timeout 60 gh api repos/ThirdKeyAI/symbi-os/actions/runs/46776877070 \
+            > .cache/media-closure-recovery-input/run.json
+          timeout 60 gh api repos/ThirdKeyAI/symbi-os/actions/runs/46776877070/jobs \
+            > .cache/media-closure-recovery-input/jobs.json
+          timeout 180 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15555122261/zip \
+            > .cache/media-closure-recovery-input/media.zip
+          timeout 180 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15554597872/zip \
+            > .cache/media-closure-recovery-input/evidence.zip
+      - name: Validate and unpack the pinned artifact without package resolution
+        timeout-minutes: 3
+        run: python3 image/desktop_packages/media_closure_recovery.py
+      - name: Promote the byte-validated closure under an unambiguous name
+        timeout-minutes: 5
+        id: promoted
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: media-rpms-fedora-45-x86_64-recovered-46776877070
+          path: |
+            .cache/media-closure-recovery-output/manifest.json
+            .cache/media-closure-recovery-output/rpms/
+            .cache/media-closure-recovery-output/srpms/
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+      - name: Bind normalized promoted artifact identity into recovery evidence
+        timeout-minutes: 2
+        env:
+          ARTIFACT_ID: ${{ steps.promoted.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.promoted.outputs.artifact-digest }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+
+          digest = os.environ["ARTIFACT_DIGEST"]
+          if re.fullmatch(r"[0-9a-f]{64}", digest):
+              digest = "sha256:" + digest
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              raise SystemExit("Unexpected promoted media artifact digest")
+          identity = {
+              "schema": 1,
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "workflow": ".github/workflows/media-closure.yml",
+              "run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "head_sha": os.environ["GITHUB_SHA"],
+              "artifact_id": int(os.environ["ARTIFACT_ID"]),
+              "artifact_digest": digest,
+              "recovered_from": {
+                  "run_id": 46776877070,
+                  "head_sha": "76197c94af016aa0fe2b672afc99a4650446a3f0",
+                  "artifact_id": 15555122261,
+                  "artifact_sha256": "62ddf3ad561941b49012c7a2b990c19006fedcdd23af9b053d1dab1736c9470a",
+              },
+          }
+          if (identity["repository"] != "ThirdKeyAI/symbi-os"
+                  or not re.fullmatch(r"[0-9a-f]{40}", identity["head_sha"])):
+              raise SystemExit("Unexpected promoted media artifact identity")
+          target = Path(".cache/media-closure-recovery-evidence/artifact.json")
+          target.write_text(json.dumps(identity, indent=2) + "\n")
+          PY
+      - name: Retain bounded recovery evidence including failures
+        if: always()
+        timeout-minutes: 2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: media-closure-recovery-evidence-46776877070
+          path: .cache/media-closure-recovery-evidence/
           retention-days: 14
           if-no-files-found: error
