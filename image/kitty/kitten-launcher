@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+if [ "${1-}" = "update-self" ]; then
+    printf '%s\n' 'Kitty self-update is disabled; update the immutable OS image.' >&2
+    exit 64
+fi
+exec /usr/lib/symbi/kitty/0.51.0/bin/kitten "$@"

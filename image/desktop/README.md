@@ -268,6 +268,31 @@ confirmed OS exploit; exact installed-build provenance and broader caller review
 remain pending. The advisory stays open with no dependency pin or exception
 change. See `P0-03-cve-bz/2026-11-26/native/iniparser-followup/`.
 
+## Experimental Kitty default in the next generic image
+
+The generic development image now selects the exact publisher-signed Kitty
+0.51.0 x86-64 bundle. Preparation checks the fixed upstream archive and
+signature bytes, verifies the pinned publisher identity, and requires its full
+764-member inventory to equal the corrected retained inspection before it
+extracts anything. A manual bounded extractor installs only reviewed `bin/` and
+`lib/` entries under `/usr/lib/symbi/kitty/0.51.0`; it refuses special files,
+hard links, path traversal, collisions and any new or changed link.
+
+The image exposes controlled `/usr/bin/kitty` and `/usr/bin/kitten` launchers,
+one desktop entry, one icon and one terminfo entry. The upstream global URI
+handler is not installed. Both launchers reject self-update, and the default
+profile disables automatic update checks. Foot remains installed for manual
+recovery through the application launcher and is selected automatically when
+Kitty is absent. The rejected Fedora 0.48.2 Kitty RPMs remain outside the
+offline package transaction.
+
+This is a HIGHLY EXPERIMENTAL image inclusion. Publisher authentication does
+not prove source/binary reproducibility. The private Python, OpenSSL, CA,
+graphics and shader stack still needs dependency assessment; Expat 2.6.2 and
+PCRE2 10.43 remain review candidates. The retained Kitty GPL text ships, while
+bundled dependency notices and corresponding-source obligations remain open.
+Graphical behavior, security, OS and release qualification are all false.
+
 ## Font payload in the next image builds
 
 Preparation now requires the current job's passive Nerd Fonts intake before it

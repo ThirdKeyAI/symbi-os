@@ -2,16 +2,20 @@
 
 The Fedora 0.48.2 candidate is rejected after the retained
 [cve.bz source review](../../docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/kitty-source-followup/README.md).
-Kitty remains absent from the built images. The owner's requested default and
-keyboard/profile compatibility requirements remain unchanged.
+Those four RPMs remain excluded. The exact publisher-signed upstream 0.51.0
+x86-64 bundle is selected only for the HIGHLY EXPERIMENTAL generic development
+image, with every security, OS and release qualification flag false. Foot stays
+installed for manual recovery through the application launcher and is selected
+automatically when Kitty is absent.
 
 Upstream 0.51.0 publishes both signed source and a signed x86-64 Linux bundle.
 The source archive/tag are authenticated; corresponding fixes were inspected.
 The bundle is a separate candidate. This workflow checks its exact 47,103,100
 bytes and detached signature against the Fedora-pinned upstream public key,
 then inventories every regular member by size/hash without extracting or
-executing it. Real missing-key and altered-archive controls must fail. No image
-is selected and no dependency or version is declared secure by this intake.
+executing it. Real missing-key and altered-archive controls must fail. That
+intake did not select an image or declare a dependency secure; the later
+experimental selection is separately bound by `selection.json`.
 
 The hosted inspector runs as the ordinary runner user with empty capabilities,
 no new privileges, a read-only system, private temporary directory, one CPU,
@@ -39,13 +43,19 @@ has been downloaded or selected. A cve.bz search returned a slangpy image-loader
 record, which is not by itself a finding in the Slang compiler. These metadata
 observations are not an exhaustive repository or vulnerability assessment.
 
-Before installation, review the actual bundle dependency/license inventory,
-validate entrypoints and loaders in the approved base without replacing base
-libraries, exercise the security regressions and terminal rendering/input,
-bind source/package evidence, and complete the Ombuntu profile checks. The final
-image still requires its independent signature/provenance and human TCB review.
-INV-12 remains in force. No product runtime, permission, dependency or journal
-event is added by this passive intake workflow.
+Desktop preparation rechecks the exact archive length/hash, publisher signature
+and all 764 retained inventory entries. A manual extractor installs only the
+reviewed `bin/` and `lib/` runtime entries under
+`/usr/lib/symbi/kitty/0.51.0`; it never invokes an upstream installer. Controlled
+`/usr/bin/kitty` and `/usr/bin/kitten` launchers reject self-update, and the
+default config sets `update_check_interval 0`. Only `kitty.desktop`, one icon
+and one terminfo entry are exposed globally. `kitty-open.desktop` is not
+installed, so the bundle adds no global file, SSH or URL handler.
+
+The final image still requires independent signature/provenance and human TCB
+review. Native entrypoint/loader probes run only in the hosted built-image
+container. Graphical rendering, Wayland input, dependency security and release
+acceptance remain open. INV-12 remains in force.
 
 ## Authenticated bundle inventory and link validation
 
@@ -73,16 +83,17 @@ The upstream SPDX metadata is a separate public publisher claim, not proof of
 binary/source correspondence or a Symbi OS attestation. Its 80 package entries
 include build/test dependencies as well as runtime candidates. The bundle has
 no entry named as a license, copyright, SBOM or SPDX document in the inspected
-inventory; license texts and corresponding source obligations require explicit
-review and packaging. The candidate remains unselected and uninstalled pending
-that work, cve.bz/primary-source dependency assessment and native compatibility.
+inventory; bundled dependency notices and corresponding source obligations
+require explicit review and packaging. The repository-retained Kitty GPL text
+ships with the experimental image, but it does not close those dependency
+obligations or the native compatibility gate.
 
 The cve.bz follow-up recognized 47 of the publisher SPDX document's 80 entries
 and returned no OSV matches for that subset. Separate native-library searches
 identified Expat 2.6.2 / CVE-2024-45490 and PCRE2 10.43 / CVE-2026-103111 as
 metadata-based review candidates, checked against maintainer fixes. Actual
-bundled versions, backports and exposure are not yet proven. The candidate
-remains unselected; this is not a clean security result. Full responses,
+bundled versions, backports and exposure are not yet proven. Experimental image
+selection is not a clean security result. Full responses,
 coverage limits and primary references are retained under
 `docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/kitty-bundle-dependencies/`.
 

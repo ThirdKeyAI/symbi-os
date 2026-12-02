@@ -20,7 +20,7 @@ SYSTEM_COMMANDS = {
 HELP_ROWS = (
     ("SUPER + SPACE", "Application launcher"),
     ("SUPER + ALT + SPACE", "Main desktop menu"),
-    ("SUPER + Return", "Terminal (Kitty, Foot fallback)"),
+    ("SUPER + Return", "Terminal (Kitty; Foot if absent)"),
     ("SUPER + Escape", "System menu"),
     ("SUPER + K", "Keybinding help"),
     ("SUPER + W", "Close window"),

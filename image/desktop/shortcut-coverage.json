@@ -8,9 +8,9 @@
   },
   "overlay": {
     "path": "image/overlay/usr/share/symbiont/defaults/hypr/bindings.lua",
-    "sha256": "1f6b7a74249b1ce7a483abec8f6a5eeb2b7774671361b9b32f4c665c374211b9",
+    "sha256": "354840a238dd614b50d15a9193645bc83cf295dc84cbb5cfa42a1fc3aa21d09f",
     "binding_count": 70,
-    "bindings_sha256": "ef0ab44623e77731a7ea0bdb5070934dabb283b7d5f84e83ed886126e2d2fc86"
+    "bindings_sha256": "9cc2fbf48dfdd1f52c0e23c454acea47a77a28cfe731b3f79a342e3a2534200a"
   },
   "status_meanings": {
     "implemented": "A non-no-op handler is present in the shipped source overlay; runtime behavior is untested",
@@ -218,7 +218,7 @@
     {"reference_index":164,"reference_sha256":"8b503bbc91e3f97a57c70d8d02d1c73595850fab22ae619ec07237926864fdf7","reference_chord":"SUPER + CTRL + Z","reference_intent":"Zoom in","status":"blocked","shipped":null},
     {"reference_index":165,"reference_sha256":"a2e2142e4cdfedc8ad4e8517499f543baeb1a42ba639c672dcaaf41c26f89ddb","reference_chord":"SUPER + CTRL + ALT + Z","reference_intent":"Reset zoom","status":"blocked","shipped":null},
     {"reference_index":166,"reference_sha256":"40a079e963129c4deed576ddb1862e91c816b6d0aa50d01e9ef2236cc349ae06","reference_chord":"SUPER + CTRL + L","reference_intent":"Lock system","status":"reserved","shipped":{"chord":"SUPER + CTRL + L","handler":"hl.dsp.no_op()","description":"Lock screen (reserved)","options":{}}},
-    {"reference_index":167,"reference_sha256":"1d083a1eee670d4493be42ef4066be4641094640791a5ea74a9118e38a1b3b82","reference_chord":"SUPER + RETURN","reference_intent":"Terminal","status":"implemented","shipped":{"chord":"SUPER + Return","handler":"hl.dsp.exec_cmd(\"/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py terminal\")","description":"Terminal (Kitty, Foot fallback)","options":{}}},
+    {"reference_index":167,"reference_sha256":"1d083a1eee670d4493be42ef4066be4641094640791a5ea74a9118e38a1b3b82","reference_chord":"SUPER + RETURN","reference_intent":"Terminal","status":"implemented","shipped":{"chord":"SUPER + Return","handler":"hl.dsp.exec_cmd(\"/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py terminal\")","description":"Terminal (Kitty; Foot if absent)","options":{}}},
     {"reference_index":168,"reference_sha256":"48a0f9717581bace4376c19c8d8aba580b4db9ae2e768a594f1d99ca47b6f81e","reference_chord":"SUPER + ALT + RETURN","reference_intent":"Tmux","status":"reserved","shipped":{"chord":"SUPER + ALT + Return","handler":"hl.dsp.no_op()","description":"Tmux terminal (reserved)","options":{}}},
     {"reference_index":169,"reference_sha256":"9ff3520a252b2655473c39c049cff05448a309f795bc435fa529e5050219d398","reference_chord":"SUPER + SHIFT + RETURN","reference_intent":"Browser","status":"reserved","shipped":{"chord":"SUPER + SHIFT + Return","handler":"hl.dsp.no_op()","description":"Browser (reserved)","options":{}}},
     {"reference_index":170,"reference_sha256":"314be04475c002bb7e09be525d5f14520712fdd47711384954fa5a770adfe404","reference_chord":"SUPER + SHIFT + F","reference_intent":"File manager","status":"reserved","shipped":{"chord":"SUPER + SHIFT + F","handler":"hl.dsp.no_op()","description":"File manager (reserved)","options":{}}},

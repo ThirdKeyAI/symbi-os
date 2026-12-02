@@ -103,7 +103,7 @@ def main():
         run('pull-base',podman+['pull','--authfile',str(auth),base['image']],1200)
         run('podman-version',podman+['version','--format=json'])
         preflight_name='symbi-desktop-base-check'
-        preflight='set -eu; for x in bash jq curl grep ls bootc python3 dnf5 rpm fc-scan fc-match; do command -v "$x"; done; for x in /usr/bin/Hyprland /usr/bin/hyprctl /usr/bin/elephant /usr/bin/walker /usr/bin/symbi /usr/bin/symbi-sandbox-supervisor /usr/lib/symbi /usr/lib/systemd/user/xdg-desktop-portal-hyprland.service /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprland.service /usr/share/xdg-desktop-portal/portals/hyprland.portal /usr/share/xdg-desktop-portal/hyprland-portals.conf; do test ! -e "$x"; test ! -L "$x"; done'
+        preflight='set -eu; for x in bash jq curl grep ls bootc python3 dnf5 rpm fc-scan fc-match; do command -v "$x"; done; for x in /usr/bin/Hyprland /usr/bin/hyprctl /usr/bin/elephant /usr/bin/walker /usr/bin/symbi /usr/bin/symbi-sandbox-supervisor /usr/bin/kitty /usr/bin/kitten /usr/lib/symbi /usr/share/applications/kitty.desktop /usr/share/applications/kitty-open.desktop /usr/share/icons/hicolor/256x256/apps/kitty.png /usr/share/terminfo/x/xterm-kitty /usr/lib/systemd/user/xdg-desktop-portal-hyprland.service /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprland.service /usr/share/xdg-desktop-portal/portals/hyprland.portal /usr/share/xdg-desktop-portal/hyprland-portals.conf; do test ! -e "$x"; test ! -L "$x"; done'
         try:
             run('base-prerequisites',podman+['run','--rm','--name='+preflight_name,'--pull=never','--read-only','--network=none',
                 '--user=10001:10001','--cap-drop=ALL','--security-opt=no-new-privileges','--memory=128m','--memory-swap=128m',
@@ -178,6 +178,14 @@ def main():
             if not isinstance(selection, str) or not re.fullmatch(r'[0-9a-f]{64}', selection):
                 raise ValueError('Prepared media selection digest is missing')
             image_manifest['media_selection_sha256'] = selection
+        if prepared.get('kitty', {}).get('selected') is True:
+            image_manifest['kitty'] = {
+                'version': prepared['kitty']['version'],
+                'selection_sha256': digest(root/'image/kitty/selection.json'),
+                'security_qualified': False,
+                'os_qualified': False,
+                'release_qualified': False,
+            }
         (outputs/'manifest.json').write_text(json.dumps(image_manifest,indent=2)+'\n')
         shutil.copyfile(outputs/'manifest.json', evidence/'image-manifest.json')
         qualification=storage/'qualification'
@@ -219,6 +227,41 @@ def main():
             result=guest('ldd-'+name,'/usr/bin/ldd',['/usr/bin/'+name])
             passed=result.returncode==0 and 'not found' not in result.stdout+result.stderr
             record['checks'].append({'name':'ldd-'+name,'passed':passed,'exit_code':result.returncode})
+        if prepared.get('kitty', {}).get('selected') is True:
+            for name in ('kitty', 'kitten'):
+                result = guest('ldd-'+name, '/usr/bin/ldd',
+                               ['/usr/lib/symbi/kitty/0.51.0/bin/'+name])
+                loader_output = (result.stdout+result.stderr).strip()
+                record['checks'].append({
+                    'name': 'ldd-'+name,
+                    'passed': ((result.returncode == 0 and 'not found' not in loader_output)
+                               or (name == 'kitten' and result.returncode == 1
+                                   and loader_output == 'not a dynamic executable')),
+                    'exit_code': result.returncode,
+                })
+                result = guest(name+'-version', '/usr/bin/'+name, ['--version'])
+                record['checks'].append({
+                    'name': name+'-version',
+                    'passed': result.returncode == 0
+                              and re.fullmatch(name+r' 0\.51\.0(?: .*)?', result.stdout.strip()) is not None,
+                    'exit_code': result.returncode,
+                })
+            blocked = 'Kitty self-update is disabled; update the immutable OS image.'
+            for name, executable, arguments in (
+                    ('kitten-update-self', '/usr/bin/kitten', ['update-self']),
+                    ('kitty-update-self', '/usr/bin/kitty', ['+kitten', 'update-self'])):
+                result = guest(name, executable, arguments)
+                record['checks'].append({
+                    'name': name, 'exit_code': result.returncode,
+                    'passed': result.returncode == 64 and not result.stdout.strip()
+                              and result.stderr.strip() == blocked,
+                })
+            result = guest('kitty-uri-handler-absent', '/usr/bin/test',
+                           ['!', '-e', '/usr/share/applications/kitty-open.desktop'])
+            record['checks'].append({
+                'name': 'kitty-uri-handler-absent', 'exit_code': result.returncode,
+                'passed': result.returncode == 0,
+            })
         for name, relative in [('toolkit', 'lib/libhyprtoolkit.so.0.6.0'), ('picker', 'bin/hyprland-share-picker'),
                                ('backend', 'libexec/xdg-desktop-portal-hyprland')]:
             result=guest('ldd-portal-'+name, '/usr/bin/ldd', ['/usr/lib/symbi/portal/'+relative])

@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "status": "highly-experimental-generic-image",
+  "development_image_included": true,
+  "security_qualified": false,
+  "os_qualified": false,
+  "release_qualified": false,
+  "version": "0.51.0",
+  "architecture": "x86_64",
+  "bundle_inputs": {
+    "path": "image/kitty/bundle-inputs.json",
+    "bytes": 1224,
+    "sha256": "72fb59e3804e27c13526d51c8bb07ef3c0ffc54ba83ea1195f8c2c31fcbaadcb"
+  },
+  "retained_inspection": {
+    "run_id": 45849459625,
+    "source_commit": "b25ef5cac1e3932d7f6f87266815ff0ef2f641f8",
+    "result": {
+      "path": "docs/security/reports/P0-03-kitty-bundle/45849459625/result.json",
+      "bytes": 2512,
+      "sha256": "55a476766e17da70ebbfab69e11811acff4dde32893c2d4d25e70ad3144a0ee6"
+    },
+    "inventory": {
+      "path": "docs/security/reports/P0-03-kitty-bundle/45849459625/inventory.json",
+      "bytes": 165700,
+      "sha256": "b2cb029cf974c1f899cb882331c38c715ca61e411f6175f19197e38bcc6e30f0",
+      "members": 764,
+      "regular_bytes": 169261985
+    }
+  },
+  "installation": {
+    "prefix": "/usr/lib/symbi/kitty/0.51.0",
+    "isolated_roots": ["bin", "lib"],
+    "global_members": {
+      "share/icons/hicolor/256x256/apps/kitty.png": "/usr/share/icons/hicolor/256x256/apps/kitty.png",
+      "share/terminfo/x/xterm-kitty": "/usr/share/terminfo/x/xterm-kitty"
+    },
+    "desktop_file": {
+      "path": "image/kitty/kitty.desktop",
+      "bytes": 379,
+      "sha256": "8aa5a147544e3c7b8b8e35cd51af151f860060064a0b8a7d00d56660b5166d57"
+    },
+    "kitty_launcher": {
+      "path": "image/kitty/kitty-launcher",
+      "bytes": 231,
+      "sha256": "c4d84aea7eb632aba0487a4dd569b282db170cd987b20cc0b531766ab00c648f"
+    },
+    "kitten_launcher": {
+      "path": "image/kitty/kitten-launcher",
+      "bytes": 205,
+      "sha256": "532f3401592b92b6ac863da05678693475cf404d05b4b497f5b4634011ac1311"
+    },
+    "license": {
+      "path": "docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/upstream-kitty-0.51.0/source/LICENSE",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    }
+  },
+  "excluded_fedora_nevras": [
+    "kitty-0.48.2-1.fc45.x86_64",
+    "kitty-kitten-0.48.2-1.fc45.x86_64",
+    "kitty-shell-integration-0.48.2-1.fc45.noarch",
+    "kitty-terminfo-0.48.2-1.fc45.noarch"
+  ]
+}

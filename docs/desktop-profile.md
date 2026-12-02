@@ -223,10 +223,9 @@ actual 0.26 candidate; that exact source review remains required.
 The [exact Kitty source review](security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/fedora-kitty/README.md)
 rejects the candidate for integration: seven reviewed cve.bz fixes are absent
 from the checksum-bound source and are not backported by its three Fedora
-patches. Kitty remains absent from the built image. Select an authenticated
-maintained fixed package/source, assess the remaining advisories and run native
-tests before enabling it as the default. No blanket audit exemption, security
-clearance or claim about the owner's current workstation is made.
+patches. That Fedora candidate remains excluded. The later experimental bundle
+selection below does not weaken this rejection. No blanket audit exemption,
+security clearance or claim about the owner's current workstation is made.
 
 Both-base additive installation, remaining dependency/security/license review,
 fonts, Tokyo Night, menus, all 190 shortcuts and actual desktop acceptance are
@@ -235,9 +234,16 @@ evidence-only follow-up; INV-12 remains a release requirement.
 
 Authenticated Kitty 0.51.0 source contains the corresponding reviewed fixes;
 [source authentication and all sixteen scoped assessments](security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/kitty-source-followup/README.md)
-are retained. It remains unselected pending native build, dependency and desktop
-qualification. The requested Kitty default and all reference shortcuts remain
-requirements; the built images still have their minimal Foot profile.
+are retained. The exact publisher-signed 0.51.0 x86-64 bundle is now selected
+only for the HIGHLY EXPERIMENTAL generic image. Preparation rechecks its fixed
+length/hash, signature and all 764 retained members before manually extracting
+the reviewed runtime subset to a versioned prefix. It installs controlled Kitty
+and kitten launchers, one desktop entry, one icon and one terminfo entry; it does
+not register the upstream global URL handler. Automatic checks and launcher
+self-update are disabled. Foot remains installed for manual recovery through
+the application launcher. Bundled dependency
+security, notices/corresponding source, graphical behavior, OS and release
+qualification remain open, with every corresponding qualification flag false.
 
 ## First implementation tranche
 
@@ -251,8 +257,9 @@ reserved entry still needs explicit booted-session accounting.
 Tokyo Night is selected from shipped local Hyprland, Waybar and Walker data.
 Kitty, Foot and tmux profiles carry the selected presentation and terminal-key
 behavior without copying Kitty remote control or tmux shell hooks. The terminal
-resolver prefers Kitty and uses Foot until Kitty 0.51.0 and its bundled dependency
-closure pass native review. The profiles do not claim that Kitty or tmux is installed.
+resolver prefers the experimental Kitty 0.51.0 installation and selects Foot
+when Kitty is absent. The profile does not claim that Kitty's bundled dependency closure
+has passed native, security or release review.
 
 A separate Nerd Fonts v3.5.1 intake pins JetBrains Mono and Symbols Only release
 assets and notices. Exact cached assets passed passive bounded inventory without

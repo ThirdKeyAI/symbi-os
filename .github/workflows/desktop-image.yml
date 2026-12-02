@@ -6,6 +6,10 @@ on:
     paths:
       - "image/desktop/**"
       - "image/fonts/**"
+      - "image/kitty/**"
+      - "docs/security/reports/P0-03-kitty-bundle/45849459625/result.json"
+      - "docs/security/reports/P0-03-kitty-bundle/45849459625/inventory.json"
+      - "docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/upstream-kitty-0.51.0/source/LICENSE"
       - "image/desktop_packages/media*"
       - "image/desktop_packages/contract.py"
       - "image/desktop_packages/desktop-tools.lock.json"
@@ -76,6 +80,10 @@ on:
     paths:
       - "image/desktop/**"
       - "image/fonts/**"
+      - "image/kitty/**"
+      - "docs/security/reports/P0-03-kitty-bundle/45849459625/result.json"
+      - "docs/security/reports/P0-03-kitty-bundle/45849459625/inventory.json"
+      - "docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/upstream-kitty-0.51.0/source/LICENSE"
       - "image/desktop_packages/media*"
       - "image/desktop_packages/contract.py"
       - "image/desktop_packages/desktop-tools.lock.json"
@@ -198,6 +206,22 @@ jobs:
           echo 'ce26dda0cab7e61de9c888503d2e5d3ff87e23f74e859fbfd270dd9de74c2565  .cache/portal-build-rpms.zip' | sha256sum --check --strict
           timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15551576029/zip > .cache/desktop-rpm-candidates.zip
           echo '9795dbb84241952100caa4fc90b346c65db852b2229c88004b25440fa0c07139  .cache/desktop-rpm-candidates.zip' | sha256sum --check --strict
+      - name: Fetch exact publisher-signed Kitty bundle inputs
+        run: |
+          timeout 240 curl --fail --show-error --silent --location \
+            --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+            --max-time 180 --max-filesize 47103100 \
+            --output .cache/kitty-0.51.0-x86_64.txz \
+            https://github.com/kovidgoyal/kitty/releases/download/v0.51.0/kitty-0.51.0-x86_64.txz
+          test "$(stat --format=%s .cache/kitty-0.51.0-x86_64.txz)" -eq 47103100
+          echo 'c285daaf1b699997614939c8d1cd92dd8b99302ff12f18efcc3f69382aa72b1d  .cache/kitty-0.51.0-x86_64.txz' | sha256sum --check --strict
+          timeout 240 curl --fail --show-error --silent --location \
+            --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+            --max-time 180 --max-filesize 566 \
+            --output .cache/kitty-0.51.0-x86_64.txz.sig \
+            https://github.com/kovidgoyal/kitty/releases/download/v0.51.0/kitty-0.51.0-x86_64.txz.sig
+          test "$(stat --format=%s .cache/kitty-0.51.0-x86_64.txz.sig)" -eq 566
+          echo '9131a2df2f75ed8860d2f0479eee4b68f8df4b913fbeb336d8a1cca71c353624  .cache/kitty-0.51.0-x86_64.txz.sig' | sha256sum --check --strict
       - name: Authenticate and passively inventory exact font inputs
         run: bash scripts/check-font-intake.sh
       - name: Fetch the exact media-only closure only after its lock is complete

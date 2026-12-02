@@ -19,6 +19,7 @@ from image.desktop_packages.tool_inputs import unpack_selected_tool_rpms
 from image.fonts.install import prepare_font_payload
 from image.hyprland.build_inputs import require_current_requirements, unpack_rpms
 from image.hyprland.prefix_input import unpack_prefix
+from image.kitty.install import prepare_kitty_payload
 from image.launcher.binary_inputs import require_bindings, unpack_binaries
 from image.launcher.walker_binary_inputs import unpack_walker
 from image.portal.consent_prefix import load_consent_prefix, unpack_consent_portal
@@ -186,6 +187,18 @@ def main():
         if intake.get('inventories') != record['fonts']['archives']:
             raise ValueError('Hosted font intake inventory changed')
         shutil.copytree(root/'.cache/font-intake-evidence', evidence/'font-intake')
+        record['kitty'] = {
+            'selected': False, 'development_image_included': False,
+            'security_qualified': False, 'os_qualified': False,
+            'release_qualified': False,
+            'scope': 'The experimental Kitty bundle is selected only for the generic image',
+        }
+        if variant == 'generic':
+            checkpoint('prepare-authenticated-kitty-bundle')
+            record['kitty'] = prepare_kitty_payload(
+                root, root/'.cache/kitty-0.51.0-x86_64.txz',
+                root/'.cache/kitty-0.51.0-x86_64.txz.sig', storage, payload)
+            release_file_cache(payload/'usr/lib/symbi/kitty/0.51.0')
         checkpoint('prepare-signed-rpms-and-licenses')
         install = context/'install-inputs'
         install.mkdir()
