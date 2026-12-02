@@ -26,6 +26,9 @@ DESKTOP_DISCOVERY_ARTIFACT = {
 }
 HASH = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
+UTC_TIMESTAMP = re.compile(
+    r"20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T"
+    r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z")
 RPM_TOKEN = re.compile(r"[A-Za-z0-9+_.~^-]+")
 MEDIA_ARTIFACT_NAME = "media-rpms-fedora-45-x86_64"
 MEDIA_PROMOTED_ARTIFACT_NAME = "media-rpms-fedora-45-x86_64-recovered-46776877070"
@@ -187,13 +190,14 @@ def require_source_release_match(packages, sources):
 def _require_artifact(value, resolution_base):
     if (not isinstance(value, dict) or set(value) != {
                 "id", "name", "producer", "resolution_base", "bytes", "sha256",
-                "manifest_sha256"}
+                "manifest_sha256", "expires_at"}
             or type(value["id"]) is not int or value["id"] <= 0
             or value["name"] not in (MEDIA_ARTIFACT_NAME, MEDIA_PROMOTED_ARTIFACT_NAME)
             or value["resolution_base"] != resolution_base
             or type(value["bytes"]) is not int
             or not 0 < value["bytes"] <= MAX_MEDIA_ARTIFACT_BYTES
-            or not HASH.fullmatch(value["sha256"]) or not HASH.fullmatch(value["manifest_sha256"])):
+            or not HASH.fullmatch(value["sha256"]) or not HASH.fullmatch(value["manifest_sha256"])
+            or not UTC_TIMESTAMP.fullmatch(value["expires_at"])):
         raise ValueError("Invalid media-only hosted artifact binding")
     producer = value["producer"]
     base_fields = {"repository", "workflow", "run_id", "head_sha"}
@@ -229,6 +233,7 @@ def require_media_artifact_metadata(lock, artifact_metadata, run_metadata):
                 or artifact_metadata.get("size_in_bytes") != artifact["bytes"]
                 or artifact_metadata.get("digest") != "sha256:" + artifact["sha256"]
                 or artifact_metadata.get("expired") is not False
+                or artifact_metadata.get("expires_at") != artifact["expires_at"]
                 or workflow_run.get("id") != producer["run_id"]
                 or workflow_run.get("head_sha") != producer["head_sha"]
                 or run_metadata.get("id") != producer["run_id"]

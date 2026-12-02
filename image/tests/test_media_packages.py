@@ -160,6 +160,7 @@ class MediaPackageLock(unittest.TestCase):
                 "bytes": 100,
                 "sha256": "3" * 64,
                 "manifest_sha256": "4" * 64,
+                "expires_at": "2099-01-01T00:00:00Z",
             },
             "reason": None,
         }
@@ -179,6 +180,33 @@ class MediaPackageLock(unittest.TestCase):
         ]
         return lock
 
+    def pending_fixture(self):
+        lock = copy.deepcopy(self.lock)
+        lock["status"] = "blocked-missing-media-closure-and-authenticated-sources"
+        lock["install_ready"] = False
+        lock["image_source_commit"] = None
+        lock["closure"] = {
+            "complete": False,
+            "packages": [],
+            "artifact": None,
+            "reason": (
+                "The retained aggregate candidate artifact does not prove the exact additive "
+                "MPlayer and mpv dependency closure"),
+        }
+        lock["source_inputs"] = [
+            {
+                "source_rpm": slot["source_rpm"],
+                "expected_key_fingerprint": slot["expected_key_fingerprint"],
+                "status": "missing-authenticated-source-rpm",
+                "filename": None,
+                "bytes": None,
+                "sha256": None,
+                "signature_verified": False,
+            }
+            for slot in lock["source_inputs"]
+        ]
+        return lock
+
     def artifact_api_fixture(self, lock):
         artifact = lock["closure"]["artifact"]
         return ({
@@ -187,6 +215,7 @@ class MediaPackageLock(unittest.TestCase):
             "size_in_bytes": artifact["bytes"],
             "digest": "sha256:" + artifact["sha256"],
             "expired": False,
+            "expires_at": artifact["expires_at"],
             "workflow_run": {
                 "id": artifact["producer"]["run_id"],
                 "head_sha": artifact["producer"]["head_sha"],
@@ -276,16 +305,20 @@ class MediaPackageLock(unittest.TestCase):
                     bundle.writestr(name, b"x")
         self.bind_archive(lock, archive, manifest_raw)
 
-    def test_exact_two_signer_roots_are_frozen_but_install_stays_closed(self):
-        self.assertFalse(require_media_lock(self.lock, ROOT, self.pins, self.trust))
+    def test_exact_two_signer_roots_and_authenticated_closure_are_selected(self):
+        self.assertTrue(require_media_lock(
+            self.lock, ROOT, self.pins, self.trust, require_ready=True))
         roots = {row["name"]: row for row in self.lock["root_packages"]}
         self.assertEqual(set(roots), {"mplayer", "mplayer-common", "mpv"})
         self.assertEqual(roots["mplayer"]["key_fingerprint"], FUSION)
         self.assertEqual(roots["mplayer-common"]["key_fingerprint"], FUSION)
         self.assertEqual(roots["mpv"]["key_fingerprint"], FEDORA)
         self.assertEqual({row["key_fingerprint"] for row in roots.values()}, {FEDORA, FUSION})
-        self.assertFalse(self.lock["install_ready"])
-        self.assertFalse(self.lock["closure"]["complete"])
+        self.assertTrue(self.lock["install_ready"])
+        self.assertTrue(self.lock["closure"]["complete"])
+        self.assertFalse(self.lock["security_evidence"]["cleared"])
+        self.assertEqual(self.lock["playback_qualified"], {"generic": False, "nvidia": False})
+        self.assertIsNone(self.lock["image_source_commit"])
 
     def test_current_discovery_summary_binds_all_rows_and_keeps_qualification_false(self):
         discovery = self.lock["discovery"]
@@ -313,9 +346,9 @@ class MediaPackageLock(unittest.TestCase):
         changed = copy.deepcopy(self.lock); changed["security_evidence"]["packages"][0]["release"] = "0.unreviewed"; mutations.append(changed)
         changed = copy.deepcopy(self.lock); changed["security_evidence"]["packages"][0]["sha256"] = "f" * 64; mutations.append(changed)
         changed = copy.deepcopy(self.lock); changed["security_evidence"]["cleared"] = True; mutations.append(changed)
-        changed = copy.deepcopy(self.lock); changed["source_inputs"][0]["sha256"] = "a" * 64; mutations.append(changed)
-        changed = copy.deepcopy(self.lock); changed["install_ready"] = True; mutations.append(changed)
-        changed = copy.deepcopy(self.lock); changed["closure"]["complete"] = True; mutations.append(changed)
+        changed = copy.deepcopy(self.lock); changed["source_inputs"][0]["sha256"] = "x" * 64; mutations.append(changed)
+        changed = copy.deepcopy(self.lock); changed["install_ready"] = False; mutations.append(changed)
+        changed = copy.deepcopy(self.lock); changed["closure"]["complete"] = False; mutations.append(changed)
         for lock in mutations:
             with self.subTest(lock=lock), self.assertRaises(ValueError):
                 require_media_lock(lock, ROOT, self.pins, self.trust)
@@ -424,6 +457,7 @@ class MediaPackageLock(unittest.TestCase):
                 ("artifact", "size_in_bytes", 99),
                 ("artifact", "digest", "sha256:" + "0" * 64),
                 ("artifact", "expired", True),
+                ("artifact", "expires_at", "2020-01-01T00:00:00Z"),
                 ("run", "path", ".github/workflows/other.yml"),
                 ("run", "head_sha", "d" * 40),
                 ("run", "conclusion", "failure")):
@@ -444,14 +478,15 @@ class MediaPackageLock(unittest.TestCase):
 
     def test_ready_artifact_contract_binds_workflow_run_head_name_and_base(self):
         lock = self.ready_fixture()
-        for change in ("workflow", "run", "head", "name", "base"):
+        for change in ("workflow", "run", "head", "name", "base", "expiry"):
             bad = copy.deepcopy(lock)
             artifact = bad["closure"]["artifact"]
             if change == "workflow": artifact["producer"]["workflow"] = ".github/workflows/other.yml"
             elif change == "run": artifact["producer"]["run_id"] = 0
             elif change == "head": artifact["producer"]["head_sha"] = "not-a-commit"
             elif change == "name": artifact["name"] = "other"
-            else: artifact["resolution_base"] = bad["target_bases"]["nvidia"]
+            elif change == "base": artifact["resolution_base"] = bad["target_bases"]["nvidia"]
+            else: artifact["expires_at"] = "not-a-timestamp"
             with self.subTest(change=change), self.assertRaises(ValueError):
                 require_media_lock(bad, ROOT, self.pins, self.trust, require_ready=True)
 
@@ -829,8 +864,7 @@ else:
             "evidence_artifact_id": 104,
             "evidence_artifact_created_at": "2026-01-01T00:00:01Z",
             "evidence_artifact_expires_at": "2026-01-15T00:00:01Z",
-            "source_lock_sha256": hashlib.sha256(
-                (ROOT / "image/desktop_packages/media-rpms.lock.json").read_bytes()).hexdigest(),
+            "source_lock_sha256": "0" * 64,
             "manifest_sha256": hashlib.sha256(manifest_raw).hexdigest(),
             "expanded_payload_bytes": len(manifest_raw),
         })
@@ -876,6 +910,23 @@ else:
 
         with tempfile.TemporaryDirectory() as directory:
             temporary = Path(directory)
+            fixture_root = temporary / "repository"
+            pending = self.pending_fixture()
+            retained = [
+                "image/base-images.json",
+                "image/desktop_packages/trust.json",
+                pending["discovery"]["result_path"],
+                pending["security_evidence"]["request_manifest"]["path"],
+                *[row["path"] for row in pending["security_evidence"]["packages"]],
+            ]
+            for relative in retained:
+                target = fixture_root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / relative, target)
+            lock_path = fixture_root / "image/desktop_packages/media-rpms.lock.json"
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path.write_text(json.dumps(pending, indent=2) + "\n")
+            selected["source_lock_sha256"] = hashlib.sha256(lock_path.read_bytes()).hexdigest()
             archive = temporary / "media.zip"
             with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
                 bundle.writestr("manifest.json", manifest_raw)
@@ -902,7 +953,7 @@ else:
                     mock.patch("image.desktop_packages.media_closure_recovery.unpack_media_bundle",
                                side_effect=unpack) as unpacked:
                 ready = recover(
-                    ROOT, archive, evidence_archive, artifact, evidence, run, jobs,
+                    fixture_root, archive, evidence_archive, artifact, evidence, run, jobs,
                     temporary / "output", temporary / "recovery-evidence")
                 self.assertTrue(ready["install_ready"])
                 self.assertEqual(ready["closure"]["packages"], manifest["packages"])
@@ -911,13 +962,13 @@ else:
                 link = temporary / "linked-media.zip"
                 link.symlink_to(archive)
                 with self.assertRaises(ValueError):
-                    recover(ROOT, link, evidence_archive, artifact, evidence, run, jobs,
+                    recover(fixture_root, link, evidence_archive, artifact, evidence, run, jobs,
                             temporary / "linked-output", temporary / "linked-evidence")
 
                 with archive.open("ab") as stream:
                     stream.write(b"tamper")
                 with self.assertRaises(ValueError):
-                    recover(ROOT, archive, evidence_archive, artifact, evidence, run, jobs,
+                    recover(fixture_root, archive, evidence_archive, artifact, evidence, run, jobs,
                             temporary / "tampered-output", temporary / "tampered-evidence")
                 archive.write_bytes(archive_raw)
 
@@ -932,7 +983,7 @@ else:
                     mock.patch("image.desktop_packages.media_closure_recovery.unpack_media_bundle",
                                side_effect=AssertionError("invalid evidence reached unpack")):
                 with self.assertRaises(ValueError):
-                    recover(ROOT, temporary / "media.zip", bad_evidence,
+                    recover(fixture_root, temporary / "media.zip", bad_evidence,
                             bad_artifact, bad_metadata, bad_run, bad_jobs,
                             temporary / "bad-output", temporary / "bad-recovery-evidence")
 
@@ -959,10 +1010,11 @@ else:
                 require_source_release_match(roots, changed)
 
     def test_pending_lock_cannot_stage_even_if_an_archive_path_is_supplied(self):
+        lock = self.pending_fixture()
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "prepared"
             with self.assertRaises(ValueError):
-                unpack_media_bundle(Path(directory) / "untrusted.zip", self.lock, ROOT,
+                unpack_media_bundle(Path(directory) / "untrusted.zip", lock, ROOT,
                                     self.pins, self.trust, destination)
             self.assertFalse(destination.exists())
 

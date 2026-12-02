@@ -172,6 +172,7 @@ def _ready_lock(lock, manifest):
             "bytes": MEDIA_RECOVERY_SOURCE["artifact_bytes"],
             "sha256": MEDIA_RECOVERY_SOURCE["artifact_sha256"],
             "manifest_sha256": MEDIA_RECOVERY_SOURCE["manifest_sha256"],
+            "expires_at": MEDIA_RECOVERY_SOURCE["artifact_expires_at"],
         },
         "reason": None,
     }

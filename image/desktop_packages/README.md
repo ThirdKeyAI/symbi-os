@@ -102,35 +102,48 @@ fonts, Tokyo Night, menus, all 190 shortcuts and actual desktop acceptance are
 still pending. No production dependency or trust selection changes in this
 evidence-only follow-up; INV-12 remains a release requirement.
 
-## Closed MPlayer and mpv install gate
+## Ready MPlayer and mpv offline install selection
 
 [`media-rpms.lock.json`](media-rpms.lock.json) freezes the three authenticated
-root RPMs observed by successful desktop-package run
+root RPMs first identified by successful desktop-package run
 [46767734225](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46767734225):
 MPlayer `1.5.1-0.27.r38544.20261101.7bee813.fc45` and its companion data from
 the exact RPM Fusion Free fingerprint, and mpv `0.41.0-10.fc45` from the exact
-Fedora 45 fingerprint. It binds the run, job, head commit and tree, workflow,
-artifact, full 39-row manifest and both target base digests through the compact
-desktop-tools lock. This is a candidate-root lock, not an install selection.
+Fedora 45 fingerprint. It also freezes the dedicated additive closure of 12
+binary RPMs and the two authenticated source RPMs named by those root headers.
+The lock is now `ready-for-offline-image-install` with `install_ready=true`.
+That state selects exact inputs for a highly experimental image; it does not
+qualify the packages or the resulting OS for release.
 
-Installation remains closed for two concrete missing inputs. The aggregate
-desktop artifact does not prove the minimal additive dependency closure for
-only MPlayer and mpv, and no authenticated source RPM bytes are retained for
-the exact binary header values. The two source slots therefore contain null
-size/digest fields and `signature_verified=false`. Changing a slot, marking the
-closure complete or setting `install_ready` without the complete authenticated
-records is rejected before an artifact can be opened.
+Producer run
+[46776877070](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46776877070)
+resolved that closure against the signed generic base with exact Fedora and RPM
+Fusion binary/source repositories and isolated two-key RPM keyrings. It used
+`dnf5 install --downloadonly` for only MPlayer and mpv, authenticated every
+retained binary and source byte, checked headers and full signing fingerprints,
+exercised missing-key, wrong-key and modified-package controls, and left the
+installed package inventory unchanged. Closure production and artifact upload
+passed; only the following evidence-binding step failed after receiving a
+digest without its expected prefix.
 
-The manual `media-closure.yml` producer is the bounded route for obtaining
-those inputs. It uses the signed generic base named by the pending lock, exact
-Fedora and RPM Fusion binary/source repositories, isolated two-key RPM
-keyrings, and `dnf5 install --downloadonly` for only MPlayer and mpv. It also
-downloads the two source RPMs named by the frozen binary headers. Every binary
-and source byte, header, signer and negative control is checked before the
-artifact can be retained. Installed package inventory must remain unchanged.
-The producer manifest keeps package selection, security qualification and OS
-qualification false. This route is implemented but has not run at this source
-revision; the current lock remains pending and no image consumes its output.
+Recovery run
+[46780818317](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46780818317)
+rechecked the exact original run, job, steps, artifact metadata, evidence,
+archive bytes and manifest without resolving packages again. It promoted the
+validated payload as artifact `15556503158`, named
+`media-rpms-fedora-45-x86_64-recovered-46776877070`, with archive SHA-256
+`de86623bffc1f10f1ad7197a304ea92b53b3b5368f1145f5eb20a0298779895a`
+and manifest SHA-256
+`47339ad2d01d2cb97950cf3ef9d1d3ac58e402519abfd99fd677af24a704e4e6`.
+The lock preserves the original run, commit, artifact ID and archive digest as
+recovery lineage.
+
+The promoted artifact expires at `2026-12-16T00:40:20Z`. Image assembly checks
+the live artifact record, including its exact expiry and `expired=false`, before
+download. After expiry, the input must be produced or byte-validly promoted
+again, bound to the replacement artifact ID, digest and expiry, and selected by
+a new image build. Editing the timestamp or reusing an unverified replacement
+does not reopen the gate.
 
 The lock records those exact candidate identities beside the retained 26
 November cve.bz MPlayer and mpv product-name responses. Those responses are
@@ -139,41 +152,44 @@ package version or Fedora/RPM Fusion backports. The lock keeps
 `package_version_assessed=false` and `cleared=false`; image assembly performs no
 live security lookup and cannot turn the searches into a clearance claim.
 
-When a dedicated media-only closure and its two source RPMs are available, the
-prepared installer rechecks every byte, full signing fingerprint, RPM header,
-binary-to-source version/release relationship and both negative-control
+The prepared installer rechecks every byte, full signing fingerprint, RPM
+header, binary-to-source version/release relationship and both negative-control
 signers. The closure lock also freezes the producing repository, workflow, run,
 head commit, artifact name and Fedora base digest. Image assembly compares the
 live GitHub artifact and workflow-run metadata with those fields before it
 downloads the archive. It imports the two public keys only into a temporary
 filesystem keyring under `/run`. DNF receives a read-only, preverified local
-closure with
-all repositories and plugins disabled. The system RPM key inventory and
-repository configuration under Fedora Atomic's `/usr/share`, `/usr/etc`, the
+closure with all repositories and plugins disabled. The system RPM key
+inventory and repository configuration under Fedora Atomic's `/usr/share`,
+`/usr/etc`, the
 factory and secureblue defaults under `/usr/share`, and mutable `/etc`
 locations must be identical before and after. That snapshot binds the owner,
 group and mode of every covered directory, file and link as well as each
 link's effective target bytes and metadata. Oversized files and special nodes
 fail the build, so RPM Fusion trust does not become image trust.
 
-The future ready lock deliberately uses a two-commit relink. The first commit
-may contain the complete authenticated package inputs with
-`image_source_commit=null`; that commit can build an image whose manifest
-records `media_selection_sha256`. After the retained image exists, a second
-commit sets `image_source_commit` to the first commit and updates the retained
-image lock. The selection digest excludes only this coordination field, so it
-does not change during the relink. Playback refuses a null, stale or mismatched
-commit and independently requires the in-image selection digest. This makes
-the future ready state constructible without claiming that a commit contains
-its own resulting hash.
+The ready lock deliberately uses a two-commit relink. This first state contains
+the complete authenticated package inputs with `image_source_commit=null`; it
+can build an image whose manifest records `media_selection_sha256`. After the
+retained image exists, a second commit sets `image_source_commit` to the first
+commit and updates the retained image lock. The selection digest excludes only
+this coordination field, so it does not change during the relink. Playback
+refuses a null, stale or mismatched commit and independently requires the
+in-image selection digest.
 
-The manual hosted playback workflow is also closed by the same lock. Once new
-retained generic and NVIDIA images are bound to the selected package/source
-digest and their exact build commit, it runs one variant at a time under a
+Security evidence remains an incomplete product-name search:
+`package_version_assessed=false` and `cleared=false`. The producer and recovery
+also keep security, OS and release qualification false. Playback remains false
+for both generic and NVIDIA variants, and `image_source_commit` remains null
+until the first retained image is relinked. No audio device, display, GPU
+decode, arbitrary media, desktop behavior or release image has been qualified.
+
+The manual hosted playback workflow remains closed until new retained generic
+and NVIDIA images are bound to the selected package/source digest and their
+exact build commit. It then runs one variant at a time under a
 3 GiB/one-CPU controller. An unprivileged, read-only, networkless 512 MiB
 container first matches all three installed RPM identities, then makes small
 deterministic WAV and YUV4MPEG fixtures and requires MPlayer and mpv to decode
 both to null outputs. The retained report has an exact scope and schema, exact
 fixture digests and controller limits, and final zero OOM, OOM-kill and group
-OOM-kill counters. That gate does not qualify an audio device, display, GPU
-decode, arbitrary media or a release image.
+OOM-kill counters.
