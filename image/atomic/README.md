@@ -962,13 +962,12 @@ The changed launcher, policy and four-artifact inventory invalidated the prior
 controller identities and retained headless build inputs. The live headless
 contracts are reset to pending discovery with every qualification claim false;
 the old package and image evidence remains historical only. Generic image run
-`46694026092` and exact preflight run `46697027185` establish the frozen schema-2
-predecessor side. Selected successor run `46728112092` has the same canonical
-controller identity, and exact preflight run `46755891276` now binds it. The
-retained older schema-1 predecessor and its preflight cannot satisfy the fresh
-equality gate. Selecting the successor in the update plan and proving schema-2
-controller-identity equality remain required before another signed
-switch/refusal/reboot/rollback attempt. The focused source,
+`46728112092` and exact preflight run `46755891276` now establish the frozen
+schema-2 predecessor side for the next hosted image. They have the same
+canonical controller identity. The retained older schema-1 predecessor and its
+preflight cannot satisfy the fresh equality gate. A distinct successor image,
+its exact preflight and a Git ancestry receipt remain required before another
+signed switch/refusal/reboot/rollback attempt. The focused source,
 installed-identity and runtime suites pass 22 tests in both normal and optimized
 Python under a 256 MiB address-space cap on one CPU. These local tests do not
 establish a native SELinux transition or an OS result.
@@ -992,7 +991,7 @@ controller identity.
 ## Variant-owned ancestry-bound successor path
 
 `image/desktop/update-successor.json` freezes current reviewed generic image run
-`46694026092` and its exact preflight `46697027185` as the proposed predecessor. The plan
+`46728112092` and its exact preflight `46755891276` as the proposed predecessor. The plan
 binds the complete development-image record, both source-lock hashes, manifest
 digest, canonical preflight reports and the full schema-2 controller identity.
 Its successor image and preflight slots remain explicitly unselected, and every
@@ -1003,8 +1002,8 @@ its complete canonical value and the active generic image identity must match.
 New generic or NVIDIA proposals use schema 3 and cannot use legacy producer or
 controller identities.
 
-The earlier frozen predecessor run `46594762002` and candidate run
-`46694026092` were explicitly abandoned before any ancestry receipt, schema-3
+The earlier predecessor candidates, including runs `46594762002` and
+`46694026092`, were explicitly abandoned before any ancestry receipt, schema-3
 proposal, update, reboot or rollback attempt. They produced no update,
 rollback, OS, signature or release qualification. Their retained image and
 preflight reports remain historical. Re-freezing preserves the same controller
