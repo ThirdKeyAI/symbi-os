@@ -130,7 +130,7 @@ jobs:
             > .cache/media-closure-recovery-input/evidence.zip
       - name: Validate and unpack the pinned artifact without package resolution
         timeout-minutes: 3
-        run: python3 image/desktop_packages/media_closure_recovery.py
+        run: python3 -m image.desktop_packages.media_closure_recovery
       - name: Promote the byte-validated closure under an unambiguous name
         timeout-minutes: 5
         id: promoted

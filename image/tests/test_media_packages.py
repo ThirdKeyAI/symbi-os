@@ -804,6 +804,7 @@ else:
         workflow = (ROOT / ".github/workflows/media-closure.yml").read_text()
         recovery = (ROOT / "image/desktop_packages/media_closure_recovery.py").read_text()
         self.assertIn("recover-pinned-artifact", workflow)
+        self.assertIn("python3 -m image.desktop_packages.media_closure_recovery", workflow)
         self.assertIn(str(selected["artifact_id"]), workflow)
         self.assertIn("media-rpms-fedora-45-x86_64-recovered-46776877070", workflow)
         self.assertGreaterEqual(workflow.count('digest = "sha256:" + digest'), 2)
