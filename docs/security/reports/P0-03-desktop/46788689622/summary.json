@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "image_build_passed": true,
+  "run": {
+    "id": 46788689622,
+    "head_branch": "card/P0-integration-next",
+    "head_sha": "f622172401d95de85322ff0c8252290fca26edeb",
+    "head_tree": "679697c109afb7ea3496631cf9bf412934f31cca",
+    "job_id": 143145246423,
+    "job_name": "image",
+    "conclusion": "success",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46788689622"
+  },
+  "producer": {
+    "repository": {
+      "id": 1472078858,
+      "full_name": "ThirdKeyAI/symbi-os"
+    },
+    "head_repository": {
+      "id": 1472078858,
+      "full_name": "ThirdKeyAI/symbi-os"
+    },
+    "workflow": {
+      "id": 431169773,
+      "name": "Desktop image assembly",
+      "path": ".github/workflows/desktop-image.yml",
+      "sha256": "813b8878a6fb00d0c1db663845b6bf3a413dc049d6bac3231c8b6c0ce48103e3"
+    },
+    "run_id": 46788689622,
+    "event": "workflow_dispatch",
+    "run_attempt": 1,
+    "head_sha": "f622172401d95de85322ff0c8252290fca26edeb",
+    "head_branch": "card/P0-integration-next",
+    "head_tree": "679697c109afb7ea3496631cf9bf412934f31cca",
+    "status": "completed",
+    "conclusion": "success",
+    "job": {
+      "id": 143145246423,
+      "name": "image",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  },
+  "evidence_artifact": {
+    "id": 15560832779,
+    "name": "desktop-image-evidence-generic",
+    "bytes": 364032,
+    "sha256": "6ff0bfac4269305ec7b4bb4dcb0904d0789e78571457444542b805b6a9825e08",
+    "expires_at": "2026-12-16T01:51:25Z",
+    "downloaded_and_independently_audited": true,
+    "archive_review": {
+      "members": 417,
+      "compressed_member_bytes": 297468,
+      "uncompressed_bytes": 1930231,
+      "strict_json_documents": 22,
+      "unique_members": 417,
+      "unsafe_duplicate_or_crc_failed_members": 0
+    }
+  },
+  "image_artifact": {
+    "id": 15561753286,
+    "name": "desktop-development-image-generic",
+    "bytes": 4527120711,
+    "server_digest": "sha256:85acab5a5b522ba4955cba51653542e1a5f7ef10bb1d05b1253374b0fdb19359",
+    "expires_at": "2026-12-05T01:51:28Z",
+    "downloaded_for_this_review": false,
+    "full_stream_verification_required_by_next_gate": true
+  },
+  "manifest": {
+    "schema": 1,
+    "built": true,
+    "os_qualified": false,
+    "source_commit": "f622172401d95de85322ff0c8252290fca26edeb",
+    "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "variant": "generic",
+    "archive": {
+      "name": "symbiont-os-generic.oci.tar.gz",
+      "bytes": 4527119259,
+      "sha256": "474ec495038329b2990e714efd96005d17514d9d03767499d66aba3b9881fabe",
+      "image_id": "sha256:cfaf7a295e8823ecf1e64909b1d420ab30ae5800eb71780592cc22193a3f99ea"
+    },
+    "preparation_sha256": "82d4dcf0a538d6450e1dcae074e5a03c1dcb20ac74e0c25a7af6b02e23433ce3",
+    "controller_inputs_sha256": "4c5b3b29d0c5725ed81c8cf02d99082d749309e0647236d57e90263948fdeccf",
+    "media_selection_sha256": "9037e7e464567bf5acdef0ea82f7bed6b15a2bf1023ddd6c131d819ab9be69b5",
+    "kitty": {
+      "version": "0.51.0",
+      "selection_sha256": "9540db17536d76f71ceb550d97a53b58fd4932389fc26c92cd03075092576799",
+      "security_qualified": false,
+      "os_qualified": false,
+      "release_qualified": false
+    }
+  },
+  "manifest_provenance": {
+    "source": "fully audited desktop-image-evidence-generic archive",
+    "bytes": 1048,
+    "sha256": "2d795d45930649aedf2468df328e0b2f98faee34c9e0022193e9809dd0402a1e"
+  },
+  "controller_inputs": {
+    "path": "docs/security/reports/P0-03-desktop/46788689622/controller-inputs.json",
+    "bytes": 128195,
+    "sha256": "4c5b3b29d0c5725ed81c8cf02d99082d749309e0647236d57e90263948fdeccf",
+    "producer_bound": true,
+    "raw_inputs_committed": false,
+    "source_bytes_rederived": true,
+    "current_controller_context_matched": true,
+    "derived_from": {
+      "preparation": {
+        "bytes": 369515,
+        "sha256": "82d4dcf0a538d6450e1dcae074e5a03c1dcb20ac74e0c25a7af6b02e23433ce3"
+      },
+      "installed_package_inventory": {
+        "path": "docs/security/reports/P0-03-desktop/46788689622/installed-package-inventory.tsv",
+        "bytes": 89208,
+        "sha256": "90113d518b2df19f7d106e9335b35d955e91102b0a9bac747c84f7ecee4638e7",
+        "entries": 2219,
+        "unique_entries": 2219,
+        "sorted_sha256": "ee76303472ee0df8ab05b75cf3d2f5f7927b1296b9f6661e0448d369b13b9641"
+      }
+    }
+  },
+  "checks": {
+    "independent_review_passed": true,
+    "installation_passed": true,
+    "installed_files_checked": 581,
+    "installed_package_count": 2219,
+    "all_base_package_identities_preserved": true,
+    "base_crypto_configuration_preserved": true,
+    "atomic_update_controller_and_selinux_labels_matched": true,
+    "all_recorded_oom_kill_and_group_kill_events_zero": true,
+    "swap_max_bytes": 0,
+    "successor_marker_bound": true,
+    "all_25_installed_image_checks_passed": true,
+    "all_27_temporary_containers_removed_and_absent": true,
+    "media_installation_passed": true,
+    "media_packages_verified": 12,
+    "publisher_signed_kitty_installed": true
+  },
+  "claims": {
+    "boot_qualified": false,
+    "update_qualified": false,
+    "rollback_qualified": false,
+    "os_qualified": false,
+    "signature_qualified": false,
+    "release_qualified": false
+  },
+  "next_gate": {
+    "atomic_preflight_required": true,
+    "atomic_preflight_requirement_satisfied": false,
+    "current_preflight_lock_run": 46755891276,
+    "current_preflight_lock_source_commit": "64c217d634475a3caa8a994c7b667af181110d12",
+    "current_preflight_lock_matches_this_image": false,
+    "preflight_evidence": "docs/security/reports/P0-03-atomic-preflight/46755891276-reconciled.json",
+    "landlock_ready": false
+  },
+  "scope": "Explicitly retained generic development image candidate; no boot, update, rollback, containment, signature, OS or release qualification."
+}

@@ -4,8 +4,8 @@
   "signature_qualified": false,
   "images": {
     "generic": {
-      "tested_commit": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
-      "run_id": 46728112092,
+      "tested_commit": "f622172401d95de85322ff0c8252290fca26edeb",
+      "run_id": 46788689622,
       "producer": {
         "repository": {
           "id": 1472078858,
@@ -19,117 +19,61 @@
           "id": 431169773,
           "name": "Desktop image assembly",
           "path": ".github/workflows/desktop-image.yml",
-          "sha256": "43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea"
+          "sha256": "813b8878a6fb00d0c1db663845b6bf3a413dc049d6bac3231c8b6c0ce48103e3"
         },
-        "run_id": 46728112092,
+        "run_id": 46788689622,
         "event": "workflow_dispatch",
         "run_attempt": 1,
-        "head_sha": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
+        "head_sha": "f622172401d95de85322ff0c8252290fca26edeb",
         "head_branch": "card/P0-integration-next",
-        "head_tree": "959e8e4c0ab03c0224f37002615be44688cb71e3",
+        "head_tree": "679697c109afb7ea3496631cf9bf412934f31cca",
         "status": "completed",
         "conclusion": "success",
         "job": {
-          "id": 142931657037,
+          "id": 143145246423,
           "name": "image",
           "status": "completed",
           "conclusion": "success"
         }
       },
-      "manifest_sha256": "ff7dee98b1236f773b57e034e568d5059f280a942211ce082added6f818b134e",
+      "manifest_sha256": "2d795d45930649aedf2468df328e0b2f98faee34c9e0022193e9809dd0402a1e",
       "manifest": {
         "schema": 1,
         "built": true,
         "os_qualified": false,
-        "source_commit": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
+        "source_commit": "f622172401d95de85322ff0c8252290fca26edeb",
         "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
         "variant": "generic",
         "archive": {
           "name": "symbiont-os-generic.oci.tar.gz",
-          "bytes": 4430183202,
-          "sha256": "6b5b26cc1443f6088e2730433aab163e1b0ce7138376defef4e809a908bd50b0",
-          "image_id": "sha256:48472c2596a6f5e040aa811f0a54127d896919e1e7dd74ae595b9d3cc3202710"
+          "bytes": 4527119259,
+          "sha256": "474ec495038329b2990e714efd96005d17514d9d03767499d66aba3b9881fabe",
+          "image_id": "sha256:cfaf7a295e8823ecf1e64909b1d420ab30ae5800eb71780592cc22193a3f99ea"
         },
-        "preparation_sha256": "a6e6af96518c6bd29a3a088bb282218067e647856cadd4db6d6f4ee3ca081bae",
-        "controller_inputs_sha256": "f47a9fbd850106194970080300e17d82e2712736df789b7ff81a67b49e122d2c"
-      },
-      "artifact": {
-        "id": 15533213663,
-        "name": "desktop-development-image-generic",
-        "bytes": 4430184332,
-        "sha256": "96ed11aad4f8aacd7593d940cc4140acc6d1fba350ad44aff462997f7c19cff1"
-      },
-      "controller_inputs": {
-        "bytes": 56134,
-        "sha256": "f47a9fbd850106194970080300e17d82e2712736df789b7ff81a67b49e122d2c",
-        "producer_bound": true
-      },
-      "expires_at": "2026-12-04T19:47:33Z",
-      "evidence": "docs/security/reports/P0-03-desktop/46728112092/summary.json"
-    },
-    "nvidia": {
-      "tested_commit": "d86e77d89669c075afab08cb6679d7f9e926d4c9",
-      "run_id": 46592299296,
-      "producer": {
-        "repository": {
-          "id": 1472078858,
-          "full_name": "ThirdKeyAI/symbi-os"
-        },
-        "head_repository": {
-          "id": 1472078858,
-          "full_name": "ThirdKeyAI/symbi-os"
-        },
-        "workflow": {
-          "id": 431169773,
-          "name": "Desktop image assembly",
-          "path": ".github/workflows/desktop-image.yml",
-          "sha256": "43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea"
-        },
-        "run_id": 46592299296,
-        "event": "workflow_dispatch",
-        "run_attempt": 1,
-        "head_sha": "d86e77d89669c075afab08cb6679d7f9e926d4c9",
-        "head_branch": "card/P0-integration-next",
-        "head_tree": "1a5c9f53fd9ed75fd62795452d332578028c395b",
-        "status": "completed",
-        "conclusion": "success",
-        "job": {
-          "id": 142452888781,
-          "name": "image",
-          "status": "completed",
-          "conclusion": "success"
+        "preparation_sha256": "82d4dcf0a538d6450e1dcae074e5a03c1dcb20ac74e0c25a7af6b02e23433ce3",
+        "controller_inputs_sha256": "4c5b3b29d0c5725ed81c8cf02d99082d749309e0647236d57e90263948fdeccf",
+        "media_selection_sha256": "9037e7e464567bf5acdef0ea82f7bed6b15a2bf1023ddd6c131d819ab9be69b5",
+        "kitty": {
+          "version": "0.51.0",
+          "selection_sha256": "9540db17536d76f71ceb550d97a53b58fd4932389fc26c92cd03075092576799",
+          "security_qualified": false,
+          "os_qualified": false,
+          "release_qualified": false
         }
       },
-      "manifest_sha256": "4828b038f87f9a39836d19e6cb982bd88329978604db022c1c0f7f6c474ed9cd",
-      "manifest": {
-        "schema": 1,
-        "built": true,
-        "os_qualified": false,
-        "source_commit": "d86e77d89669c075afab08cb6679d7f9e926d4c9",
-        "base": "ghcr.io/secureblue/sericea-nvidia-hardened@sha256:9b8053d581db16d47b1df18698ffe8cc3f70c45a3758363fdc8d85c1b0fcaf5e",
-        "variant": "nvidia",
-        "archive": {
-          "name": "symbiont-os-nvidia.oci.tar.gz",
-          "bytes": 5175033369,
-          "sha256": "1d63a63765e89174595eeb96ba4f4efcd60af82a0ab637b528ea58a537db9de4",
-          "image_id": "sha256:be3d9bbb3c42e89e312c6f611e97e350a0cf3ca603ca83f94a9bfb71ca16f36b"
-        },
-        "preparation_sha256": "ab931d241c10c7425c861924d8185cba11c6546ea7b49069a63f2d1d3c978bba",
-        "controller_inputs_sha256": "419444c362913cbffaba0bec42de8059b6743bb0efb312f6ff5fbefb5367fea5"
-      },
       "artifact": {
-        "id": 15459898876,
-        "name": "desktop-development-image-nvidia",
-        "bytes": 5175034497,
-        "sha256": "a1392b956b582549b121b4f6e9c49e97927da806d9335ab186b5790c5af60b5b"
+        "id": 15561753286,
+        "name": "desktop-development-image-generic",
+        "bytes": 4527120711,
+        "sha256": "85acab5a5b522ba4955cba51653542e1a5f7ef10bb1d05b1253374b0fdb19359"
       },
       "controller_inputs": {
-        "bytes": 55030,
-        "sha256": "419444c362913cbffaba0bec42de8059b6743bb0efb312f6ff5fbefb5367fea5",
+        "bytes": 128195,
+        "sha256": "4c5b3b29d0c5725ed81c8cf02d99082d749309e0647236d57e90263948fdeccf",
         "producer_bound": true
       },
-      "expires_at": "2026-12-04T06:50:52Z",
-      "evidence": "docs/security/reports/P0-03-desktop/46592299296/summary.json"
+      "expires_at": "2026-12-05T01:51:28Z",
+      "evidence": "docs/security/reports/P0-03-desktop/46788689622/summary.json"
     }
   },
   "scope": "Explicitly retained development images for hosted boot testing. Exact artifact verification is required before use; no release signature, boot or OS qualification."

@@ -14,7 +14,7 @@ WORKFLOW = {
     'id': 431169773,
     'name': 'Desktop image assembly',
     'path': '.github/workflows/desktop-image.yml',
-    'sha256': '43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea',
+    'sha256': '813b8878a6fb00d0c1db663845b6bf3a413dc049d6bac3231c8b6c0ce48103e3',
 }
 
 
