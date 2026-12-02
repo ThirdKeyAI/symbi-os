@@ -10,12 +10,14 @@ import tempfile
 try:
     from image.desktop_packages.contract import require_keyring, verified_signer
     from image.desktop_packages.media_contract import (
-        offline_install_command, require_media_lock, require_source_release_match)
+        normalize_source_rpm_identity, offline_install_command, require_media_lock,
+        require_source_release_match)
     from image.launcher.probes.bounded_process import run_bounded
 except ModuleNotFoundError:  # Copied standalone into the image-build input mount.
     from bounded_process import run_bounded
     from contract import require_keyring, verified_signer
-    from media_contract import offline_install_command, require_media_lock, require_source_release_match
+    from media_contract import (normalize_source_rpm_identity, offline_install_command,
+                                require_media_lock, require_source_release_match)
 
 
 def digest(path):
@@ -145,6 +147,14 @@ def require_additive_inventory(installed, packages):
     return expected
 
 
+def require_source_identity(raw, locked):
+    observed = normalize_source_rpm_identity(raw.strip().split("\t"))
+    names = ("name", "epoch", "version", "release", "arch", "nevra")
+    if observed != {name: locked[name] for name in names}:
+        raise ValueError("Media source RPM identity differs from its lock")
+    return True
+
+
 def main():
     inputs, output = Path("/symbi-build-inputs/media"), Path("/symbi-build-evidence/media")
     if (os.geteuid() != 0 or not inputs.is_dir() or not output.parent.is_mount()
@@ -235,11 +245,9 @@ def main():
                          "sha256", "signature_verified", "key_fingerprint")
                 source = {name: slot[name] for name in names}
                 actual = run(f"source-{index:03}-identity", ["rpm", "-qp", "--qf",
-                    "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{NEVRA}\n",
+                    "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{NEVRA}\t%{SOURCEPACKAGE}\n",
                     str(path)]).stdout.strip()
-                expected = "\t".join(source[name] for name in ("name", "epoch", "version", "release", "arch", "nevra"))
-                if actual != expected:
-                    raise ValueError("Media source RPM identity differs from its lock")
+                require_source_identity(actual, source)
                 source_rows.append(source)
             require_source_release_match(lock["root_packages"], source_rows)
             expected_added = require_additive_inventory(before, observed)

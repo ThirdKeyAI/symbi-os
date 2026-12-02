@@ -41,6 +41,32 @@ MAX_MEDIA_RPM_PAYLOAD_BYTES = MAX_MEDIA_EXPANDED_BYTES - MAX_MEDIA_MANIFEST_BYTE
 MAX_MEDIA_RPM_BYTES = 1024**3
 
 
+def normalize_source_rpm_identity(identity):
+    """Prove an RPM is a source package, then expose its canonical lock identity."""
+    names = ("name", "epoch", "version", "release", "header_arch", "header_nevra",
+             "source_package")
+    if not isinstance(identity, (list, tuple)) or len(identity) != len(names):
+        raise ValueError("Unexpected source RPM identity")
+    row = dict(zip(names, identity))
+    if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9+_.-]*", row["name"])
+            or row["epoch"] != "0"
+            or not RPM_TOKEN.fullmatch(row["version"])
+            or not RPM_TOKEN.fullmatch(row["release"])
+            or not re.fullmatch(r"[A-Za-z0-9_]+", row["header_arch"])
+            or row["header_nevra"] != (
+                f'{row["name"]}-{row["version"]}-{row["release"]}.{row["header_arch"]}')
+            or row["source_package"] != "1"):
+        raise ValueError("RPM header does not identify an exact source package")
+    return {
+        "name": row["name"],
+        "epoch": row["epoch"],
+        "version": row["version"],
+        "release": row["release"],
+        "arch": "src",
+        "nevra": f'{row["name"]}-{row["version"]}-{row["release"]}.src',
+    }
+
+
 def _digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()

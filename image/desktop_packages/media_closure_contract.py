@@ -103,7 +103,7 @@ def _require_binary_row(row):
     }
     token = r"[A-Za-z0-9+_.~^-]+"
     if (not isinstance(row, dict) or set(row) != fields
-            or not re.fullmatch(r"[a-z][a-z0-9+_.-]*", row.get("name", ""))
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+_.-]*", row.get("name", ""))
             or not re.fullmatch(token, row.get("version", ""))
             or not re.fullmatch(token, row.get("release", ""))
             or row.get("epoch") != "0" or row.get("arch") not in ("x86_64", "noarch")

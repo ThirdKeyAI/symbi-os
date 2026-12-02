@@ -28,6 +28,7 @@ from image.desktop_packages.media_contract import (
     MAX_MEDIA_MANIFEST_BYTES,
     MAX_MEDIA_RPM_PAYLOAD_BYTES,
     media_selection_digest,
+    normalize_source_rpm_identity,
     offline_install_command,
     require_media_artifact_metadata,
     require_media_image_binding,
@@ -41,7 +42,11 @@ from image.desktop_packages.media_closure import (
     require_public_https,
 )
 from image.desktop_packages.media_inputs import unpack_media_bundle
-from image.desktop_packages.media_install import require_additive_inventory, trust_snapshot
+from image.desktop_packages.media_install import (
+    require_additive_inventory,
+    require_source_identity,
+    trust_snapshot,
+)
 from image.desktop_packages.media_closure_contract import (
     require_candidate_manifest,
     require_candidate_request,
@@ -400,6 +405,46 @@ class MediaPackageLock(unittest.TestCase):
             else: bad["negative_controls"][FEDORA]["wrong_key_rejected"] = False
             with self.subTest(change=change), self.assertRaises(ValueError):
                 require_candidate_manifest(bad, request)
+
+    def test_media_closure_accepts_mixed_case_rpm_names(self):
+        request = self.producer_request_fixture()
+        manifest = self.producer_manifest_fixture(request)
+        package = {
+            "name": "libXpresent", "epoch": "0", "version": "1.0.0",
+            "release": "29.fc45", "arch": "x86_64",
+            "nevra": "libXpresent-1.0.0-29.fc45.x86_64",
+            "vendor": "Fedora Project", "license": "MIT",
+            "source_rpm": "libXpresent-1.0.0-29.fc45.src.rpm",
+            "filename": "libXpresent-1.0.0-29.fc45.x86_64.rpm", "bytes": 100,
+            "sha256": "3" * 64, "signature_verified": True,
+            "key_fingerprint": FEDORA,
+        }
+        manifest["packages"].append(package)
+        self.assertTrue(require_candidate_manifest(manifest, request))
+
+    def test_sourcepackage_header_is_required_before_source_identity_normalization(self):
+        cases = (
+            ("mplayer", "1.5.1", "0.27.r38544.20261101.7bee813.fc45", "x86_64", 0),
+            ("mpv", "0.41.0", "10.fc45", "i686", 1),
+        )
+        locked_sources = self.ready_fixture()["source_inputs"]
+        for name, version, release, arch, locked_index in cases:
+            identity = [name, "0", version, release, arch,
+                        f"{name}-{version}-{release}.{arch}", "1"]
+            with self.subTest(name=name, arch=arch):
+                canonical = {
+                    "name": name, "epoch": "0", "version": version,
+                    "release": release, "arch": "src",
+                    "nevra": f"{name}-{version}-{release}.src",
+                }
+                self.assertEqual(normalize_source_rpm_identity(identity), canonical)
+                self.assertTrue(require_source_identity(
+                    "\t".join(identity), locked_sources[locked_index]))
+        for false_value in ("0", "(none)", ""):
+            identity = ["mpv", "0", "0.41.0", "10.fc45", "i686",
+                        "mpv-0.41.0-10.fc45.i686", false_value]
+            with self.subTest(source_package=false_value), self.assertRaises(ValueError):
+                require_source_identity("\t".join(identity), locked_sources[1])
 
     def test_media_producer_accepts_only_the_selected_fedora_platform(self):
         require_media_producer_platform(

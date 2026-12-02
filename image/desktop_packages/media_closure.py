@@ -16,7 +16,7 @@ try:
     from image.desktop_packages.contract import FEDORA, FUSION, require_keyring, verified_signer
     from image.desktop_packages.media_contract import (
         MAX_MEDIA_EXPANDED_BYTES, MAX_MEDIA_MANIFEST_BYTES, MAX_MEDIA_RPM_BYTES,
-        MAX_MEDIA_RPM_PAYLOAD_BYTES)
+        MAX_MEDIA_RPM_PAYLOAD_BYTES, normalize_source_rpm_identity)
     from image.desktop_packages.media_closure_contract import (
         require_candidate_manifest, require_candidate_request, require_media_repositories)
     from image.hyprland.guest_inventory import require_fedora_family
@@ -25,7 +25,7 @@ except ModuleNotFoundError:  # Copied standalone into the disposable producer co
     from contract import FEDORA, FUSION, require_keyring, verified_signer
     from media_contract import (
         MAX_MEDIA_EXPANDED_BYTES, MAX_MEDIA_MANIFEST_BYTES, MAX_MEDIA_RPM_BYTES,
-        MAX_MEDIA_RPM_PAYLOAD_BYTES)
+        MAX_MEDIA_RPM_PAYLOAD_BYTES, normalize_source_rpm_identity)
     from media_closure_contract import (
         require_candidate_manifest, require_candidate_request, require_media_repositories)
     from guest_inventory import require_fedora_family
@@ -259,13 +259,17 @@ def main():
             names = ("name", "epoch", "version", "release", "arch", "nevra", "vendor",
                      "license", "source_rpm")
         else:
-            query = "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{NEVRA}\n"
-            names = ("name", "epoch", "version", "release", "arch", "nevra")
+            query = ("%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{NEVRA}"
+                     "\t%{SOURCEPACKAGE}\n")
+            names = None
         identity = run(f"{prefix}-{index:03}-identity",
                        ["rpm", "-qp", "--qf", query, str(path)]).stdout.strip().split("\t")
-        if len(identity) != len(names):
-            raise ValueError("Unexpected media RPM identity")
-        row = dict(zip(names, identity))
+        if prefix == "binary":
+            if len(identity) != len(names):
+                raise ValueError("Unexpected media RPM identity")
+            row = dict(zip(names, identity))
+        else:
+            row = normalize_source_rpm_identity(identity)
         row.update(filename=path.name, bytes=path.stat().st_size, sha256=digest(path),
                    signature_verified=True, key_fingerprint=signer)
         return row
