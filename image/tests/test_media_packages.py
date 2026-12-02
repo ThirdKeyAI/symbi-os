@@ -32,6 +32,7 @@ from image.desktop_packages.media_contract import (
     media_selection_digest,
     normalize_source_rpm_identity,
     offline_install_command,
+    require_media_desktop_overlap,
     require_media_artifact_metadata,
     require_media_image_binding,
     require_media_lock,
@@ -72,6 +73,7 @@ from image.desktop_packages.media_playback import (
     require_playback_report,
     write_fixtures,
 )
+from image.desktop.recipe import render_desktop
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -320,6 +322,29 @@ class MediaPackageLock(unittest.TestCase):
         self.assertFalse(self.lock["security_evidence"]["cleared"])
         self.assertEqual(self.lock["playback_qualified"], {"generic": False, "nvidia": False})
         self.assertIsNone(self.lock["image_source_commit"])
+
+    def test_only_exact_authenticated_compat_lua_bytes_may_overlap_desktop_packages(self):
+        desktop = json.loads(
+            (ROOT / "image/desktop_packages/desktop-tools.lock.json").read_text())
+        packages = desktop["selected_packages"]
+        shared = require_media_desktop_overlap(self.lock["closure"]["packages"], packages)
+        self.assertEqual([row["name"] for row in shared], ["compat-lua-libs"])
+        self.assertEqual(shared[0], next(
+            row for row in packages if row["name"] == "compat-lua-libs"))
+
+        mutations = []
+        changed = copy.deepcopy(packages)
+        next(row for row in changed if row["name"] == "compat-lua-libs")["sha256"] = "0" * 64
+        mutations.append((self.lock["closure"]["packages"], changed))
+        changed = copy.deepcopy(packages)
+        changed[:] = [row for row in changed if row["name"] != "compat-lua-libs"]
+        mutations.append((self.lock["closure"]["packages"], changed))
+        changed = copy.deepcopy(self.lock["closure"]["packages"])
+        changed.append(copy.deepcopy(changed[1]))
+        mutations.append((changed, packages))
+        for media, tools in mutations:
+            with self.subTest(media=len(media), tools=len(tools)), self.assertRaises(ValueError):
+                require_media_desktop_overlap(media, tools)
 
     def test_current_discovery_summary_binds_all_rows_and_keeps_qualification_false(self):
         discovery = self.lock["discovery"]
@@ -1257,7 +1282,16 @@ else:
         self.assertIn("unpack_media_bundle", prepare)
         self.assertIn("if media_ready:", recipe)
         self.assertIn("/media/media_install.py", recipe)
-        self.assertIn("media/installed-after-stdout.log", build)
+        pins = json.loads((ROOT / "image/base-images.json").read_text())
+        snippets = render_desktop(pins, "generic", ROOT, media_ready=True)["modules"][0]["snippets"]
+        media_index = next(index for index, snippet in enumerate(snippets)
+                           if "/media/media_install.py" in snippet)
+        desktop_index = next(index for index, snippet in enumerate(snippets)
+                             if snippet.endswith(" /symbi-build-inputs/install.py"))
+        self.assertLess(media_index, desktop_index)
+        self.assertIn("shared_desktop_packages", prepare)
+        self.assertIn("Desktop installation did not preserve the authenticated media closure", build)
+        self.assertNotIn("package_inventory = install_output/'media/installed-after-stdout.log'", build)
         self.assertIn("media_selection_sha256", build)
         self.assertLess(workflow.index("require_media_lock"), workflow.index("gh api \"repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip\""))
 

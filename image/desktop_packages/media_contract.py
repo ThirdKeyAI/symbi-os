@@ -62,6 +62,7 @@ MAX_MEDIA_EXPANDED_BYTES = MAX_MEDIA_ARTIFACT_BYTES - MAX_MEDIA_ARCHIVE_OVERHEAD
 MAX_MEDIA_MANIFEST_BYTES = 1024**2
 MAX_MEDIA_RPM_PAYLOAD_BYTES = MAX_MEDIA_EXPANDED_BYTES - MAX_MEDIA_MANIFEST_BYTES
 MAX_MEDIA_RPM_BYTES = 1024**3
+MEDIA_DESKTOP_SHARED_KEYS = {("compat-lua-libs", "x86_64")}
 
 
 def normalize_source_rpm_identity(identity):
@@ -185,6 +186,37 @@ def require_source_release_match(packages, sources):
                 or source["key_fingerprint"] != package["key_fingerprint"]):
             raise ValueError("Binary/source release or signer mismatch")
     return True
+
+
+def require_media_desktop_overlap(media_packages, desktop_packages):
+    """Admit only the one byte-identical package shared by both exact locks."""
+    def indexed(rows):
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("Missing package rows for media/desktop reconciliation")
+        result = {}
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
+                    or not isinstance(row.get("arch"), str)):
+                raise ValueError("Malformed package row for media/desktop reconciliation")
+            key = (row["name"], row["arch"])
+            if key in result:
+                raise ValueError("Duplicate package identity during media/desktop reconciliation")
+            result[key] = row
+        return result
+
+    media = indexed(media_packages)
+    desktop = indexed(desktop_packages)
+    shared = set(media).intersection(desktop)
+    if shared != MEDIA_DESKTOP_SHARED_KEYS:
+        raise ValueError("Unexpected package overlap between media and desktop locks")
+    rows = []
+    for key in sorted(shared):
+        _require_binary_row(media[key])
+        _require_binary_row(desktop[key])
+        if media[key] != desktop[key]:
+            raise ValueError("Shared media/desktop package bytes or provenance differ")
+        rows.append(media[key])
+    return rows
 
 
 def _require_artifact(value, resolution_base):

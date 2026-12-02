@@ -146,11 +146,17 @@ def main():
         if prepared.get('media_packages', {}).get('install_ready') is True:
             media_installed = unique_json((install_output/'media/result.json').read_bytes())
             if (media_installed.get('passed') is not True
+                    or media_installed.get('base_packages_preserved') is not True
                     or media_installed.get('persistent_trust_unchanged') is not True
                     or media_installed.get('persisted_repository_trust') is not False):
                 raise ValueError('Offline media installation did not preserve package trust')
+            media_packages = media_installed.get('added_packages')
+            final_packages = package_inventory.read_text().splitlines()
+            if (not isinstance(media_packages, list) or not media_packages
+                    or len(media_packages) != len(set(media_packages))
+                    or not set(media_packages).issubset(final_packages)):
+                raise ValueError('Desktop installation did not preserve the authenticated media closure')
             record['media_installation'] = media_installed
-            package_inventory = install_output/'media/installed-after-stdout.log'
         controller_inputs = derive_controller_inputs(
             (evidence/'preparation.json').read_bytes(), package_inventory.read_bytes())
         controller_raw = render_controller_inputs(controller_inputs)

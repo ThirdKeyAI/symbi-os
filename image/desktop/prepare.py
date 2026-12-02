@@ -13,7 +13,8 @@ from image.desktop.inputs import select_prefix_files
 from image.desktop.portal import select_consent_files
 from image.desktop.recipe import render_desktop, review_containerfile
 from image.desktop.trust import prepare_trust
-from image.desktop_packages.media_contract import media_selection_digest, require_media_lock
+from image.desktop_packages.media_contract import (
+    media_selection_digest, require_media_desktop_overlap, require_media_lock)
 from image.desktop_packages.media_inputs import unpack_media_bundle
 from image.desktop_packages.tool_inputs import unpack_selected_tool_rpms
 from image.fonts.install import prepare_font_payload
@@ -243,6 +244,9 @@ def main():
         packages.extend(tool_packages)
         if len(packages) != 30 or len({row['filename'] for row in packages}) != 30:
             raise ValueError('Expected six runtime and 24 distinct desktop tool packages')
+        if media_ready:
+            record['media_packages']['shared_desktop_packages'] = \
+                require_media_desktop_overlap(media_lock['closure']['packages'], packages)
         record['desktop_tools'] = {
             'development_image_included': True,
             'packages_selected': False,
