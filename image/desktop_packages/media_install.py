@@ -12,10 +12,12 @@ try:
     from image.desktop_packages.media_contract import (
         normalize_source_rpm_identity, offline_install_command, require_media_lock,
         require_source_release_match)
+    from image.hyprland.guest_inventory import require_fedora_family
     from image.launcher.probes.bounded_process import run_bounded
 except ModuleNotFoundError:  # Copied standalone into the image-build input mount.
     from bounded_process import run_bounded
     from contract import require_keyring, verified_signer
+    from guest_inventory import require_fedora_family
     from media_contract import (normalize_source_rpm_identity, offline_install_command,
                                 require_media_lock, require_source_release_match)
 
@@ -155,15 +157,20 @@ def require_source_identity(raw, locked):
     return True
 
 
+def require_media_install_platform(release):
+    require_fedora_family(release)
+    if release.get("VERSION_ID") != "45":
+        raise ValueError("Media packages require Fedora 45")
+    return True
+
+
 def main():
     inputs, output = Path("/symbi-build-inputs/media"), Path("/symbi-build-evidence/media")
     if (os.geteuid() != 0 or not inputs.is_dir() or not output.parent.is_mount()
             or not os.statvfs(inputs).f_flag & os.ST_RDONLY
             or not (Path("/run/.containerenv").exists() or Path("/.dockerenv").exists())):
         raise SystemExit("Use the read-only offline image-build input mount")
-    release = platform.freedesktop_os_release()
-    if release.get("ID") != "fedora" or release.get("VERSION_ID") != "45":
-        raise ValueError("Media packages require Fedora 45")
+    require_media_install_platform(platform.freedesktop_os_release())
     if sorted(path.name for path in Path("/sys/class/net").iterdir()) != ["lo"]:
         raise ValueError("Media installation must not have a network device")
     group = Path("/sys/fs/cgroup") / Path(Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")

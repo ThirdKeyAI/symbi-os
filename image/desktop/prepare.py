@@ -287,6 +287,7 @@ def main():
                     ('image/desktop_packages/media_contract.py', 'media_contract.py'),
                     ('image/desktop_packages/media_install.py', 'media_install.py'),
                     ('image/desktop_packages/contract.py', 'contract.py'),
+                    ('image/hyprland/guest_inventory.py', 'guest_inventory.py'),
                     ('image/launcher/probes/bounded_process.py', 'bounded_process.py'),
                     ('image/hyprland/keys/fedora-45-primary.asc', 'fedora-45-primary.asc'),
                     ('image/desktop_packages/rpmfusion-free-2020.asc', 'rpmfusion-free-2020.asc')):

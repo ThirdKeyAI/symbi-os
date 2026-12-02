@@ -51,6 +51,7 @@ from image.desktop_packages.media_closure import (
 from image.desktop_packages.media_inputs import unpack_media_bundle
 from image.desktop_packages.media_install import (
     require_additive_inventory,
+    require_media_install_platform,
     require_source_identity,
     trust_snapshot,
 )
@@ -1048,6 +1049,84 @@ else:
 
 
 class MediaOfflineInstall(unittest.TestCase):
+    def test_installer_accepts_only_fedora_45_or_the_selected_secureblue_family(self):
+        accepted = (
+            {"ID": "fedora", "VERSION_ID": "45"},
+            {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45"},
+        )
+        for release in accepted:
+            with self.subTest(release=release):
+                self.assertTrue(require_media_install_platform(release))
+        rejected = (
+            {"ID": "unrelated", "ID_LIKE": "fedora", "VERSION_ID": "45"},
+            {"ID": "secureblue", "ID_LIKE": "not-fedora", "VERSION_ID": "45"},
+            {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "44"},
+        )
+        for release in rejected:
+            with self.subTest(release=release), self.assertRaises(ValueError):
+                require_media_install_platform(release)
+
+    def test_installer_stages_its_fedora_family_contract(self):
+        assignments = []
+        prepare = ast.parse((ROOT / "image/desktop/prepare.py").read_text())
+        for node in ast.walk(prepare):
+            if not isinstance(node, ast.For):
+                continue
+            try:
+                rows = ast.literal_eval(node.iter)
+            except (ValueError, TypeError):
+                continue
+            if ("image/desktop_packages/media_install.py", "media_install.py") in rows:
+                assignments.append(rows)
+        self.assertEqual(len(assignments), 1)
+        python_inputs = {
+            name: relative for relative, name in assignments[0]
+            if name.endswith(".py")
+        }
+        self.assertEqual(python_inputs, {
+            "media_contract.py": "image/desktop_packages/media_contract.py",
+            "media_install.py": "image/desktop_packages/media_install.py",
+            "contract.py": "image/desktop_packages/contract.py",
+            "guest_inventory.py": "image/hyprland/guest_inventory.py",
+            "bounded_process.py": "image/launcher/probes/bounded_process.py",
+        })
+
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            for name, relative in python_inputs.items():
+                shutil.copyfile(ROOT / relative, stage / name)
+            probe = """
+import importlib
+from pathlib import Path
+import sys
+
+stage = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(stage))
+installer = importlib.import_module("media_install")
+if Path(installer.__file__).resolve().parent != stage:
+    raise RuntimeError("Media installer was not imported from isolated staging")
+if installer.require_fedora_family.__module__ != "guest_inventory":
+    raise RuntimeError("Media installer did not use its staged Fedora-family contract")
+installer.require_media_install_platform(
+    {"ID": "secureblue", "ID_LIKE": "fedora", "VERSION_ID": "45"},
+)
+try:
+    installer.require_media_install_platform(
+        {"ID": "unrelated", "ID_LIKE": "fedora", "VERSION_ID": "45"},
+    )
+except ValueError:
+    pass
+else:
+    raise RuntimeError("Unrelated Fedora derivative was accepted")
+"""
+            subprocess.run(
+                [sys.executable, "-I", "-c", probe, str(stage)],
+                cwd=stage,
+                stdin=subprocess.DEVNULL,
+                check=True,
+                timeout=10,
+            )
+
     def test_equal_nevra_already_in_the_base_cannot_bypass_locked_rpm_provenance(self):
         lock = json.loads((ROOT / "image/desktop_packages/media-rpms.lock.json").read_text())
         package = lock["root_packages"][2]
