@@ -578,64 +578,82 @@ class DesktopImageInput(unittest.TestCase):
                          46728112092)
         self.assertEqual(reconciliation["image_binding"]["image_artifact"]["id"],
                          15533213663)
-        self.assertEqual(reconciliation["image_binding"]["image_source_run"],
-                         selected["run_id"])
-        self.assertEqual(reconciliation["image_binding"]["image_artifact"],
-                         selected["artifact"])
-        # The immutable image summary records the stale preflight selected when
-        # this development image was reviewed.
+        self.assertNotEqual(reconciliation["image_binding"]["image_source_run"],
+                            selected["run_id"])
+        self.assertNotEqual(reconciliation["image_binding"]["image_artifact"],
+                            selected["artifact"])
+        # This preview selection deliberately has no matching Atomic preflight.
         self.assertEqual(next_gate["current_preflight_lock_run"],
-                         46697027185)
+                         preflight["preflight_run"])
         self.assertEqual(next_gate["current_preflight_lock_source_commit"],
-                         "88f05e602eb08c732edfac955d5fd1d7d462ba8d")
+                         preflight["source_commit"])
         self.assertEqual(next_gate["preflight_evidence"],
                          "docs/security/reports/P0-03-atomic-preflight/"
-                         "46697027185-reconciled.json")
+                         "46755891276-reconciled.json")
         self.assertIs(next_gate["atomic_preflight_required"], True)
         self.assertIs(next_gate["atomic_preflight_requirement_satisfied"],
                       False)
         self.assertIs(next_gate["current_preflight_lock_matches_this_image"],
                       False)
         self.assertIs(next_gate["landlock_ready"], False)
+        self.assertTrue(summary["claims"])
+        self.assertTrue(all(value is False
+                            for value in summary["claims"].values()))
 
     def test_selected_images_include_vm_guest_packages(self):
         """Bind VM package rows to both selected complete inventories."""
-        retained_inventories = {
-            "generic": (
-                ROOT / "docs/security/reports/P0-03-desktop/46107995231"
-                / "install/installed-after-stdout.log"
-            ),
-            "nvidia": (
-                ROOT / "docs/security/reports/P0-03-desktop/45908299514"
-                / "install/installed-after-stdout.log"
-            ),
-        }
-        required = {
-            "spice-vdagent\t0\t0.23.0\t3.fc45\tx86_64",
-            "qemu-guest-agent\t2\t11.1.3\t1.fc45\tx86_64",
-        }
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
+        required = {
+            "qemu-guest-agent": "qemu-guest-agent\t2\t11.1.3\t1.fc45\tx86_64",
+            "spice-vdagent": "spice-vdagent\t0\t0.23.0\t3.fc45\tx86_64",
+        }
+        selected = lock["images"]["generic"]
+        report = (ROOT / "docs/security/reports/P0-03-desktop"
+                  / str(selected["run_id"]))
+        summary = json.loads((ROOT / selected["evidence"]).read_text())
+        controller = json.loads((report / "controller-inputs.json").read_text())
+        inventory = controller["package_inventory"]
+        reviewed = summary["vm_guest_packages"]
 
-        for variant, evidence in retained_inventories.items():
-            with self.subTest(variant=variant):
-                self.assertTrue(evidence.is_file())
-                self.assertFalse(evidence.is_symlink())
-                raw = evidence.read_bytes()
-                rows = raw.decode("utf-8").splitlines()
-                selected = lock["images"][variant]
-                controller = json.loads((
-                    ROOT / "docs/security/reports/P0-03-desktop"
-                    / str(selected["run_id"]) / "controller-inputs.json"
-                ).read_text())
-                inventory = controller["package_inventory"]
+        self.assertEqual(set(reviewed), {
+            "reviewed_evidence_artifact_id", "source_member", "inventory",
+            "identities",
+        })
+        self.assertEqual(reviewed["reviewed_evidence_artifact_id"],
+                         summary["evidence_artifact"]["id"])
+        self.assertEqual(reviewed["source_member"],
+                         "install/installed-after-stdout.log")
+        self.assertEqual(reviewed["inventory"], {
+            name: inventory[name] for name in (
+                "raw_sha256", "entries", "unique_entries", "sorted_sha256")
+        })
+        self.assertEqual(set(reviewed["identities"]), set(required))
+        for name, identity in required.items():
+            self.assertEqual(reviewed["identities"][name], {
+                "identity": identity, "occurrences": 1,
+            })
 
-                self.assertEqual(sha(raw), inventory["raw_sha256"])
-                self.assertEqual(len(rows), inventory["entries"])
-                self.assertEqual(len(set(rows)), inventory["unique_entries"])
-                canonical = ("\n".join(sorted(rows)) + "\n").encode()
-                self.assertEqual(sha(canonical), inventory["sorted_sha256"])
-                for package in required:
-                    self.assertEqual(rows.count(package), 1)
+        nvidia_evidence = (
+            ROOT / "docs/security/reports/P0-03-desktop/45908299514"
+            / "install/installed-after-stdout.log"
+        )
+        self.assertTrue(nvidia_evidence.is_file())
+        self.assertFalse(nvidia_evidence.is_symlink())
+        raw = nvidia_evidence.read_bytes()
+        rows = raw.decode("utf-8").splitlines()
+        selected = lock["images"]["nvidia"]
+        controller = json.loads((
+            ROOT / "docs/security/reports/P0-03-desktop"
+            / str(selected["run_id"]) / "controller-inputs.json"
+        ).read_text())
+        inventory = controller["package_inventory"]
+        self.assertEqual(sha(raw), inventory["raw_sha256"])
+        self.assertEqual(len(rows), inventory["entries"])
+        self.assertEqual(len(set(rows)), inventory["unique_entries"])
+        canonical = ("\n".join(sorted(rows)) + "\n").encode()
+        self.assertEqual(sha(canonical), inventory["sorted_sha256"])
+        for identity in required.values():
+            self.assertEqual(rows.count(identity), 1)
 
 
 

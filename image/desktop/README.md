@@ -27,9 +27,11 @@ service manager. No service or UI gains approval authority.
 
 Both selected desktop images contain `spice-vdagent` and `qemu-guest-agent`.
 The generic and NVIDIA controller inputs bind the complete installed-package
-inventories by byte and sorted-content SHA-256. Matching retained inventories
-contain exactly one of each package identity; the selected-image tests recheck
-that binding and the exact rows. Installing either package does not create a
+inventories by byte and sorted-content SHA-256. The generic image's compact,
+artifact-bound review summary records exactly one of each package identity and
+binds those rows to the controller inventory hashes and entry counts. The NVIDIA
+image keeps its matching retained inventory. Selected-image tests recheck both
+evidence forms and the exact rows. Installing either package does not create a
 host-to-guest transport.
 
 To expose QEMU Guest Agent, add one virtio-serial controller, a private host
