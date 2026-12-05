@@ -262,6 +262,28 @@ def main():
     for name in ('symbi-desktop-session', 'symbi-seed-config', 'symbi-launch-desktop-services',
                  'symbi-qualification-source-diagnostic.py'):
         if not os.access('/usr/libexec/'+name, os.X_OK): raise ValueError('Desktop helper is not executable')
+    launcher = Path('/usr/bin/start-hyprland')
+    expected_launcher = Path('/usr/lib/symbi/hyprland/bin/start-hyprland')
+    if (not launcher.is_symlink() or launcher.resolve(strict=True) != expected_launcher
+            or not os.access(launcher, os.X_OK)):
+        raise ValueError('Installed Hyprland watchdog launcher binding differs')
+    dialog = Path('/usr/bin/hyprland-dialog')
+    expected_dialog = Path('/usr/lib/symbi/guiutils/bin/hyprland-dialog')
+    license_path = Path(
+        '/usr/lib/symbi/guiutils/share/licenses/hyprland-guiutils/LICENSE')
+    if (not dialog.is_symlink() or dialog.resolve(strict=True) != expected_dialog
+            or not os.access(dialog, os.X_OK) or license_path.is_symlink()
+            or not license_path.is_file()):
+        raise ValueError('Installed Hyprland dialog or license binding differs')
+    dialog_help = subprocess.run(
+        [str(dialog), '--help'], stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        timeout=15, check=False,
+        env={'LANG': 'C.UTF-8', 'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'})
+    if (dialog_help.returncode != 0 or dialog_help.stderr
+            or not dialog_help.stdout.startswith(
+                'hyprland-dialog, part of hyprland-guiutils v0.2.2\nUsage:\n')):
+        raise ValueError('Installed Hyprland dialog runtime probe failed')
     fmt = '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n'
     inventory = subprocess.check_output(['rpm', '-qa', '--qf', fmt], text=True, timeout=30).splitlines()
     validate_installed_package_inventory(inventory, source['package_inventory'])

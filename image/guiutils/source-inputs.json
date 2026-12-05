@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "qualified": false,
+  "component": {
+    "name": "hyprland-guiutils",
+    "repository": "https://github.com/hyprwm/hyprland-guiutils.git",
+    "revision": "d038577531e3ab6646b13a82d17e610be34c30cc",
+    "version": "0.2.2",
+    "license": "BSD-3-Clause",
+    "lock_node": "hyprland-guiutils",
+    "reviewed_files": {
+      "VERSION": {
+        "path": "image/guiutils/reviewed/hyprland-guiutils/VERSION",
+        "bytes": 6,
+        "sha256": "998f6b887ed7a6ef44e84210d0237b715bed42ea7254f48dc418afec0a484103",
+        "git_blob": "ee1372d33a29e27945406f0527f8af8e6ee119c9"
+      },
+      "CMakeLists.txt": {
+        "path": "image/guiutils/reviewed/hyprland-guiutils/CMakeLists.txt",
+        "bytes": 2109,
+        "sha256": "2f5d3187d476148a59ee113239b730e0af465a2dd6358cbcec927dfca01553fd",
+        "git_blob": "0bc382bac96466d1678c4187760c7cf86b849785"
+      },
+      "LICENSE": {
+        "path": "image/guiutils/reviewed/hyprland-guiutils/LICENSE",
+        "bytes": 1503,
+        "sha256": "953ddedbcd7b01e88a78f928a55b83ae1edc8436e2bbbca3a25a29a0660df143",
+        "git_blob": "daf5abfc33b687ea2368b58e8dd58e8180b00c47"
+      },
+      "utils/dialog/CMakeLists.txt": {
+        "path": "image/guiutils/reviewed/hyprland-guiutils/utils/dialog/CMakeLists.txt",
+        "bytes": 1134,
+        "sha256": "622fdbcd313c6847228c3e8bb473dd35ee05e2701123330772682df1872503af",
+        "git_blob": "d0940a858bab75a3644f6a092081a6d1597c4cc5"
+      },
+      "utils/dialog/src/main.cpp": {
+        "path": "image/guiutils/reviewed/hyprland-guiutils/utils/dialog/src/main.cpp",
+        "bytes": 7107,
+        "sha256": "9e946443ae0ec8cf4d69874a89f1587e6bbe74b9edd490705f13b67bb833fbc6",
+        "git_blob": "84d9eea496f234488eaba3c499cbed08d9cac1dd"
+      }
+    }
+  },
+  "hyprland_flake_lock": {
+    "path": "image/portal/reviewed/Hyprland-flake.lock",
+    "sha256": "db45c25bd98a86c5c5cb2494ff6994d39db7f2d0eb05fc98d27d30b6c833cabe",
+    "git_blob": "d84c3724fcbad32a2082c566292dd7815c3f08e4"
+  },
+  "reused_input_bindings": {
+    "image/portal/source-inputs.json": "759e7e4e4cbe63cb5c0ef39963e4f95b39a68b803e6d9100d10f3a40cc722514",
+    "image/portal/development-prefix.lock.json": "abc80998ff1ec66160f0738a7e5fc0865b39c6a2e65fe7f7870633dde02a1240",
+    "image/portal/build-rpms.lock.json": "81fb8788e0acb25ee15bcb6d38c7438c4cba102e1fd616d944ddc03f99375ab8",
+    "image/hyprland/development-prefix.lock.json": "484cf1c675b20c8e603ef6094ecd1e07c7e8fd58047bdba1e8f7eabfb26b0650"
+  },
+  "scope": "Exact Hyprland dialog source selected from the compositor lock; no build, product installation or OS qualification"
+}

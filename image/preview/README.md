@@ -7,7 +7,9 @@ full appliance and OS qualification work continues.
 The selected image uses the image-owned Symbiont Plymouth theme during early
 userspace through the handoff to SDDM and selects the shipped Symbiont Tokyo Night
 wallpaper on the first desktop session. Plymouth does not control the VM firmware
-screen before the kernel starts.
+screen before the kernel starts. The preview installer repeats the graphical
+splash arguments explicitly and requests early `virtio_gpu` loading so the serial
+evidence console cannot suppress the VM display splash.
 
 Hosted run `46736550527` passed this path at commit
 `fd37a98e2fb3ce82248ace16c88546859420abb1` and tree
@@ -121,12 +123,18 @@ LP_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 qemu-system-x86_64 -machine q35 -enable-kvm -cpu host -m 4096 -smp 4 \
   -drive file=symbi-os-highly-experimental-desktop-preview.qcow2,format=qcow2,if=virtio \
   -device virtio-vga-gl -display sdl,gl=on \
-  -device virtio-keyboard-pci -device virtio-tablet-pci \
+  -device qemu-xhci,id=symbi-xhci \
+  -device usb-kbd,bus=symbi-xhci.0 -device usb-tablet,bus=symbi-xhci.0 \
   -device virtio-rng-pci -net none
 ```
 
 That command needs local QEMU SDL, OpenGL, virglrenderer and Mesa software-renderer
 support. Keep `-net none` for the disposable preview.
+
+This retained preview intentionally shadows only `ujust update-system` with a
+deterministic notice that updates are unavailable and that a newer preview must
+be downloaded. Every other inherited `ujust` recipe still delegates to the image
+command. This does not alter the release-image update path.
 
 Click the VM window and press `CTRL + ALT + G` to toggle QEMU's keyboard and
 pointer grab before testing guest `SUPER` shortcuts. On a Hyprland host, a

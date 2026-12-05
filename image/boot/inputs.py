@@ -14,8 +14,54 @@ WORKFLOW = {
     'id': 431169773,
     'name': 'Desktop image assembly',
     'path': '.github/workflows/desktop-image.yml',
-    'sha256': '43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea',
+    'sha256': '304a1f88ecd657fed43002de4129b8aa985179c3e57b02e01a0e544ee0f6130c',
 }
+
+# These two immutable images predate the current workflow bytes. Their exact
+# run, commit, artifact and historical workflow identities remain consumable;
+# no other producer may use the historical workflow hash.
+LEGACY_WORKFLOW_PRODUCERS = frozenset({
+    (
+        46728112092, '81d099c4183228ebfcb39427d8a86cc9c629c41d',
+        15533213663, 'desktop-development-image-generic', 4430184332,
+        '96ed11aad4f8aacd7593d940cc4140acc6d1fba350ad44aff462997f7c19cff1',
+        '43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea',
+    ),
+    (
+        46592299296, 'd86e77d89669c075afab08cb6679d7f9e926d4c9',
+        15459898876, 'desktop-development-image-nvidia', 5175034497,
+        'a1392b956b582549b121b4f6e9c49e97927da806d9335ab186b5790c5af60b5b',
+        '43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea',
+    ),
+})
+
+
+def _legacy_workflow_producer(selected, workflow):
+    try:
+        artifact = selected['artifact']
+        if (set(workflow) != set(WORKFLOW)
+                or type(workflow['id']) is not int
+                or type(workflow['name']) is not str
+                or type(workflow['path']) is not str
+                or type(workflow['sha256']) is not str
+                or type(selected['run_id']) is not int
+                or type(selected['tested_commit']) is not str
+                or type(artifact['id']) is not int
+                or type(artifact['name']) is not str
+                or type(artifact['bytes']) is not int
+                or type(artifact['sha256']) is not str):
+            return False
+        identity = (
+            selected['run_id'], selected['tested_commit'], artifact['id'],
+            artifact['name'], artifact['bytes'], artifact['sha256'],
+            workflow['sha256'],
+        )
+        return (workflow['id'] == WORKFLOW['id']
+                and workflow['name'] == WORKFLOW['name']
+                and workflow['path'] == WORKFLOW['path']
+                and identity in LEGACY_WORKFLOW_PRODUCERS)
+    except (KeyError, TypeError, AttributeError):
+        return False
 
 
 def _repository(value):
@@ -53,7 +99,8 @@ def require_desktop_producer(selected, allow_legacy=False):
                              'head_branch', 'head_tree', 'status', 'conclusion', 'job'}
                 or producer['repository'] != REPOSITORY
                 or producer['head_repository'] != REPOSITORY
-                or workflow != WORKFLOW
+                or (workflow != WORKFLOW
+                    and not _legacy_workflow_producer(selected, workflow))
                 or type(producer['run_id']) is not int
                 or producer['run_id'] != selected['run_id']
                 or producer['event'] not in ('push', 'workflow_dispatch')
@@ -115,7 +162,9 @@ def validate_desktop_producer_metadata(root, run, jobs, selected):
                 or observed_job['name'] != job['name']
                 or observed_job['status'] != job['status']
                 or observed_job['conclusion'] != job['conclusion']
-                or _workflow_digest(root, workflow) != workflow['sha256']):
+                or _workflow_digest(root, WORKFLOW) != WORKFLOW['sha256']
+                or (workflow != WORKFLOW
+                    and not _legacy_workflow_producer(selected, workflow))):
             raise ValueError('Live desktop image producer metadata differs from the reviewed lock')
     except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise ValueError('Malformed live desktop image producer metadata') from error

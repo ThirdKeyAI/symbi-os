@@ -1,4 +1,5 @@
 """Runtime packaging may add only the reviewed missing library packages."""
+import hashlib
 import importlib.util
 from pathlib import Path
 import unittest
@@ -21,6 +22,20 @@ class RuntimePackages(unittest.TestCase):
                       ['base\t1', 'mesa\t26', 'library\t2', 'library\t2']]:
             with self.subTest(after=after), self.assertRaises(ValueError):
                 runtime.require_additive(['base\t1', 'mesa\t26'], after, ['library\t2'])
+
+    def test_watchdog_hash_is_measured_for_legacy_and_current_manifests(self):
+        legacy = {'binaries': {'Hyprland': '1' * 64, 'hyprctl': '2' * 64}}
+        self.assertEqual(
+            runtime.expected_binary_hashes(legacy)['start-hyprland'],
+            runtime.LEGACY_START_HYPRLAND_SHA256,
+        )
+        current_hash = hashlib.sha256(b'current watchdog').hexdigest()
+        current = {'binaries': {**legacy['binaries'], 'start-hyprland': current_hash}}
+        self.assertEqual(
+            runtime.expected_binary_hashes(current)['start-hyprland'], current_hash,
+        )
+        with self.assertRaises(ValueError):
+            runtime.expected_binary_hashes({'binaries': {**current['binaries'], 'extra': '3' * 64}})
 
 
 if __name__ == '__main__':

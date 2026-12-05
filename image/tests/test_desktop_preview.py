@@ -102,6 +102,11 @@ class DesktopPreviewContractTests(unittest.TestCase):
             "unix:/output/private/qmp.sock,server=on,wait=off",
         )
         self.assertIn("virtio-vga-gl,id=symbi-display", command)
+        self.assertIn("qemu-xhci,id=symbi-xhci", command)
+        self.assertIn("usb-kbd,bus=symbi-xhci.0,id=symbi-keyboard", command)
+        self.assertIn("usb-tablet,bus=symbi-xhci.0,id=symbi-pointer", command)
+        self.assertFalse(any("virtio-keyboard" in item or "virtio-tablet" in item
+                             for item in command))
         self.assertEqual(command[command.index("-display") + 1], "sdl,gl=on")
         self.assertNotIn("-spice", command)
         self.assertFalse(any("org.qemu.guest_agent.0" in item
@@ -205,6 +210,12 @@ class DesktopPreviewContractTests(unittest.TestCase):
         command = installer_arguments("sha256:" + "a" * 64)
         self.assertEqual(command.count("--karg=systemd.wants=v.service"), 1)
         self.assertNotIn("--karg=systemd.wants=p.service", command)
+        for argument in (
+            "--karg=rhgb", "--karg=quiet",
+            "--karg=plymouth.ignore-serial-consoles",
+            "--karg=rd.driver.pre=virtio_gpu",
+        ):
+            self.assertEqual(command.count(argument), 1)
         self.assertTrue(any(
             value.startswith(
                 "type=11,value=io.systemd.credential.binary:"
@@ -212,6 +223,30 @@ class DesktopPreviewContractTests(unittest.TestCase):
             )
             for value in qemu_arguments()
         ))
+
+    def test_preview_update_command_is_exact_and_explains_handoff(self):
+        from image.preview import provision, verify
+
+        self.assertEqual(provision.PREVIEW_UJUST, verify.PREVIEW_UJUST)
+        with tempfile.TemporaryDirectory() as raw:
+            target = provision.install_preview_ujust(Path(raw))
+            self.assertTrue(verify.preview_ujust_is_exact(
+                target, expected_uid=os.getuid(), expected_gid=os.getgid(),
+            ))
+            result = subprocess.run(
+                [target, "update-system"], stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(result.stdout, (
+                "Symbi OS HIGHLY EXPERIMENTAL desktop preview updates are unavailable.\n"
+                "Download a newer preview image to update.\n"
+            ))
+            target.chmod(0o775)
+            self.assertFalse(verify.preview_ujust_is_exact(
+                target, expected_uid=os.getuid(), expected_gid=os.getgid(),
+            ))
 
     def test_success_receipt_stays_preview_only(self):
         from image.preview.contract import (ARTIFACT_NAME, build_success_receipt,

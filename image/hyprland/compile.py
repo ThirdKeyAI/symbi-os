@@ -74,7 +74,7 @@ def main():
             run(name + '-build', ['cmake', '--build', str(build), '--parallel', '1'], timeout=5400)
             run(name + '-install', ['cmake', '--install', str(build)], timeout=300)
         require((not (PREFIX / 'bin/hyprpm').exists()), "Validation failed: not (PREFIX / 'bin/hyprpm').exists()")
-        for name in ('Hyprland', 'hyprctl'):
+        for name in ('Hyprland', 'hyprctl', 'start-hyprland'):
             path = PREFIX / 'bin' / name
             require((path.is_file() and not path.is_symlink()), 'Validation failed: path.is_file() and (not path.is_symlink())')
             run(name + '-needed-libraries', ['ldd', str(path)], timeout=30)

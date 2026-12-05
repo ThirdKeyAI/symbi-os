@@ -745,6 +745,16 @@ def verify_packages(bindings, application_deadline):
     return True
 
 
+def usb_input_observation(inventory):
+    if not isinstance(inventory, str):
+        raise ValueError("Input device inventory must be text")
+    lowered = inventory.lower()
+    return {
+        "usb_keyboard": "usb keyboard" in lowered,
+        "usb_pointer": "usb tablet" in lowered,
+    }
+
+
 def interactive_device_observation():
     inventory = Path("/proc/bus/input/devices").read_text()
     if len(inventory.encode()) > 128*1024:
@@ -761,11 +771,7 @@ def interactive_device_observation():
                 or any(path.is_symlink() and path.resolve(strict=True).name == "virtio_gpu"
                        for path in nested)):
             virtio_gpu = True
-    return {
-        "virtio_gpu": virtio_gpu,
-        "virtio_keyboard": "virtio keyboard" in inventory.lower(),
-        "virtio_pointer": "virtio tablet" in inventory.lower(),
-    }
+    return {"virtio_gpu": virtio_gpu, **usb_input_observation(inventory)}
 
 
 def user_systemctl(*arguments, check=True, timeout):
@@ -1018,8 +1024,8 @@ def main():
     if not verify_packages(packages, application_deadline):
         raise ValueError("SDDM, Waybar or its installed package bytes changed")
     interactive = interactive_device_observation()
-    if interactive != {"virtio_gpu": True, "virtio_keyboard": True, "virtio_pointer": True}:
-        raise ValueError("The graphical VM is missing a virtio display, keyboard or pointer")
+    if interactive != {"virtio_gpu": True, "usb_keyboard": True, "usb_pointer": True}:
+        raise ValueError("The graphical VM is missing a virtio display or USB input device")
     if not verify_seed(expected, account):
         raise ValueError("First-login defaults were not seeded exactly")
     walker_launch = observe_bounded_walker(account.pw_uid, application_deadline)

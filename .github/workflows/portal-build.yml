@@ -69,6 +69,13 @@ on:
       - "scripts/check-portal-build.sh"
       - ".github/workflows/portal-build.yml"
   workflow_dispatch:
+    inputs:
+      target:
+        description: Exact component to build
+        required: true
+        default: portal
+        type: choice
+        options: [guiutils, portal]
 
 permissions:
   contents: read
@@ -90,6 +97,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate the current portal source and package profile
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'portal' }}
         run: |
           mkdir -p .cache/portal-build-evidence
           python3 - <<'PY' > .cache/portal-build-evidence/requirements-check.log 2>&1
@@ -105,17 +113,19 @@ jobs:
           print('Portal source and signed-RPM profile bindings passed')
           PY
       - name: Download the exact signed-RPM and retained compositor artifacts
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'portal' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15092560593/zip > .cache/portal-build-rpms.zip
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15092560593/zip > .cache/portal-build-rpms.zip
           echo 'ce26dda0cab7e61de9c888503d2e5d3ff87e23f74e859fbfd270dd9de74c2565  .cache/portal-build-rpms.zip' | sha256sum --check --strict
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15070319189/zip > .cache/hyprland-development-prefix.zip
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15070319189/zip > .cache/hyprland-development-prefix.zip
           echo 'b86fde7463a786a5bb5763edf3ee23cfac3829e7c5b596ad829e4d4861814743  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
       - name: Build only the portal and toolkit offline, then run native tests
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'portal' }}
         run: bash scripts/check-portal-build.sh
       - name: Retain public build evidence including failures
-        if: always()
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.target == 'portal') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: portal-build-evidence
@@ -123,13 +133,57 @@ jobs:
           retention-days: 14
           if-no-files-found: error
       - name: Retain the unqualified compiled prefix even if later base probes fail
-        if: ${{ always() && hashFiles('.cache/portal-build-payload/manifest.json') != '' }}
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.target == 'portal') && hashFiles('.cache/portal-build-payload/manifest.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: portal-development-prefix
           path: |
             .cache/portal-build-payload/portal-prefix.tar.gz
             .cache/portal-build-payload/manifest.json
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+      - name: Validate the pinned Hyprland dialog source and reused parents
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.target == 'guiutils' || inputs.target == '') }}
+        run: |
+          mkdir -p .cache/guiutils-build-evidence
+          python3 - <<'PY' > .cache/guiutils-build-evidence/inputs-check.log 2>&1
+          from pathlib import Path
+          from image.guiutils.inputs import load_inputs
+          pins, component, bindings = load_inputs(Path.cwd())
+          print(component['name'], component['version'], component['revision'])
+          print(len(bindings), 'exact source and parent bindings passed')
+          PY
+      - name: Download exact signed RPM, compositor and toolkit artifacts for the dialog
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.target == 'guiutils' || inputs.target == '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15092560593/zip > .cache/portal-build-rpms.zip
+          echo 'ce26dda0cab7e61de9c888503d2e5d3ff87e23f74e859fbfd270dd9de74c2565  .cache/portal-build-rpms.zip' | sha256sum --check --strict
+          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15070319189/zip > .cache/hyprland-development-prefix.zip
+          echo 'b86fde7463a786a5bb5763edf3ee23cfac3829e7c5b596ad829e4d4861814743  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15096125599/zip > .cache/portal-development-prefix.zip
+          echo 'c3afcb37358a45120cc4e5e05d7dcc520d888613f45710ef4a996b0e7b2ec362  .cache/portal-development-prefix.zip' | sha256sum --check --strict
+      - name: Build only hyprland-dialog offline in bounded units
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.target == 'guiutils' || inputs.target == '') }}
+        run: bash scripts/check-guiutils-build.sh
+      - name: Retain public Hyprland dialog build evidence including failures
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.target == 'guiutils' || inputs.target == '') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: guiutils-build-evidence
+          path: .cache/guiutils-build-evidence/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retain the unqualified two-file dialog prefix
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.target == 'guiutils' || inputs.target == '') && hashFiles('.cache/guiutils-build-payload/manifest.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: guiutils-development-prefix
+          path: |
+            .cache/guiutils-build-payload/guiutils-prefix.tar.gz
+            .cache/guiutils-build-payload/manifest.json
           retention-days: 14
           compression-level: 0
           if-no-files-found: error

@@ -30,6 +30,15 @@ SELECT_GRAPHICAL_TARGET_COMMAND = (
 ENABLE_DISPLAY_MANAGER_COMMAND = (
     *SYSTEMCTL_OFFLINE, "enable", "--force", "sddm.service",
 )
+PREVIEW_UJUST = b'''#!/bin/sh
+if [ "$#" -ge 1 ] && [ "$1" = "update-system" ]; then
+    printf '%s\n' \\
+        'Symbi OS HIGHLY EXPERIMENTAL desktop preview updates are unavailable.' \\
+        'Download a newer preview image to update.'
+    exit 0
+fi
+exec /usr/bin/ujust "$@"
+'''
 
 
 def digest(path):
@@ -84,6 +93,16 @@ def validate_hyprland_launcher(root=Path("/"), *, expected_uid=0, expected_gid=0
             or target_info.st_mode & 0o111 != 0o111):
         raise ValueError("Hyprland launcher binding changed")
     return True
+
+
+def install_preview_ujust(root=Path("/")):
+    """Shadow only the inherited preview updater; preserve every other recipe."""
+    target = Path(root) / "usr/local/bin/ujust"
+    target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with target.open("xb") as stream:
+        stream.write(PREVIEW_UJUST)
+    target.chmod(0o755)
+    return target
 
 
 def _load_reporter(path):
@@ -144,6 +163,7 @@ def main():
             "HIGHLY EXPERIMENTAL desktop preview", USERNAME,
         ])
         run(["/usr/sbin/usermod", "--lock", USERNAME])
+        install_preview_ujust()
         code = "sddm-policy"
         autologin = Path("/etc/sddm.conf.d/90-symbi-desktop-preview.conf")
         autologin.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -159,6 +179,7 @@ def main():
             "autologin_sha256": digest(autologin),
             "uid": 1000, "account_locked": True,
             "hyprland_launcher_validated": True,
+            "preview_ujust_sha256": hashlib.sha256(PREVIEW_UJUST).hexdigest(),
         }
         target = Path("/run/symbi-preview-provision.json")
         target.write_text(json.dumps(state, sort_keys=True) + "\n")

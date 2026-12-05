@@ -14,6 +14,15 @@ import time
 
 
 USERNAME = "symbi-preview"
+PREVIEW_UJUST = b'''#!/bin/sh
+if [ "$#" -ge 1 ] && [ "$1" = "update-system" ]; then
+    printf '%s\n' \\
+        'Symbi OS HIGHLY EXPERIMENTAL desktop preview updates are unavailable.' \\
+        'Download a newer preview image to update.'
+    exit 0
+fi
+exec /usr/bin/ujust "$@"
+'''
 EXPECTED_HYPRLAND = "/usr/lib/symbi/hyprland/bin/Hyprland"
 SCOPE = (
     "HIGHLY EXPERIMENTAL offline desktop preview; no release, signature, "
@@ -116,6 +125,35 @@ def readiness_failure_code(sddm_active, pids):
     return None
 
 
+def preview_ujust_is_exact(path=Path("/usr/local/bin/ujust"), *,
+                           expected_uid=0, expected_gid=0):
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    except (OSError, ValueError):
+        return False
+    try:
+        before = os.fstat(descriptor)
+        payload = os.read(descriptor, len(PREVIEW_UJUST) + 1)
+        after = os.fstat(descriptor)
+        before_identity = (
+            before.st_dev, before.st_ino, before.st_mode, before.st_nlink,
+            before.st_uid, before.st_gid, before.st_size,
+        )
+        after_identity = (
+            after.st_dev, after.st_ino, after.st_mode, after.st_nlink,
+            after.st_uid, after.st_gid, after.st_size,
+        )
+        return (
+            before_identity == after_identity
+            and stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+            and before.st_uid == expected_uid and before.st_gid == expected_gid
+            and stat.S_IMODE(before.st_mode) == 0o755
+            and before.st_size == len(PREVIEW_UJUST) and payload == PREVIEW_UJUST
+        )
+    finally:
+        os.close(descriptor)
+
+
 def _load_reporter(path):
     spec = importlib.util.spec_from_file_location("symbi_preview_guest_report", path)
     if spec is None or spec.loader is None:
@@ -163,6 +201,7 @@ def main():
                 "autologin_sha256": expected["sddm_config_sha256"],
                 "uid": 1000, "account_locked": True,
                 "hyprland_launcher_validated": True,
+                "preview_ujust_sha256": hashlib.sha256(PREVIEW_UJUST).hexdigest(),
         }):
             raise ValueError("Desktop-preview provisioning receipt changed")
         code = "desktop-not-observed"
@@ -182,6 +221,8 @@ def main():
         if code is not None:
             raise TimeoutError("SDDM and UID-1000 Hyprland did not become active")
         code = "account-policy"
+        if not preview_ujust_is_exact():
+            raise ValueError("Desktop-preview update command changed")
         account = pwd.getpwnam(USERNAME)
         fixture_group = grp.getgrnam(USERNAME)
         wheel = grp.getgrnam("wheel")

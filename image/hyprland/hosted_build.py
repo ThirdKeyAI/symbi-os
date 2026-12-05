@@ -147,7 +147,8 @@ def main():
                     'compile_report_sha256': digest(output / 'evidence/compile.json'),
                     'rpm_lock_sha256': digest(root / 'image/hyprland/build-rpms.lock.json'),
                     'native_patch_sha256': digest(inputs / 'native-loading.patch'),
-                    'binaries': {name: digest(payload / 'hyprland/bin' / name) for name in ('Hyprland', 'hyprctl')}}
+                    'binaries': {name: digest(payload / 'hyprland/bin' / name)
+                                 for name in ('Hyprland', 'hyprctl', 'start-hyprland')}}
         (payload / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
         shutil.copyfile(payload / 'manifest.json', evidence / 'development-prefix.json')
         record['compiled_prefix_retained'] = True
@@ -170,7 +171,7 @@ def main():
                                '--mount', f'type=bind,src={payload / "hyprland"},dst=/usr/lib/symbi/hyprland,ro']
         run('base-runtime-packages', base_probe + ['--entrypoint=/usr/bin/rpm', base['image'], '-qa',
                                                   '--qf', '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n'], 30)
-        for name in ('Hyprland', 'hyprctl'):
+        for name in ('Hyprland', 'hyprctl', 'start-hyprland'):
             log_name = 'base-' + name + '-needed-libraries'
             run(log_name, base_probe + ['--entrypoint=/usr/bin/ldd', base['image'],
                                         '/usr/lib/symbi/hyprland/bin/' + name], 30)

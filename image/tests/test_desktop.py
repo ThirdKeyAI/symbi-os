@@ -40,7 +40,8 @@ class DesktopAssembly(unittest.TestCase):
                 require_transaction(before, after, required)
 
     def prefix(self, root):
-        for name in ('bin/Hyprland', 'bin/hyprctl', 'bin/hyprwayland-scanner', 'bin/hyprpm',
+        for name in ('bin/Hyprland', 'bin/hyprctl', 'bin/start-hyprland',
+                     'bin/hyprwayland-scanner', 'bin/hyprpm',
                      'include/header.h', 'lib/libtest.so.1', 'lib/libtest.a',
                      'lib/pkgconfig/test.pc', 'share/hyprland/background.png'):
             path = root/name
@@ -52,8 +53,16 @@ class DesktopAssembly(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); self.prefix(root)
             selected = select_prefix_files(root)
-            self.assertEqual(set(selected), {'bin/Hyprland', 'bin/hyprctl', 'lib/libtest.so.1',
+            self.assertEqual(set(selected), {'bin/Hyprland', 'bin/hyprctl', 'bin/start-hyprland',
+                                             'lib/libtest.so.1',
                                              'lib/libtest.so', 'share/hyprland/background.png'})
+
+    def test_session_uses_the_pinned_watchdog_argument_boundary(self):
+        session = (Path(__file__).parents[1]/'overlay/usr/libexec/symbi-desktop-session').read_text()
+        self.assertIn('exec /usr/bin/start-hyprland \\\n', session)
+        self.assertIn('--path /usr/lib/symbi/hyprland/bin/Hyprland \\\n', session)
+        self.assertIn('-- --config "$XDG_CONFIG_HOME/hypr/hyprland.lua"', session)
+        self.assertNotIn('exec /usr/bin/Hyprland', session)
 
     def test_runtime_prefix_refuses_escaping_or_linked_parents(self):
         for parent in (False, True):

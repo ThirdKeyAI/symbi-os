@@ -236,7 +236,10 @@ def installer_arguments(manifest_digest):
         "--target-imgref=ghcr.io/thirdkeyai/symbiont-os@" + manifest_digest,
         "--enforce-container-sigpolicy", "--filesystem=btrfs", "--generic-image",
         "--via-loopback", "--karg=console=ttyS0,115200n8", "--karg=selinux=1",
-        "--karg=enforcing=1", "--karg=systemd.unit=graphical.target",
+        "--karg=enforcing=1", "--karg=rhgb", "--karg=quiet",
+        "--karg=plymouth.ignore-serial-consoles",
+        "--karg=rd.driver.pre=virtio_gpu",
+        "--karg=systemd.unit=graphical.target",
         "/output/atomic.raw",
     ]
 
@@ -272,8 +275,9 @@ def transient_boot_arguments():
 def interactive_devices():
     return [
         "-device", "virtio-vga,id=symbi-display",
-        "-device", "virtio-keyboard-pci,id=symbi-keyboard",
-        "-device", "virtio-tablet-pci,id=symbi-pointer",
+        "-device", "qemu-xhci,id=symbi-xhci",
+        "-device", "usb-kbd,bus=symbi-xhci.0,id=symbi-keyboard",
+        "-device", "usb-tablet,bus=symbi-xhci.0,id=symbi-pointer",
         "-device", "virtio-rng-pci,id=symbi-rng",
     ]
 
@@ -803,7 +807,7 @@ def validate_guest_report(report, expected, probe_hash, expected_hash):
             and report.get("display_manager") == "sddm.service"
             and report.get("session") == "symbi.desktop"
             and report.get("interactive_devices") == {
-                "virtio_gpu": True, "virtio_keyboard": True, "virtio_pointer": True,
+                "virtio_gpu": True, "usb_keyboard": True, "usb_pointer": True,
             }
             and report.get("fixture_user") == {
                 "name": USERNAME, "password_locked": True, "non_wheel": True,

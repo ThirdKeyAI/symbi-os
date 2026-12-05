@@ -10,6 +10,9 @@ import shutil
 import subprocess
 
 
+LEGACY_START_HYPRLAND_SHA256 = '18ca476287127f35fbdbf54edc04f257354f0b9648361934ccd58a4428ccfabb'
+
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -25,6 +28,15 @@ def require_additive(before, after, expected):
         raise ValueError('Ambiguous duplicate package identity')
     if not set(before).issubset(after) or set(after) - set(before) != set(expected):
         raise ValueError('Runtime transaction must preserve the base and add only reviewed packages')
+
+
+def expected_binary_hashes(manifest):
+    binaries = dict(manifest['binaries'])
+    if set(binaries) not in ({'Hyprland', 'hyprctl'},
+                             {'Hyprland', 'hyprctl', 'start-hyprland'}):
+        raise ValueError('Unexpected compositor executable manifest')
+    binaries.setdefault('start-hyprland', LEGACY_START_HYPRLAND_SHA256)
+    return binaries
 
 
 def main():
@@ -93,12 +105,19 @@ def main():
         destination = Path('/usr/lib/symbi/hyprland')
         require((not destination.exists() and not destination.is_symlink()), 'Validation failed: not destination.exists() and (not destination.is_symlink())')
         shutil.copytree(inputs / 'prefix/hyprland', destination, symlinks=True)
-        for name in ('Hyprland', 'hyprctl'):
+        expected_binaries = expected_binary_hashes(prefix)
+        measured_binaries = {}
+        for name in ('Hyprland', 'hyprctl', 'start-hyprland'):
             binary = destination / 'bin' / name
-            require((digest(binary) == prefix['binaries'][name]), "Validation failed: digest(binary) == prefix['binaries'][name]")
+            measured_binaries[name] = digest(binary)
+            require((measured_binaries[name] == expected_binaries[name]),
+                    'Installed compositor executable differs from its exact manifest')
             result = run(name + '-needed-libraries', ['ldd', str(binary)])
             require(('not found' not in result.stdout + result.stderr), "Validation failed: 'not found' not in result.stdout + result.stderr")
-        record['binary_hashes'] = prefix['binaries']
+        record['binary_hashes'] = {
+            name: measured_binaries[name] for name in prefix['binaries']
+        }
+        record['watchdog_sha256'] = measured_binaries['start-hyprland']
         record['passed'] = True
     except Exception as error:
         record['failure'] = type(error).__name__ + ': ' + str(error)

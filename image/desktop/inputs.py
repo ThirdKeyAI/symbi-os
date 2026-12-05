@@ -47,12 +47,13 @@ def select_prefix_files(prefix):
         elif not path.is_file():
             raise ValueError('Unexpected special runtime file')
         parts = Path(relative).parts
-        keep = (relative in ('bin/Hyprland', 'bin/hyprctl', 'bin/hyprland')
+        keep = (relative in ('bin/Hyprland', 'bin/hyprctl', 'bin/hyprland',
+                             'bin/start-hyprland')
                 or parts[0] == 'share'
                 or (parts[0] in ('lib', 'lib64') and re.fullmatch(r'.+\.so(?:\.[0-9]+)*', path.name)))
         if keep:
             selected[relative] = path
-    if not {'bin/Hyprland', 'bin/hyprctl'}.issubset(selected):
+    if not {'bin/Hyprland', 'bin/hyprctl', 'bin/start-hyprland'}.issubset(selected):
         raise ValueError('Missing compositor executables')
     for relative, path in selected.items():
         if path.is_symlink() and path.resolve().relative_to(prefix).as_posix() not in selected:

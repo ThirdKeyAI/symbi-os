@@ -18,6 +18,8 @@ from image.desktop_packages.media_contract import (
 from image.desktop_packages.media_inputs import unpack_media_bundle
 from image.desktop_packages.tool_inputs import unpack_selected_tool_rpms
 from image.fonts.install import prepare_font_payload
+from image.guiutils.prefix_input import load_prefix as load_guiutils_prefix
+from image.guiutils.prefix_input import unpack_prefix as unpack_guiutils_prefix
 from image.hyprland.build_inputs import require_current_requirements, unpack_rpms
 from image.hyprland.prefix_input import unpack_prefix
 from image.kitty.install import prepare_kitty_payload
@@ -123,7 +125,7 @@ def main():
                 target.symlink_to(os.readlink(path))
             else:
                 copy_regular(path, target, bool(path.stat().st_mode & 0o111))
-        for name in ('Hyprland', 'hyprctl'):
+        for name in ('Hyprland', 'hyprctl', 'start-hyprland'):
             target = payload/'usr/bin'/name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.symlink_to('../lib/symbi/hyprland/bin/'+name)
@@ -147,6 +149,33 @@ def main():
                             'consent_qualified': False,
                             'version': next(row['version'] for row in portal['source_inputs']['components']
                                             if row['name'] == 'xdg-desktop-portal-hyprland')}
+        checkpoint('extract-hyprland-dialog')
+        guiutils_args, guiutils_bindings = load_guiutils_prefix(root, build_base)
+        guiutils_lock = artifact(
+            'guiutils', 'image/guiutils/development-prefix.lock.json')
+        if guiutils_lock != guiutils_args[0]:
+            raise ValueError('Hyprland dialog artifact lock changed during preparation')
+        guiutils = unpack_guiutils_prefix(
+            root / '.cache/guiutils-development-prefix.zip', *guiutils_args,
+            storage / 'guiutils')
+        release_file_cache(storage / 'guiutils')
+        for relative in (
+                'bin/hyprland-dialog',
+                'share/licenses/hyprland-guiutils/LICENSE'):
+            source = storage / 'guiutils/guiutils' / relative
+            copy_regular(
+                source, payload / 'usr/lib/symbi/guiutils' / relative,
+                bool(source.stat().st_mode & 0o111))
+        dialog = payload / 'usr/bin/hyprland-dialog'
+        dialog.parent.mkdir(parents=True, exist_ok=True)
+        dialog.symlink_to('../lib/symbi/guiutils/bin/hyprland-dialog')
+        record['guiutils'] = {
+            'manifest_sha256': guiutils_lock['manifest_sha256'],
+            'bindings': guiutils_bindings,
+            'version': guiutils['source_inputs']['component']['version'],
+            'files': sorted(guiutils['files']),
+            'os_qualified': False,
+        }
         checkpoint('extract-elephant')
         elephant_lock = artifact('elephant', 'image/launcher/development-binaries.lock.json')
         if (elephant_lock.get('upstream_tests_passed') is not True

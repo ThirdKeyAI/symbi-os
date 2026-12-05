@@ -21,6 +21,7 @@ on:
       - "docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/02-search.json"
       - "docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/request-evidence.json"
       - "image/portal/**"
+      - "image/guiutils/**"
       - "LICENSE"
       - "image/base-images.json"
       - "image/release-trust.json"
@@ -95,6 +96,7 @@ on:
       - "docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/02-search.json"
       - "docs/security/reports/P0-03-cve-bz/2026-11-26/desktop-profile/request-evidence.json"
       - "image/portal/**"
+      - "image/guiutils/**"
       - "LICENSE"
       - "image/base-images.json"
       - "image/release-trust.json"
@@ -204,6 +206,23 @@ jobs:
           echo 'd96d07ce422a3de7f12bb75f32a77f7df3f40e6386ee4ada644b7a5d7f92aa40  .cache/portal-consent-prefix.zip' | sha256sum --check --strict
           timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15092560593/zip > .cache/portal-build-rpms.zip
           echo 'ce26dda0cab7e61de9c888503d2e5d3ff87e23f74e859fbfd270dd9de74c2565  .cache/portal-build-rpms.zip' | sha256sum --check --strict
+          mapfile -t guiutils < <(python3 - <<'PY'
+          from pathlib import Path
+          from image.guiutils.prefix_input import load_prefix
+          from image.toolchain.reuse import unique_json
+          root = Path.cwd()
+          base = unique_json((root/'image/base-images.json').read_bytes())['variants']['generic']['image']
+          args, _ = load_prefix(root, base)
+          artifact = args[0]['artifact']
+          print(artifact['id'])
+          print(artifact['bytes'])
+          print(artifact['sha256'])
+          PY
+          )
+          test "${#guiutils[@]}" -eq 3
+          timeout 300 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${guiutils[0]}/zip" > .cache/guiutils-development-prefix.zip
+          test "$(stat --format=%s .cache/guiutils-development-prefix.zip)" -eq "${guiutils[1]}"
+          echo "${guiutils[2]}  .cache/guiutils-development-prefix.zip" | sha256sum --check --strict
           timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15551576029/zip > .cache/desktop-rpm-candidates.zip
           echo '9795dbb84241952100caa4fc90b346c65db852b2229c88004b25440fa0c07139  .cache/desktop-rpm-candidates.zip' | sha256sum --check --strict
       - name: Fetch exact publisher-signed Kitty bundle inputs

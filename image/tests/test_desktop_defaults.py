@@ -50,7 +50,8 @@ class TokyoNightDefaults(unittest.TestCase):
         self.assertEqual(
             kargs,
             {
-                "kargs": ["rhgb", "quiet", "plymouth.ignore-serial-consoles"],
+                "kargs": ["rhgb", "quiet", "plymouth.ignore-serial-consoles",
+                          "rd.driver.pre=virtio_gpu"],
                 "match-architectures": ["x86_64"],
             },
         )
@@ -60,9 +61,18 @@ class TokyoNightDefaults(unittest.TestCase):
             hardener,
         )
         self.assertIn(
+            "--add plymouth \\\n  --add-drivers virtio_gpu \\",
+            hardener,
+        )
+        self.assertIn(
             '--tmpdir "$dracut_tmp" "$initramfs" "$kernel_version"', hardener
         )
         self.assertIn('install -o root -g root -m 0700 -d "$dracut_tmp"', hardener)
+        self.assertIn('/usr/bin/lsinitrd -m "$initramfs"', hardener)
+        self.assertIn("require_initramfs_kernel_module virtio_gpu", hardener)
+        self.assertIn(
+            'modinfo -k "$kernel_version" -F depends "$module_name"', hardener
+        )
         self.assertIn(
             "usr/share/plymouth/themes/symbi/symbi.plymouth", hardener
         )

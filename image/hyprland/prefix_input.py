@@ -10,6 +10,12 @@ import tempfile
 import zipfile
 
 
+# The first retained prefix predates per-file accounting for the watchdog
+# launcher.  Its archive identity and expanded payload hash already bind every
+# byte; keep this additional exact file identity until that prefix is retired.
+LEGACY_START_HYPRLAND_SHA256 = '18ca476287127f35fbdbf54edc04f257354f0b9648361934ccd58a4428ccfabb'
+
+
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -116,9 +122,11 @@ def unpack_prefix(archive, lock, destination, link_rewrites=None):
                             raise ValueError('Dangling or cyclic compiler link') from error
                         if not resolved.is_relative_to(destination / 'hyprland'):
                             raise ValueError('Resolved compiler link escapes its prefix')
-            for name in ('Hyprland', 'hyprctl'):
+            binaries = dict(manifest['binaries'])
+            binaries.setdefault('start-hyprland', LEGACY_START_HYPRLAND_SHA256)
+            for name in ('Hyprland', 'hyprctl', 'start-hyprland'):
                 binary = destination / 'hyprland/bin' / name
-                if binary.is_symlink() or not binary.is_file() or digest(binary) != manifest['binaries'][name]:
+                if binary.is_symlink() or not binary.is_file() or digest(binary) != binaries[name]:
                     raise ValueError('Compiled executable differs from the retained manifest')
         if link_rewrites is not None:
             link_rewrites.extend(rewrites)

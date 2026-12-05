@@ -8,7 +8,9 @@ Candidates built after the branding change carry an image-owned Symbiont
 Plymouth theme and Tokyo Night wallpaper. The bootc kernel-argument drop-in
 enables the graphical splash while leaving the fixture serial console present,
 and the image build verifies that its regenerated initramfs contains the exact
-brand mark. Plymouth begins with the kernel; hardware or VM firmware shown
+brand mark. The appliance installer also repeats those splash arguments and
+requests early `virtio_gpu` loading for its virtual display. Plymouth begins with
+the kernel; hardware or VM firmware shown
 before that point remains outside this appliance.
 
 The selected generic target is image run `46728112092` at
@@ -128,8 +130,8 @@ successful shutdown are counted once in the 180-second orchestration allocation.
 
 The producer compresses the provisioned disk with qcow2 compressed clusters. A
 second isolated container mounts those exact bytes read-only, creates a fresh
-overlay, boots with a virtio display, keyboard, and pointer, and requires a nonblank
-QMP screenshot. That screenshot proves display output during an independent boot;
+overlay, boots with a virtio display plus QEMU USB keyboard and pointer, and
+requires a nonblank QMP screenshot. That screenshot proves display output during an independent boot;
 the first-boot guest report separately proves the graphical desktop components and
 session. Hashes before and after that boot must match. Both hosted boots use
 TCG multi-thread execution with an explicit two-CPU, one-socket, two-core topology
@@ -363,8 +365,9 @@ qemu-system-x86_64 -machine q35 -accel kvm -cpu host \
   -m 4096M -smp 4 -nodefaults -no-user-config -net none \
   -drive file=symbi-os-highly-experimental-generic.qcow2,format=qcow2,if=virtio \
   -device virtio-vga,id=symbi-display \
-  -device virtio-keyboard-pci,id=symbi-keyboard \
-  -device virtio-tablet-pci,id=symbi-pointer \
+  -device qemu-xhci,id=symbi-xhci \
+  -device usb-kbd,bus=symbi-xhci.0,id=symbi-keyboard \
+  -device usb-tablet,bus=symbi-xhci.0,id=symbi-pointer \
   -device virtio-rng-pci,id=symbi-rng \
   -display gtk,gl=off,grab-on-hover=on
 ```
@@ -377,8 +380,9 @@ qemu-system-x86_64 -machine q35 -accel tcg,thread=multi -cpu max \
   -nodefaults -no-user-config -net none \
   -drive file=symbi-os-highly-experimental-generic.qcow2,format=qcow2,if=virtio \
   -device virtio-vga,id=symbi-display \
-  -device virtio-keyboard-pci,id=symbi-keyboard \
-  -device virtio-tablet-pci,id=symbi-pointer \
+  -device qemu-xhci,id=symbi-xhci \
+  -device usb-kbd,bus=symbi-xhci.0,id=symbi-keyboard \
+  -device usb-tablet,bus=symbi-xhci.0,id=symbi-pointer \
   -device virtio-rng-pci,id=symbi-rng \
   -display gtk,gl=off,grab-on-hover=on
 ```

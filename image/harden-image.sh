@@ -15,7 +15,7 @@ source /etc/os-release
 for executable in Hyprland waybar walker foot swaybg bootc; do
   command -v "$executable" >/dev/null
 done
-for executable in gcc make semodule sesearch python3 dracut lsinitrd plymouth-set-default-theme; do
+for executable in gcc make semodule sesearch python3 dracut lsinitrd modinfo plymouth-set-default-theme; do
   command -v "$executable" >/dev/null
 done
 test -x /usr/bin/matchpathcon
@@ -135,8 +135,53 @@ dracut_tmp=/tmp/symbi-dracut
 }
 install -o root -g root -m 0700 -d "$dracut_tmp"
 /usr/bin/dracut --force --no-hostonly --reproducible \
+  --add plymouth \
+  --add-drivers virtio_gpu \
   --tmpdir "$dracut_tmp" "$initramfs" "$kernel_version"
 rm -rf -- "$dracut_tmp"
+
+# A shutdown splash can use the root filesystem even when early boot lacks the
+# renderer. Bind the generic initramfs to the Plymouth module and to the exact
+# virtio GPU module closure described by this embedded kernel. Only virtio_gpu
+# is requested explicitly above; dracut resolves its DRM dependencies.
+if ! /usr/bin/lsinitrd -m "$initramfs" \
+  | awk '$1 == "plymouth" { found = 1 } END { exit found ? 0 : 1 }'; then
+  printf 'Regenerated initramfs omits the Plymouth dracut module.\n' >&2
+  exit 1
+fi
+
+declare -A initramfs_modules_checked=()
+require_initramfs_kernel_module() {
+  local module_name=$1 module_path module_file expected actual dependencies dependency
+  [[ -z ${initramfs_modules_checked[$module_name]+present} ]] || return 0
+  initramfs_modules_checked[$module_name]=1
+
+  module_path=$(modinfo -k "$kernel_version" -n "$module_name") || {
+    printf 'Kernel module metadata is absent: %s\n' "$module_name" >&2
+    exit 1
+  }
+  if [[ $module_path != builtin && $module_path != '(builtin)' ]]; then
+    module_file=$(readlink -f -- "$module_path")
+    [[ -f "$module_file" && $module_file == "$kernel_directory"/* ]] || {
+      printf 'Kernel module resolves outside the embedded kernel: %s\n' \
+        "$module_name" >&2
+      exit 1
+    }
+    expected=$(sha256sum < "$module_file")
+    actual=$(/usr/bin/lsinitrd --file "${module_file#/}" "$initramfs" | sha256sum)
+    [[ $actual == "$expected" ]] || {
+      printf 'Regenerated initramfs omits or changes kernel module: %s\n' \
+        "$module_name" >&2
+      exit 1
+    }
+  fi
+
+  dependencies=$(modinfo -k "$kernel_version" -F depends "$module_name")
+  while IFS= read -r dependency; do
+    [[ -z $dependency ]] || require_initramfs_kernel_module "$dependency"
+  done < <(tr ',' '\n' <<< "$dependencies")
+}
+require_initramfs_kernel_module virtio_gpu
 
 require_initramfs_sha256() {
   local path=$1 expected=$2 actual

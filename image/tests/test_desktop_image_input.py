@@ -8,7 +8,8 @@ import tempfile
 import unittest
 import zipfile
 
-from image.boot.inputs import (REPOSITORY, WORKFLOW, require_desktop_image,
+from image.boot.inputs import (LEGACY_WORKFLOW_PRODUCERS, REPOSITORY, WORKFLOW,
+                               require_desktop_image,
                                require_desktop_producer,
                                unpack_desktop_image,
                                validate_desktop_artifact_metadata,
@@ -295,9 +296,61 @@ class DesktopImageInput(unittest.TestCase):
                 producer = require_desktop_producer(selected)
                 summary = json.loads((ROOT / selected['evidence']).read_text())
                 self.assertEqual(summary['producer'], producer)
-                self.assertEqual(producer['workflow'], WORKFLOW)
-                self.assertEqual(producer['workflow']['sha256'],
-                                 workflow_digest)
+                artifact = selected['artifact']
+                if producer['workflow'] == WORKFLOW:
+                    self.assertEqual(producer['workflow']['sha256'],
+                                     workflow_digest)
+                else:
+                    self.assertIn((
+                        selected['run_id'], selected['tested_commit'],
+                        artifact['id'], artifact['name'], artifact['bytes'],
+                        artifact['sha256'], producer['workflow']['sha256'],
+                    ), LEGACY_WORKFLOW_PRODUCERS)
+
+    def test_historical_workflow_is_limited_to_exact_selected_producers(self):
+        lock = json.loads((ROOT / 'image/desktop-images.lock.json').read_text())
+        for variant, selected in lock['images'].items():
+            with self.subTest(variant=variant):
+                producer = require_desktop_producer(selected)
+                if producer['workflow'] == WORKFLOW:
+                    continue
+                for path, value in (
+                        (('run_id',), selected['run_id'] + 1),
+                        (('run_id',), float(selected['run_id'])),
+                        (('tested_commit',), '0' * 40),
+                        (('artifact', 'id'), selected['artifact']['id'] + 1),
+                        (('artifact', 'id'), float(selected['artifact']['id'])),
+                        (('artifact', 'name'), 'desktop-development-image-other'),
+                        (('artifact', 'bytes'), selected['artifact']['bytes'] + 1),
+                        (('artifact', 'bytes'), float(selected['artifact']['bytes'])),
+                        (('artifact', 'sha256'), '0' * 64),
+                        (('producer', 'workflow', 'sha256'), '0' * 64)):
+                    with self.subTest(path=path), self.assertRaises(ValueError):
+                        require_desktop_producer(changed(selected, path, value))
+                extra = copy.deepcopy(selected)
+                extra['producer']['workflow']['extra'] = 'unexpected'
+                with self.assertRaises(ValueError):
+                    require_desktop_producer(extra)
+
+    def test_historical_producer_still_requires_current_consumer_workflow(self):
+        lock = json.loads((ROOT / 'image/desktop-images.lock.json').read_text())
+        selected = next(
+            row for row in lock['images'].values()
+            if row['producer']['workflow'] != WORKFLOW)
+        run, jobs, _ = self.api_fixture(selected)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            with self.assertRaises(ValueError):
+                validate_desktop_producer_metadata(root, run, jobs, selected)
+            workflow = root / WORKFLOW['path']
+            workflow.parent.mkdir(parents=True)
+            workflow.write_bytes((ROOT / WORKFLOW['path']).read_bytes())
+            self.assertEqual(
+                validate_desktop_producer_metadata(root, run, jobs, selected),
+                selected['producer'])
+            workflow.write_text('changed\n')
+            with self.assertRaises(ValueError):
+                validate_desktop_producer_metadata(root, run, jobs, selected)
 
     def test_cached_api_gate_requires_safe_complete_metadata(self):
         with tempfile.TemporaryDirectory() as directory:

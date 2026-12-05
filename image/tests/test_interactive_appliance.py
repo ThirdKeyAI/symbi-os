@@ -204,8 +204,8 @@ def guest(expected):
         "os_qualified": False, "release_qualified": False, "signature_qualified": False,
         "network_interfaces": ["lo"], "default_target": "graphical.target",
         "display_manager": "sddm.service", "session": "symbi.desktop",
-        "interactive_devices": {"virtio_gpu": True, "virtio_keyboard": True,
-                                "virtio_pointer": True},
+        "interactive_devices": {"virtio_gpu": True, "usb_keyboard": True,
+                                "usb_pointer": True},
         "fixture_user": {"name": "symbi-test", "password_locked": True,
                          "non_wheel": True, "authorized_keys_absent": True},
         "fixture_cleanup": {"persistent_boot_wants_absent": True, "persistent_scripts_absent": True,
@@ -1215,6 +1215,12 @@ class InteractiveApplianceContract(unittest.TestCase):
     def test_installer_selects_graphical_target_and_ephemeral_units(self):
         command = installer_arguments("sha256:" + "a"*64)
         self.assertIn("--karg=systemd.unit=graphical.target", command)
+        for argument in (
+            "--karg=rhgb", "--karg=quiet",
+            "--karg=plymouth.ignore-serial-consoles",
+            "--karg=rd.driver.pre=virtio_gpu",
+        ):
+            self.assertEqual(command.count(argument), 1)
         self.assertNotIn("--karg=systemd.wants=p.service", command)
         self.assertNotIn("--karg=systemd.wants=v.service", command)
         self.assertNotIn("--karg=systemd.unit=multi-user.target", command)
@@ -1469,12 +1475,25 @@ class InteractiveApplianceContract(unittest.TestCase):
         for command in (provision_qemu_arguments(), reboot_qemu_arguments(), user_launch_arguments()):
             joined = " ".join(command)
             self.assertIn("virtio-vga,id=symbi-display", joined)
-            self.assertIn("virtio-keyboard-pci,id=symbi-keyboard", joined)
-            self.assertIn("virtio-tablet-pci,id=symbi-pointer", joined)
+            self.assertIn("qemu-xhci,id=symbi-xhci", joined)
+            self.assertIn("usb-kbd,bus=symbi-xhci.0,id=symbi-keyboard", joined)
+            self.assertIn("usb-tablet,bus=symbi-xhci.0,id=symbi-pointer", joined)
+            self.assertNotIn("virtio-keyboard", joined)
+            self.assertNotIn("virtio-tablet", joined)
             self.assertIn("-net none", joined)
             self.assertNotIn("-nic ", joined)
             self.assertNotIn("user,", joined)
         self.assertIn("gtk,gl=off,grab-on-hover=on", user_launch_arguments())
+
+    def test_guest_observation_requires_the_qemu_usb_input_names(self):
+        from image.appliance.verify import usb_input_observation
+
+        self.assertEqual(usb_input_observation(
+            "N: Name=\"QEMU USB Keyboard\"\nN: Name=\"QEMU USB Tablet\"\n"
+        ), {"usb_keyboard": True, "usb_pointer": True})
+        self.assertEqual(usb_input_observation(
+            "N: Name=\"virtio keyboard\"\nN: Name=\"virtio tablet\"\n"
+        ), {"usb_keyboard": False, "usb_pointer": False})
 
     def test_both_hosted_boots_use_reviewed_tcg_topology(self):
         for command in (provision_qemu_arguments(), reboot_qemu_arguments()):
@@ -2587,7 +2606,7 @@ class InteractiveApplianceContract(unittest.TestCase):
             ("default_target", "multi-user.target"),
             ("display_manager", "gdm.service"),
             ("session", "other.desktop"),
-            ("interactive_devices", {**report["interactive_devices"], "virtio_pointer": False}),
+            ("interactive_devices", {**report["interactive_devices"], "usb_pointer": False}),
             ("fixture_user", {**report["fixture_user"], "password_locked": False}),
             ("fixture_cleanup", {**report["fixture_cleanup"], "persistent_units_absent": False}),
             ("desktop_components", {**report["desktop_components"], "portal": False}),

@@ -7,6 +7,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 
@@ -16,7 +17,8 @@ SPEC.loader.exec_module(prefix)
 
 
 class PrefixInput(unittest.TestCase):
-    def bundle(self, directory, extra=(), change_binary=False):
+    def bundle(self, directory, extra=(), change_binary=False, change_watchdog=False,
+               include_watchdog_manifest=True):
         payload = io.BytesIO()
         with tarfile.open(fileobj=payload, mode='w:gz') as archive:
             for name in ['hyprland', 'hyprland/bin', 'hyprland/lib']:
@@ -25,7 +27,9 @@ class PrefixInput(unittest.TestCase):
                 item.mode = 0o777
                 archive.addfile(item)
             for name, data in [('bin/Hyprland', b'changed' if change_binary else b'compositor'),
-                               ('bin/hyprctl', b'controller'), ('lib/libexample.so.1', b'library')]:
+                               ('bin/hyprctl', b'controller'),
+                               ('bin/start-hyprland', b'changed-watchdog' if change_watchdog else b'watchdog'),
+                               ('lib/libexample.so.1', b'library')]:
                 item = tarfile.TarInfo('hyprland/'+name)
                 item.size, item.mode = len(data), 0o6755
                 archive.addfile(item, io.BytesIO(data))
@@ -35,11 +39,14 @@ class PrefixInput(unittest.TestCase):
             for item in extra:
                 archive.addfile(item, io.BytesIO(b'x'*item.size) if item.isfile() else None)
         raw = payload.getvalue()
+        binaries = {name: hashlib.sha256(data).hexdigest() for name, data in
+                    [('Hyprland', b'compositor'), ('hyprctl', b'controller')]}
+        if include_watchdog_manifest:
+            binaries['start-hyprland'] = hashlib.sha256(b'watchdog').hexdigest()
         manifest = {'schema': 1, 'compiled': True, 'os_qualified': False,
                     'native_loading_qualified': False, 'selected_base_qualified': False,
                     'payload_sha256': hashlib.sha256(raw).hexdigest(),
-                    'binaries': {name: hashlib.sha256(data).hexdigest() for name, data in
-                                 [('Hyprland', b'compositor'), ('hyprctl', b'controller')]}}
+                    'binaries': binaries}
         text = (json.dumps(manifest) + '\n').encode()
         path = directory / 'artifact.zip'
         with zipfile.ZipFile(path, 'w') as archive:
@@ -139,6 +146,23 @@ class PrefixInput(unittest.TestCase):
             lock['qualified'] = True
             with self.assertRaises(ValueError):
                 prefix.unpack_prefix(archive, lock, root/'prefix')
+
+    def test_watchdog_launcher_is_required_and_bound_to_its_exact_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive, lock = self.bundle(root, change_watchdog=True)
+            with self.assertRaisesRegex(ValueError, 'Compiled executable'):
+                prefix.unpack_prefix(archive, lock, root/'prefix')
+            self.assertFalse((root/'prefix').exists())
+
+    def test_legacy_manifest_uses_the_exact_retained_watchdog_hash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive, lock = self.bundle(root, include_watchdog_manifest=False)
+            retained = hashlib.sha256(b'watchdog').hexdigest()
+            with mock.patch.object(prefix, 'LEGACY_START_HYPRLAND_SHA256', retained):
+                prefix.unpack_prefix(archive, lock, root/'prefix')
+            self.assertEqual(prefix.digest(root/'prefix/hyprland/bin/start-hyprland'), retained)
 
 
 if __name__ == '__main__':
