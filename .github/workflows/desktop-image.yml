@@ -160,6 +160,11 @@ on:
         default: generic
         type: choice
         options: [generic, nvidia]
+      experimental_without_update_successor:
+        description: Build a generic preview without the retained update predecessor marker
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -176,6 +181,7 @@ jobs:
     timeout-minutes: 85
     env:
       SYMBI_IMAGE_VARIANT: ${{ inputs.variant || 'generic' }}
+      SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR: ${{ github.event_name == 'workflow_dispatch' && inputs.experimental_without_update_successor && 'true' || 'false' }}
     steps:
       - name: Check out proposed OS revision
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

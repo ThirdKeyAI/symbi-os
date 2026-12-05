@@ -5,6 +5,8 @@ set -euo pipefail
   exit 1
 }
 [[ "${SYMBI_IMAGE_VARIANT:-}" == generic || "${SYMBI_IMAGE_VARIANT:-}" == nvidia ]] || exit 2
+[[ "${SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR:-}" == true \
+  || "${SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR:-}" == false ]] || exit 2
 root=$(git rev-parse --show-toplevel)
 evidence="$root/.cache/desktop-image-evidence"
 mkdir -p "$evidence"
@@ -22,7 +24,9 @@ case "${1:-}" in
       "GITHUB_SHA=$GITHUB_SHA" "GITHUB_RUN_ID=$GITHUB_RUN_ID" \
       "GITHUB_EVENT_PATH=$GITHUB_EVENT_PATH" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" \
       "GITHUB_REF_NAME=$GITHUB_REF_NAME" "GITHUB_REF=$GITHUB_REF" \
-      "SYMBI_IMAGE_VARIANT=$SYMBI_IMAGE_VARIANT" PYTHONDONTWRITEBYTECODE=1 \
+      "SYMBI_IMAGE_VARIANT=$SYMBI_IMAGE_VARIANT" \
+      "SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR=$SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR" \
+      PYTHONDONTWRITEBYTECODE=1 \
       python3 -m image.desktop.prepare 2>&1 | tee "$evidence/hosted-prepare.log"
     status=${PIPESTATUS[0]}
     set -e

@@ -30,6 +30,17 @@ from image.portal.runtime_inputs import select_runtime_package
 from image.toolchain.reuse import digest, unique_json, unpack_tool
 
 
+def require_successor_staging(environment, variant):
+    """Allow marker omission only for an explicit manual preview build."""
+    value = environment.get('SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR')
+    event = environment.get('GITHUB_EVENT_NAME')
+    if value == 'false':
+        return True
+    if value == 'true' and event == 'workflow_dispatch' and variant == 'generic':
+        return False
+    raise ValueError('Invalid update-successor staging request')
+
+
 def main():
     if (os.geteuid() == 0 or os.environ.get('GITHUB_ACTIONS') != 'true'
             or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
@@ -41,6 +52,7 @@ def main():
             'memory.max': '1073741824', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '64'}:
         raise ValueError('Unexpected desktop preparation limits')
     variant = os.environ['SYMBI_IMAGE_VARIANT']
+    stage_successor = require_successor_staging(os.environ, variant)
     evidence = root/'.cache/desktop-image-evidence'
     evidence.mkdir(parents=True, exist_ok=True)
     storage = root/'.cache/desktop-image-inputs'
@@ -346,10 +358,22 @@ def main():
                 copy_regular(source, payload/'usr/share/licenses/symbiont-os'/source.name)
         checkpoint('prepare-image-trust')
         record['image_trust'] = prepare_trust(root, payload)
-        successor = stage_successor_marker(
-            root, payload, record['source_commit'], variant)
-        if successor is not None:
-            record['update_successor'] = successor
+        record['update_successor_staging'] = {
+            'enabled': stage_successor,
+            'event': os.environ.get('GITHUB_EVENT_NAME'),
+            'scope': ('retained update predecessor' if stage_successor else
+                      'explicit unqualified manual preview'),
+        }
+        if stage_successor:
+            successor = stage_successor_marker(
+                root, payload, record['source_commit'], variant)
+            if successor is not None:
+                record['update_successor'] = successor
+                record['update_successor_staging']['staged'] = True
+            else:
+                record['update_successor_staging']['staged'] = False
+        else:
+            record['update_successor_staging']['staged'] = False
         sources_doc = payload/'usr/share/doc/symbiont-os'
         sources_doc.mkdir(parents=True)
         (sources_doc/'development-inputs.json').write_text(json.dumps(record, indent=2)+'\n')

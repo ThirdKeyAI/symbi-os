@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from image.atomic import git_ancestry
+from image.desktop import prepare as desktop_prepare
 from image.desktop import update_successor as successor
 from image.toolchain.reuse import unique_json
 
@@ -23,7 +24,10 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
 
     def test_frozen_plan_is_exact_schema_two_current_predecessor(self):
         plan = successor.validate_plan(
-            ROOT, "generic", require_current=True)
+            ROOT, "generic", require_current=False)
+        with self.assertRaisesRegex(
+                ValueError, "Retained preflight probe inputs changed"):
+            successor.validate_plan(ROOT, "generic", require_current=True)
         predecessor = plan["predecessor"]
         self.assertEqual(predecessor["preflight"]["controller"]["schema"], 2)
         self.assertEqual(predecessor["image"]["run_id"], 46728112092)
@@ -281,10 +285,52 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
         self.assertIn("if successor is not None:", source)
         self.assertIn("record['update_successor']", source)
 
+    def test_only_a_manual_build_may_omit_the_successor_marker(self):
+        self.assertTrue(desktop_prepare.require_successor_staging({
+            "SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR": "false",
+            "GITHUB_EVENT_NAME": "push",
+        }, "generic"))
+        self.assertFalse(desktop_prepare.require_successor_staging({
+            "SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR": "true",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+        }, "generic"))
+        for environment in (
+                {},
+                {"SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR": "true",
+                 "GITHUB_EVENT_NAME": "push"},
+                {"SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR": "True",
+                 "GITHUB_EVENT_NAME": "workflow_dispatch"}):
+            with self.assertRaisesRegex(
+                    ValueError, "Invalid update-successor staging request"):
+                desktop_prepare.require_successor_staging(environment, "generic")
+        with self.assertRaisesRegex(
+                ValueError, "Invalid update-successor staging request"):
+            desktop_prepare.require_successor_staging({
+                "SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR": "true",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+            }, "nvidia")
+
     def test_desktop_workflow_watches_the_plan_and_binds_both_workflow_revisions(self):
         import yaml
         workflow = ROOT / ".github/workflows/desktop-image.yml"
         document = yaml.safe_load(workflow.read_text())
+        dispatch = document[True]["workflow_dispatch"]["inputs"]
+        self.assertEqual(dispatch["experimental_without_update_successor"], {
+            "description": ("Build a generic preview without the retained "
+                            "update predecessor marker"),
+            "required": True,
+            "default": False,
+            "type": "boolean",
+        })
+        self.assertEqual(
+            document["jobs"]["image"]["env"][
+                "SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR"],
+            "${{ github.event_name == 'workflow_dispatch' && "
+            "inputs.experimental_without_update_successor && 'true' || 'false' }}")
+        wrapper = (ROOT / "scripts/check-desktop-image.sh").read_text()
+        self.assertIn(
+            '"SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR='
+            '$SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR"', wrapper)
         for event in ("push", "pull_request"):
             patterns = document[True][event]["paths"]
             for relative in (successor.PLAN.as_posix(),
@@ -294,7 +340,7 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                                 (event, relative))
         self.assertEqual(
             hashlib.sha256(workflow.read_bytes()).hexdigest(),
-            "813b8878a6fb00d0c1db663845b6bf3a413dc049d6bac3231c8b6c0ce48103e3")
+            "12b4e39789a1a57742aaec26163e30fe17091556b7ffc8f9f8e100c32d841ae8")
         selected = unique_json(
             (ROOT / "image/desktop-images.lock.json").read_bytes())[
                 "images"]["generic"]
