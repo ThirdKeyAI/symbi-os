@@ -5,6 +5,24 @@ from pathlib import Path
 import shutil
 
 
+def missing_shared_libraries(output):
+    """Extract only canonical `ldd` missing-library rows, rejecting ambiguity."""
+    if type(output) is not str:
+        raise ValueError('Loader output must be text')
+    missing = []
+    for line in output.splitlines():
+        row = line.strip()
+        if 'not found' not in row:
+            continue
+        name, separator, value = row.partition(' => ')
+        if (separator != ' => ' or value != 'not found' or not name
+                or any(character.isspace() for character in name)
+                or name in missing):
+            raise ValueError('Ambiguous missing-library output')
+        missing.append(name)
+    return missing
+
+
 def main():
     if (os.environ.get('GITHUB_ACTIONS') != 'true'
             or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'
@@ -19,6 +37,7 @@ def main():
     from image.portal.build_inputs import require_prefix_bindings, require_rpm_bindings
     from image.portal.inputs import load_inputs as load_portal_inputs
     from image.portal.prefix_input import unpack_portal
+    from image.portal.runtime_inputs import select_runtime_package
     from image.recipe import render
     from image.toolchain.bootstrap_cosign import bootstrap
     from image.toolchain.reuse import digest, unique_json
@@ -102,6 +121,9 @@ def main():
         trust = unique_json((root / 'image/hyprland/fedora-package-trust.json').read_bytes())
         rpm_lock = unique_json((root / 'image/portal/build-rpms.lock.json').read_bytes())
         require_rpm_bindings(rpm_lock, requirements, base['image'], trust)
+        runtime_package = select_runtime_package(rpm_lock)
+        if runtime_package['nevra'] != 'iniparser-4.2.6-5.fc45.x86_64':
+            raise ValueError('Selected product runtime addition changed')
         unpack_rpms(root / '.cache/portal-build-rpms.zip', rpm_lock, inputs / 'packages')
         release_file_cache(inputs / 'packages')
 
@@ -262,11 +284,14 @@ def main():
                             'dst=/usr/lib/symbi/guiutils,ro'),
                 '--entrypoint=/usr/bin/ldd', base['image'],
                 '/usr/lib/symbi/guiutils/bin/hyprland-dialog'])
-            if 'not found' in checked.stdout + checked.stderr:
-                raise ValueError('Selected base lacks a Hyprland dialog runtime dependency')
+            missing = missing_shared_libraries(checked.stdout + checked.stderr)
+            if missing != ['libiniparser.so.4']:
+                raise ValueError('Selected base dialog dependency set changed')
         finally:
             remove(container)
-        record['selected_base_loader_check_passed'] = True
+        record['selected_base_loader_check_passed'] = False
+        record['expected_product_runtime_addition'] = runtime_package['nevra']
+        record['unchanged_base_missing_libraries'] = missing
         record['passed'] = True
     except Exception as error:
         record['failure'] = type(error).__name__ + ': ' + str(error)

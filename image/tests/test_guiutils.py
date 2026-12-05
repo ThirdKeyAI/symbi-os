@@ -12,6 +12,7 @@ import zipfile
 import yaml
 
 from image.guiutils.inputs import load_inputs
+from image.guiutils.hosted_build import missing_shared_libraries
 from image.guiutils.prefix_input import (load_prefix, require_manifest,
                                          unpack_prefix)
 
@@ -36,10 +37,12 @@ class GuiutilsInputs(unittest.TestCase):
             'utils/dialog/CMakeLists.txt', 'utils/dialog/src/main.cpp'})
         self.assertIn('image/portal/development-prefix.lock.json', bindings)
         self.assertFalse(pins['qualified'])
-        with self.assertRaisesRegex(ValueError, 'No Hyprland dialog'):
-            load_prefix(ROOT, json.loads(
-                (ROOT / 'image/base-images.json').read_text()
-            )['variants']['generic']['image'])
+        args, selected_bindings = load_prefix(
+            ROOT, json.loads((ROOT / 'image/base-images.json').read_text())
+            ['variants']['generic']['image'])
+        self.assertEqual(args[0]['artifact']['id'], 15919572686)
+        self.assertIn('image/guiutils/development-prefix.lock.json',
+                      selected_bindings)
 
     def test_compile_uses_an_unprivileged_owned_source_copy(self):
         source = (ROOT / 'image/guiutils/compile.py').read_text()
@@ -47,6 +50,20 @@ class GuiutilsInputs(unittest.TestCase):
         self.assertIn("shutil.copytree(inputs / 'source', source, symlinks=True)",
                       source)
         self.assertNotIn("source = inputs / 'source'", source)
+
+    def test_unchanged_base_accepts_only_the_known_runtime_addition_gap(self):
+        output = '''\
+libhyprtoolkit.so.6 => /usr/lib/symbi/portal/lib/libhyprtoolkit.so.6 (0x1)
+libiniparser.so.4 => not found
+libc.so.6 => /lib64/libc.so.6 (0x2)
+'''
+        self.assertEqual(missing_shared_libraries(output),
+                         ['libiniparser.so.4'])
+        with self.assertRaises(ValueError):
+            missing_shared_libraries('libiniparser.so.4 => not found extra\n')
+        with self.assertRaises(ValueError):
+            missing_shared_libraries(
+                'libiniparser.so.4 => not found\nlibiniparser.so.4 => not found\n')
 
 
 class GuiutilsPrefix(unittest.TestCase):

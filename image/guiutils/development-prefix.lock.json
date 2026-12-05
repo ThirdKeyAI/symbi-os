@@ -1,8 +1,99 @@
 {
   "schema": 1,
-  "status": "unselected",
+  "status": "selected",
   "qualified": false,
   "product_installation": false,
-  "source_revision": "d038577531e3ab6646b13a82d17e610be34c30cc",
-  "scope": "No compiled Hyprland dialog artifact has been selected"
+  "tested_commit": "bcb50454f47e1f15301e1bc5958e9af85adff3d8",
+  "manifest_sha256": "6982ae4b2e5581be4a22be2d179fedce921425e3e155a123f2831d47b12924b2",
+  "manifest": {
+    "schema": 1,
+    "compiled": true,
+    "os_qualified": false,
+    "selected_base_qualified": false,
+    "source_commit": "bcb50454f47e1f15301e1bc5958e9af85adff3d8",
+    "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "source_inputs": {
+      "schema": 1,
+      "qualified": false,
+      "component": {
+        "name": "hyprland-guiutils",
+        "repository": "https://github.com/hyprwm/hyprland-guiutils.git",
+        "revision": "d038577531e3ab6646b13a82d17e610be34c30cc",
+        "version": "0.2.2",
+        "license": "BSD-3-Clause",
+        "lock_node": "hyprland-guiutils",
+        "reviewed_files": {
+          "VERSION": {
+            "path": "image/guiutils/reviewed/hyprland-guiutils/VERSION",
+            "bytes": 6,
+            "sha256": "998f6b887ed7a6ef44e84210d0237b715bed42ea7254f48dc418afec0a484103",
+            "git_blob": "ee1372d33a29e27945406f0527f8af8e6ee119c9"
+          },
+          "CMakeLists.txt": {
+            "path": "image/guiutils/reviewed/hyprland-guiutils/CMakeLists.txt",
+            "bytes": 2109,
+            "sha256": "2f5d3187d476148a59ee113239b730e0af465a2dd6358cbcec927dfca01553fd",
+            "git_blob": "0bc382bac96466d1678c4187760c7cf86b849785"
+          },
+          "LICENSE": {
+            "path": "image/guiutils/reviewed/hyprland-guiutils/LICENSE",
+            "bytes": 1503,
+            "sha256": "953ddedbcd7b01e88a78f928a55b83ae1edc8436e2bbbca3a25a29a0660df143",
+            "git_blob": "daf5abfc33b687ea2368b58e8dd58e8180b00c47"
+          },
+          "utils/dialog/CMakeLists.txt": {
+            "path": "image/guiutils/reviewed/hyprland-guiutils/utils/dialog/CMakeLists.txt",
+            "bytes": 1134,
+            "sha256": "622fdbcd313c6847228c3e8bb473dd35ee05e2701123330772682df1872503af",
+            "git_blob": "d0940a858bab75a3644f6a092081a6d1597c4cc5"
+          },
+          "utils/dialog/src/main.cpp": {
+            "path": "image/guiutils/reviewed/hyprland-guiutils/utils/dialog/src/main.cpp",
+            "bytes": 7107,
+            "sha256": "9e946443ae0ec8cf4d69874a89f1587e6bbe74b9edd490705f13b67bb833fbc6",
+            "git_blob": "84d9eea496f234488eaba3c499cbed08d9cac1dd"
+          }
+        }
+      },
+      "hyprland_flake_lock": {
+        "path": "image/portal/reviewed/Hyprland-flake.lock",
+        "sha256": "db45c25bd98a86c5c5cb2494ff6994d39db7f2d0eb05fc98d27d30b6c833cabe",
+        "git_blob": "d84c3724fcbad32a2082c566292dd7815c3f08e4"
+      },
+      "reused_input_bindings": {
+        "image/portal/source-inputs.json": "759e7e4e4cbe63cb5c0ef39963e4f95b39a68b803e6d9100d10f3a40cc722514",
+        "image/portal/development-prefix.lock.json": "abc80998ff1ec66160f0738a7e5fc0865b39c6a2e65fe7f7870633dde02a1240",
+        "image/portal/build-rpms.lock.json": "81fb8788e0acb25ee15bcb6d38c7438c4cba102e1fd616d944ddc03f99375ab8",
+        "image/hyprland/development-prefix.lock.json": "484cf1c675b20c8e603ef6094ecd1e07c7e8fd58047bdba1e8f7eabfb26b0650"
+      },
+      "scope": "Exact Hyprland dialog source selected from the compositor lock; no build, product installation or OS qualification"
+    },
+    "rpm_lock_sha256": "81fb8788e0acb25ee15bcb6d38c7438c4cba102e1fd616d944ddc03f99375ab8",
+    "reused_compositor_manifest_sha256": "d158ab5e6948abc59084bf60b771fa0abf92f8c39d47fb77c40b2c6e5e5bee08",
+    "reused_portal_manifest_sha256": "fbb337e28befd8a65f0c49a47eb7201cf7048062df0ea9b212b607df07e2e3d8",
+    "compile_report_sha256": "6322d36f9ceb1128cf36944acb54be96a1de89f8025a4e22026f3bbd488267d1",
+    "help_sha256": "167a970628f758b515e1fea2d6ce11b5e6fa6143da85947441a00f2eef51a2a9",
+    "files": {
+      "bin/hyprland-dialog": {
+        "sha256": "62dba9299270397b5a124b0510cb8c68799c95fd6784dd4ffc6ef57c7b4ab744",
+        "bytes": 212968,
+        "mode": 493
+      },
+      "share/licenses/hyprland-guiutils/LICENSE": {
+        "sha256": "953ddedbcd7b01e88a78f928a55b83ae1edc8436e2bbbca3a25a29a0660df143",
+        "bytes": 1503,
+        "mode": 420
+      }
+    },
+    "payload_sha256": "083be44d113b67a488ef03e59b2baa48866b7b6a4fa0a493f6486c3246266f5b",
+    "payload_bytes": 86157,
+    "scope": "Unqualified development prefix containing only hyprland-dialog and its BSD license"
+  },
+  "artifact": {
+    "id": 15919572686,
+    "name": "guiutils-development-prefix",
+    "bytes": 90521,
+    "sha256": "386258da146032d44fe4b852dbca5864ecc23321cae90a68148cb49dc25b806d"
+  },
+  "scope": "Selected unqualified dialog prefix from hosted run 47488418479 after its offline compile and probes passed; the unchanged base lacks the already selected signed iniparser runtime addition, and product installation remains unqualified"
 }
