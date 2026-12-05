@@ -21,7 +21,8 @@ def main():
     evidence = output / 'evidence'
     pins = json.loads((inputs / 'source-inputs.json').read_text())
     component = pins['component']
-    source = inputs / 'source'
+    source = output / 'source'
+    shutil.copytree(inputs / 'source', source, symlinks=True)
     prefix = output / 'guiutils'
     record = {
         'passed': False, 'os_qualified': False, 'checks': [],

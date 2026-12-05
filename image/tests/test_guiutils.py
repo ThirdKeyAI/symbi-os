@@ -41,6 +41,13 @@ class GuiutilsInputs(unittest.TestCase):
                 (ROOT / 'image/base-images.json').read_text()
             )['variants']['generic']['image'])
 
+    def test_compile_uses_an_unprivileged_owned_source_copy(self):
+        source = (ROOT / 'image/guiutils/compile.py').read_text()
+        self.assertIn("source = output / 'source'", source)
+        self.assertIn("shutil.copytree(inputs / 'source', source, symlinks=True)",
+                      source)
+        self.assertNotIn("source = inputs / 'source'", source)
+
 
 class GuiutilsPrefix(unittest.TestCase):
     def fixture(self, root):
