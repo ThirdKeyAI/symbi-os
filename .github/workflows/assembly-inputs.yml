@@ -83,8 +83,8 @@ jobs:
           mkdir -p .cache
           timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16444154893/zip > .cache/bluebuild-development-tool.zip
           echo 'd400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe  .cache/bluebuild-development-tool.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15066141540/zip > .cache/symbiont-runtime.zip
-          echo 'bed79f624444c6dc0c3a5105facdcd9ad637a26f4fcd6cacb6e10544c36a0724  .cache/symbiont-runtime.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16449287582/zip > .cache/symbiont-runtime.zip
+          echo '321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43  .cache/symbiont-runtime.zip' | sha256sum --check --strict
           timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15084582682/zip > .cache/symbiont-runtime-rpms.zip
           echo 'bea530216afb23f6c370fe4027e76740287a588d917b1ff7c09a4c9081061fa0  .cache/symbiont-runtime-rpms.zip' | sha256sum --check --strict
       - name: Reuse retained builder on a fresh host without compiling

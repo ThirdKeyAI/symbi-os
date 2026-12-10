@@ -1,0 +1,92 @@
+{
+  "recorded_at_utc": "2026-12-10T19:55:21+00:00",
+  "run_id": 48624961619,
+  "event": "workflow_dispatch",
+  "head_sha": "1ee5750aac5c42361814058825537570c85ea315",
+  "head_branch": "card/P0-06-desktop-feedback",
+  "evidence_artifact": {
+    "id": 16449587219,
+    "bytes": 109954,
+    "sha256": "a5a45a976d1296892839117bac72daa8ef5ff7b73ff45c56b963b78e97bf8a44"
+  },
+  "binary_artifact": {
+    "id": 16449287582,
+    "bytes": 529348360,
+    "sha256": "321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43"
+  },
+  "binary_artifact_downloaded_for_retention": false,
+  "patch_sha256": "a4545649b1c83f0a3402781f815ebc66ea2b507128d17f61e76c4febb5017bda",
+  "all_workspace_checks_passed": true,
+  "focused_python_tests": 17,
+  "oom_events": 0,
+  "oom_kills": 0,
+  "memory_limit_events": 7113,
+  "os_qualified": false,
+  "retention": "JSON retained verbatim; text/log line endings and trailing whitespace normalized. Original and retained hashes recorded. The binary archive identity is GitHub artifact metadata; the archive was not downloaded.",
+  "files": {
+    "baseline-build.log": {
+      "original_sha256": "c475f83d434bbc50db5bc631bd781ea52ee770fa32827d3a8790e1f85ad4c1fd",
+      "retained_sha256": "c475f83d434bbc50db5bc631bd781ea52ee770fa32827d3a8790e1f85ad4c1fd"
+    },
+    "baseline-clippy.log": {
+      "original_sha256": "400486510dfe79958817d281129485a7e79447eebf03e08863c3140de4f6bc93",
+      "retained_sha256": "400486510dfe79958817d281129485a7e79447eebf03e08863c3140de4f6bc93"
+    },
+    "baseline-fmt.log": {
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "retained_sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    "baseline-test.log": {
+      "original_sha256": "afe09bf736248487143e0da0e2e872ee88f1139b8a37d01c51e634662477a747",
+      "retained_sha256": "0931cb43ae0f3de4d5021775cb380ccf13b48d1300ac42fae38892fa7569f885"
+    },
+    "cgroup-final.json": {
+      "original_sha256": "6490cb109cddacaf6b2a87d7c27e0583eede0512cd791b4c1b691f675f6993d1",
+      "retained_sha256": "6490cb109cddacaf6b2a87d7c27e0583eede0512cd791b4c1b691f675f6993d1"
+    },
+    "cgroup-limits.json": {
+      "original_sha256": "56c5eb8cc68a3a4706310eba89ecfa9f3f64a75081207f23fdea66c1f9ae5bc5",
+      "retained_sha256": "56c5eb8cc68a3a4706310eba89ecfa9f3f64a75081207f23fdea66c1f9ae5bc5"
+    },
+    "fixture-build.log": {
+      "original_sha256": "d5b2be14266e858601079538254fe5e7102d472301215504419f99ffb55a67c3",
+      "retained_sha256": "d5b2be14266e858601079538254fe5e7102d472301215504419f99ffb55a67c3"
+    },
+    "fixture-clippy.log": {
+      "original_sha256": "86266fb9c61217537048bbfee5549bf91e92bde87f1e4bd899d84f2bec7f7da4",
+      "retained_sha256": "86266fb9c61217537048bbfee5549bf91e92bde87f1e4bd899d84f2bec7f7da4"
+    },
+    "fixture-fmt.log": {
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "retained_sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    "fixture-python.log": {
+      "original_sha256": "da7a0e314b819a55ddda37cd9b027281e1a0b996de105088068f8437839ed271",
+      "retained_sha256": "da7a0e314b819a55ddda37cd9b027281e1a0b996de105088068f8437839ed271"
+    },
+    "fixture-test.log": {
+      "original_sha256": "3076afd54df363fd1c8ed8249af0acc8e236f9c41acb6fa9402ecc817aec85aa",
+      "retained_sha256": "d3f023e4f1e27cf2dea9f34f5cac5fb7d2539fc98861d43bc012738b7a8da0d6"
+    },
+    "host-build-packages.txt": {
+      "original_sha256": "8516af44574c9b583c90096c9939aee6ea44cc4caa5a24571047a5c721139fea",
+      "retained_sha256": "8516af44574c9b583c90096c9939aee6ea44cc4caa5a24571047a5c721139fea"
+    },
+    "host-disk.txt": {
+      "original_sha256": "4313eb4d213488bad01ae93ce8f95aff69397e8245dc12cd455c7fbe09bfcc70",
+      "retained_sha256": "4313eb4d213488bad01ae93ce8f95aff69397e8245dc12cd455c7fbe09bfcc70"
+    },
+    "hosted-checks.log": {
+      "original_sha256": "4a17f62728184aeaf8c10ee4fd86250b363b5dd07c1f3bb80c84d8332f807508",
+      "retained_sha256": "4a17f62728184aeaf8c10ee4fd86250b363b5dd07c1f3bb80c84d8332f807508"
+    },
+    "result.json": {
+      "original_sha256": "474fb13e0edfbbb15cecbf86019c732b922e0d9768ef3250ca22ef84bc6a3c60",
+      "retained_sha256": "474fb13e0edfbbb15cecbf86019c732b922e0d9768ef3250ca22ef84bc6a3c60"
+    },
+    "systemd-result.txt": {
+      "original_sha256": "d784ec47aea61758a23b88a530af2cd9f581e9ff640691f374c4dd5aa40d48f8",
+      "retained_sha256": "d784ec47aea61758a23b88a530af2cd9f581e9ff640691f374c4dd5aa40d48f8"
+    }
+  }
+}
