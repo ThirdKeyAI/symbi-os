@@ -87,6 +87,6 @@ jobs:
           path: |
             .cache/fedora-package-output/rpms/
             .cache/fedora-package-output/evidence/result.json
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
           if-no-files-found: error

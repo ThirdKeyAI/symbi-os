@@ -59,6 +59,6 @@ jobs:
           path: |
             .cache/runtime-target/debug/symbi
             .cache/runtime-target/debug/symbi-sandbox-supervisor
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
           if-no-files-found: error

@@ -94,6 +94,6 @@ jobs:
         with:
           name: walker-development-binary
           path: .cache/walker-build-payload/
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
           if-no-files-found: error

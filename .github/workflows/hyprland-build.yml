@@ -118,6 +118,6 @@ jobs:
           path: |
             .cache/hyprland-build-payload/hyprland-prefix.tar.gz
             .cache/hyprland-build-payload/manifest.json
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
           if-no-files-found: error

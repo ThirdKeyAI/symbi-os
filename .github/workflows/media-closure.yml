@@ -47,7 +47,7 @@ jobs:
             .cache/media-closure-output/manifest.json
             .cache/media-closure-output/rpms/
             .cache/media-closure-output/srpms/
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
           if-no-files-found: error
       - name: Bind the retained artifact identity into the small evidence set
@@ -141,7 +141,7 @@ jobs:
             .cache/media-closure-recovery-output/manifest.json
             .cache/media-closure-recovery-output/rpms/
             .cache/media-closure-recovery-output/srpms/
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
           if-no-files-found: error
       - name: Bind normalized promoted artifact identity into recovery evidence

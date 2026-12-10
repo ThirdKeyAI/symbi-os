@@ -140,7 +140,7 @@ jobs:
           path: |
             .cache/portal-build-payload/portal-prefix.tar.gz
             .cache/portal-build-payload/manifest.json
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
           if-no-files-found: error
       - name: Validate the pinned Hyprland dialog source and reused parents
@@ -184,6 +184,6 @@ jobs:
           path: |
             .cache/guiutils-build-payload/guiutils-prefix.tar.gz
             .cache/guiutils-build-payload/manifest.json
-          retention-days: 14
+          retention-days: 90
           compression-level: 0
           if-no-files-found: error
