@@ -74,10 +74,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15075328677/zip > .cache/walker-build-rpms.zip
-          echo 'a78541040299738b173f650159a84e5760f290cd3193d8d140532291454ef182  .cache/walker-build-rpms.zip' | sha256sum --check --strict
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15068598980/zip > .cache/walker-runtime-rpms.zip
-          echo '43ef54a307fcb72b7dd878a0930683544ed50904f5c294a32c2e236a5d614a0a  .cache/walker-runtime-rpms.zip' | sha256sum --check --strict
+          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16444298008/zip > .cache/walker-build-rpms.zip
+          echo '09593b4adf7e82560b127a623124b1db3f9a3eb0de9d081edc78ed8bc4c360db  .cache/walker-build-rpms.zip' | sha256sum --check --strict
+          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16442768927/zip > .cache/walker-runtime-rpms.zip
+          echo '0b16df855ee129f8e641ffbaf189198f89174c207fe4d2d398596e320beb8074  .cache/walker-runtime-rpms.zip' | sha256sum --check --strict
       - name: Build locked source offline and check original-base CLI compatibility
         run: bash scripts/check-walker-build.sh
       - name: Retain public build and compatibility evidence including failures

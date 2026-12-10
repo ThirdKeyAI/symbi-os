@@ -84,8 +84,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15078925262/zip > .cache/elephant-build-rpms.zip
-          echo '7a612d68f1cd5bde65d8f542f6da236751b5555e05d46137e14a9dbd0b2a41aa  .cache/elephant-build-rpms.zip' | sha256sum --check --strict
+          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16442908649/zip > .cache/elephant-build-rpms.zip
+          echo '93d46119c5df2e96d73a31225d3931f1b4935b1ea94ed4e00f3f7dee8873142d  .cache/elephant-build-rpms.zip' | sha256sum --check --strict
       - name: Build actual executables and probe native-provider refusal
         run: bash scripts/check-elephant-build.sh
       - name: Retain public source-build and acceptance evidence

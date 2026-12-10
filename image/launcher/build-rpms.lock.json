@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "scope": "Signed disposable Elephant compiler and OCR test inputs; not a product layer or dependency audit",
-  "run_id": 45734717251,
-  "head_sha": "d3a4cc32d7a8100477be974adbdffa2aff8d5f61",
-  "tested_commit": "d3a4cc32d7a8100477be974adbdffa2aff8d5f61",
-  "event": "push",
+  "run_id": 48624940273,
+  "head_sha": "1ee5750aac5c42361814058825537570c85ea315",
+  "tested_commit": "1ee5750aac5c42361814058825537570c85ea315",
+  "event": "workflow_dispatch",
   "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
   "artifact": {
-    "id": 15078925262,
-    "bytes": 42612804,
-    "sha256": "7a612d68f1cd5bde65d8f542f6da236751b5555e05d46137e14a9dbd0b2a41aa"
+    "id": 16442908649,
+    "bytes": 44134778,
+    "sha256": "93d46119c5df2e96d73a31225d3931f1b4935b1ea94ed4e00f3f7dee8873142d"
   },
-  "manifest_sha256": "9a0dd08b46a8211e54fcea11d97364098575adb471d702cb5c4fe0f9b263fc89",
+  "manifest_sha256": "e9a81c1c5a184e20b8620f8452cb6742b179a3d6e7a018fa8b833447681e9625",
   "packages": [
     {
       "filename": "go-filesystem-3.8.0-3.fc45.x86_64.rpm",
@@ -54,10 +54,30 @@
       "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
     },
     {
-      "filename": "tesseract-5.5.4-1.fc45.x86_64.rpm",
-      "bytes": 51018,
-      "sha256": "558356be76de1a70656bc7fc3037f8c98a39a5b80c900d931259776440b6fe4b",
-      "nevra": "tesseract-5.5.4-1.fc45.x86_64",
+      "filename": "tesseract-5.5.5-1.fc45.x86_64.rpm",
+      "bytes": 51975,
+      "sha256": "f8747bda05a84f38b3e5e5904b514f805b5b9cd80f8fa064d6270865970e49d6",
+      "nevra": "tesseract-5.5.5-1.fc45.x86_64",
+      "vendor": "Fedora Project",
+      "license": "Apache-2.0",
+      "signature_verified": true,
+      "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+    },
+    {
+      "filename": "tesseract-common-5.5.5-1.fc45.noarch.rpm",
+      "bytes": 24889,
+      "sha256": "626215984c0503b11ebee0e089de9d0413ca5fc68cb8a82d29e3bffa97265c78",
+      "nevra": "tesseract-common-5.5.5-1.fc45.noarch",
+      "vendor": "Fedora Project",
+      "license": "Apache-2.0",
+      "signature_verified": true,
+      "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+    },
+    {
+      "filename": "tesseract-libs-5.5.5-1.fc45.x86_64.rpm",
+      "bytes": 1493620,
+      "sha256": "7d1078900cdb823148ac13cde4163c4ab40bb7fd21c37ea6db7d40ee7cce7887",
+      "nevra": "tesseract-libs-5.5.5-1.fc45.x86_64",
       "vendor": "Fedora Project",
       "license": "Apache-2.0",
       "signature_verified": true,

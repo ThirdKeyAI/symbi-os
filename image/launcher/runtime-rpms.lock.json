@@ -1,15 +1,16 @@
 {
   "schema": 1,
   "scope": "Authenticated launcher library input for isolated compatibility tests; not a qualified OS image",
-  "run_id": 45713989735,
-  "head_sha": "ec11ceca5ef177010dbd20ea906b69223b0b483e",
-  "checked_merge_sha": "0240c3e0d2764ff0a1f5a1af670ebd7f4bfb6100",
+  "run_id": 48624954672,
+  "head_sha": "1ee5750aac5c42361814058825537570c85ea315",
+  "tested_commit": "1ee5750aac5c42361814058825537570c85ea315",
+  "event": "workflow_dispatch",
   "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
   "artifact": {
-    "id": 15068598980,
+    "id": 16442768927,
     "name": "launcher-runtime-rpm-candidates",
     "bytes": 42545,
-    "sha256": "43ef54a307fcb72b7dd878a0930683544ed50904f5c294a32c2e236a5d614a0a"
+    "sha256": "0b16df855ee129f8e641ffbaf189198f89174c207fe4d2d398596e320beb8074"
   },
   "manifest_sha256": "03f465512511eee7ac8636068d75b79384dc17db1c9c3610d4dc234f448fa49b",
   "packages": [
