@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "scope": "Signed additive runtime-library candidates; actual installation and base compatibility must pass before image integration",
-  "run_id": 48624975726,
-  "head_sha": "1ee5750aac5c42361814058825537570c85ea315",
-  "tested_commit": "1ee5750aac5c42361814058825537570c85ea315",
+  "run_id": 48643231571,
+  "head_sha": "6ef08d3f984582acef1fa6681394bd57fcd8c16e",
+  "tested_commit": "6ef08d3f984582acef1fa6681394bd57fcd8c16e",
   "event": "workflow_dispatch",
   "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
   "artifact": {
-    "id": 16444318920,
+    "id": 16454174044,
     "bytes": 362098,
-    "sha256": "2a0bac8044e41ae93f71b36d693c05dab1b6b99004cee030ba7ba2a3e67f90d8"
+    "sha256": "806797f8ca5f4dfb26388f9625709ee04dbe9cab0b6a7af8a0f514d3438f2173"
   },
-  "manifest_sha256": "ad904c3228b7c784df92a82f84ebe73806bdc0af1bcfb2611c17466c34f3f6ff",
+  "manifest_sha256": "9258ce4c71f6170a99ddbc04e083a1f39054fba9c36d63861263868322e7d13a",
   "packages": [
     {
       "filename": "libeis-1.6.0-3.fc45.x86_64.rpm",
@@ -56,14 +56,14 @@
     "schema": 1,
     "scope": "Candidate runtime dependencies missing from the authenticated original base; resolve and review before an additive offline packaging transaction",
     "source_inputs": "image/hyprland/development-prefix.lock.json",
-    "hyprland_sha256": "0f5dc9a3bb14265516a1a7c16a90ff0ad54fda94c7caed5defb4b234ecb7f34a",
+    "hyprland_sha256": "88473d527421d47145d1a031eb685cc307047c893a3f9398bc892f9337e35651",
     "packages": [
       "libeis.so.1()(64bit)",
       "libmuparser.so.2()(64bit)",
       "libtomlplusplus.so.3()(64bit)"
     ],
     "notes": [
-      "All three SONAMEs were missing in the actual original-base ldd run45713989665",
+      "All three SONAMEs were missing in the actual original-base ldd run48630089309",
       "This runtime profile must not install the full compiler RPM set or downgrade the base Mesa stack",
       "The compiled prefix is retained for exact reuse; discovery does not install or qualify it"
     ]

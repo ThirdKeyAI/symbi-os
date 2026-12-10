@@ -86,8 +86,8 @@ jobs:
           mkdir -p .cache
           gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16453308577/zip > .cache/hyprland-development-prefix.zip
           echo '58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16444318920/zip > .cache/hyprland-runtime-rpms.zip
-          echo '2a0bac8044e41ae93f71b36d693c05dab1b6b99004cee030ba7ba2a3e67f90d8  .cache/hyprland-runtime-rpms.zip' | sha256sum --check --strict
+          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16454174044/zip > .cache/hyprland-runtime-rpms.zip
+          echo '806797f8ca5f4dfb26388f9625709ee04dbe9cab0b6a7af8a0f514d3438f2173  .cache/hyprland-runtime-rpms.zip' | sha256sum --check --strict
       - name: Check additive offline runtime packaging and actual configuration parsing
         run: bash scripts/check-hyprland-runtime.sh
       - name: Retain public runtime evidence including failures
