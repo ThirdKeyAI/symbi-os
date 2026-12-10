@@ -15,9 +15,13 @@ integration, dependency audits and the actual Atomic image remain unqualified.
 The separate workflow builds the exact Walker v2.17.2 revision in
 `../launcher/walker-source.json`. Both its compiler and runtime RPM artifacts
 were already reviewed and locked; this job rechecks their bytes, full Fedora
-signatures and exact identities before offline installation. All original base
-package identities must remain unchanged. The 91 compiler/native packages stay
-in a disposable compiler stage. A separate runtime stage starts from the
+signatures and exact identities before offline installation. The 104
+compiler/native packages stay in a disposable compiler stage. There, exactly
+the thirteen base libraries named with their old and new identities in
+`REVIEWED_BUILD_UPGRADES` (`inputs.py`) are replaced by signed Fedora updates
+from the reviewed closure; any other replacement, version or package count is
+refused and every other base identity must remain unchanged. A separate
+runtime stage keeps the purely additive rule: it starts from the
 publisher-authenticated secureblue base and adds only the one reviewed
 gtk4-layer-shell runtime RPM.
 

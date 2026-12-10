@@ -132,7 +132,10 @@ def main():
             base['image'], '/inputs/toolchain_guest.py'], 600)
         retain_tree(output/'toolchain-evidence', 'toolchain')
         installed = json.loads((evidence/'toolchain/result.json').read_text())
-        require((installed['passed'] and installed['all_base_packages_unchanged']), "Validation failed: installed['passed'] and installed['all_base_packages_unchanged']")
+        sys.path.insert(0, str(root/'image/launcher'))
+        from toolchain_guest import REVIEWED_BASE_UPGRADES
+        reviewed_upgrades = sorted(list(pair) for pair in REVIEWED_BASE_UPGRADES.values())
+        require((installed['passed'] and installed['all_base_packages_unchanged'] is False and installed['reviewed_base_upgrades'] == reviewed_upgrades), "Validation failed: installed['passed'] and installed['all_base_packages_unchanged'] is False and installed['reviewed_base_upgrades'] == reviewed_upgrades")
         compiler = subprocess.check_output(podman+['commit', 'symbi-elephant-compiler'], text=True, timeout=300).strip()
         match = re.fullmatch(r'(?:sha256:)?([a-f0-9]{64})', compiler)
         require((match), 'Validation failed: match')

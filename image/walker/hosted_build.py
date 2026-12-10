@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
-from inputs import digest, require_source
+from inputs import REVIEWED_BUILD_UPGRADES, digest, require_source
 
 sys.path.insert(0, str(Path(__file__).parents[1]/'launcher/probes'))
 try:
@@ -190,8 +190,9 @@ def main():
         _, compiler = container('compiler', base['image'], build, ['/inputs/install_guest.py', 'build'], installer, 900, commit=True)
         retain_directory(build/'install-evidence', evidence/'toolchain')
         installed = json.loads((evidence/'toolchain/result.json').read_text())
-        if installed.get('passed') is not True or installed.get('all_base_packages_unchanged') is not True:
-            raise ValueError('Compiler installation evidence is incomplete')
+        if (installed.get('passed') is not True or installed.get('all_base_packages_unchanged') is not False
+                or installed.get('reviewed_base_upgrades') != sorted(list(pair) for pair in REVIEWED_BUILD_UPGRADES.values())):
+            raise ValueError('Compiler installation evidence is incomplete or records unreviewed base changes')
         record['compiler_image_id'] = compiler
         os.chown(build, 10001, 10001)
         for mode in ('download', 'compile'):
@@ -224,7 +225,8 @@ def main():
         _, runtime_image = container('runtime-install', base['image'], runtime, ['/inputs/install_guest.py', 'runtime'], installer, 900, commit=True)
         retain_directory(runtime/'install-evidence', evidence/'runtime-install')
         runtime_result = json.loads((evidence/'runtime-install/result.json').read_text())
-        if runtime_result.get('passed') is not True or runtime_result.get('all_base_packages_unchanged') is not True:
+        if (runtime_result.get('passed') is not True or runtime_result.get('all_base_packages_unchanged') is not True
+                or runtime_result.get('reviewed_base_upgrades') != []):
             raise ValueError('Original-base runtime installation failed')
         record['runtime_image_id'] = runtime_image
         shutil.copyfile(binary, inputs/'walker')

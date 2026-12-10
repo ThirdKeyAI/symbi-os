@@ -6,7 +6,8 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
-from inputs import digest, require_additive, require_package_identity, require_rust_identity
+from inputs import (BUILD_PACKAGE_COUNT, REVIEWED_BUILD_UPGRADES, digest, require_additive, require_package_identity,
+                    require_reviewed_transaction, require_rust_identity)
 
 
 def main():
@@ -71,16 +72,26 @@ def main():
             require_package_identity(identities[0], row['nevra'])
             expected += identities
             packages.append(str(path))
-        if len(packages) != (91 if mode == 'build' else 1) or any((output/'empty-repos').iterdir()):
+        if len(packages) != (BUILD_PACKAGE_COUNT if mode == 'build' else 1) or any((output/'empty-repos').iterdir()):
             raise ValueError('Unexpected package count or enabled repository')
-        require_additive(before, before+expected, expected)
+        # Only the disposable compiler stage may apply the exact reviewed upgrades.
+        upgrades = REVIEWED_BUILD_UPGRADES if mode == 'build' else {}
+        retired = {old for old, _ in upgrades.values()}
+        if upgrades:
+            require_reviewed_transaction(before, sorted((set(before)-retired) | set(expected)), expected, upgrades)
+        else:
+            require_additive(before, before+expected, expected)
         run('offline-install', ['dnf5', '--assumeyes', '--disable-plugin=*', '--setopt=reposdir=/output/empty-repos',
                                '--setopt=localpkg_gpgcheck=True', '--setopt=install_weak_deps=False',
                                '--setopt=tsflags=nodocs', 'install', '--', *packages], 600)
         after = sorted(run('installed-after', ['rpm', '-qa', '--qf', fmt]).splitlines())
-        require_additive(before, after, expected)
+        if upgrades:
+            require_reviewed_transaction(before, after, expected, upgrades)
+        else:
+            require_additive(before, after, expected)
         record['added_packages'] = expected
-        record['all_base_packages_unchanged'] = True
+        record['all_base_packages_unchanged'] = not upgrades
+        record['reviewed_base_upgrades'] = sorted(list(pair) for pair in upgrades.values())
         if mode == 'build':
             record['toolchain'] = {}
             for name in ('rustc', 'cargo'):
