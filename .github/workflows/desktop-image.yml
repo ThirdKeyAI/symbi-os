@@ -192,26 +192,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15081564466/zip > .cache/bluebuild-development-tool.zip
-          echo '2ab11618c7d11c5599aa23a885fe0ad74dd8b73c7adb296e0d2427373432c3fb  .cache/bluebuild-development-tool.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15070319189/zip > .cache/hyprland-development-prefix.zip
-          echo 'b86fde7463a786a5bb5763edf3ee23cfac3829e7c5b596ad829e4d4861814743  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15079141579/zip > .cache/elephant-development-binaries.zip
-          echo 'dda8b3df435305f45928907b5631d6ab5547b943c65fb254df08a8d0d897df38  .cache/elephant-development-binaries.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15081693039/zip > .cache/walker-development-binary.zip
-          echo 'be2a8c621c3a99f03d8a475d7a6adb21fd6a00dbca601f79fd0f262ae213ac82  .cache/walker-development-binary.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15066141540/zip > .cache/symbiont-runtime.zip
-          echo 'bed79f624444c6dc0c3a5105facdcd9ad637a26f4fcd6cacb6e10544c36a0724  .cache/symbiont-runtime.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15072725272/zip > .cache/hyprland-runtime-rpms.zip
-          echo 'ec4f092437c10b7ef63ab6c232240bb1c21898ece79d76bf10fbf47995a2cb85  .cache/hyprland-runtime-rpms.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15068598980/zip > .cache/launcher-runtime-rpms.zip
-          echo '43ef54a307fcb72b7dd878a0930683544ed50904f5c294a32c2e236a5d614a0a  .cache/launcher-runtime-rpms.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15084582682/zip > .cache/symbiont-runtime-rpms.zip
-          echo 'bea530216afb23f6c370fe4027e76740287a588d917b1ff7c09a4c9081061fa0  .cache/symbiont-runtime-rpms.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15100886169/zip > .cache/portal-consent-prefix.zip
-          echo 'd96d07ce422a3de7f12bb75f32a77f7df3f40e6386ee4ada644b7a5d7f92aa40  .cache/portal-consent-prefix.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15092560593/zip > .cache/portal-build-rpms.zip
-          echo 'ce26dda0cab7e61de9c888503d2e5d3ff87e23f74e859fbfd270dd9de74c2565  .cache/portal-build-rpms.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16444154893/zip > .cache/bluebuild-development-tool.zip
+          echo 'd400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe  .cache/bluebuild-development-tool.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16453308577/zip > .cache/hyprland-development-prefix.zip
+          echo '58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16460976323/zip > .cache/elephant-development-binaries.zip
+          echo '8928a0ff07f7deaabe95cfcf16589d7ef04de653f0c99310b6dff00bd1e63987  .cache/elephant-development-binaries.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16462267539/zip > .cache/walker-development-binary.zip
+          echo '7d616a5a781512f021c0650422f188f355411e57413bd675908758e9a9e404cb  .cache/walker-development-binary.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16449287582/zip > .cache/symbiont-runtime.zip
+          echo '321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43  .cache/symbiont-runtime.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16454174044/zip > .cache/hyprland-runtime-rpms.zip
+          echo '806797f8ca5f4dfb26388f9625709ee04dbe9cab0b6a7af8a0f514d3438f2173  .cache/hyprland-runtime-rpms.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16442768927/zip > .cache/launcher-runtime-rpms.zip
+          echo '0b16df855ee129f8e641ffbaf189198f89174c207fe4d2d398596e320beb8074  .cache/launcher-runtime-rpms.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16462162236/zip > .cache/symbiont-runtime-rpms.zip
+          echo '0f81c1167509b2b8f7814ea7c0ec5b15ffaade81f22d7c524d8c27d440072ffe  .cache/symbiont-runtime-rpms.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16455973463/zip > .cache/portal-consent-prefix.zip
+          echo '93603937b9293b2c611b8e4fed8e9aefccebb972761f356a43134ca818f222ac  .cache/portal-consent-prefix.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16455470193/zip > .cache/portal-build-rpms.zip
+          echo 'abe0b8e28600261f9f5ca635d5c8b6653f06955103f0b9675f64b32554924f22  .cache/portal-build-rpms.zip' | sha256sum --check --strict
           mapfile -t guiutils < <(python3 - <<'PY'
           from pathlib import Path
           from image.guiutils.prefix_input import load_prefix
@@ -229,8 +229,8 @@ jobs:
           timeout 300 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${guiutils[0]}/zip" > .cache/guiutils-development-prefix.zip
           test "$(stat --format=%s .cache/guiutils-development-prefix.zip)" -eq "${guiutils[1]}"
           echo "${guiutils[2]}  .cache/guiutils-development-prefix.zip" | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15551576029/zip > .cache/desktop-rpm-candidates.zip
-          echo '9795dbb84241952100caa4fc90b346c65db852b2229c88004b25440fa0c07139  .cache/desktop-rpm-candidates.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16445172840/zip > .cache/desktop-rpm-candidates.zip
+          echo '3ef1be57637e1f966994e2faeb96db81a25be4e27fdab899f4b1401a0efdda20  .cache/desktop-rpm-candidates.zip' | sha256sum --check --strict
       - name: Fetch exact publisher-signed Kitty bundle inputs
         run: |
           timeout 240 curl --fail --show-error --silent --location \
@@ -317,5 +317,5 @@ jobs:
           name: desktop-development-image-${{ env.SYMBI_IMAGE_VARIANT }}
           path: .cache/desktop-image-output/
           compression-level: 0
-          retention-days: 3
+          retention-days: 30
           if-no-files-found: error
