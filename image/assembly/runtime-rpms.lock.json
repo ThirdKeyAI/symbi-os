@@ -1,16 +1,17 @@
 {
   "schema": 1,
   "scope": "Signed OpenSSL 3 compatibility library for isolated runtime acceptance; no product or crypto-policy qualification",
-  "run_id": 45748551523,
-  "head_sha": "0bf564108838e6f00be69942892e6fba9822b64b",
-  "tested_commit": "0bf564108838e6f00be69942892e6fba9822b64b",
+  "run_id": 48658138523,
+  "head_sha": "3bfc28bbc61ab0e439068501de6d3eee9c49cded",
+  "tested_commit": "3bfc28bbc61ab0e439068501de6d3eee9c49cded",
+  "event": "workflow_dispatch",
   "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
   "artifact": {
-    "id": 15084582682,
+    "id": 16462162236,
     "bytes": 2896586,
-    "sha256": "bea530216afb23f6c370fe4027e76740287a588d917b1ff7c09a4c9081061fa0"
+    "sha256": "0f81c1167509b2b8f7814ea7c0ec5b15ffaade81f22d7c524d8c27d440072ffe"
   },
-  "manifest_sha256": "11b6f2eb0cca6c72d53859690fc908387b7d80ad06b65462695548f00a25ed19",
+  "manifest_sha256": "4dc592aa9e2b5259289c0f0414f0e5d3c627a0b0875ad4b9778e28193d71b7f8",
   "key": {
     "path": "image/hyprland/keys/fedora-45-primary.asc",
     "sha256": "846912c73a910dab32da8ef0c0d68cb89d11ff514f598d2d1dd96d04d58b2425",
@@ -21,8 +22,8 @@
     "schema": 1,
     "scope": "Candidate Fedora compatibility libraries for the pinned Symbiont runtime; signed discovery only, no installation or OS qualification",
     "source_inputs": "image/assembly/runtime-development.lock.json",
-    "observed_failure": "docs/security/reports/P0-03-assembly-inputs/45747059051/runtime/result.json",
-    "observed_failure_sha256": "87679468fe29d6a652c2771a6919fa5240c8dd6ed59d957f3bfde2c7b3f0abde",
+    "observed_failure": "docs/security/reports/P0-03-assembly-inputs/48656953034/runtime/result.json",
+    "observed_failure_sha256": "a84779eace2278aa570b404ed0bee766df256aac7b573e1559932bca00836b80",
     "packages": [
       "libssl.so.3()(64bit)",
       "libcrypto.so.3()(64bit)"
@@ -34,8 +35,8 @@
       "Resolve only the already-reviewed Fedora 45 release/updates repositories, then verify every candidate signature and pin exact bytes before a separate offline installation",
       "Preserve the base OpenSSL 4 libraries and every installed package identity; no Ubuntu libraries, source change or new Cargo feature"
     ],
-    "loader_output": "docs/security/reports/P0-03-assembly-inputs/45747059051/runtime/ldd-symbi-stdout.log",
-    "loader_output_sha256": "d644f5c1831dc6c2e7c16303005fff4ab8649dab11ea1afc06d1b7c1faa2898c"
+    "loader_output": "docs/security/reports/P0-03-assembly-inputs/48656953034/runtime/ldd-symbi-stdout.log",
+    "loader_output_sha256": "c201ad2a0b90ddca56a6813d46913230019f25b56122640d83a12fbbb1aa6cb9"
   },
   "packages": [
     {
