@@ -163,8 +163,8 @@ jobs:
           echo 'abe0b8e28600261f9f5ca635d5c8b6653f06955103f0b9675f64b32554924f22  .cache/portal-build-rpms.zip' | sha256sum --check --strict
           gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16453308577/zip > .cache/hyprland-development-prefix.zip
           echo '58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15096125599/zip > .cache/portal-development-prefix.zip
-          echo 'c3afcb37358a45120cc4e5e05d7dcc520d888613f45710ef4a996b0e7b2ec362  .cache/portal-development-prefix.zip' | sha256sum --check --strict
+          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16456737499/zip > .cache/portal-development-prefix.zip
+          echo '380e8b9fa073d48b292e9f1a8476d80a224509718fc8fe1e4486e79940c5fe48  .cache/portal-development-prefix.zip' | sha256sum --check --strict
       - name: Build only hyprland-dialog offline in bounded units
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.target == 'guiutils' || inputs.target == '') }}
         run: bash scripts/check-guiutils-build.sh

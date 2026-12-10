@@ -6,7 +6,7 @@
   "upstream_revision": "85450448ea40a54ec4f10bd607e68019d8f5cc41",
   "source_inputs_sha256": "288fc32d30da8b4689fce4e96dc006890ddd381e2f9395cf5221537acf3f3f5f",
   "rpm_lock_sha256": "11af0975b5962d68fb7367652b039912f9a64f615b65b5cfebf9838c98016dec",
-  "parent_prefix_lock_sha256": "abc80998ff1ec66160f0738a7e5fc0865b39c6a2e65fe7f7870633dde02a1240",
+  "parent_prefix_lock_sha256": "c3b0787ab25019d3f67a5ae35e1587d5b5d8d5b26a452891112386a84baa1e76",
   "reviewed_files": {
     "LICENSE": {
       "path": "image/portal/consent-reviewed/LICENSE",

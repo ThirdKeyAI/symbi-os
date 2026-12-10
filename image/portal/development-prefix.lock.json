@@ -3,22 +3,22 @@
   "qualified": false,
   "product_installation": false,
   "consent_qualified": false,
-  "tested_commit": "6f719685d0eaaac0ff66378d9b117244e21a8283",
-  "run_id": 45773194827,
+  "tested_commit": "dd19bb8c51b3453bc5be4653b4011633b1eb02b6",
+  "run_id": 48644756411,
   "artifact": {
-    "id": 15096125599,
+    "id": 16456737499,
     "name": "portal-development-prefix",
-    "bytes": 1460632,
-    "sha256": "c3afcb37358a45120cc4e5e05d7dcc520d888613f45710ef4a996b0e7b2ec362"
+    "bytes": 1462405,
+    "sha256": "380e8b9fa073d48b292e9f1a8476d80a224509718fc8fe1e4486e79940c5fe48"
   },
-  "manifest_sha256": "fbb337e28befd8a65f0c49a47eb7201cf7048062df0ea9b212b607df07e2e3d8",
+  "manifest_sha256": "8cc34b794546002638fd02b98835ace0c95f11127a8a53bd98ada16089c9423a",
   "manifest": {
     "schema": 1,
     "compiled": true,
     "os_qualified": false,
     "selected_base_qualified": false,
     "consent_qualified": false,
-    "source_commit": "6f719685d0eaaac0ff66378d9b117244e21a8283",
+    "source_commit": "dd19bb8c51b3453bc5be4653b4011633b1eb02b6",
     "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
     "source_inputs": {
       "schema": 1,
@@ -32,8 +32,8 @@
       },
       "reused_input_bindings": {
         "image/hyprland/candidate-inputs.json": "d5c64bd34e52e4c61a14fde19ad429c31dcf3862d8c051bd029c4c73deca2ecb",
-        "image/hyprland/development-prefix.lock.json": "484cf1c675b20c8e603ef6094ecd1e07c7e8fd58047bdba1e8f7eabfb26b0650",
-        "image/hyprland/build-rpms.lock.json": "fe160b4ed81b2e4910df098f6648b499264e8d989eea07feb59a841ecc9131a4",
+        "image/hyprland/development-prefix.lock.json": "0c98b1784dac65a63212804ecf1a992ec9277731b1db170c7d2c5c5404b362f8",
+        "image/hyprland/build-rpms.lock.json": "bb1c85218df96ec980fd71833fd066921e1f0e93624093964b53f8fbcad7dadc",
         "image/hyprland/patches/0001-disable-native-loading.patch": "068d061f29c6ccbef25d402972a14c72195811e40888027b71760f6656f6eeff"
       },
       "components": [
@@ -107,9 +107,9 @@
         }
       ]
     },
-    "rpm_lock_sha256": "81fb8788e0acb25ee15bcb6d38c7438c4cba102e1fd616d944ddc03f99375ab8",
-    "reused_compositor_manifest_sha256": "d158ab5e6948abc59084bf60b771fa0abf92f8c39d47fb77c40b2c6e5e5bee08",
-    "compile_report_sha256": "025833661bd0ec536c111f1ed869e7b0a435c8b3f21a1b4576871c3938030c48",
+    "rpm_lock_sha256": "11af0975b5962d68fb7367652b039912f9a64f615b65b5cfebf9838c98016dec",
+    "reused_compositor_manifest_sha256": "ef094333b0ca801dc0ffc0cce7eed9c4f12363b314620b6c87f886dcf888ba80",
+    "compile_report_sha256": "5f399a2e50eeb2760ee272cb46f12dd9ebb021cdd1c14b766ac9206ada9c6126",
     "test_suites": {
       "toolkit-unit": {
         "cases": [
@@ -205,19 +205,19 @@
           "CEmbeddedSurfaceTest.repositionScheduledDuringPreRenderIsKept",
           "CEmbeddedSurfaceTest.detachedElementDoesNotDropRootReposition"
         ],
-        "sha256": "a2b7a3db7c3b58cb3a3a02064f217f1da644168218b54b5ac25629650e70230a"
+        "sha256": "6e99515ab8ef033e4ff4b7ed270141596a3ac757a3603635125df0b259da4d89"
       },
       "toolkit-renderer": {
         "cases": [
           "CEmbeddedRendererTest.rendersAndRestoresHostState"
         ],
-        "sha256": "f2d8bfa1522cfc9566a6cc333917a6bbfb8d5cd3eb30873dde2d7ba4b0dfca75"
+        "sha256": "866fa23d78040114115c58002d347de85b72a78aad5e5f322097c88edff24cdf"
       },
       "portal-tests": {
         "cases": [
           "hyprland-share-picker-data.hyprland-share-picker-data"
         ],
-        "sha256": "a4c0c7d1c54b20d10f07ec5c87bc9079b63219c5dc9dc9f4661acd088f5bd7fb"
+        "sha256": "e63e0a890bdda60ae62bac8a86d38feacaabc9f901866f4dd47d8bd742e6e515"
       }
     },
     "files": {
@@ -458,8 +458,8 @@
         "mode": 420
       }
     },
-    "payload_sha256": "3c7a2049d8add2e0d6e4ce6544ca3748f83dd392557fc932c2e784a94e6cedc0",
-    "payload_bytes": 1441871,
+    "payload_sha256": "ddc3b231a10a98b243867e67573ce5dd9f4b6475f88fdda04a32fab1ab361d6a",
+    "payload_bytes": 1443644,
     "scope": "Unqualified development prefix; Debug toolkit tests do not certify the separate Release toolkit binary"
   },
   "scope": "Compiled upstream portal/toolkit prefix only; 93 native tests passed, unchanged-base loader failed for iniparser. Consent enforcement and actual desktop qualification remain pending."
