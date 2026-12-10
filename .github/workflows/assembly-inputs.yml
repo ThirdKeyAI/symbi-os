@@ -55,6 +55,12 @@ on:
       - ".github/workflows/assembly-inputs.yml"
       - "!image/assembly/README.md"
   workflow_dispatch:
+    inputs:
+      runtime_observe_only:
+        description: Record the retained runtime loader failure on the unchanged base; never passes
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -70,6 +76,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      SYMBI_RUNTIME_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.runtime_observe_only && 'runtime-observe' || 'runtime' }}
     steps:
       - name: Check out proposed OS revision
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -85,13 +93,16 @@ jobs:
           echo 'd400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe  .cache/bluebuild-development-tool.zip' | sha256sum --check --strict
           timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16449287582/zip > .cache/symbiont-runtime.zip
           echo '321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43  .cache/symbiont-runtime.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15084582682/zip > .cache/symbiont-runtime-rpms.zip
-          echo 'bea530216afb23f6c370fe4027e76740287a588d917b1ff7c09a4c9081061fa0  .cache/symbiont-runtime-rpms.zip' | sha256sum --check --strict
+          # The observe-only stage never reads the signed compatibility package artifact.
+          if [[ "$SYMBI_RUNTIME_STAGE" == runtime ]]; then
+            timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15084582682/zip > .cache/symbiont-runtime-rpms.zip
+            echo 'bea530216afb23f6c370fe4027e76740287a588d917b1ff7c09a4c9081061fa0  .cache/symbiont-runtime-rpms.zip' | sha256sum --check --strict
+          fi
       - name: Reuse retained builder on a fresh host without compiling
         run: bash scripts/check-assembly-inputs.sh builder
       - name: Check actual retained runtime on the authenticated original base
         if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
-        run: bash scripts/check-assembly-inputs.sh runtime
+        run: bash scripts/check-assembly-inputs.sh "$SYMBI_RUNTIME_STAGE"
       - name: Retain public compatibility evidence including failures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -61,6 +61,24 @@ Configuration preservation and CLI loading do not prove TLS policy equivalence
 or Fedora isolation. Crypto-policy behavior and the full final-image acceptance
 gates remain separate work; no product or crypto-policy qualification is claimed.
 
+## Observe-only record for changed runtime bytes
+
+Signed compatibility discovery binds its requirements to a retained record of
+the loader failure for the exact pinned runtime binaries. When those binaries
+change, that record has to be produced again before any compatibility package
+exists for them. The manual `runtime_observe_only` input of the acceptance
+workflow selects `scripts/check-assembly-inputs.sh runtime-observe`, which runs
+the same metadata, `rpm -q`, `ldd` and CLI probes directly on the authenticated,
+unchanged base. It reads no compatibility package lock or artifact and installs
+nothing.
+
+This mode cannot pass. It always records `passed: false` and
+`mode: observe-only`, and always exits nonzero: with the incompatibility error
+when a loader or CLI probe fails, and with a distinct error when none does. Its
+only use is the observed-failure input checked by
+`image/runtime_packages/hosted_discover.py`. The default checked mode still
+requires the signed offline installation and every probe.
+
 ## Passed additive runtime compatibility
 
 [Run 45749688344](https://github.com/ThirdKeyAI/symbi-os/actions/runs/45749688344)

@@ -25,7 +25,10 @@ case "${1:-}" in
     status=${PIPESTATUS[0]}
     set -e
     ;;
-  runtime)
+  runtime|runtime-observe)
+    # The observe stage records the unchanged-base failure only and always exits nonzero.
+    mode=()
+    [[ "$1" == runtime-observe ]] && mode=(observe-only)
     unit="symbi-runtime-reuse-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
     set +e
     sudo systemd-run --unit="$unit" --wait --pipe --working-directory="$root" \
@@ -35,11 +38,11 @@ case "${1:-}" in
       /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
       HOME=/root USER=root GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
       "GITHUB_SHA=$GITHUB_SHA" PYTHONDONTWRITEBYTECODE=1 \
-      python3 -m image.assembly.runtime_compatibility 2>&1 | tee "$evidence/hosted-runtime.log"
+      python3 -m image.assembly.runtime_compatibility "${mode[@]}" 2>&1 | tee "$evidence/hosted-runtime.log"
     status=${PIPESTATUS[0]}
     set -e
     sudo chown -R "$(id -u):$(id -g)" "$evidence"
     ;;
-  *) echo 'Select builder or runtime.' >&2; exit 2 ;;
+  *) echo 'Select builder, runtime or runtime-observe.' >&2; exit 2 ;;
 esac
 exit "$status"
