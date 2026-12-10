@@ -1,0 +1,3034 @@
+{
+  "schema": 1,
+  "passed": true,
+  "os_qualified": false,
+  "source_commit": "73533703bef267331f03c522ffaccb06c23abf48",
+  "variant": "generic",
+  "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+  "preparation_sha256": "da9ac8ca8c32940bd0a6daf99f97c8e5a569755f31254ff4ba864858b27486e1",
+  "payload": {
+    "etc/containers/policy.json": {
+      "sha256": "974d657b12acca4cd4db7ca6f4788f65b0f366d2193bdb6f0502d6c239c1a7a5",
+      "bytes": 2376,
+      "mode": 420
+    },
+    "etc/containers/registries.d/symbiont.yaml": {
+      "sha256": "336ad92f00b0f2fb6954fbcab7fc6541d4333a884f6038900eb94f7300104bfa",
+      "bytes": 538,
+      "mode": 420
+    },
+    "etc/fonts/conf.d/10-nerd-font-symbols.conf": {
+      "sha256": "c686f822818bd1c4c26ccb1314d16b277e77252f97a74483ca20b2165dbf7ec6",
+      "bytes": 52256,
+      "mode": 420
+    },
+    "usr/bin/Hyprland": {
+      "link": "../lib/symbi/hyprland/bin/Hyprland"
+    },
+    "usr/bin/elephant": {
+      "sha256": "e2c52e8db172d31e39531da945349855354a327b330bc572ccd27569c6f8d15f",
+      "bytes": 34445144,
+      "mode": 493
+    },
+    "usr/bin/hyprctl": {
+      "link": "../lib/symbi/hyprland/bin/hyprctl"
+    },
+    "usr/bin/hyprland-dialog": {
+      "link": "../lib/symbi/guiutils/bin/hyprland-dialog"
+    },
+    "usr/bin/kitten": {
+      "sha256": "532f3401592b92b6ac863da05678693475cf404d05b4b497f5b4634011ac1311",
+      "bytes": 205,
+      "mode": 493
+    },
+    "usr/bin/kitty": {
+      "sha256": "c4d84aea7eb632aba0487a4dd569b282db170cd987b20cc0b531766ab00c648f",
+      "bytes": 231,
+      "mode": 493
+    },
+    "usr/bin/start-hyprland": {
+      "link": "../lib/symbi/hyprland/bin/start-hyprland"
+    },
+    "usr/bin/symbi": {
+      "sha256": "bac2cf67cfe8a0a1c9de39cb44da23093ba4f5362c92937dab3e669578590128",
+      "bytes": 520712424,
+      "mode": 493
+    },
+    "usr/bin/symbi-sandbox-supervisor": {
+      "sha256": "57af2b2931c891c8ee7df21ac063aea64571acc460ababdcb09b8df7ed21c269",
+      "bytes": 8635672,
+      "mode": 493
+    },
+    "usr/bin/walker": {
+      "sha256": "4566e3710ef9c04752e5268b472a88325ed813cd8846318315496bbd422ab31f",
+      "bytes": 7363968,
+      "mode": 493
+    },
+    "usr/lib/symbi/elephant/providers/desktopapplications.so": {
+      "sha256": "5764570124a7e1fc33a7003d2d75accf9e5a76f2b6f580600abe4609754b5085",
+      "bytes": 35904864,
+      "mode": 420
+    },
+    "usr/lib/symbi/guiutils/bin/hyprland-dialog": {
+      "sha256": "62dba9299270397b5a124b0510cb8c68799c95fd6784dd4ffc6ef57c7b4ab744",
+      "bytes": 212968,
+      "mode": 493
+    },
+    "usr/lib/symbi/guiutils/share/licenses/hyprland-guiutils/LICENSE": {
+      "sha256": "953ddedbcd7b01e88a78f928a55b83ae1edc8436e2bbbca3a25a29a0660df143",
+      "bytes": 1503,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/bin/Hyprland": {
+      "sha256": "88473d527421d47145d1a031eb685cc307047c893a3f9398bc892f9337e35651",
+      "bytes": 65731696,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/bin/hyprctl": {
+      "sha256": "683ed4ff31f059a018ea745f20bad543fa0ba7b655eabfcba4ed47755d1df028",
+      "bytes": 302672,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/bin/hyprland": {
+      "link": "Hyprland"
+    },
+    "usr/lib/symbi/hyprland/bin/start-hyprland": {
+      "sha256": "18ca476287127f35fbdbf54edc04f257354f0b9648361934ccd58a4428ccfabb",
+      "bytes": 324280,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/lib/libaquamarine.so": {
+      "link": "libaquamarine.so.15"
+    },
+    "usr/lib/symbi/hyprland/lib/libaquamarine.so.0.16.0": {
+      "sha256": "b4287d2eea93d2a8a83b7d5ec160934b294f758f6589903beba48541c3062c30",
+      "bytes": 1805688,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/lib/libaquamarine.so.15": {
+      "link": "libaquamarine.so.0.16.0"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprcursor.so": {
+      "link": "libhyprcursor.so.0"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprcursor.so.0": {
+      "link": "libhyprcursor.so.0.1.13"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprcursor.so.0.1.13": {
+      "sha256": "9961ab4b301be079a92597a9f90ea51d61899cf2b10fb074551bad1df91475c2",
+      "bytes": 504112,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprgraphics.so": {
+      "link": "libhyprgraphics.so.5"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprgraphics.so.0.6.0": {
+      "sha256": "228ca7a2ee5161cd26d00a5ebc7026de78de2c655f7e4d78d89bf8072c156f78",
+      "bytes": 285264,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprgraphics.so.5": {
+      "link": "libhyprgraphics.so.0.6.0"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprlang.so": {
+      "link": "libhyprlang.so.2"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprlang.so.0.6.8": {
+      "sha256": "91d21a31b230fc3076baeb91cf2dea7c275b905188a20070ebda745d6f36720e",
+      "bytes": 352688,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprlang.so.2": {
+      "link": "libhyprlang.so.0.6.8"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprutils.so": {
+      "link": "libhyprutils.so.13"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprutils.so.0.14.3": {
+      "sha256": "3b1b81dacdcfd36cd0a5cbce256919d1b46be8a9f2c69bd115199c46e227bb44",
+      "bytes": 819784,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprutils.so.13": {
+      "link": "libhyprutils.so.0.14.3"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprwire.so": {
+      "link": "libhyprwire.so.3"
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprwire.so.0.3.1": {
+      "sha256": "7bfd7cab30f684d7216d77513e5af259f0ebc3b5141b4147c4ce3782d1808c35",
+      "bytes": 497144,
+      "mode": 493
+    },
+    "usr/lib/symbi/hyprland/lib/libhyprwire.so.3": {
+      "link": "libhyprwire.so.0.3.1"
+    },
+    "usr/lib/symbi/hyprland/share/glaze/glazeConfig.cmake": {
+      "sha256": "c7f06a934567652bf88f4c6e163d8282e96b0babdd7cb73472233342c74e6a86",
+      "bytes": 1740,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/glaze/glazeConfigVersion.cmake": {
+      "sha256": "b5d282f493da2122b79e0d4a8320a0cfe09600aa667432a406f061231729ca24",
+      "bytes": 2303,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/glaze/glazeTargets.cmake": {
+      "sha256": "1d5751421b2f6f6d44f6af9a4519f31f89aeda220401dd33a5e791017c54d9a5",
+      "bytes": 4582,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hypr/hyprland.lua": {
+      "sha256": "5553823a068db8b7a8a8db08fdb27c26fd5fda7e6f4a3b3cf059c0829dfb1148",
+      "bytes": 12532,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hypr/lockdead.png": {
+      "sha256": "40b72bd747f3c2f3e35ad3a36044913ae5044f794fb64796c2e2112878061c4d",
+      "bytes": 163413,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hypr/lockdead2.png": {
+      "sha256": "21b8cad92c373629df17c759c03857b26ec9677bd1632f999501163c3cbf6e6b",
+      "bytes": 49466,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hypr/stubs/hl.meta.lua": {
+      "sha256": "163461a787ba92d81f946c14bed90a38a740ded9e010bd67c2bc4bec41320e1d",
+      "bytes": 76715,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hypr/wall0.png": {
+      "sha256": "0c5e15cefa96b5938db7ad817e29eb9447e6b0eef1efdb73600f2fa51390035e",
+      "bytes": 14194868,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hypr/wall1.png": {
+      "sha256": "dfe2c0231476fff83d50d0a146cb2701aa96ff660c6d0cd0a9c363c6bb911810",
+      "bytes": 6144371,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hypr/wall2.png": {
+      "sha256": "97bb1fed9b9e1b71fd8e814aec1bab71ddf5fbc6ffbd6a09c2d70b0881f8132e",
+      "bytes": 28264194,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-ctm-control-v1.xml": {
+      "sha256": "7e1bef7a2a935c05a7fb65d1bf98c2434037d869276248c926b56ea80a8bd2f4",
+      "bytes": 4425,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-focus-grab-v1.xml": {
+      "sha256": "0bc60c14d27f9079e0d1d9d706f91e67ad7da585f3b7f34ff7186a376c0285b4",
+      "bytes": 5447,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-global-shortcuts-v1.xml": {
+      "sha256": "00a2f728602c160cdaf67a5be61d1a503fcc0d95323456dbb2a6fa83b299d915",
+      "bytes": 4964,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-input-capture-v1.xml": {
+      "sha256": "fff89f6f9de622fefa1a62a6e6970f76683b6328454565583046abebcfe2c360",
+      "bytes": 6765,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-lock-notify-v1.xml": {
+      "sha256": "360589bc58a0a82768b477564f429dc4a8c016ae8311efad12e03f249ac704fc",
+      "bytes": 4280,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-surface-v1.xml": {
+      "sha256": "d1c37cf912b71696344d825ca85e948cb7a0406d86b6836d07ff0e8a7670c497",
+      "bytes": 5768,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-toplevel-export-v1.xml": {
+      "sha256": "2b8e16da22df333494b616a2c83394dcc9aac04405da535126d68106786441ad",
+      "bytes": 10245,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-toplevel-mapping-v1.xml": {
+      "sha256": "05464521a13c96ed274a8545d84ac03980d94b32bd55a8467c7949ed1a1ee96e",
+      "bytes": 4792,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/hyprland-protocols/protocols/hyprland-workspace-image-capture-source-v1.xml": {
+      "sha256": "8c8e4d3164c3574ca728fdca27dbc3c35b19845cdf352815b73ae2fdad840d5a",
+      "bytes": 4158,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/man/man1/Hyprland.1": {
+      "sha256": "bf3f3541818371dffbda7258e3653db5d09fda2edbc445649262ae505d4a9892",
+      "bytes": 1625,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/man/man1/hyprctl.1": {
+      "sha256": "a688f07ff54c22a2f16fea0cd3b0121710b78058656c9e118541f90d03952c3b",
+      "bytes": 3377,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/pkgconfig/hyprland-protocols.pc": {
+      "sha256": "c39fb5e4c23d1abbe9310cea2fe9989ca68f47841fb539e1b2c28147a531a71a",
+      "bytes": 198,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/pkgconfig/hyprland.pc": {
+      "sha256": "26a19c8b98794a98ec704fa069ffcf68c631d422640960c95b2338ecd5df9e5f",
+      "bytes": 520,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/wayland-sessions/hyprland.desktop": {
+      "sha256": "13f04806f266922f1a1306a441dc38616d7d3301ffcfe0ec6c1a56d2601e0964",
+      "bytes": 210,
+      "mode": 420
+    },
+    "usr/lib/symbi/hyprland/share/xdg-desktop-portal/hyprland-portals.conf": {
+      "sha256": "aa061ba0530569907cf280870cc2b86333e0d7c2965d9ac020f5b3e05e9bd2e2",
+      "bytes": 32,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/bin/kitten": {
+      "sha256": "cc4f58ab88cdb1b9adedc88fc12ac0287003fbd5b47d392564790cf8a7b57b01",
+      "bytes": 31564041,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/bin/kitty": {
+      "sha256": "06622fd92cff6914c0d42a345679cde15207c7a9c8ffe198333bf6d349f29ce6",
+      "bytes": 219944,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/bin/slangc": {
+      "sha256": "78042b161a650bfed6be7eabc256e497929867e24900ddefc8fb27240ea40d23",
+      "bytes": 170432,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/cacert.pem": {
+      "sha256": "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285",
+      "bytes": 200116,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/fonts/SymbolsNerdFontMono-Regular.ttf": {
+      "sha256": "fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749",
+      "bytes": 2610012,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/logo/beam-cursor.png": {
+      "sha256": "9f4d3fd84dbc4cf2181223371905f2f915fef84f1915f0c49624602fc1fb0114",
+      "bytes": 193,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/logo/beam-cursor@2x.png": {
+      "sha256": "d116293e0c60d5732f8cc0c60ab9ebaf45a45f37c6c1c213fa70d28f7163caa2",
+      "bytes": 1212,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/logo/kitty-128.png": {
+      "sha256": "758a660e336b0f5437b5d41773a86ab38322e2c795b14a535149dec7513ea128",
+      "bytes": 4096,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/logo/kitty.png": {
+      "sha256": "238d24e2730c94e9aaed76d25140bb3e2ade241ec313cc0b29d206e46cbfdabe",
+      "bytes": 8352,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/bgimage.frag.glsl": {
+      "sha256": "897d05eeb8310bba20b79cbd502dc590b73454acb397eb3beb84551b975303a1",
+      "bytes": 738,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/bgimage.glsl.json": {
+      "sha256": "6c94079bf03f8f1de9b30f864bb47b751a34a475b4c98a79ab5693bc7bb92a01",
+      "bytes": 252,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/bgimage.json": {
+      "sha256": "ca597ca04a9eced5cdf3d703a4096cfdf2612cdf7c5ba9618742605bd3446ab9",
+      "bytes": 316,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/bgimage.spv": {
+      "sha256": "0a76bcdab14cca7c64dd82ae2aa6b936b46683ebe1256d0032fba72fd0c17d0a",
+      "bytes": 3176,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/bgimage.spv.json": {
+      "sha256": "72ecadbe28b1c9bd04ddfd1e28f76acd18aefa030470f08c418df8162be136be",
+      "bytes": 7085,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/bgimage.vert.glsl": {
+      "sha256": "58eab5dda07985a947b299bc748bddbd8a0a9ecec7630ea43d25a410a879d204",
+      "bytes": 1529,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/blit.frag.glsl": {
+      "sha256": "cdce7dc523b4043df44106c9e8087bc2bbc08642a855c47971840cbd865ef13a",
+      "bytes": 732,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/blit.glsl.json": {
+      "sha256": "7e138d949ac6a8a4a9541a1a9c9c55430a3c2e797848eee408d1fac5d63f635a",
+      "bytes": 208,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/blit.json": {
+      "sha256": "35ba9b409c7bc99341a9dafd9c46c886e6b97eb6f60cc12d13139c8c9afa7719",
+      "bytes": 364,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/blit.spv": {
+      "sha256": "aa0d513ea8641e8f4c9c2e75e4f95d7aeb77d6f2918284d739aaaefce267538f",
+      "bytes": 2580,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/blit.spv.json": {
+      "sha256": "16e4758be6ae6b073ef07b368bfd87fc2c68018c41b73f4664daa27c979907d3",
+      "bytes": 6015,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/blit.vert.glsl": {
+      "sha256": "dff11bf988adfea657b467e7a06cff584d7cf27d84c45391664d2ac3ce72048f",
+      "bytes": 1531,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/border.frag.glsl": {
+      "sha256": "6bca26f6a14c089bed4627c72041150f4c164183c79296802207d92d9b707f26",
+      "bytes": 267,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/border.glsl.json": {
+      "sha256": "6a462844c0f2148d93300f3a92809aa4d3ed38da8b433735472b9431ab4b0dc3",
+      "bytes": 302,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/border.json": {
+      "sha256": "62f6fd0c8f6c51266d6146b98a8e4f77c1b6c41de611457579d57f035f39f26c",
+      "bytes": 309,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/border.spv": {
+      "sha256": "a68b32d7cc785fe08f2a00e4257764cbb7fba84dcba55c6671bc01ec8aca3742",
+      "bytes": 3972,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/border.spv.json": {
+      "sha256": "027f5834f37608953fa0f1d6400834ccac4f4004cbba1ea3bafe14fd58b7ea91",
+      "bytes": 12473,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/border.vert.glsl": {
+      "sha256": "f885b0926fb847583f415131eb9492425a54e6e1105f46f715458937c413976e",
+      "bytes": 2485,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.08e57.frag.glsl": {
+      "sha256": "0b686d826ba1e86c73c16dc24de10fe99580b8f3b31c19b62f9581b75492aeeb",
+      "bytes": 4620,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.08e57.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.08e57.spv": {
+      "sha256": "7bc77fe4005136a96cd0f36171eed4c346100e1a9aadd1d5ccfd746b023da67e",
+      "bytes": 27872,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.08e57.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.08e57.vert.glsl": {
+      "sha256": "c73e52dd3d604cf4353467edb8178ff61975aabe66869bf52351184a2f3bc14e",
+      "bytes": 20415,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.0d8dc.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.0d8dc.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.0d8dc.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.0d8dc.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.0d8dc.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.124ec.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.124ec.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.124ec.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.124ec.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.124ec.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.13b11.frag.glsl": {
+      "sha256": "89c2b6643d07c8ef47a561bdd8caa8bb384f55292848f32ffd16dace6443855a",
+      "bytes": 4132,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.13b11.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.13b11.spv": {
+      "sha256": "bbfe7d08584ebd45368b4a7c1915faeb2885d227613fc55358c732572494ac33",
+      "bytes": 49844,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.13b11.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.13b11.vert.glsl": {
+      "sha256": "045a2d66c1e77216abdc770ad9fa752e027af6aa996bf755debc05c39ef39af4",
+      "bytes": 27111,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.1739b.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.1739b.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.1739b.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.1739b.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.1739b.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.19d10.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.19d10.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.19d10.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.19d10.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.19d10.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b0f9.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b0f9.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b0f9.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b0f9.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b0f9.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b6b8.frag.glsl": {
+      "sha256": "f9ae81b14bd9035e22ff80455c19b9f282e7d3df7380125bbd4d058b9f621eea",
+      "bytes": 4963,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b6b8.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b6b8.spv": {
+      "sha256": "e284f67e7056a4a24ff0003a665a8699c5c49cb8deb596919b565f19f72f6384",
+      "bytes": 50652,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b6b8.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.2b6b8.vert.glsl": {
+      "sha256": "045a2d66c1e77216abdc770ad9fa752e027af6aa996bf755debc05c39ef39af4",
+      "bytes": 27111,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3285d.frag.glsl": {
+      "sha256": "141bf9f4ece2371da46938540656daf947dd211d9daced3b33d0d047e312bca8",
+      "bytes": 3789,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3285d.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3285d.spv": {
+      "sha256": "87460edf6dac23db53daeaf861f1498723e383c428f7d80ea1e207f71d813605",
+      "bytes": 46476,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3285d.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3285d.vert.glsl": {
+      "sha256": "b77fe586f6d216af8c07b6f3519bf83bc5785882e13e7347ae2d52fe724e45fe",
+      "bytes": 26643,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.36524.frag.glsl": {
+      "sha256": "577f64da210515b22c09210164818775d2e62c09a2a324fdfc9fd2cf26002201",
+      "bytes": 4536,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.36524.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.36524.spv": {
+      "sha256": "b7c9b3ad1bba11be798f21419d2a8dd52c4cedacd72ec3e879d434be51f1c689",
+      "bytes": 31696,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.36524.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.36524.vert.glsl": {
+      "sha256": "be3f61bf388bb579cf06e2ae328505f1cf2ef540b3c51a8c9e8f47df981603b6",
+      "bytes": 21777,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3ceae.frag.glsl": {
+      "sha256": "0b686d826ba1e86c73c16dc24de10fe99580b8f3b31c19b62f9581b75492aeeb",
+      "bytes": 4620,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3ceae.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3ceae.spv": {
+      "sha256": "15a798301addc1a05bc1f5b2c036afca316b0edfede3f9695ec67bd947c58144",
+      "bytes": 28604,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3ceae.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.3ceae.vert.glsl": {
+      "sha256": "fd9e235f995503447909af43ff15b0e142b6a464f6873790aa7227e344fe8e13",
+      "bytes": 21309,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.4d863.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.4d863.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.4d863.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.4d863.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.4d863.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.506a7.frag.glsl": {
+      "sha256": "577f64da210515b22c09210164818775d2e62c09a2a324fdfc9fd2cf26002201",
+      "bytes": 4536,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.506a7.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.506a7.spv": {
+      "sha256": "1f19796893f78730e9d2c31a78dd36b132d3dc61f983436f4936ff5cbcb98b08",
+      "bytes": 30964,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.506a7.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.506a7.vert.glsl": {
+      "sha256": "4b77f32d329546eaad98d9da248e531c8bac173eed16aa3c405866b7b718b4e8",
+      "bytes": 20861,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.549b4.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.549b4.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.549b4.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.549b4.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.549b4.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.5a8d5.frag.glsl": {
+      "sha256": "141bf9f4ece2371da46938540656daf947dd211d9daced3b33d0d047e312bca8",
+      "bytes": 3789,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.5a8d5.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.5a8d5.spv": {
+      "sha256": "0e5316681889856374c21e256552726dffe9d3bdfcaa16c18a445b50f0a82631",
+      "bytes": 26920,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.5a8d5.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.5a8d5.vert.glsl": {
+      "sha256": "c73e52dd3d604cf4353467edb8178ff61975aabe66869bf52351184a2f3bc14e",
+      "bytes": 20415,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.731c5.frag.glsl": {
+      "sha256": "4476dac89d0d56567eb1c4be22712d7ee9d4e760ab1f9a8243b87e6b17dff538",
+      "bytes": 4193,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.731c5.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.731c5.spv": {
+      "sha256": "cddf90cfedcd3256197c74eaf91101c0d923a5d296a1a09e0b68c760f883ab9a",
+      "bytes": 28328,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.731c5.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.731c5.vert.glsl": {
+      "sha256": "fd9e235f995503447909af43ff15b0e142b6a464f6873790aa7227e344fe8e13",
+      "bytes": 21309,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7b7cb.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7b7cb.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7b7cb.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7b7cb.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7b7cb.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7e80f.frag.glsl": {
+      "sha256": "577f64da210515b22c09210164818775d2e62c09a2a324fdfc9fd2cf26002201",
+      "bytes": 4536,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7e80f.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7e80f.spv": {
+      "sha256": "b39ac01c1b9a4b7668f66af64e96fd310cbcc73ca413278522d5d9a40f098989",
+      "bytes": 50520,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7e80f.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.7e80f.vert.glsl": {
+      "sha256": "045a2d66c1e77216abdc770ad9fa752e027af6aa996bf755debc05c39ef39af4",
+      "bytes": 27111,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.853b0.frag.glsl": {
+      "sha256": "4476dac89d0d56567eb1c4be22712d7ee9d4e760ab1f9a8243b87e6b17dff538",
+      "bytes": 4193,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.853b0.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.853b0.spv": {
+      "sha256": "8a7b2ca9132c75187d21f9136c2c839fab996ff93a4e1108bbf12958f52f8aab",
+      "bytes": 47152,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.853b0.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.853b0.vert.glsl": {
+      "sha256": "b77fe586f6d216af8c07b6f3519bf83bc5785882e13e7347ae2d52fe724e45fe",
+      "bytes": 26643,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.85921.frag.glsl": {
+      "sha256": "f9ae81b14bd9035e22ff80455c19b9f282e7d3df7380125bbd4d058b9f621eea",
+      "bytes": 4963,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.85921.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.85921.spv": {
+      "sha256": "79aed2a06901eb47e7c4908fae9b7123aafa6cd8dd7bbd134549d5cca90a0a6b",
+      "bytes": 31972,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.85921.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.85921.vert.glsl": {
+      "sha256": "be3f61bf388bb579cf06e2ae328505f1cf2ef540b3c51a8c9e8f47df981603b6",
+      "bytes": 21777,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.a84f3.frag.glsl": {
+      "sha256": "4476dac89d0d56567eb1c4be22712d7ee9d4e760ab1f9a8243b87e6b17dff538",
+      "bytes": 4193,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.a84f3.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.a84f3.spv": {
+      "sha256": "39004fad90e501c405ac3215ebd310498c0a512443c51617ade67b5e54e1897a",
+      "bytes": 27596,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.a84f3.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.a84f3.vert.glsl": {
+      "sha256": "c73e52dd3d604cf4353467edb8178ff61975aabe66869bf52351184a2f3bc14e",
+      "bytes": 20415,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.b8216.frag.glsl": {
+      "sha256": "0b686d826ba1e86c73c16dc24de10fe99580b8f3b31c19b62f9581b75492aeeb",
+      "bytes": 4620,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.b8216.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.b8216.spv": {
+      "sha256": "8c17c69e77f39ea21c46e220b65e687af2eeade098db58386d6875cfd8d462fe",
+      "bytes": 47284,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.b8216.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.b8216.vert.glsl": {
+      "sha256": "b77fe586f6d216af8c07b6f3519bf83bc5785882e13e7347ae2d52fe724e45fe",
+      "bytes": 26643,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ccca3.frag.glsl": {
+      "sha256": "89c2b6643d07c8ef47a561bdd8caa8bb384f55292848f32ffd16dace6443855a",
+      "bytes": 4132,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ccca3.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ccca3.spv": {
+      "sha256": "6c0bcca29aec8c18978b2652fa7b5bbfe7900c7cbfe9f8c807f2a553c35ded33",
+      "bytes": 31020,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ccca3.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ccca3.vert.glsl": {
+      "sha256": "be3f61bf388bb579cf06e2ae328505f1cf2ef540b3c51a8c9e8f47df981603b6",
+      "bytes": 21777,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.cebb9.frag.glsl": {
+      "sha256": "f9ae81b14bd9035e22ff80455c19b9f282e7d3df7380125bbd4d058b9f621eea",
+      "bytes": 4963,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.cebb9.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.cebb9.spv": {
+      "sha256": "8bb744f9b40b49ba99a32cac52b0506062043d8ba8b4ee40f79283b9034f626c",
+      "bytes": 31240,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.cebb9.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.cebb9.vert.glsl": {
+      "sha256": "4b77f32d329546eaad98d9da248e531c8bac173eed16aa3c405866b7b718b4e8",
+      "bytes": 20861,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.df922.frag.glsl": {
+      "sha256": "141bf9f4ece2371da46938540656daf947dd211d9daced3b33d0d047e312bca8",
+      "bytes": 3789,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.df922.glsl.json": {
+      "sha256": "fe3f6fd001c32bd1a4e83b0f452d164273fb3a590b942c3f93004c10921c7558",
+      "bytes": 2697,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.df922.spv": {
+      "sha256": "ca78e961beac77a4039ae0796ce401015f5a26340300801b2d47832bccacb6a9",
+      "bytes": 27652,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.df922.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.df922.vert.glsl": {
+      "sha256": "fd9e235f995503447909af43ff15b0e142b6a464f6873790aa7227e344fe8e13",
+      "bytes": 21309,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ea152.frag.glsl": {
+      "sha256": "b05934ee9404a883ad00164077ba65d7a990913d0d1bc511117d44149e231ae2",
+      "bytes": 303,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ea152.glsl.json": {
+      "sha256": "e583f0b40c5a94497015be830028d6a9fd9471ba3dd25b312e011204465c006a",
+      "bytes": 2300,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ea152.spv": {
+      "sha256": "45667412d6000bbc23dc068251d78356f384f7b75683e79fe6a712926a72ca4c",
+      "bytes": 17024,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ea152.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.ea152.vert.glsl": {
+      "sha256": "32841d702671fc678318fe3f64e07269f77c427a92ba003b2f8e9bfb762f0113",
+      "bytes": 16638,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.frag.glsl": {
+      "sha256": "89c2b6643d07c8ef47a561bdd8caa8bb384f55292848f32ffd16dace6443855a",
+      "bytes": 4132,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.glsl.json": {
+      "sha256": "56113b94680dc452a86b7f26735e828e2a9fca7159132690d3e28deb02d1e5ea",
+      "bytes": 2780,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.json": {
+      "sha256": "0d43367dd713ebae9a8e304c41080a9a17fee83b8f479ed24a36c15d4cd0ce7e",
+      "bytes": 671,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.spv": {
+      "sha256": "71bc8a833082e5ab8dfde1e691f4da66cdfeccaff2e843fee38ee09e459f7568",
+      "bytes": 30288,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.spv.json": {
+      "sha256": "35009cfdffa2b5279e3f733c14cd7ef84b4b9ebb26ccd45f4910a6772e1290fd",
+      "bytes": 97123,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/cell.vert.glsl": {
+      "sha256": "4b77f32d329546eaad98d9da248e531c8bac173eed16aa3c405866b7b718b4e8",
+      "bytes": 20861,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/glsl-uniforms.json": {
+      "sha256": "d551dd9bd3a96e8132ac20ed7fe5ac2f768c7294a9b5af94b55816ee969103ef",
+      "bytes": 8895,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.alpha_mask.frag.glsl": {
+      "sha256": "e0815dc572b4ee8cdab17861a87d266089ab3cea14c05ffa6dbcb38136ac0e60",
+      "bytes": 1050,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.alpha_mask.glsl.json": {
+      "sha256": "54b6f3ad0bbe96c38939802d6225baf4fea25ee600b3e83829c1951243075f60",
+      "bytes": 308,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.alpha_mask.spv": {
+      "sha256": "6a3ed1fac976d0b7cd81a56e0f08d13d1133d0119b603acf61b008d90e29f001",
+      "bytes": 2916,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.alpha_mask.spv.json": {
+      "sha256": "e20b3c2575c8ee1b556f88e8dcbfcbe9400839cf756054c694a32e8485f6f405",
+      "bytes": 7713,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.alpha_mask.vert.glsl": {
+      "sha256": "dff11bf988adfea657b467e7a06cff584d7cf27d84c45391664d2ac3ce72048f",
+      "bytes": 1531,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.frag.glsl": {
+      "sha256": "b522523c9c0e2a5743541115ca39d7e21283b942fb7a8ea24662abb68878b146",
+      "bytes": 863,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.glsl.json": {
+      "sha256": "54b6f3ad0bbe96c38939802d6225baf4fea25ee600b3e83829c1951243075f60",
+      "bytes": 308,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.json": {
+      "sha256": "91c87c38e459c7703d68ec93c585e1267e47b0a5f36340c8a2cdeea1f22a54cc",
+      "bytes": 524,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.premult.frag.glsl": {
+      "sha256": "784725f661c53f47f9056ca143e7c769122e2bff89eeb2da94ea501e07643a5e",
+      "bytes": 706,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.premult.glsl.json": {
+      "sha256": "54b6f3ad0bbe96c38939802d6225baf4fea25ee600b3e83829c1951243075f60",
+      "bytes": 308,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.premult.spv": {
+      "sha256": "264472a028c7aee4763a7b20a46cdb6e1e455ba77863162948878c917f32a8dd",
+      "bytes": 2500,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.premult.spv.json": {
+      "sha256": "e20b3c2575c8ee1b556f88e8dcbfcbe9400839cf756054c694a32e8485f6f405",
+      "bytes": 7713,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.premult.vert.glsl": {
+      "sha256": "dff11bf988adfea657b467e7a06cff584d7cf27d84c45391664d2ac3ce72048f",
+      "bytes": 1531,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.spv": {
+      "sha256": "71540a306053b05770ce6f2e8d1c4f71769124e69293ab7592916b90abc006ec",
+      "bytes": 2592,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.spv.json": {
+      "sha256": "e20b3c2575c8ee1b556f88e8dcbfcbe9400839cf756054c694a32e8485f6f405",
+      "bytes": 7713,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/graphics.vert.glsl": {
+      "sha256": "dff11bf988adfea657b467e7a06cff584d7cf27d84c45391664d2ac3ce72048f",
+      "bytes": 1531,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.frag.glsl": {
+      "sha256": "83bc62c008f2e3fd722c2b9540e489949d02d6e9f0196da2105c6707cd8cf5b0",
+      "bytes": 2390,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.glsl.json": {
+      "sha256": "cecbcab0452f84d337a53126c4b33c7a28c5ef519d6a86209ebfd948af1a4d06",
+      "bytes": 382,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.json": {
+      "sha256": "5b34d8aee7052d714611b67faa51e94ba5b411a1970e349883bb27cee52b0d31",
+      "bytes": 408,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.spv": {
+      "sha256": "a8e3804466af3e9fe4e0feed0f52401059c777988fff399951d7f74a711de66a",
+      "bytes": 7728,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.spv.json": {
+      "sha256": "827061a6c0a9bf16aaeae6b54ff56c21f2d8b1c0da44d784c4accc12621bf381",
+      "bytes": 77481,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.unscaled.frag.glsl": {
+      "sha256": "7a1097fd6ad36cd6c2125eefec8317bec7ef09851dd14c809502c29cd2466878",
+      "bytes": 1913,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.unscaled.glsl.json": {
+      "sha256": "cecbcab0452f84d337a53126c4b33c7a28c5ef519d6a86209ebfd948af1a4d06",
+      "bytes": 382,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.unscaled.spv": {
+      "sha256": "876e46fb1c3b3a93ba01c7e118bc4704f4b1beab63e03b60da742b1607d0c25b",
+      "bytes": 4588,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.unscaled.spv.json": {
+      "sha256": "827061a6c0a9bf16aaeae6b54ff56c21f2d8b1c0da44d784c4accc12621bf381",
+      "bytes": 77481,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.unscaled.vert.glsl": {
+      "sha256": "dff11bf988adfea657b467e7a06cff584d7cf27d84c45391664d2ac3ce72048f",
+      "bytes": 1531,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/indexed_graphics.vert.glsl": {
+      "sha256": "dff11bf988adfea657b467e7a06cff584d7cf27d84c45391664d2ac3ce72048f",
+      "bytes": 1531,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/padding.frag.glsl": {
+      "sha256": "6bca26f6a14c089bed4627c72041150f4c164183c79296802207d92d9b707f26",
+      "bytes": 267,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/padding.glsl.json": {
+      "sha256": "14f95567f657159954c5cbde2b5a53be9658d5f247fb0d499638fa42d061f4ed",
+      "bytes": 2558,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/padding.json": {
+      "sha256": "7fc987724bd682f11555ebb33cafec26f961a53138883cfd46aeebf270ffe22f",
+      "bytes": 343,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/padding.spv": {
+      "sha256": "344c6d79f61a2f3d840bab85d350049360fad47be3281d52f102fb3b78aa1eed",
+      "bytes": 16460,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/padding.spv.json": {
+      "sha256": "95646363b1675de5435e3e9927e87750b2e0a538da3bf4791fad831aafb93463",
+      "bytes": 81351,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/padding.vert.glsl": {
+      "sha256": "17a16e3289c16d0610dc6d0cf882e43f199e091231ac280f9605ee468726f756",
+      "bytes": 16149,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/rounded_rect.frag.glsl": {
+      "sha256": "a89e5a9febc9ec743fc4f11fc75c395bfb0c647e5fbd1e2da40642940cedddb9",
+      "bytes": 1403,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/rounded_rect.glsl.json": {
+      "sha256": "6e014044423c7251d13218ea752f8513bbcf4532ccac29863463a791b46d2686",
+      "bytes": 251,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/rounded_rect.json": {
+      "sha256": "851f979a22ca0c0b449f4114ad2e832746e97df08bf5f86f9e69be302210fa7d",
+      "bytes": 321,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/rounded_rect.spv": {
+      "sha256": "cafab1aba85babd8a9a9dfb585e5e0d1090a85864538fe0ce975c4492ec4c04d",
+      "bytes": 2924,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/rounded_rect.spv.json": {
+      "sha256": "d657fc3e8e4d01bdfeb60a66ec8a8fc04f3d1ed21ba04f6f27b1e476c36468d5",
+      "bytes": 5326,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/rounded_rect.vert.glsl": {
+      "sha256": "45e0882f421f0a1b51300a1af6426e998a242366fd5f63162d3810703bf63b9e",
+      "bytes": 389,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/screenshot.frag.glsl": {
+      "sha256": "02e388d296bb1e3a594fcf1d3f6f30c44464932f361606f0f25b6247f5c4edde",
+      "bytes": 1999,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/screenshot.glsl.json": {
+      "sha256": "dce0f2c8daae6226ca5a099637090ad3219133911c9ef3cffad01566fc90ccee",
+      "bytes": 234,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/screenshot.json": {
+      "sha256": "3ff983788417c8b366508c04977fba1bf6d3f812217646d9c6da15bd7c813533",
+      "bytes": 338,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/screenshot.spv": {
+      "sha256": "379e680e3380c0f45b360197944c6c2850089e3ce28f8ca3014a70fddbe17958",
+      "bytes": 6796,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/screenshot.spv.json": {
+      "sha256": "f5d15f16b460ba17ac039243f4bb16dc8907cc1ef9a095f399f096ecd52bbdcf",
+      "bytes": 6628,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/screenshot.vert.glsl": {
+      "sha256": "dff11bf988adfea657b467e7a06cff584d7cf27d84c45391664d2ac3ce72048f",
+      "bytes": 1531,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/slangc.version": {
+      "sha256": "c83dc5ee5be097149117d57e05ba7a61ccd8a8d5b4d9dd07dd509aac4dd1e447",
+      "bytes": 10,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/slangpy.version": {
+      "sha256": "0ec17423ce84d6ced014498d4ed860af67a4b02962cb2859552b49c74471c7a7",
+      "bytes": 32,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/tint.frag.glsl": {
+      "sha256": "681c21f119741190e2c761079f37359f1d5419c60a061f5454f59d36e789a5dd",
+      "bytes": 403,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/tint.glsl.json": {
+      "sha256": "5bb5d835909a5807067279a6537b3d92f99bddb9280929621b6f4f65d034f7d5",
+      "bytes": 167,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/tint.json": {
+      "sha256": "4041ccc188fb91c2034f0edcb8daf2c30f6f6ac647989f6c097c0f271564f17a",
+      "bytes": 292,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/tint.spv": {
+      "sha256": "cf2245ea01b54b56da8bc57bb744f9273707fe5c366286c346bfcccea67ee278",
+      "bytes": 1608,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/tint.spv.json": {
+      "sha256": "314c2accfb43a61d07851901517d7ac4e567c3297749d480a1bd546c30308f8e",
+      "bytes": 2979,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/tint.vert.glsl": {
+      "sha256": "46f639704f0709086b36855dfef80df2fb37c9a83f8ebbe13f91a6aeb1d84d7c",
+      "bytes": 602,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/trail.frag.glsl": {
+      "sha256": "fbde6d51dbb186fed8473e3585a03ca0ab3afbc7f8ce5f5f34e6c248a1700484",
+      "bytes": 863,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/trail.glsl.json": {
+      "sha256": "2033f75e6dec3ae989f9bc6d28ae7014120d98991dd34527442aa82f25c9ecff",
+      "bytes": 326,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/trail.json": {
+      "sha256": "5d1c1574856ab97ffb1dd78a59ccba2d838ad59c0250a9604de1e9fc4f644eeb",
+      "bytes": 293,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/trail.spv": {
+      "sha256": "51ac0b02de1058e9c3c8cb942f17d55a79c0f31bf0c391296a3cbd670c63ad91",
+      "bytes": 2640,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/trail.spv.json": {
+      "sha256": "dab9ed8dd9782073e306293f675f1238e1bbc163813fe6a4ec443f877c4c6577",
+      "bytes": 7389,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shaders/trail.vert.glsl": {
+      "sha256": "0fd90ced5c4f8f66e893c6d36b8d9ed3653f6b900123af671da2de4f750287fe",
+      "bytes": 860,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/bash/kitty.bash": {
+      "sha256": "12a5cc1e66b0b4e2bd69b3a87ccb5a92280dc399b1f1689c89d38868b07ab5c2",
+      "bytes": 19879,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/fish/vendor_completions.d/clone-in-kitty.fish": {
+      "sha256": "58bedcb48dffbc1a99605b623e2c0204281a6c8288977b7e26d4939cc226bd32",
+      "bytes": 294,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/fish/vendor_completions.d/kitten.fish": {
+      "sha256": "ee7fffcd6c49c859f99d9dc7cd15da1d1df4e969e715fa9e9a448497a5b8043a",
+      "bytes": 286,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/fish/vendor_completions.d/kitty.fish": {
+      "sha256": "55c0fcd8d8debc59821e0d661d7e41df19b60e5d8e950e99268bf1b01bf2691d",
+      "bytes": 285,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/fish/vendor_conf.d/kitty-shell-integration.fish": {
+      "sha256": "3a59665e1e1ad9b9b0d03d9db9d0d0b1c220dde212de40278d2c36f96eee01eb",
+      "bytes": 12607,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/ssh/bootstrap-utils.sh": {
+      "sha256": "d3f8724b3d6d510e41ceb325715e12ec2b1c8c9509ba8b8f394ab288a49c59d9",
+      "bytes": 9222,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/ssh/bootstrap.py": {
+      "sha256": "7c471a4d444a7d1e7527d7c74174fe70a18044bd886cbac89a8a3f43f3e37944",
+      "bytes": 11877,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/ssh/bootstrap.sh": {
+      "sha256": "eda731bb6cc629256eba439f885e60f2b00312b5547649c20fda3ebe6278dad8",
+      "bytes": 5500,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/ssh/kitten": {
+      "sha256": "b1e6ad7d10b57b4aabd4a576cd51d8730d628eee7f8849e95988ceebfc998657",
+      "bytes": 2949,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/ssh/kitty": {
+      "sha256": "333d30706ccfc4cafabc36fedfb16003dd50bca3c531699211727a5c993c2353",
+      "bytes": 5000,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/zsh/.zshenv": {
+      "sha256": "1069cec3002a844b6b2d7fe413ddc6adf7df3f8084475fc8f6bddf5d5b359c89",
+      "bytes": 1880,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/zsh/completions/_kitty": {
+      "sha256": "2f68c1ccac24e389eae7109895646f6272ea5c8c505cf8442d4a6eff131f016f",
+      "bytes": 280,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/zsh/kitty-integration": {
+      "sha256": "3c0ba1e9b97f23b0585e131678a5aafd13e74f69bfc74015937a3fe7f6879277",
+      "bytes": 24634,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/shell-integration/zsh/kitty.zsh": {
+      "sha256": "e39cc6901199e991422594855655876d9565a6c75709bf4cf280a38773979663",
+      "bytes": 774,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/terminfo/kitty.termcap": {
+      "sha256": "44f0503ba91f17799ed14e6c19e1e1ab2b1c1ab28116b64411a19827284757a6",
+      "bytes": 2077,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/terminfo/kitty.terminfo": {
+      "sha256": "b70ad67786fb711131506766e07b7f2eb180597ef94408a0f6849d45b369deed",
+      "bytes": 4257,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty/terminfo/x/xterm-kitty": {
+      "sha256": "75a5836628e596ab1c236aeff22a298558ed50e2301248f30b8e236e8e52aabd",
+      "bytes": 3721,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_asyncio.so": {
+      "sha256": "daf7b96a717af2312cd1cf0d7da794b2915133a5961866b9c0361e1533725b93",
+      "bytes": 74000,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_bisect.so": {
+      "sha256": "3c41a13921dd5fa8ab2426b1106253dca0e064d9d186c70b0309932d16041c19",
+      "bytes": 27680,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_blake2.so": {
+      "sha256": "ad84d0423d03352672e8ad8aa5fccd5c2d8a034d1943637979503ad0fad524c4",
+      "bytes": 93664,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_bz2.so": {
+      "sha256": "d1194e5c587b1d7c462a891d546dbca6dd94d21f759c72be8d2ad791d8172ed0",
+      "bytes": 32128,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_codecs_cn.so": {
+      "sha256": "fe8cbf3e82b5548f9106b3d7ec8535ff2568c6936572c4a40a0af87f6fd2fa73",
+      "bytes": 158272,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_codecs_hk.so": {
+      "sha256": "762de0e9c5ba3f07cb6542a3b72ebeca51f43979a881598540425ff478297adc",
+      "bytes": 162400,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_codecs_iso2022.so": {
+      "sha256": "745b0057da2e382bc55fc14f715fde9960d85e3bc47ace1aabec448b8e349c95",
+      "bytes": 31328,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_codecs_jp.so": {
+      "sha256": "18a5f18a8ff1191c32923bb6b8a01ebacbc79e85620a0cfa87a3a71df55cb015",
+      "bytes": 272960,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_codecs_kr.so": {
+      "sha256": "2a3b86ef348e68f212b1a27b92a2cb34a165c67509f12377aac8b6ef84c71d17",
+      "bytes": 141888,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_codecs_tw.so": {
+      "sha256": "ca071722311038782cde60852b620d32cfb345bfbc95474e7c41ae6eb5ae081f",
+      "bytes": 117312,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_csv.so": {
+      "sha256": "69c450295544345d999ec497279e1f41aadd8f165d08426f6540561961440a79",
+      "bytes": 33576,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_ctypes.so": {
+      "sha256": "a3c2fff5718d6ec247ad2b19bae5c41be251be4cbacf878306ea0ed376fb1ade",
+      "bytes": 146048,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_ctypes_test.so": {
+      "sha256": "a95b41bfdd68b6758f4ec8770ca0388a1ea6ee733c9d30b035de90635e953e7c",
+      "bytes": 150392,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_curses.so": {
+      "sha256": "b168774355e71502dc24255534c9c9901b7dba74fc2245be1f99819fe65d8b9e",
+      "bytes": 148960,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_curses_panel.so": {
+      "sha256": "77880e669787b04c5eeb3694ca49993b02404a4908dace9250d90c2b41772fe6",
+      "bytes": 28288,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_decimal.so": {
+      "sha256": "afc3830c88aa8bad868b5225b5a95ff71c35fd030205d2aacefcd119d8c221c3",
+      "bytes": 359680,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_elementtree.so": {
+      "sha256": "bac1f8d1ed8b6aa84738c43eee78baac28a0e781a80c2d4d13666533f20037cb",
+      "bytes": 88960,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_hashlib.so": {
+      "sha256": "5b1008633a56f51dede3b0579b291faca7ccd98c50d14a8c742b03191a8113f0",
+      "bytes": 72576,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_heapq.so": {
+      "sha256": "cc78621369487963b2e28264055d0b7ccc4e8ec0f8d4b827ea73ec3c075beef3",
+      "bytes": 35384,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_hmac.so": {
+      "sha256": "dc0ae92e235c29c403a64d825b45a28587f64917e5f791205e48e742cdce67e3",
+      "bytes": 114656,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_interpchannels.so": {
+      "sha256": "6946ece629ba3191f2026ac9509e33a75153154a5f0eaea13ae393872a4fd407",
+      "bytes": 49624,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_interpqueues.so": {
+      "sha256": "7179e27d36c4f9b225407f1eb8162afca56ef13392e4bc65f9e0f4faf5e4e2c3",
+      "bytes": 32088,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_interpreters.so": {
+      "sha256": "bfc65ebd23d1d034f6cf50c3199127141e40e4d67b657b3ae9c45f1755ab93cb",
+      "bytes": 41272,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_json.so": {
+      "sha256": "8c0daf928c5eff3a58da3bc42caaeae7dcd5aee7508021535fed337bc3b8b4d2",
+      "bytes": 49112,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_lsprof.so": {
+      "sha256": "04c0c8833c56111b299c21d90ddb7a4b7ae66e897aee53aa6a6f22adc9403685",
+      "bytes": 28256,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_lzma.so": {
+      "sha256": "02533eb0fec75130613c1fb0ecfaa198a8610ff4b1aacf389a9956c812e9e08d",
+      "bytes": 49248,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_md5.so": {
+      "sha256": "08629c53e4b8b22937d4791956a96be214b2bd6e0b2b37cac61ce575c64d618a",
+      "bytes": 23744,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_multibytecodec.so": {
+      "sha256": "ca6494f0b49514fb1f06797bba8190466648f7c70d1db914583ffc58bfba83e7",
+      "bytes": 54680,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_multiprocessing.so": {
+      "sha256": "bc7f2b70e2f4962c99ff403488f2669a485190ca98921c52c29caa61d7027f74",
+      "bytes": 24264,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_pickle.so": {
+      "sha256": "4cdebf3ed3a396260456bcc8ff8a6c563cbac9ef3df5aa5d5b5789b2fc57e479",
+      "bytes": 141504,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_posixshmem.so": {
+      "sha256": "6c0050c2cbbe1ab1732647cc296d6ed5cdc0e28dc6aaf1ce9a8e69b3ec022579",
+      "bytes": 14904,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_posixsubprocess.so": {
+      "sha256": "3b564e4b167eaecd1ee85529b8b0f07d9d760094a3492c90a4d8148db49347c8",
+      "bytes": 31608,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_queue.so": {
+      "sha256": "0d1e8a466a01db250705de95d60a28ba66734dfd63c0359ccf859e646d77ffd6",
+      "bytes": 23936,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_random.so": {
+      "sha256": "67e5c2f4d01f6721e2224d94fc3857fcfd136e90e3746d516bd4d192d68bc116",
+      "bytes": 23440,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_remote_debugging.so": {
+      "sha256": "09fd90243ede46053ccb8574a27b61770f078f1a506291ec4153ddbf0c456012",
+      "bytes": 73472,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_sha1.so": {
+      "sha256": "d5d482b187913554f0b6c691eecba3d681afecd3d39f8dc0f8540bd66887a30a",
+      "bytes": 23744,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_sha2.so": {
+      "sha256": "36a9f414c1e70b07dfc95c04f082f882dadee43194f52d406f459a536cd656d1",
+      "bytes": 61504,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_sha3.so": {
+      "sha256": "e8ca041f37bb5d5691e258d968b1b2a385e1983f627049fb91ad34f3e7cd4160",
+      "bytes": 37632,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_socket.so": {
+      "sha256": "c17468e0da87711feea3e56251933066ae13306d2fecfb08dfbcff2031893487",
+      "bytes": 112608,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_sqlite3.so": {
+      "sha256": "8b2d55187a816d5ef134fcb1ae6f1064b5fada0b11cd3ee879d849a25cddc51f",
+      "bytes": 149120,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_ssl.so": {
+      "sha256": "d6b9b61652236da1caab8d30e45990030884fd63e83c6231cd15a3e65e3d792b",
+      "bytes": 240896,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_statistics.so": {
+      "sha256": "51f8cc8483589d89f1ebe8acb4e5580a0380a4459e6bdaa7b93a4cabee922bcd",
+      "bytes": 14744,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_struct.so": {
+      "sha256": "6b9ad9468a3ae4d7cae84c47adb092654b7977c77795255f1112219bba9a688b",
+      "bytes": 59528,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testbuffer.so": {
+      "sha256": "7ddb462a27dbead521327a200bfe71ae01068ad22fe6afdf20e6132bf42b35f7",
+      "bytes": 54264,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testcapi.so": {
+      "sha256": "95e086b55908c674458aca2e0ee126a5e685de203ec9cdbd89d9be5575068afa",
+      "bytes": 363968,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testclinic.so": {
+      "sha256": "7f12a1f566aca178aaf32930ee39bed221daa8f4880a9e18e1540fe3960fdaae",
+      "bytes": 109336,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testclinic_limited.so": {
+      "sha256": "92f4254b47be5efa96a9e52f2e7de655f322096d384e2ff4fa60d482ac5ec1da",
+      "bytes": 14680,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testimportmultiple.so": {
+      "sha256": "f641268df148345d571e37c053e52282fa1693fefcf4e61ac40eb60431419b27",
+      "bytes": 14712,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testinternalcapi.so": {
+      "sha256": "806be607d1b95030623c4731c5c5feae29f02e5a30346a08341f8d127586d128",
+      "bytes": 90656,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testlimitedcapi.so": {
+      "sha256": "76dcae9e07cbce4dc7d933fc02ef553c6c068638ccb825580e7ea706072fbe1d",
+      "bytes": 206512,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testmultiphase.so": {
+      "sha256": "45a771891b5a4990c8d6343d5d2f36e9ef8211737fb762b73ba7c1c3147e9324",
+      "bytes": 36192,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_testsinglephase.so": {
+      "sha256": "f96dc83bbec53ca8979c653e98b2bce8a0cbfb2702bea6650592815a51bcd6b6",
+      "bytes": 20312,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_uuid.so": {
+      "sha256": "3107b0698af046306d695795d37da5d504ed973a4d0eae44b91baf5f179a816f",
+      "bytes": 14712,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_xxtestfuzz.so": {
+      "sha256": "ddc89fe90296c6a10ccbba861994027432df85374050b28ce2d26cc0e8b1d5d2",
+      "bytes": 23168,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/_zoneinfo.so": {
+      "sha256": "aea813e1dfbc3eae6fb0978b7bd28bb1c346bd4c7fc3f89a5743b3a9072f74ac",
+      "bytes": 37080,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/array.so": {
+      "sha256": "bb791aa1254b5168855c39acec3bf58941e76750c169728025a9dab2500cb6cb",
+      "bytes": 74968,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/binascii.so": {
+      "sha256": "91cbd24e957d0943d6e5b92ea4f9c978aa4b6d2ae40fc630c803cec30fae60ea",
+      "bytes": 36512,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/cmath.so": {
+      "sha256": "f6df808c4a1ef8039aeffa9226dc1772b16449090f1075736892bc84cc8800e2",
+      "bytes": 64992,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/fcntl.so": {
+      "sha256": "43ae46b3a06c42e8e15fc9c2aaa9fdca0309de3451f409fbece498b9f58c9230",
+      "bytes": 27320,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/grp.so": {
+      "sha256": "ad9a5eb54abdc4dd887369486a54362316f349b1fa852fbd806ef87f85c7cbc6",
+      "bytes": 19488,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/kittens.transfer.rsync.so": {
+      "sha256": "7c554216772ebca75da27856bb8917a6307d2b28bba0108c2b23467bbcbeaaf9",
+      "bytes": 41208,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/kitty.fast_data_types.so": {
+      "sha256": "dea2063475f8b790ef8837c9b3b1a5695d0892d6b09088f5eacf49337df17101",
+      "bytes": 1816264,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/kitty.glfw-wayland.so": {
+      "sha256": "f42a83aaad33b0f0908fc1c531889fac436f731baf80388f48ca793053d0a95a",
+      "bytes": 493400,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/kitty.glfw-x11.so": {
+      "sha256": "e9795c30292782d701934b8b89ecacf3309eea499ad2fbbb732dc917abc1a7a8",
+      "bytes": 397624,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/math.so": {
+      "sha256": "db26c6fa372fc34b51a6d9131e0e57342d87ea2176bea78ec8421cc0f9d2af21",
+      "bytes": 82912,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/mmap.so": {
+      "sha256": "9586fd5d3c92bf03aa2ac1242049226e7373fde191ec88b04fe8916f8b628043",
+      "bytes": 32688,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/pyexpat.so": {
+      "sha256": "55b341f652ae7be54c6e8ab0b49947d069eb4baf1c5db3169f2d0fa1412ff782",
+      "bytes": 78904,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/python-lib.bypy.frozen": {
+      "sha256": "eeb7943335841fe6e2dda6bc8707822624559a06a4ce29ddcaaefe0e766ecdf5",
+      "bytes": 23856508,
+      "mode": 420
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/readline.so": {
+      "sha256": "37ee4a4e3e7525aa592365edf114c267c5d7de0586ea9fc1f4848cf6d7ce8f27",
+      "bytes": 40824,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/resource.so": {
+      "sha256": "b41c691aa2f010d6fd46adc352dd5b1f87a4ef93e942dc6463203e84f8463a5f",
+      "bytes": 23608,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/select.so": {
+      "sha256": "130353bea701d5245d30ae0bdde313c36fa75530654135d8bc29b013aac20f70",
+      "bytes": 37064,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/syslog.so": {
+      "sha256": "458f6a58785cf08fe20989ecc695172fc337792428306edbeff6d02ed5d12f12",
+      "bytes": 15232,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/termios.so": {
+      "sha256": "1741904187d1ad66ccfff6d94cedffeaf2d8218e9f23b2828bb5e9578f6bb3bf",
+      "bytes": 35608,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/unicodedata.so": {
+      "sha256": "2c8f0f51024bf1d7e76b848bd0d7534fd2dffbc15305592d13dd5a584b4c2fa3",
+      "bytes": 747032,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/xxlimited.so": {
+      "sha256": "f408dcf2fb3a4eea498c2c5a70aa2d1c7f260b8e2d160c2999b7cf9b83e31679",
+      "bytes": 19448,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/xxlimited_35.so": {
+      "sha256": "5184b4fba3a011e07f34591bf3ba7a7db3780254afdec871538f34892336e26c",
+      "bytes": 15256,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/xxsubtype.so": {
+      "sha256": "f8754101bff34b8bb0c17d26b1040b1f63e3b5876e6709ba6940a54864e3528e",
+      "bytes": 16056,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/kitty-extensions/zlib.so": {
+      "sha256": "5aefe6a6156089a50565759ed7071cb2583dfdeae239554c62068c8d6a804664",
+      "bytes": 50400,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libbrotlicommon.so.1": {
+      "sha256": "a3942d3700ce7a7cc8345e9b52574b99f141778b6e3760fe1f51163aa9ab3c0b",
+      "bytes": 141504,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libbrotlidec.so.1": {
+      "sha256": "88021983535a8013a2ce1c7bc20a883c802795ee0891d521ae4646ec35e9c0d1",
+      "bytes": 55480,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libbrotlienc.so.1": {
+      "sha256": "11262dd7c373a9896474639175b8df8d31df04ff421295ce2638d203cf4e7ae2",
+      "bytes": 707312,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libbz2.so.1.0": {
+      "sha256": "b822ac09a187907c222e1af12efcdf529874b9e7f57166235df51cdc283a5381",
+      "bytes": 75256,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libcairo.so.2": {
+      "sha256": "8bcd5db9c7902fe61b6a4fdf73fe2f72edf2061be3dad04448d815f8a996fed9",
+      "bytes": 1332000,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libcrypt.so.2": {
+      "sha256": "587da8f94ad078e14d89bfc45899366b0ceb8834e733131bacf8ea9c616368e8",
+      "bytes": 202744,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libcrypto.so.3": {
+      "sha256": "06597be7aeadbbe7e4d09b4174057b3fd7f73e4f47de69cc2183f16d0642833d",
+      "bytes": 7442696,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libexpat.so.1": {
+      "sha256": "f41a8b460d9f435b587e74d9fcd3a7e4c0ff61a86800993d8cd3b9868aaa6453",
+      "bytes": 207152,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libffi.so.8": {
+      "sha256": "a0972636890e76d687b0aa6fb580a5be8b376f8bad0c1190205111b5792e60d0",
+      "bytes": 60088,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libfreetype.so.6": {
+      "sha256": "a9bd14a72932ddff199aa032c4e06bafec584904cd7af8d91f6af258b254f0dd",
+      "bytes": 814504,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libglib-2.0.so.0": {
+      "sha256": "cf2649193ab0ecaba1c986dc1dd8293e4ab1af3a56264c7e19fab7680a34e0ad",
+      "bytes": 1484136,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libgraphite2.so.3": {
+      "sha256": "3222721ffa93f6770662c81596eb0286d33880f509383aca285094c4206744c2",
+      "bytes": 166216,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libharfbuzz.so.0": {
+      "sha256": "05fe504a0bc7dbee514e059467fcaddef9ffa80ade0f69b33fea649e97616077",
+      "bytes": 1931896,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libiconv.so.2": {
+      "sha256": "e3a32f63e7a1fc80bf7efa9eb417a8e95ff4172ad7db4d1e1dc37de6a90a97d4",
+      "bytes": 944384,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/liblcms2.so.2": {
+      "sha256": "e8d249fdbbbb9186583dd0b0f80c4a21862890224ac3172e9c43a31f41ee4089",
+      "bytes": 421560,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/liblzma.so.5": {
+      "sha256": "e122256639233668b64637ccf17da2833b8d51e0b53d6dfe8731eb862b5087e6",
+      "bytes": 199816,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libncursesw.so.6": {
+      "sha256": "f6874faa0736eea3a7f168ba6581053e962d0bfea0c5cc87044a6dd4390dae87",
+      "bytes": 494616,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libpcre2-8.so.0": {
+      "sha256": "f131df26bce5846f875b54af1e9d3cfecd1084d293fb60d151f6ad758d6dd2aa",
+      "bytes": 399736,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libpixman-1.so.0": {
+      "sha256": "322dcf5067a4c7928b45e7bbcb65326dd52c98451392956d1c3b29171ddff7c4",
+      "bytes": 994216,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libpng16.so.16": {
+      "sha256": "0fc6341b1860c8793bf9a43d0f8cddab2c8ae84527d90f511f521c09535aa4bd",
+      "bytes": 224608,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libpython3.14.so.1.0": {
+      "sha256": "911eee3b93f71f9422444cfad9954f5e8bbf5dcdf3cc6227318356f62017db67",
+      "bytes": 6855832,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libreadline.so.8": {
+      "sha256": "89bc5dee4d6766c73803163cf02f8f16da8e09e55c1e4e84694cf48d39e6ef4e",
+      "bytes": 362904,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libslang-compiler.so": {
+      "link": "libslang-compiler.so.0.0.0.0"
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libslang-compiler.so.0.0.0.0": {
+      "sha256": "56c5209a7c015df57d5f1e08334b7fed6f61ac24823ff461ce5e2b3ab6c8ec24",
+      "bytes": 30786416,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libslang-glsl-module-0.0.0.so": {
+      "sha256": "191ff083eab36ed5efabf3d32c3fbc8fbec5cc3e8cea0c925a4868dce8d37053",
+      "bytes": 1362520,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libslang-glslang-0.0.0.so": {
+      "sha256": "5cd8dd879c6772233e14d257e0347a6581fbe2e274ef74aab9c68451dd620024",
+      "bytes": 8676952,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libsqlite3.so.0": {
+      "sha256": "ba9e31022f32c2b0662c68a8230e5cf82ce7b31f3e20a514863292dd7f6585dd",
+      "bytes": 1622480,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libssl.so.3": {
+      "sha256": "a3a30d7802b1e6a599533819d749177bce514c3ca7ed1fe9522e8784a5b0bab9",
+      "bytes": 1479264,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libwayland-client.so.0": {
+      "sha256": "48ad7bc929fb54e610b1991f8334f2a34282cf46805c5376a1378673fdda5c77",
+      "bytes": 81536,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libwayland-cursor.so.0": {
+      "sha256": "d9a582b120aaa6e4ce43c83d3c17d126d1a6ea65a9defee8d381518890a84c08",
+      "bytes": 39888,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libxkbcommon-x11.so.0": {
+      "sha256": "5871cfadcbc185241cee5ebfb89c780b5eb08f8fc080f120c36bb2e25e181c6b",
+      "bytes": 43904,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libxkbcommon.so.0": {
+      "sha256": "044fa91b838e141e4db1bb4df49c33429b7eab32e0cf6d77e408728d1f76f74c",
+      "bytes": 363288,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libxxhash.so.0": {
+      "sha256": "3b9a7fa0caaf71d0d45533069ce7b8b30886c3d9d0c782739099dba9c6c3d141",
+      "bytes": 55424,
+      "mode": 493
+    },
+    "usr/lib/symbi/kitty/0.51.0/lib/libz.so.1": {
+      "sha256": "d799a42fc65e2e4fd2ce9cd3d4476ad1a40f9287a6ea4ba708d4b2954d524237",
+      "bytes": 105112,
+      "mode": 493
+    },
+    "usr/lib/symbi/portal/bin/hyprland-share-picker": {
+      "sha256": "5431d5f38487e4339a9052f493aadd7d08454603c0f5089a068f706538def843",
+      "bytes": 295808,
+      "mode": 493
+    },
+    "usr/lib/symbi/portal/lib/libhyprtoolkit.so": {
+      "link": "libhyprtoolkit.so.6"
+    },
+    "usr/lib/symbi/portal/lib/libhyprtoolkit.so.0.6.0": {
+      "sha256": "1a554314e525e93b3e63dc6db6429bb4d64d4c43dda3f0db0aa26a66bc148f90",
+      "bytes": 2650064,
+      "mode": 493
+    },
+    "usr/lib/symbi/portal/lib/libhyprtoolkit.so.6": {
+      "link": "libhyprtoolkit.so.0.6.0"
+    },
+    "usr/lib/symbi/portal/libexec/xdg-desktop-portal-hyprland": {
+      "sha256": "26b9e1ccddf6ab5c1c398b37154d10946d16d58ac55cfd16fa13be36f567ce9a",
+      "bytes": 1341224,
+      "mode": 493
+    },
+    "usr/lib/symbi/portal/share/licenses/hyprtoolkit/LICENSE": {
+      "sha256": "953ddedbcd7b01e88a78f928a55b83ae1edc8436e2bbbca3a25a29a0660df143",
+      "bytes": 1503,
+      "mode": 420
+    },
+    "usr/lib/symbi/portal/share/licenses/symbi-os-portal-patch/LICENSE": {
+      "sha256": "4bf3292b8c1ed238912f516a0c068a23441812796972b1c87ff3af5abafe486c",
+      "bytes": 10784,
+      "mode": 420
+    },
+    "usr/lib/symbi/portal/share/licenses/xdg-desktop-portal-hyprland/LICENSE": {
+      "sha256": "91dd54e73712ac66eeddd06f0c79325d9e38a57eabe89430c6495ec064a9be23",
+      "bytes": 1515,
+      "mode": 420
+    },
+    "usr/lib/systemd/user/xdg-desktop-portal-hyprland.service": {
+      "sha256": "0b94927fbc13c5d53b171e37679a13608d773e9f96906eb492722db06ef8b82b",
+      "bytes": 341,
+      "mode": 420
+    },
+    "usr/share/applications/kitty.desktop": {
+      "sha256": "8aa5a147544e3c7b8b8e35cd51af151f860060064a0b8a7d00d56660b5166d57",
+      "bytes": 379,
+      "mode": 420
+    },
+    "usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprland.service": {
+      "sha256": "b230f1ce2f898291a73ad2cb719aa9a5fe54c51a53bda378c8f805ec71b08c65",
+      "bytes": 180,
+      "mode": 420
+    },
+    "usr/share/doc/symbiont-os/development-inputs.json": {
+      "sha256": "3ee15a4d85c8f533d50499df5f53914964b4ba3c86f6c66f190e78dd77577af1",
+      "bytes": 96108,
+      "mode": 420
+    },
+    "usr/share/doc/symbiont-os/patches/0001-disable-native-loading.patch": {
+      "sha256": "068d061f29c6ccbef25d402972a14c72195811e40888027b71760f6656f6eeff",
+      "bytes": 7318,
+      "mode": 420
+    },
+    "usr/share/doc/symbiont-os/patches/0001-no-restore-tests.patch": {
+      "sha256": "7b2ddb34ee84ecc54d0b50ea4acd6529f7841ccd0ef97844c2f72c5a478f6b4b",
+      "bytes": 3953,
+      "mode": 420
+    },
+    "usr/share/doc/symbiont-os/patches/0001-packaged-application-provider-only.patch": {
+      "sha256": "9d46941a0540df0162772b04055bf306298e48f3bdcae2c5f3ec97ebb51a7204",
+      "bytes": 2647,
+      "mode": 420
+    },
+    "usr/share/doc/symbiont-os/patches/0002-require-fresh-screen-sharing-consent.patch": {
+      "sha256": "ff242489a3f0a904f33e98c39db3eee23d836740649f0120032100c4b9a5629b",
+      "bytes": 20855,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Bold.ttf": {
+      "sha256": "104897b8ff7f74674c8d6d81b6dbe9138e5c249b54d6c08c8b21600f75d3c5c1",
+      "bytes": 2491512,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-BoldItalic.ttf": {
+      "sha256": "8d5892b455cc166f8aac459182aa7a0d7df6cf2d70d61047deb8783fbd2b5d67",
+      "bytes": 2494624,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ExtraBold.ttf": {
+      "sha256": "a30da5101038f9efa128c87c7508e262d79d9709feadf43cf69a201cfc13ac2f",
+      "bytes": 2493984,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ExtraBoldItalic.ttf": {
+      "sha256": "4d79abe68d10d5013f15e3bf69efd643d8a163c4d7824d1e1d473c13f7ae56b5",
+      "bytes": 2495964,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ExtraLight.ttf": {
+      "sha256": "cff82d2ede085403fbe6cef49848291b884559a329af6dd5c62b5a894c9e91d9",
+      "bytes": 2489700,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ExtraLightItalic.ttf": {
+      "sha256": "54340639d79d1bd21132cda67ef092dd206f3a783f5168f8184b18b496db7cc8",
+      "bytes": 2490444,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Italic.ttf": {
+      "sha256": "dd76e7fe83fd2b1ae8e416efb3af8348d975b004648eb28e9a836e1fc4dd72a0",
+      "bytes": 2492084,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Light.ttf": {
+      "sha256": "f19b9cc0516482aea93ff3f526aead1cbf4376cf0835cad5824ee6ed97f2583c",
+      "bytes": 2491384,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-LightItalic.ttf": {
+      "sha256": "16386351d580fc3dd3e6b94d341e77cc8c04ed29821b5c4206c3f8396fb5a73a",
+      "bytes": 2492804,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Medium.ttf": {
+      "sha256": "158ff61f4229aa13048715789222048dd54c25e2ccd9d0d860c96ab68f9baba9",
+      "bytes": 2488856,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-MediumItalic.ttf": {
+      "sha256": "3c58ca4df4cdfc2276b4090d99e98cc19af37a089634859a4a36c7b41484a705",
+      "bytes": 2492088,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Regular.ttf": {
+      "sha256": "f726c0fb0db90a00920e8fa9ef281ccf9f5f848785ebcaca09bade9d15d38b58",
+      "bytes": 2489128,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-SemiBold.ttf": {
+      "sha256": "c6c436277646003b578a6c9ac2f4377dfb72f12cd24af9f760787ec241571bf9",
+      "bytes": 2490436,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-SemiBoldItalic.ttf": {
+      "sha256": "fd3271efe445c6b5e801a38ede34fd7b143c4668f8b9d63fb7263291e75e2e74",
+      "bytes": 2494540,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Thin.ttf": {
+      "sha256": "4eb3d68ab21744deaa6cff1353b6df67013a83e04437d1fdf6ce90c1b4c7afa5",
+      "bytes": 2486604,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ThinItalic.ttf": {
+      "sha256": "68620b30c95256b3a81dcd6ebad3545cc222ee146575175e7116b53520bb1548",
+      "bytes": 2489640,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Bold.ttf": {
+      "sha256": "f799fc4b215c7b7254bf6cee51c0bce122ac684b53b46fd3cb83d408a0ccf385",
+      "bytes": 2493472,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-BoldItalic.ttf": {
+      "sha256": "28ce03bcaf808f7fa64dcce6facb00319083bdb04cc4f61d41b9f6ad8f20c3e8",
+      "bytes": 2496612,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ExtraBold.ttf": {
+      "sha256": "7027b92cbe1536d4bbe56eca416e64baa64b32fea4497fd4673cf1715cf7ae85",
+      "bytes": 2495944,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ExtraBoldItalic.ttf": {
+      "sha256": "844e2f7cf51d433fb44be420ecdf4d4ecf9fb4400fe8263db135708d034df526",
+      "bytes": 2497952,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ExtraLight.ttf": {
+      "sha256": "3f1abb0ab790ec72fcd25f340bfcc246357638b9d95f717293e634d6cb2ea405",
+      "bytes": 2491664,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ExtraLightItalic.ttf": {
+      "sha256": "0f814da728de434928b1acaf8144ee413c401224605ad4dfe0e4ce1c5cf6fac8",
+      "bytes": 2492436,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Italic.ttf": {
+      "sha256": "336a3cef8770dab01c0fc9c6bb0c0473bfa82f90a4033fde2cc52d8aa410528c",
+      "bytes": 2494072,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Light.ttf": {
+      "sha256": "17c9522cf593213aa99c3eb0fb706df2fe84332eea99e943c0df267a84274350",
+      "bytes": 2493344,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-LightItalic.ttf": {
+      "sha256": "dd023898a54265068c77fff5aa71d9835ea394349c7c9a3e9ca381d5f704f02e",
+      "bytes": 2494792,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Medium.ttf": {
+      "sha256": "609259fa79a9e08721a2af1e71f7fa3009d374f890372c9d2816994cef683283",
+      "bytes": 2490820,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-MediumItalic.ttf": {
+      "sha256": "7bc728ba1152a5f420055fc44ae286b51c39c89d74f96dfb017b00f46952979f",
+      "bytes": 2494080,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Regular.ttf": {
+      "sha256": "d9a80146bbf2ff23b187316a3e82ee2a2ceab8220267fe09ac150ca46ab2c3bd",
+      "bytes": 2491088,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-SemiBold.ttf": {
+      "sha256": "1aa9684d0157dfad4bcfdcff6cde8f4c86b0929437502892dfa643901f8b878c",
+      "bytes": 2492396,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-SemiBoldItalic.ttf": {
+      "sha256": "6326e5f936bc5aa5e7146007123a9d794fc72cd99cd2cb7c907f0b008b28f4c8",
+      "bytes": 2496528,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Thin.ttf": {
+      "sha256": "7fd38e32651ee24659497203f6912b4d7912488b760bb577d9142339e7e86ff0",
+      "bytes": 2488564,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ThinItalic.ttf": {
+      "sha256": "6133bfcb4e514e55437715e4b7ac750130d8f1c66a5308677115a9bdb4c78ae4",
+      "bytes": 2491628,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Bold.ttf": {
+      "sha256": "f9480ead3e45a21f61a9a0bc25f7e20a7ac4782644414b91375e9fdb76fd2095",
+      "bytes": 2491328,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-BoldItalic.ttf": {
+      "sha256": "7ffde5e1dbb5b6b8484c6b129caf71959a6fca070612b215fdd54055d2c3889c",
+      "bytes": 2494440,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ExtraBold.ttf": {
+      "sha256": "f059818f3fdd78e03af6a6070279ac19bf9fef348353b425cf8fd0300fbf9eb6",
+      "bytes": 2493800,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ExtraBoldItalic.ttf": {
+      "sha256": "e11dbf74b5bcab87451550b5bec9395ce00da62e2ce0690853b4621ad64736e4",
+      "bytes": 2495780,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ExtraLight.ttf": {
+      "sha256": "d217c1bd022c9755d8e7759d790e98f255669d17202c77a2bafc9d721db4b9ec",
+      "bytes": 2489516,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ExtraLightItalic.ttf": {
+      "sha256": "41eccbbdd380c01ad418d105112f83b986ab84d399a21efee94bb1f7df984f42",
+      "bytes": 2490260,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Italic.ttf": {
+      "sha256": "a75147d8354b7fc1a0b0c8dede8f8169014c8fc7263505d085419975e8e21404",
+      "bytes": 2491900,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Light.ttf": {
+      "sha256": "fb9bf3749444db1da314af2f3ecefeb5d95cf09c5389f3be6a1aeb66659a81d7",
+      "bytes": 2491200,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-LightItalic.ttf": {
+      "sha256": "c91128f49e7a6f5cb8636e9834f2fcadb15a21bb1b2b82044cb10e6cb592ece4",
+      "bytes": 2492620,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Medium.ttf": {
+      "sha256": "711599c10ccd331cc3f012a2b3978bf330ff64e2986195894c3e00437f0c373f",
+      "bytes": 2488672,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-MediumItalic.ttf": {
+      "sha256": "90c630b04b2042db73176918e2231176de03f3b96f2e077bd714ceeb45daef98",
+      "bytes": 2491904,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Regular.ttf": {
+      "sha256": "a4588a46f132fbfd5c43a5f1e4184bda0101dfea7d86c2a0f8a0feb4b47f18da",
+      "bytes": 2488944,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-SemiBold.ttf": {
+      "sha256": "bcf68d438b7d99181bd67f94357fabf4405603dc03f4ad2f2d2e20a5b0c2b70a",
+      "bytes": 2490252,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-SemiBoldItalic.ttf": {
+      "sha256": "0255c14137cb95899dc44048f2b2c2324932b3d1a94020d88e505820e0878f6a",
+      "bytes": 2494356,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Thin.ttf": {
+      "sha256": "4bf9ad031a77226d1e0fee0d6e1b035ba179105ad302f95d2b087e7391fd76f2",
+      "bytes": 2486420,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ThinItalic.ttf": {
+      "sha256": "c1cad1d83247a48a4bf759f23a2628613af8bbaaf0b5359a8ffad2c5c3f50e71",
+      "bytes": 2489456,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Bold.ttf": {
+      "sha256": "e490660ad75e0b152c93b1604c2ea1a4ea675f1b8a3fe0d005b1998568f99f1f",
+      "bytes": 2575364,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-BoldItalic.ttf": {
+      "sha256": "19a2e3af8ccf99954941ea07e0a29df27574500f12016d86d6c4c059b825ffe1",
+      "bytes": 2576592,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ExtraBold.ttf": {
+      "sha256": "8af99acce860533a64926ebff131aa9f37806ffef9636798f36c3a4a526f9e32",
+      "bytes": 2577128,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ExtraBoldItalic.ttf": {
+      "sha256": "75971b5b5eebb295298c4d1872e2a8906c3023cb98480c42ed4a9496ad16fd79",
+      "bytes": 2578612,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ExtraLight.ttf": {
+      "sha256": "e5a2b97faa48e7597022f61da03d754f1f8be0cac290942781b27a4525307d75",
+      "bytes": 2571732,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ExtraLightItalic.ttf": {
+      "sha256": "2789601fa34509d4d5991a3c8ae5afc8e28ac09147e8769d9578662a39dcf20f",
+      "bytes": 2571028,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Italic.ttf": {
+      "sha256": "71d5466cc3ab31bee38b4e2c5cc99c2b41a749c4973ed4579b814ec992b0738e",
+      "bytes": 2573684,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Light.ttf": {
+      "sha256": "c9f9fc2d79825d3cee9817e29b1a79ddcb30bfef5d8061120ee024d1f4a96228",
+      "bytes": 2574020,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-LightItalic.ttf": {
+      "sha256": "96d97618018ed4d7b27321904c0bed37c2df7b746c772a2a0515124c582e39c6",
+      "bytes": 2573912,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Medium.ttf": {
+      "sha256": "c9405e11b36d071176e318263e7251e96e60f3804dfc5ac8b2806f1f8085b066",
+      "bytes": 2571468,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-MediumItalic.ttf": {
+      "sha256": "27693c0aa1c56ea46a8978d042772a81da184d3aae7fe7b6a2394b5dc51cd296",
+      "bytes": 2573632,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Regular.ttf": {
+      "sha256": "1c680e8cde9fcf8b88a5605ce8d1fb94dd3fb15841f7ca7bf4c55664855e5611",
+      "bytes": 2571596,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-SemiBold.ttf": {
+      "sha256": "d987f2994fa3000512ea6442e4b3fa8c96e0724262e2c5c9646f1ee02cae675e",
+      "bytes": 2574704,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-SemiBoldItalic.ttf": {
+      "sha256": "60571c34def77959bff1b8661e1cbce1bc0dee8e006ea78358b2af9990fd8587",
+      "bytes": 2576700,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Thin.ttf": {
+      "sha256": "87a846220f9470d78b66d3fdf2e108156c68ac89a2fa5f058a90ef5be9f0e322",
+      "bytes": 2567732,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ThinItalic.ttf": {
+      "sha256": "5c5935377631c86646e6fef3b0a739d4ff3771f632dc48f6963a727ad1b21063",
+      "bytes": 2569832,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Bold.ttf": {
+      "sha256": "bfcf9a917276ffc058867d87cbc8a5b2f1ab0f4b710e9170dc02763ccb80bd4b",
+      "bytes": 2577016,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-BoldItalic.ttf": {
+      "sha256": "9dba502e00e35209f6ed2a151c7376c051657b067cdebbc6e52d06cb9002cf31",
+      "bytes": 2578280,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ExtraBold.ttf": {
+      "sha256": "1c4ccf0d5fb2d45f04d3efd50f60951fb63281b0375ede992d2b4beb694d2daa",
+      "bytes": 2578780,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ExtraBoldItalic.ttf": {
+      "sha256": "0315f5729d19d7c4846ea06503850b0fed785263fc0d7f5bc636563782cbde42",
+      "bytes": 2580296,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ExtraLight.ttf": {
+      "sha256": "2ed4462e0332123bccd6d0e3ecfb92e9a9d9c02d7e7cacf2d272d5e4bae85e25",
+      "bytes": 2573384,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ExtraLightItalic.ttf": {
+      "sha256": "5a7bc5b7fa3005977be87a7171361e41ff999d65e79b2f47796e4f062dccd56a",
+      "bytes": 2572712,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Italic.ttf": {
+      "sha256": "31efd6ead98746f5b0afa1ee6dba60267ad48db36428360bee327bec10621f97",
+      "bytes": 2575368,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Light.ttf": {
+      "sha256": "d34f186f256c853a651d222bfad3afa942d4755b47eff70c13660cf94c24b20e",
+      "bytes": 2575672,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-LightItalic.ttf": {
+      "sha256": "8711d3a15e10e7552bc62dfb8d99dac681eca80c9f4dd59142b27785117c9250",
+      "bytes": 2575596,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Medium.ttf": {
+      "sha256": "a736c04959f32b69487956c9ccffa90e71903d3c85952886d42ecead0ca6cb1d",
+      "bytes": 2573120,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-MediumItalic.ttf": {
+      "sha256": "f21eb76516348ffa152a9727fe4e99fe8baedbb7359c38aeefd1f123d5f6d0fe",
+      "bytes": 2575316,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Regular.ttf": {
+      "sha256": "f2a5ea6cfab397445ffab00c0370927b66d61e560a05db5db271b42006381c1a",
+      "bytes": 2573248,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-SemiBold.ttf": {
+      "sha256": "d3955c56fca699f37ebc153d0a6e331b8784f66fd8a3af5e20c30b90869201c4",
+      "bytes": 2576360,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-SemiBoldItalic.ttf": {
+      "sha256": "0d2aa4c3955f612986e22d08f08b9c255b75107c07a6128ac24dc80281cc9d9c",
+      "bytes": 2578388,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Thin.ttf": {
+      "sha256": "734de2d7f2c70d2a02006ee219fbbe897b09fe83b15861f0f887c717a02695cf",
+      "bytes": 2569388,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ThinItalic.ttf": {
+      "sha256": "2c4e01f8eba50c6293a6c1084e807f5d33ef8b17e55e5d2c9bb677475c41da83",
+      "bytes": 2571520,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Bold.ttf": {
+      "sha256": "a391d2887d63add54d87a715fe257e522120eb4f1df52d104fa17984fcb68021",
+      "bytes": 2575180,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-BoldItalic.ttf": {
+      "sha256": "2118f3a6119e8967b20b71b6b8a6072711ef76ae0d10c4522a06323ac8935d5d",
+      "bytes": 2576408,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ExtraBold.ttf": {
+      "sha256": "80200df33ea31cd6185bde7c970fb86190b6670060475c1a1f069d0b2d8f0bb3",
+      "bytes": 2576944,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ExtraBoldItalic.ttf": {
+      "sha256": "df117705e411fbe80bb7c2e4f25e350328aa255e65d8368fb04016afaeeca853",
+      "bytes": 2578428,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ExtraLight.ttf": {
+      "sha256": "8cc4e91cb99b5e3bc96e5ffaecc38fc18232ed7687962644f212da2cf661f484",
+      "bytes": 2571548,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ExtraLightItalic.ttf": {
+      "sha256": "4a03c9b8eb41004a164e668483edf08081b818f76f24f889b6b2c35f73f05b86",
+      "bytes": 2570844,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Italic.ttf": {
+      "sha256": "904c69ce413b3c678b7762a94328b14077461db16b5d63b82c8370b9907387ff",
+      "bytes": 2573500,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Light.ttf": {
+      "sha256": "134069560904365335981ab7332e655db816fb5298849bb0dbe9ed61e3f00610",
+      "bytes": 2573836,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-LightItalic.ttf": {
+      "sha256": "1e7070062baaa9327d666b7217bad601c2bc42b638b81e12f2e95baa81c78f30",
+      "bytes": 2573728,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Medium.ttf": {
+      "sha256": "d60c8788140e939247f7af54a1ddc197d3099eecca77fff51880d678c029d98c",
+      "bytes": 2571284,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-MediumItalic.ttf": {
+      "sha256": "3b4fa1bc30e72a30fd7b2f6921d67f7c864b1d15be72ebec04821ad2709e8778",
+      "bytes": 2573448,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Regular.ttf": {
+      "sha256": "8a2803de76ad18ed82f465dfd17130032c34c031b263179d3047a547c7caa460",
+      "bytes": 2571412,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-SemiBold.ttf": {
+      "sha256": "b0c766130c81e328e1b31c7d1036574d7ce91f503c9856a4ec73565a44a32899",
+      "bytes": 2574520,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-SemiBoldItalic.ttf": {
+      "sha256": "97d0da5da9a227398a1da7aa16214cf7146696b3b56fcb63ea7385e853fa45ba",
+      "bytes": 2576516,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Thin.ttf": {
+      "sha256": "bb093be10f5406765ccea2a25d7adb4ce43840268e034e21dcd9d39c0bf76059",
+      "bytes": 2567548,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ThinItalic.ttf": {
+      "sha256": "8889eb97cf2a4f39159a99a07ddcc38c7d2f60eb678fa9d4e99e72185ededf82",
+      "bytes": 2569648,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/Symbols/SymbolsNerdFont-Regular.ttf": {
+      "sha256": "2839f0a572d4559f3f17a6fb74b8772e183f0c0a47150998ab194932cad55829",
+      "bytes": 2538772,
+      "mode": 420
+    },
+    "usr/share/fonts/symbi-nerd-fonts/Symbols/SymbolsNerdFontMono-Regular.ttf": {
+      "sha256": "fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749",
+      "bytes": 2610012,
+      "mode": 420
+    },
+    "usr/share/icons/hicolor/256x256/apps/kitty.png": {
+      "sha256": "238d24e2730c94e9aaed76d25140bb3e2ade241ec313cc0b29d206e46cbfdabe",
+      "bytes": 8352,
+      "mode": 420
+    },
+    "usr/share/licenses/kitty-0.51.0/LICENSE": {
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "bytes": 35149,
+      "mode": 420
+    },
+    "usr/share/licenses/symbi-nerd-fonts/Font-Logos-Unlicense": {
+      "sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd",
+      "bytes": 1210,
+      "mode": 420
+    },
+    "usr/share/licenses/symbi-nerd-fonts/JetBrains-Mono-OFL-1.1": {
+      "sha256": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad",
+      "bytes": 4399,
+      "mode": 420
+    },
+    "usr/share/licenses/symbi-nerd-fonts/Nerd-Fonts-MIT": {
+      "sha256": "1f6ad4edae6479aaace3112ede5279a23284ae54b2a34db66357aef5f64df160",
+      "bytes": 6200,
+      "mode": 420
+    },
+    "usr/share/licenses/symbi-nerd-fonts/Nerd-Fonts-Symbols-MIT": {
+      "sha256": "84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847",
+      "bytes": 1082,
+      "mode": 420
+    },
+    "usr/share/licenses/symbi-nerd-fonts/upstream-license-audit.md": {
+      "sha256": "c2a3f634fa1e5001912f4f19a42fa86fdef5654691b70000f936089325aa404f",
+      "bytes": 8470,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/Elephant-GPL-3.0": {
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "bytes": 35149,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/Hyprland.LICENSE": {
+      "sha256": "e01df754903af0ab26babb317b5f5a62dd95f770b733c5275414dd3245d00ae7",
+      "bytes": 1521,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/Symbiont-Apache-2.0": {
+      "sha256": "4bf3292b8c1ed238912f516a0c068a23441812796972b1c87ff3af5abafe486c",
+      "bytes": 10784,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/Walker-GPL-3.0": {
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "bytes": 35149,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/aquamarine.LICENSE": {
+      "sha256": "52d07f3457591b4496ae2e79b05efd63c7df72135666fa12428d83078c4c0de5",
+      "bytes": 1503,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/glaze.LICENSE": {
+      "sha256": "5d49e66411a0807a7c8d6b911b9a26b59e940c71aebe561a3ad8b0b80ac4b7b6",
+      "bytes": 1080,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/hyprcursor.LICENSE": {
+      "sha256": "52d07f3457591b4496ae2e79b05efd63c7df72135666fa12428d83078c4c0de5",
+      "bytes": 1503,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/hyprgraphics.LICENSE": {
+      "sha256": "52d07f3457591b4496ae2e79b05efd63c7df72135666fa12428d83078c4c0de5",
+      "bytes": 1503,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/hyprland-protocols.LICENSE": {
+      "sha256": "ea36a60a50dfa150ca3c5816cb6b0ad5b559da380e9f5b2babd4abbf7962a35a",
+      "bytes": 1524,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/hyprlang.LICENSE": {
+      "sha256": "a5681bf9b05db14d86776930017c647ad9e6e56ff6bbcfdf21e5848288dfaf1b",
+      "bytes": 7651,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/hyprutils.LICENSE": {
+      "sha256": "52d07f3457591b4496ae2e79b05efd63c7df72135666fa12428d83078c4c0de5",
+      "bytes": 1503,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/hyprwayland-scanner.LICENSE": {
+      "sha256": "52d07f3457591b4496ae2e79b05efd63c7df72135666fa12428d83078c4c0de5",
+      "bytes": 1503,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/hyprwire.LICENSE": {
+      "sha256": "953ddedbcd7b01e88a78f928a55b83ae1edc8436e2bbbca3a25a29a0660df143",
+      "bytes": 1503,
+      "mode": 420
+    },
+    "usr/share/licenses/symbiont-os/udis86.LICENSE": {
+      "sha256": "1070640aab24327354da44507627d1db6c67482a6facc8375a758796a05e3dff",
+      "bytes": 1337,
+      "mode": 420
+    },
+    "usr/share/terminfo/x/xterm-kitty": {
+      "sha256": "75a5836628e596ab1c236aeff22a298558ed50e2301248f30b8e236e8e52aabd",
+      "bytes": 3721,
+      "mode": 420
+    },
+    "usr/share/xdg-desktop-portal/portals/hyprland.portal": {
+      "sha256": "43b2fe354c2d4cc51bd237be8b6586cc6b6f5681451a4079adf2a97909d73431",
+      "bytes": 281,
+      "mode": 420
+    }
+  },
+  "overlay": {
+    "etc/NetworkManager/conf.d/99-symbi-no-connectivity-check.conf": {
+      "sha256": "6e13e0bc7b133d9b3fc45e49a9caa51404160fc2d9e9fc0828bf08438ae1ab4b",
+      "bytes": 29,
+      "mode": 420
+    },
+    "etc/chromium/policies/managed/symbi-privacy.json": {
+      "sha256": "3d11dcb24648629b45a087d72207e8e29918209b866c9039f65d52b601e4e463",
+      "bytes": 649,
+      "mode": 420
+    },
+    "etc/firefox/policies/policies.json": {
+      "sha256": "f0388ac45bfdd5f026b5f8f5462ec8d19c8320b46659e82ffd417faade7a6def",
+      "bytes": 1584,
+      "mode": 420
+    },
+    "etc/fonts/conf.d/49-symbi-fonts.conf": {
+      "sha256": "e396cfbdedb73591573c7914a238e1a33df1c2ec43e3b046aff7406f87698ac0",
+      "bytes": 1456,
+      "mode": 420
+    },
+    "etc/profile.d/symbi-privacy.sh": {
+      "sha256": "2b207b3b81affc3fe4bf17608b21a35845e87b4946dc99b6a4aea74d32777225",
+      "bytes": 555,
+      "mode": 420
+    },
+    "usr/lib/bootc/kargs.d/20-symbi-desktop.toml": {
+      "sha256": "ee52b822d3923b0a3c78d1bc32b197df12da9468e6db54ef6f5363509df38fdb",
+      "bytes": 122,
+      "mode": 420
+    },
+    "usr/lib/udev/rules.d/61-symbi-qualification-source.rules": {
+      "sha256": "ac586b90886abf9d85348199c99afc395935806babebfa29aaac797463c2139c",
+      "bytes": 168,
+      "mode": 420
+    },
+    "usr/libexec/symbi-desktop-commands.py": {
+      "sha256": "29def647a70b4880cc6975265a96434f16b6b5d1698494458ccef931b7b845b7",
+      "bytes": 3654,
+      "mode": 420
+    },
+    "usr/libexec/symbi-desktop-session": {
+      "sha256": "93c8774a3f5faba1faacad1179ccb8314a5f0526b453f636764b99664de3c0c3",
+      "bytes": 360,
+      "mode": 493
+    },
+    "usr/libexec/symbi-qualification-source-diagnostic.py": {
+      "sha256": "e9e3aac553200a1fdfb5af9d5acb978420e145a7c951371800f572db830f6114",
+      "bytes": 12444,
+      "mode": 493
+    },
+    "usr/libexec/symbi-seed-config": {
+      "sha256": "0cb0108e6f52db57482738dc4c12bdbe5d2b544436746fa8015b6d0aab94c775",
+      "bytes": 1261,
+      "mode": 493
+    },
+    "usr/share/plymouth/plymouthd.defaults": {
+      "sha256": "c6ffc92cb826e9efc90d695281335b54cad4cca30d129bf3e23dfaf12b6b557b",
+      "bytes": 49,
+      "mode": 420
+    },
+    "usr/share/plymouth/themes/symbi/symbi.plymouth": {
+      "sha256": "08025602b2125518a33ba8ca6603930627db8ca17bf81910799418f3c7a4a559",
+      "bytes": 1464,
+      "mode": 420
+    },
+    "usr/share/plymouth/themes/symbi/watermark.png": {
+      "sha256": "b765aaf4ee15571068bf91b3baaa23118859f86c6594a878a414ee3162bd67ad",
+      "bytes": 37344,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/foot/foot.ini": {
+      "sha256": "3dbdedf9f6b506405f5a238118284762e64350b5cbc1a1b5d415a063486f6e5a",
+      "bytes": 704,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/hypr/appearance.lua": {
+      "sha256": "1dcd8ace9cf8f4973f671d84e20d5ba4cf689d6a42fa4d66e61c0cf1b323cb0a",
+      "bytes": 343,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/hypr/bindings.lua": {
+      "sha256": "354840a238dd614b50d15a9193645bc83cf295dc84cbb5cfa42a1fc3aa21d09f",
+      "bytes": 8707,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/hypr/hyprland.lua": {
+      "sha256": "f80b006199174e5abba0186050f198da2b919f607169a338b18e5056a6e0394e",
+      "bytes": 623,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/hypr/input.lua": {
+      "sha256": "c92291506e7335a4c99c243467d8bd7f37dd25efc902119f78df8eef935eba1f",
+      "bytes": 345,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/hypr/xdph.conf": {
+      "sha256": "f6771ee38b331066f5b92a8bdf055092367f67f9b0be90628bbf56f5c605ef33",
+      "bytes": 206,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/kitty/kitty.conf": {
+      "sha256": "b98b930fbe3b291bd86609780b79aa7a9d5a0222650ddcd6f68855e7ff3470d4",
+      "bytes": 1251,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/tmux/tmux.conf": {
+      "sha256": "1aaeb1057b73c408ec4ff8d7d48a735ef530a253baf1faa099b14ce421c551ed",
+      "bytes": 3080,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/walker/config.toml": {
+      "sha256": "63a072f5b782ea605d96768076876e2dae6068e5487b9545e96750ceb5669698",
+      "bytes": 426,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/walker/themes/symbi-tokyo-night/layout.xml": {
+      "sha256": "e4cd6f61bc9d1c835d90c57a90f33f01a1c4cf664ffff5e971e28450f7a72809",
+      "bytes": 5947,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/walker/themes/symbi-tokyo-night/style.css": {
+      "sha256": "27a1d068483a74021b23129f9354261b4c53410d71e6a3606b69d5db8464af03",
+      "bytes": 1164,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/waybar/config.jsonc": {
+      "sha256": "662ed1d59a7b82bed28b97634d435e66b3b695c31dab2b11d0603d83e062f988",
+      "bytes": 899,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/waybar/style.css": {
+      "sha256": "38f9f924548d6215ace9e0a6d89179c57798010cfe7be0376a6953e9bc9761ae",
+      "bytes": 430,
+      "mode": 420
+    },
+    "usr/share/symbiont/defaults/xdg-terminals.list": {
+      "sha256": "cc56f1d13b46d3c287dbe988cdf409b402b37e8534a5ab01c090c44e592cf887",
+      "bytes": 100,
+      "mode": 420
+    },
+    "usr/share/wayland-sessions/symbi.desktop": {
+      "sha256": "0179ddf896ace19f934f2f4f502cf24ed6da0197987feaa6154ccdadb4b6946b",
+      "bytes": 142,
+      "mode": 420
+    },
+    "usr/lib/systemd/user/symbi-elephant.service": {
+      "sha256": "d724bc39db88d330068ccbab1a5b8ed6b30648a21c42ffeb11c8d2c1f996b43c",
+      "bytes": 221,
+      "mode": 420
+    },
+    "usr/libexec/symbi-launch-desktop-services": {
+      "sha256": "3ef0d169d9a4225c27f654cee1f79bb8f1fe4f7aefd1f26553d2315d12a9d967",
+      "bytes": 416,
+      "mode": 493
+    },
+    "usr/share/backgrounds/symbi-os/symbiont-tokyo-night.png": {
+      "sha256": "00c5df92516787c8ec2428f5b178d56d9bafb41674d1f157f4f41d945f774055",
+      "bytes": 1391169,
+      "mode": 420
+    },
+    "usr/share/xdg-desktop-portal/hyprland-portals.conf": {
+      "sha256": "f78c100ca09f96539d2945703c3654187da2aacfafa506a69b43aae709a3590c",
+      "bytes": 120,
+      "mode": 420
+    }
+  },
+  "fonts": {
+    "development_included": true,
+    "selected_for_release": false,
+    "os_qualified": false,
+    "font_count": 98,
+    "font_paths": [
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Bold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-BoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ExtraBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ExtraBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ExtraLight.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ExtraLightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Italic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Light.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-LightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Medium.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-MediumItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Regular.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-SemiBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-SemiBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-Thin.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFont-ThinItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Bold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-BoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ExtraBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ExtraBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ExtraLight.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ExtraLightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Italic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Light.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-LightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Medium.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-MediumItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Regular.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-SemiBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-SemiBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-Thin.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontMono-ThinItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Bold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-BoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ExtraBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ExtraBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ExtraLight.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ExtraLightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Italic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Light.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-LightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Medium.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-MediumItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Regular.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-SemiBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-SemiBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-Thin.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNLNerdFontPropo-ThinItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Bold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-BoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ExtraBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ExtraBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ExtraLight.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ExtraLightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Italic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Light.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-LightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Medium.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-MediumItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Regular.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-SemiBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-SemiBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-Thin.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFont-ThinItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Bold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-BoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ExtraBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ExtraBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ExtraLight.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ExtraLightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Italic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Light.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-LightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Medium.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-MediumItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Regular.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-SemiBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-SemiBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Thin.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontMono-ThinItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Bold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-BoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ExtraBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ExtraBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ExtraLight.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ExtraLightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Italic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Light.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-LightItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Medium.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-MediumItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Regular.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-SemiBold.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-SemiBoldItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-Thin.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/JetBrainsMono/JetBrainsMonoNerdFontPropo-ThinItalic.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/Symbols/SymbolsNerdFont-Regular.ttf",
+      "/usr/share/fonts/symbi-nerd-fonts/Symbols/SymbolsNerdFontMono-Regular.ttf"
+    ]
+  },
+  "context": {
+    "image/atomic/update_guest.py": {
+      "sha256": "33c08adb576efd9c55c4a1f3de012bc4c320577e923a3f3cf812687d19a5af23"
+    },
+    "image/atomic/selinux/symbi_atomic_update.te": {
+      "sha256": "b92f29337d7b5e1dac3e083eb57e68a6849ac4639620579c8cb143a8f9d7b638"
+    },
+    "image/atomic/selinux/symbi_atomic_update.fc": {
+      "sha256": "b2ccddbe03b7553105cbd47017456415f7002f5c5d302e08ef17a2ee307dd756"
+    },
+    "image/atomic/selinux/symbi-atomic-update.c": {
+      "sha256": "aec4ffebbc0affa00d186b42f8d1cd9c3018578ac52559a98b627ada32c72404"
+    },
+    "image/atomic/selinux/symbi-bootc-transition.c": {
+      "sha256": "3d5166ed9650640bb06b0dc0f03d14f4bd9e2e323da2bfde828effc642975656"
+    }
+  },
+  "package_inventory": {
+    "raw_sha256": "0e8a22041399569fc5cd06bbe36e03854f8778a01ffa35b73dc83cff3ecc5315",
+    "entries": 2219,
+    "unique_entries": 2219,
+    "sorted_sha256": "a361baee8b9d2c84a5de9fcf7fe96ef0d18a8b15422ec8bb63aa7287a43c9078",
+    "identities": {
+      "bootc": "bootc\t0\t1.17.1\t1.fc45\tx86_64",
+      "kernel-core": "kernel-core\t0\t7.3.4\t300.secureblue.1.fc45\tx86_64",
+      "sddm": "sddm\t0\t0.21.0\t16.fc45\tx86_64",
+      "sddm-wayland-sway": "sddm-wayland-sway\t0\t0.4.3\t4.fc45\tnoarch",
+      "waybar": "waybar\t0\t0.16.0\t1.fc45\tx86_64"
+    }
+  }
+}

@@ -2660,8 +2660,8 @@ class AtomicUpdateTests(unittest.TestCase):
         selected = lock["images"]["generic"]
         self.assertEqual((selected["tested_commit"], selected["run_id"],
                           selected["artifact"]["id"]),
-                         ("b369f7a9286aeb6c29fe119f5dacd80586abe8ff",
-                          47489926968, 15920885253))
+                         ("73533703bef267331f03c522ffaccb06c23abf48",
+                          48661462966, 16464795609))
         nvidia = lock["images"]["nvidia"]
         self.assertEqual((nvidia["tested_commit"], nvidia["run_id"],
                           nvidia["artifact"]["id"]),

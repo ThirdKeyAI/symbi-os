@@ -4499,7 +4499,7 @@ class InteractiveApplianceContract(unittest.TestCase):
         )
         self.assertEqual(
             bindings["files"]["/usr/lib/symbi/hyprland/bin/Hyprland"]["sha256"],
-            "0f5dc9a3bb14265516a1a7c16a90ff0ad54fda94c7caed5defb4b234ecb7f34a",
+            "88473d527421d47145d1a031eb685cc307047c893a3f9398bc892f9337e35651",
         )
         self.assertEqual(bindings["packages"]["waybar"], "waybar\t0\t0.16.0\t1.fc45\tx86_64")
 
