@@ -187,8 +187,12 @@ The workflow has read-only repository permission, no release environment, no
 OIDC permission and no registry write permission. Earlier passing runs retained
 public logs, pins and generated text, but not the compiled executable.
 [Run 45743071275](https://github.com/ThirdKeyAI/symbi-os/actions/runs/45743071275)
-now retains the exact development CLI and original upstream license as
-`bluebuild-development-tool`, pinned in `development-builder.lock.json` for reuse.
+first retained the exact development CLI and original upstream license as
+`bluebuild-development-tool`. That artifact expired; the same source, lock,
+patch and compiler were rebuilt by
+[run 48624933064](https://github.com/ThirdKeyAI/symbi-os/actions/runs/48624933064),
+whose non-identical executable is now pinned in `development-builder.lock.json`
+for reuse after the same 17 CLI cases and 151 upstream tests passed.
 The runner is Ubuntu 24.04, matching the planned assembly host. The binary is
 bounded to 128 MiB; its immutable manifest binds the OS commit, upstream source,
 configuration, unchanged Cargo.lock, applied patch, compiler, features, profile,
