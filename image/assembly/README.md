@@ -79,6 +79,18 @@ only use is the observed-failure input checked by
 `image/runtime_packages/hosted_discover.py`. The default checked mode still
 requires the signed offline installation and every probe.
 
+Hosted run 48656953034 (2026-12-10, source `13238e62908a90bc8113b05bdcdfbbf52f7bceb7`)
+used this mode for the rebuilt runtime artifact 16449287582. It ended in the
+expected failure: `symbi` (520,712,424 bytes, SHA-256
+`bac2cf67cfe8a0a1c9de39cb44da23093ba4f5362c92937dab3e669578590128`) again lacks
+exactly `libssl.so.3` and `libcrypto.so.3`, its four CLI probes exit 127, the
+unchanged supervisor loads, and all eight probe containers were removed. The
+98-file evidence artifact 16460277052 (44,927 bytes, SHA-256
+`cfee724fa576dee40f4f15fb72029f49ce3465f189a778f65a7ddc56cb8775ae`) is retained
+under `docs/security/reports/P0-03-assembly-inputs/48656953034`, and
+`image/runtime_packages/requirements.json` now binds that record. This is a
+hosted container observation only, not VM, runtime or OS qualification.
+
 ## Passed additive runtime compatibility
 
 [Run 45749688344](https://github.com/ThirdKeyAI/symbi-os/actions/runs/45749688344)
