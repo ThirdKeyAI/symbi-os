@@ -84,8 +84,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/15070319189/zip > .cache/hyprland-development-prefix.zip
-          echo 'b86fde7463a786a5bb5763edf3ee23cfac3829e7c5b596ad829e4d4861814743  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
+          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16453308577/zip > .cache/hyprland-development-prefix.zip
+          echo '58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
           gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16444318920/zip > .cache/hyprland-runtime-rpms.zip
           echo '2a0bac8044e41ae93f71b36d693c05dab1b6b99004cee030ba7ba2a3e67f90d8  .cache/hyprland-runtime-rpms.zip' | sha256sum --check --strict
       - name: Check additive offline runtime packaging and actual configuration parsing

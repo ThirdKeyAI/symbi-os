@@ -2,7 +2,7 @@
   "schema": 1,
   "scope": "Candidate signed Fedora build RPMs for the exact portal/toolkit pair, reusing the retained compositor prefix; discovery only",
   "source_inputs": "image/portal/source-inputs.json",
-  "source_inputs_sha256": "759e7e4e4cbe63cb5c0ef39963e4f95b39a68b803e6d9100d10f3a40cc722514",
+  "source_inputs_sha256": "288fc32d30da8b4689fce4e96dc006890ddd381e2f9395cf5221537acf3f3f5f",
   "hyprland_revision": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947",
   "base_requirements": "image/hyprland/build-requirements.json",
   "base_requirements_sha256": "fa610060ebed142edc072cea832945da3da3e0d58bdf14cd1d35089f1302b92a",

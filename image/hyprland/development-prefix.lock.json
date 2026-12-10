@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "scope": "Compiled development prefix only; native-loading and selected-base runtime acceptance remain pending",
-  "run_id": 45713989665,
-  "head": "ec11ceca5ef177010dbd20ea906b69223b0b483e",
-  "tested_merge": "0240c3e0d2764ff0a1f5a1af670ebd7f4bfb6100",
+  "run_id": 48630089309,
+  "head": "4eae1a5550887124f43e206085bf9415671b2d73",
+  "tested_merge": "4eae1a5550887124f43e206085bf9415671b2d73",
   "artifact": {
-    "id": 15070319189,
-    "bytes": 73342447,
-    "sha256": "b86fde7463a786a5bb5763edf3ee23cfac3829e7c5b596ad829e4d4861814743"
+    "id": 16453308577,
+    "bytes": 73647662,
+    "sha256": "58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd"
   },
-  "manifest_sha256": "d158ab5e6948abc59084bf60b771fa0abf92f8c39d47fb77c40b2c6e5e5bee08",
+  "manifest_sha256": "ef094333b0ca801dc0ffc0cce7eed9c4f12363b314620b6c87f886dcf888ba80",
   "manifest": {
     "schema": 1,
     "compiled": true,
@@ -17,7 +17,7 @@
     "native_loading_qualified": false,
     "selected_base_qualified": false,
     "scope": "Unqualified development prefix; requires separately retained acceptance results",
-    "source_commit": "0240c3e0d2764ff0a1f5a1af670ebd7f4bfb6100",
+    "source_commit": "4eae1a5550887124f43e206085bf9415671b2d73",
     "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
     "source_revisions": [
       {
@@ -76,13 +76,14 @@
         "rev": "5336633af70f3917760a6d441ff02d93477b0c86"
       }
     ],
-    "payload_sha256": "d966f63caec5776767310055681ceaba69e82b4a97876b17d5b67ce7e8368a79",
-    "compile_report_sha256": "09963ad427fadf7aeccef03a1b925375c23d35580b52b4a7471ac4511d1c33f6",
-    "rpm_lock_sha256": "fe160b4ed81b2e4910df098f6648b499264e8d989eea07feb59a841ecc9131a4",
+    "payload_sha256": "c41d4ada92c8a6d10ba9c5faee9dc962a107f0c3af2df822d34f692370e7f4dc",
+    "compile_report_sha256": "1aff0698588b282c30de2b86f27d6aa99ec3d83f7e5540bfa5943610b0fd0d00",
+    "rpm_lock_sha256": "bb1c85218df96ec980fd71833fd066921e1f0e93624093964b53f8fbcad7dadc",
     "native_patch_sha256": "068d061f29c6ccbef25d402972a14c72195811e40888027b71760f6656f6eeff",
     "binaries": {
-      "Hyprland": "0f5dc9a3bb14265516a1a7c16a90ff0ad54fda94c7caed5defb4b234ecb7f34a",
-      "hyprctl": "683ed4ff31f059a018ea745f20bad543fa0ba7b655eabfcba4ed47755d1df028"
+      "Hyprland": "88473d527421d47145d1a031eb685cc307047c893a3f9398bc892f9337e35651",
+      "hyprctl": "683ed4ff31f059a018ea745f20bad543fa0ba7b655eabfcba4ed47755d1df028",
+      "start-hyprland": "18ca476287127f35fbdbf54edc04f257354f0b9648361934ccd58a4428ccfabb"
     }
   },
   "local_large_download": false,
