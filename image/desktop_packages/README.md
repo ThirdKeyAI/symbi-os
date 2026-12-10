@@ -115,6 +115,13 @@ The lock is now `ready-for-offline-image-install` with `install_ready=true`.
 That state selects exact inputs for a highly experimental image; it does not
 qualify the packages or the resulting OS for release.
 
+The aggregate discovery artifact from that run expired. Run
+[48624967821](https://github.com/ThirdKeyAI/symbi-os/actions/runs/48624967821)
+repeated the same discovery; its three media root rows are unchanged and the
+lock's discovery binding now names that run. Among the 39 discovered packages
+only neovim (`0.12.7-1.fc45`) and zoxide (`0.9.9-1.fc45`) moved with Fedora
+updates. The media-only closure artifact itself is unchanged.
+
 Producer run
 [46776877070](https://github.com/ThirdKeyAI/symbi-os/actions/runs/46776877070)
 resolved that closure against the signed generic base with exact Fedora and RPM

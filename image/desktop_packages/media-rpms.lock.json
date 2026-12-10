@@ -25,21 +25,21 @@
     }
   ],
   "discovery": {
-    "source_commit": "8ce36daa2fc44aad6952276a022498b5f4fe63fe",
-    "source_tree": "03fb3ec9ea5c175a7316a9b9711eea0ab0ecee28",
+    "source_commit": "1ee5750aac5c42361814058825537570c85ea315",
+    "source_tree": "eec0c7e976631ea8dcb1b01eed114dc086b87257",
     "workflow": ".github/workflows/desktop-packages.yml",
-    "run_id": 46767734225,
-    "job_id": 143072852589,
+    "run_id": 48624967821,
+    "job_id": 149433089223,
     "result_path": "image/desktop_packages/desktop-tools.lock.json",
-    "result_bytes": 53864,
-    "result_sha256": "813ce1a78730eeac8d45d7f60fed5ce45e6250c03e083e087e431ff050555d28",
-    "manifest_sha256": "909c05840a3cc765e2e7b3f8cd5ba430bc18c0895f4468bb9e74b552bd518c22",
+    "result_bytes": 53867,
+    "result_sha256": "b22bfd032e37073e9a87c55f5116219c80d4790355793d4237e82f97e6b26be1",
+    "manifest_sha256": "e08e3de5424769a9c99bcd2882fe8e58778ce163c648e4109cd14a1d57ac3c37",
     "candidate_artifact": {
-      "id": 15551576029,
+      "id": 16445172840,
       "name": "symbiont-desktop-rpm-candidates",
-      "bytes": 46648600,
-      "sha256": "9795dbb84241952100caa4fc90b346c65db852b2229c88004b25440fa0c07139",
-      "expires_at": "2026-12-08T23:17:46Z"
+      "bytes": 46646248,
+      "sha256": "3ef1be57637e1f966994e2faeb96db81a25be4e27fdab899f4b1401a0efdda20",
+      "expires_at": "2026-12-17T19:14:39Z"
     },
     "scope": "Aggregate desktop discovery only; the artifact is not a media-only install closure"
   },
