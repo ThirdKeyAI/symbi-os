@@ -40,7 +40,7 @@ class GuiutilsInputs(unittest.TestCase):
         args, selected_bindings = load_prefix(
             ROOT, json.loads((ROOT / 'image/base-images.json').read_text())
             ['variants']['generic']['image'])
-        self.assertEqual(args[0]['artifact']['id'], 15919572686)
+        self.assertEqual(args[0]['artifact']['id'], 16455943177)
         self.assertIn('image/guiutils/development-prefix.lock.json',
                       selected_bindings)
 

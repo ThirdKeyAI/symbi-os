@@ -3,22 +3,22 @@
   "qualified": false,
   "product_installation": false,
   "consent_qualified": false,
-  "tested_commit": "1e93208bb190e7d041aab11bdcf063cad5028a30",
-  "run_id": 45785837716,
+  "tested_commit": "5614d0576e1a8846b4d592f9f790af5b6970f2f7",
+  "run_id": 48647080083,
   "artifact": {
-    "id": 15100886169,
+    "id": 16455973463,
     "name": "portal-consent-prefix",
-    "bytes": 1461777,
-    "sha256": "d96d07ce422a3de7f12bb75f32a77f7df3f40e6386ee4ada644b7a5d7f92aa40"
+    "bytes": 1461732,
+    "sha256": "93603937b9293b2c611b8e4fed8e9aefccebb972761f356a43134ca818f222ac"
   },
-  "manifest_sha256": "95d4287f2598e34f02be2654a3ff8009c9b46e464592db325e5d08acea76a728",
+  "manifest_sha256": "2e613c60655be2f6fea57c7339d581501a4f884d0bb74735036597cc98fdb4b6",
   "manifest": {
     "schema": 1,
     "compiled": true,
     "os_qualified": false,
     "consent_qualified": false,
     "selected_base_qualified": false,
-    "source_commit": "1e93208bb190e7d041aab11bdcf063cad5028a30",
+    "source_commit": "5614d0576e1a8846b4d592f9f790af5b6970f2f7",
     "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
     "source_inputs": {
       "schema": 1,
@@ -32,8 +32,8 @@
       },
       "reused_input_bindings": {
         "image/hyprland/candidate-inputs.json": "d5c64bd34e52e4c61a14fde19ad429c31dcf3862d8c051bd029c4c73deca2ecb",
-        "image/hyprland/development-prefix.lock.json": "484cf1c675b20c8e603ef6094ecd1e07c7e8fd58047bdba1e8f7eabfb26b0650",
-        "image/hyprland/build-rpms.lock.json": "fe160b4ed81b2e4910df098f6648b499264e8d989eea07feb59a841ecc9131a4",
+        "image/hyprland/development-prefix.lock.json": "0c98b1784dac65a63212804ecf1a992ec9277731b1db170c7d2c5c5404b362f8",
+        "image/hyprland/build-rpms.lock.json": "bb1c85218df96ec980fd71833fd066921e1f0e93624093964b53f8fbcad7dadc",
         "image/hyprland/patches/0001-disable-native-loading.patch": "068d061f29c6ccbef25d402972a14c72195811e40888027b71760f6656f6eeff"
       },
       "components": [
@@ -113,9 +113,9 @@
       "consent_qualified": false,
       "product_installation": false,
       "upstream_revision": "85450448ea40a54ec4f10bd607e68019d8f5cc41",
-      "source_inputs_sha256": "759e7e4e4cbe63cb5c0ef39963e4f95b39a68b803e6d9100d10f3a40cc722514",
-      "rpm_lock_sha256": "81fb8788e0acb25ee15bcb6d38c7438c4cba102e1fd616d944ddc03f99375ab8",
-      "parent_prefix_lock_sha256": "abc80998ff1ec66160f0738a7e5fc0865b39c6a2e65fe7f7870633dde02a1240",
+      "source_inputs_sha256": "288fc32d30da8b4689fce4e96dc006890ddd381e2f9395cf5221537acf3f3f5f",
+      "rpm_lock_sha256": "11af0975b5962d68fb7367652b039912f9a64f615b65b5cfebf9838c98016dec",
+      "parent_prefix_lock_sha256": "c3b0787ab25019d3f67a5ae35e1587d5b5d8d5b26a452891112386a84baa1e76",
       "reviewed_files": {
         "LICENSE": {
           "path": "image/portal/consent-reviewed/LICENSE",
@@ -268,16 +268,16 @@
       "protocol_note": "Return explicit persist_mode=0; omission inherits the requested mode. Ignore restore data and never return it.",
       "scope": "Downstream source and test inputs only; native tests, actual D-Bus/GUI/capture behavior and human TCB review are still required."
     },
-    "rpm_lock_sha256": "81fb8788e0acb25ee15bcb6d38c7438c4cba102e1fd616d944ddc03f99375ab8",
-    "parent_prefix_manifest_sha256": "fbb337e28befd8a65f0c49a47eb7201cf7048062df0ea9b212b607df07e2e3d8",
-    "reused_compositor_manifest_sha256": "d158ab5e6948abc59084bf60b771fa0abf92f8c39d47fb77c40b2c6e5e5bee08",
-    "compile_report_sha256": "20e1682dab00b3b3f6251f19de677c39fffadcceb69e47525f5ab7b795a4177f",
+    "rpm_lock_sha256": "11af0975b5962d68fb7367652b039912f9a64f615b65b5cfebf9838c98016dec",
+    "parent_prefix_manifest_sha256": "8cc34b794546002638fd02b98835ace0c95f11127a8a53bd98ada16089c9423a",
+    "reused_compositor_manifest_sha256": "ef094333b0ca801dc0ffc0cce7eed9c4f12363b314620b6c87f886dcf888ba80",
+    "compile_report_sha256": "38f095a47774ba342446d24e3913e9e610418c5655f246a377f9bfb16fd98ab5",
     "test_suites": {
       "portal-tests": {
         "cases": [
           "hyprland-share-picker-data.hyprland-share-picker-data"
         ],
-        "sha256": "a02e366a7387a1575a69102913136af6214dd726754dda61e3210fd9e634cbd9"
+        "sha256": "c7f37a6cb488e80789f495061cbaedfa46fcedfa8a5e8102f3c7097b165fde17"
       }
     },
     "native_negative_controls": {
@@ -576,8 +576,8 @@
         "mode": 420
       }
     },
-    "payload_sha256": "85369038a98ffbffea16d3d2e6e7a1b77584c8ff903429869dc32e63b30d07e9",
-    "payload_bytes": 1436878,
+    "payload_sha256": "87a0587c63e0fa8dafd9a55312d6d229a9b6156f699ad270f2813194edd0dceb",
+    "payload_bytes": 1436833,
     "scope": "Patched development prefix with native formatter/CLI controls; full backend/GUI consent acceptance and human review pending"
   },
   "scope": "Retained patched native development output; use a dedicated strict consumer. This does not replace the original toolkit parent lock or qualify a product image."
