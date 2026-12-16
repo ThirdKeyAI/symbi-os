@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "scope": "Development input retention and regression comparison; no OS, security or release qualification",
+  "tested_commit": "750c05f62361efbcc2de25af23353ca7ceb87995",
+  "parent_commit": "de930d016846428e72db35e744f73a0de4624367",
+  "release": "https://github.com/ThirdKeyAI/symbi-os/releases/tag/development-inputs-2026-12-16",
+  "retention_manifest_sha256": "f728748f328fc878dc233a462af562ad53ae1ff488cb8d7fb32272538f085dd0",
+  "remote_archives_verified": 17,
+  "remote_archive_bytes": 1390105922,
+  "targeted_tests_passed": 80,
+  "live_transport_probe": {
+    "original_artifact_id": 16442768927,
+    "bytes": 42545,
+    "sha256": "0b16df855ee129f8e641ffbaf189198f89174c207fe4d2d398596e320beb8074",
+    "passed": true
+  },
+  "hosted_repository_gate": {
+    "run_id": 49734457901,
+    "conclusion": "failure",
+    "image_tests_run": 1414,
+    "failures": 6,
+    "errors": 14,
+    "later_checks_reached": false
+  },
+  "baseline_comparison": {
+    "tests": 20,
+    "failures": [
+      "image.tests.test_atomic_update_successor.AtomicUpdateSuccessorTests.test_current_selection_cannot_be_proposed_as_its_own_successor",
+      "image.tests.test_atomic_update_successor.AtomicUpdateSuccessorTests.test_desktop_workflow_watches_the_plan_and_binds_both_workflow_revisions",
+      "image.tests.test_atomic_update_successor.AtomicUpdateSuccessorTests.test_frozen_plan_is_exact_schema_two_current_predecessor",
+      "image.tests.test_font_install.FontDefaults.test_every_retained_image_requires_native_font_scan",
+      "image.tests.test_interactive_appliance.InteractiveApplianceContract.test_pre_download_capacity_has_controller_floor_and_working_margin",
+      "image.tests.test_interactive_appliance.InteractiveApplianceContract.test_pre_download_gate_accepts_current_preflight"
+    ],
+    "errors": [
+      "image.tests.test_atomic_preflight_reconcile.AtomicPreflightReconcileTests.test_candidate_publication_never_replaces_a_racing_destination",
+      "image.tests.test_atomic_preflight_reconcile.AtomicPreflightReconcileTests.test_cleanup_claim_refuses_a_swapped_unpublished_stage",
+      "image.tests.test_atomic_preflight_reconcile.AtomicPreflightReconcileTests.test_fresh_destination_and_expiry_are_mandatory",
+      "image.tests.test_atomic_preflight_reconcile.AtomicPreflightReconcileTests.test_parent_swap_after_publication_leaves_bound_candidate_for_review",
+      "image.tests.test_atomic_preflight_reconcile.AtomicPreflightReconcileTests.test_persistent_stage_open_failure_cleans_created_directory",
+      "image.tests.test_atomic_preflight_reconcile.AtomicPreflightReconcileTests.test_post_publication_name_swap_is_rejected_without_deleting_it",
+      "image.tests.test_atomic_preflight_reconcile.AtomicPreflightReconcileTests.test_rejects_run_job_artifact_and_source_mismatches",
+      "image.tests.test_atomic_preflight_reconcile.AtomicPreflightReconcileTests.test_stages_exact_candidate_without_selecting_repository_state",
+      "image.tests.test_atomic_update.AtomicUpdateTests.test_production_predecessor_intake_preserves_narrow_legacy_allowance",
+      "image.tests.test_atomic_update.AtomicUpdateTests.test_retained_update_base_is_exact_but_stale_for_current_image",
+      "image.tests.test_atomic_update_successor.AtomicUpdateSuccessorTests.test_marker_binds_new_source_and_makes_payload_identity_distinct",
+      "image.tests.test_atomic_update_successor.AtomicUpdateSuccessorTests.test_pair_contract_requires_distinct_images_marker_and_exact_controller",
+      "image.tests.test_atomic_update_successor.AtomicUpdateSuccessorTests.test_staged_marker_is_direct_bounded_and_recorded",
+      "image.tests.test_container_runtime_image.ContainerRuntimeImage.test_selected_artifacts_and_workflow_metadata_are_exact"
+    ],
+    "same_failed_test_set": true,
+    "scope": "Only the 20 failed checks rerun on the unchanged parent; not a full baseline rerun"
+  },
+  "local_image_builds": 0,
+  "local_vm_runs": 0,
+  "security_qualified": false,
+  "os_qualified": false,
+  "release_qualified": false
+}
