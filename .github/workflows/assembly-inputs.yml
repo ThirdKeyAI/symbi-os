@@ -27,6 +27,9 @@ on:
       - "upstream/symbiont.toml"
       - "scripts/check-assembly-inputs.sh"
       - ".github/workflows/assembly-inputs.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
       - "!image/assembly/README.md"
   pull_request:
     paths:
@@ -53,6 +56,9 @@ on:
       - "upstream/symbiont.toml"
       - "scripts/check-assembly-inputs.sh"
       - ".github/workflows/assembly-inputs.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
       - "!image/assembly/README.md"
   workflow_dispatch:
     inputs:
@@ -89,13 +95,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16444154893/zip > .cache/bluebuild-development-tool.zip
+          python3 -m image.toolchain.retained_inputs 16444154893 bluebuild-development-tool.zip
           echo 'd400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe  .cache/bluebuild-development-tool.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16449287582/zip > .cache/symbiont-runtime.zip
+          python3 -m image.toolchain.retained_inputs 16449287582 symbiont-runtime.zip
           echo '321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43  .cache/symbiont-runtime.zip' | sha256sum --check --strict
           # The observe-only stage never reads the signed compatibility package artifact.
           if [[ "$SYMBI_RUNTIME_STAGE" == runtime ]]; then
-            timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16462162236/zip > .cache/symbiont-runtime-rpms.zip
+            python3 -m image.toolchain.retained_inputs 16462162236 symbiont-runtime-rpms.zip
             echo '0f81c1167509b2b8f7814ea7c0ec5b15ffaade81f22d7c524d8c27d440072ffe  .cache/symbiont-runtime-rpms.zip' | sha256sum --check --strict
           fi
       - name: Reuse retained builder on a fresh host without compiling

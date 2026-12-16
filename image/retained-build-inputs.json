@@ -1,0 +1,228 @@
+{
+  "schema": 1,
+  "repository": "ThirdKeyAI/symbi-os",
+  "release_tag": "development-inputs-2026-12-16",
+  "source_commit": "de930d016846428e72db35e744f73a0de4624367",
+  "artifacts": {
+    "16444154893": {
+      "lock": "image/development-builder.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16444154893,
+      "bytes": 68141988,
+      "sha256": "d400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe",
+      "asset_id": 888853971,
+      "asset_name": "d400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe.zip"
+    },
+    "16449287582": {
+      "lock": "image/assembly/runtime-development.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16449287582,
+      "bytes": 529348360,
+      "sha256": "321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43",
+      "asset_id": 888857475,
+      "asset_name": "321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43.zip"
+    },
+    "16462162236": {
+      "lock": "image/assembly/runtime-rpms.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16462162236,
+      "bytes": 2896586,
+      "sha256": "0f81c1167509b2b8f7814ea7c0ec5b15ffaade81f22d7c524d8c27d440072ffe",
+      "asset_id": 888880935,
+      "asset_name": "0f81c1167509b2b8f7814ea7c0ec5b15ffaade81f22d7c524d8c27d440072ffe.zip"
+    },
+    "16442809077": {
+      "lock": "image/hyprland/build-rpms.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16442809077,
+      "bytes": 178572765,
+      "sha256": "1e1069accc4923dbbb44c8300777191ae024669994f78afc487a937736694eda",
+      "asset_id": 888881249,
+      "asset_name": "1e1069accc4923dbbb44c8300777191ae024669994f78afc487a937736694eda.zip"
+    },
+    "16453308577": {
+      "lock": "image/hyprland/development-prefix.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16453308577,
+      "bytes": 73647662,
+      "sha256": "58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd",
+      "asset_id": 888886727,
+      "asset_name": "58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd.zip"
+    },
+    "16454174044": {
+      "lock": "image/hyprland/runtime-rpms.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16454174044,
+      "bytes": 362098,
+      "sha256": "806797f8ca5f4dfb26388f9625709ee04dbe9cab0b6a7af8a0f514d3438f2173",
+      "asset_id": 888890388,
+      "asset_name": "806797f8ca5f4dfb26388f9625709ee04dbe9cab0b6a7af8a0f514d3438f2173.zip"
+    },
+    "16442908649": {
+      "lock": "image/launcher/build-rpms.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16442908649,
+      "bytes": 44134778,
+      "sha256": "93d46119c5df2e96d73a31225d3931f1b4935b1ea94ed4e00f3f7dee8873142d",
+      "asset_id": 888890602,
+      "asset_name": "93d46119c5df2e96d73a31225d3931f1b4935b1ea94ed4e00f3f7dee8873142d.zip"
+    },
+    "16442768927": {
+      "lock": "image/launcher/runtime-rpms.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16442768927,
+      "bytes": 42545,
+      "sha256": "0b16df855ee129f8e641ffbaf189198f89174c207fe4d2d398596e320beb8074",
+      "asset_id": 888891929,
+      "asset_name": "0b16df855ee129f8e641ffbaf189198f89174c207fe4d2d398596e320beb8074.zip"
+    },
+    "16460976323": {
+      "lock": "image/launcher/development-binaries.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16460976323,
+      "bytes": 108468738,
+      "sha256": "8928a0ff07f7deaabe95cfcf16589d7ef04de653f0c99310b6dff00bd1e63987",
+      "asset_id": 888892191,
+      "asset_name": "8928a0ff07f7deaabe95cfcf16589d7ef04de653f0c99310b6dff00bd1e63987.zip"
+    },
+    "16444298008": {
+      "lock": "image/launcher/walker-build-rpms.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16444298008,
+      "bytes": 123809492,
+      "sha256": "09593b4adf7e82560b127a623124b1db3f9a3eb0de9d081edc78ed8bc4c360db",
+      "asset_id": 888895913,
+      "asset_name": "09593b4adf7e82560b127a623124b1db3f9a3eb0de9d081edc78ed8bc4c360db.zip"
+    },
+    "16462267539": {
+      "lock": "image/launcher/walker-development-binary.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16462267539,
+      "bytes": 7365060,
+      "sha256": "7d616a5a781512f021c0650422f188f355411e57413bd675908758e9a9e404cb",
+      "asset_id": 888899970,
+      "asset_name": "7d616a5a781512f021c0650422f188f355411e57413bd675908758e9a9e404cb.zip"
+    },
+    "16455470193": {
+      "lock": "image/portal/build-rpms.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16455470193,
+      "bytes": 183181060,
+      "sha256": "abe0b8e28600261f9f5ca635d5c8b6653f06955103f0b9675f64b32554924f22",
+      "asset_id": 888900320,
+      "asset_name": "abe0b8e28600261f9f5ca635d5c8b6653f06955103f0b9675f64b32554924f22.zip"
+    },
+    "16456737499": {
+      "lock": "image/portal/development-prefix.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16456737499,
+      "bytes": 1462405,
+      "sha256": "380e8b9fa073d48b292e9f1a8476d80a224509718fc8fe1e4486e79940c5fe48",
+      "asset_id": 888907079,
+      "asset_name": "380e8b9fa073d48b292e9f1a8476d80a224509718fc8fe1e4486e79940c5fe48.zip"
+    },
+    "16455973463": {
+      "lock": "image/portal/consent-prefix.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16455973463,
+      "bytes": 1461732,
+      "sha256": "93603937b9293b2c611b8e4fed8e9aefccebb972761f356a43134ca818f222ac",
+      "asset_id": 888907255,
+      "asset_name": "93603937b9293b2c611b8e4fed8e9aefccebb972761f356a43134ca818f222ac.zip"
+    },
+    "16455943177": {
+      "lock": "image/guiutils/development-prefix.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16455943177,
+      "bytes": 90529,
+      "sha256": "dab7845672d88f7fb53982135a4ca6980d02f5d2628be1f80fc41149972b9868",
+      "asset_id": 888907474,
+      "asset_name": "dab7845672d88f7fb53982135a4ca6980d02f5d2628be1f80fc41149972b9868.zip"
+    },
+    "16445172840": {
+      "lock": "image/desktop_packages/desktop-tools.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 16445172840,
+      "bytes": 46646248,
+      "sha256": "3ef1be57637e1f966994e2faeb96db81a25be4e27fdab899f4b1401a0efdda20",
+      "asset_id": 888907747,
+      "asset_name": "3ef1be57637e1f966994e2faeb96db81a25be4e27fdab899f4b1401a0efdda20.zip"
+    },
+    "16967080062": {
+      "lock": "image/desktop_packages/media-rpms.lock.json",
+      "keys": [
+        "closure",
+        "artifact"
+      ],
+      "id": 16967080062,
+      "bytes": 20473876,
+      "sha256": "53590722a782911c22608a7ea7d0d66497edac2c2b4969cf301641c4413f969e",
+      "asset_id": 888910107,
+      "asset_name": "53590722a782911c22608a7ea7d0d66497edac2c2b4969cf301641c4413f969e.zip",
+      "producer_record": {
+        "artifact": {
+          "id": 16967080062,
+          "node_id": "MDg6QXJ0aWZhY3QxNjk2NzA4MDA2Mg==",
+          "name": "media-rpms-fedora-45-x86_64",
+          "size_in_bytes": 20473876,
+          "url": "https://api.github.com/repos/ThirdKeyAI/symbi-os/actions/artifacts/16967080062",
+          "archive_download_url": "https://api.github.com/repos/ThirdKeyAI/symbi-os/actions/artifacts/16967080062/zip",
+          "expired": false,
+          "digest": "sha256:53590722a782911c22608a7ea7d0d66497edac2c2b4969cf301641c4413f969e",
+          "created_at": "2026-12-16T05:27:58Z",
+          "updated_at": "2026-12-16T05:27:58Z",
+          "expires_at": "2027-03-16T05:24:16Z",
+          "workflow_run": {
+            "id": 49726146922,
+            "repository_id": 1472078858,
+            "head_repository_id": 1472078858,
+            "head_branch": "card/P0-03-media-refresh",
+            "head_sha": "235c7ee82317e2f6ec9cc41e007fa9ff3df7490b"
+          }
+        },
+        "run": {
+          "id": 49726146922,
+          "head_sha": "235c7ee82317e2f6ec9cc41e007fa9ff3df7490b",
+          "path": ".github/workflows/media-closure.yml",
+          "status": "completed",
+          "conclusion": "success",
+          "repository": {
+            "full_name": "ThirdKeyAI/symbi-os"
+          }
+        }
+      }
+    }
+  }
+}

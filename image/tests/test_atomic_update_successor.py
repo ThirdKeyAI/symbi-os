@@ -340,7 +340,7 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                                 (event, relative))
         self.assertEqual(
             hashlib.sha256(workflow.read_bytes()).hexdigest(),
-            "54a1abbe35193866bfcc62d38dc1ef5394a4218165e2ddac35736f6b87743cac")
+            "e7062809aba690f938fdf0adfe9a28de260d2b6ff14ba068a543580245e829b6")
         selected = unique_json(
             (ROOT / "image/desktop-images.lock.json").read_bytes())[
                 "images"]["generic"]

@@ -290,25 +290,19 @@
       }
     ],
     "artifact": {
-      "id": 15556503158,
-      "name": "media-rpms-fedora-45-x86_64-recovered-46776877070",
+      "id": 16967080062,
+      "name": "media-rpms-fedora-45-x86_64",
       "producer": {
         "repository": "ThirdKeyAI/symbi-os",
         "workflow": ".github/workflows/media-closure.yml",
-        "run_id": 46780818317,
-        "head_sha": "dcbfe1e291ede7e1e09302f9399a4233adf3fea9",
-        "recovered_from": {
-          "run_id": 46776877070,
-          "head_sha": "76197c94af016aa0fe2b672afc99a4650446a3f0",
-          "artifact_id": 15555122261,
-          "artifact_sha256": "62ddf3ad561941b49012c7a2b990c19006fedcdd23af9b053d1dab1736c9470a"
-        }
+        "run_id": 49726146922,
+        "head_sha": "235c7ee82317e2f6ec9cc41e007fa9ff3df7490b"
       },
       "resolution_base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
       "bytes": 20473876,
-      "sha256": "de86623bffc1f10f1ad7197a304ea92b53b3b5368f1145f5eb20a0298779895a",
+      "sha256": "53590722a782911c22608a7ea7d0d66497edac2c2b4969cf301641c4413f969e",
       "manifest_sha256": "47339ad2d01d2cb97950cf3ef9d1d3ac58e402519abfd99fd677af24a704e4e6",
-      "expires_at": "2026-12-16T00:40:20Z"
+      "expires_at": "2027-03-16T05:24:16Z"
     },
     "reason": null
   },

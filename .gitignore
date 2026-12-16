@@ -22,7 +22,10 @@ venv/
 
 # VM disks, installer images, and OCI/Docker exports are large generated
 # payloads. Keep them in owner-only local capture storage or authenticated,
-# expiring CI artifacts; commit only reviewed manifests, hashes, and summaries.
+# durable, digest-bound storage when selected as build inputs. Short-lived CI
+# artifacts are for disposable diagnostics; expiry previously broke rebuilds.
+# Commit only reviewed manifests, hashes, and summaries. Keep archive copies
+# in /.cache/ and verify them before deleting a redundant local copy.
 *.qcow2
 *.qcow2.zst
 *.raw

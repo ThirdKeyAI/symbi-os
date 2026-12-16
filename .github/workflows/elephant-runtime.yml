@@ -23,6 +23,9 @@ on:
       - "image/toolchain/cosign.json"
       - "image/toolchain/keys/**"
       - ".github/workflows/elephant-runtime.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
   pull_request:
     paths:
       - "image/launcher/hosted_runtime.py"
@@ -44,6 +47,9 @@ on:
       - "image/toolchain/cosign.json"
       - "image/toolchain/keys/**"
       - ".github/workflows/elephant-runtime.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
   workflow_dispatch:
 
 permissions:
@@ -70,7 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16460976323/zip > .cache/elephant-development-binaries.zip
+          python3 -m image.toolchain.retained_inputs 16460976323 elephant-development-binaries.zip
           echo '8928a0ff07f7deaabe95cfcf16589d7ef04de653f0c99310b6dff00bd1e63987  .cache/elephant-development-binaries.zip' | sha256sum --check --strict
       - name: Recheck retained provider binaries and bounded startup diagnostics
         run: bash scripts/check-elephant-runtime.sh

@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/hyprland-build.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
       - "scripts/check-hyprland-build.sh"
       - "image/base-images.json"
       - "image/keys/**"
@@ -33,6 +36,9 @@ on:
   pull_request:
     paths:
       - ".github/workflows/hyprland-build.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
       - "scripts/check-hyprland-build.sh"
       - "image/base-images.json"
       - "image/keys/**"
@@ -98,7 +104,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16442809077/zip > .cache/hyprland-rpms.zip
+          python3 -m image.toolchain.retained_inputs 16442809077 hyprland-rpms.zip
           echo '1e1069accc4923dbbb44c8300777191ae024669994f78afc487a937736694eda  .cache/hyprland-rpms.zip' | sha256sum --check --strict
       - name: Build offline and test native-loading refusal
         run: bash scripts/check-hyprland-build.sh

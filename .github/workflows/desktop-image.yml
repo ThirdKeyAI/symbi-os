@@ -75,6 +75,9 @@ on:
       - "scripts/check-desktop-image.sh"
       - "scripts/check-font-intake.sh"
       - ".github/workflows/desktop-image.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
       - "!image/desktop/README.md"
       - "!image/portal/README.md"
   pull_request:
@@ -150,6 +153,9 @@ on:
       - "scripts/check-desktop-image.sh"
       - "scripts/check-font-intake.sh"
       - ".github/workflows/desktop-image.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
       - "!image/desktop/README.md"
       - "!image/portal/README.md"
   workflow_dispatch:
@@ -192,25 +198,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16444154893/zip > .cache/bluebuild-development-tool.zip
+          python3 -m image.toolchain.retained_inputs 16444154893 bluebuild-development-tool.zip
           echo 'd400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe  .cache/bluebuild-development-tool.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16453308577/zip > .cache/hyprland-development-prefix.zip
+          python3 -m image.toolchain.retained_inputs 16453308577 hyprland-development-prefix.zip
           echo '58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd  .cache/hyprland-development-prefix.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16460976323/zip > .cache/elephant-development-binaries.zip
+          python3 -m image.toolchain.retained_inputs 16460976323 elephant-development-binaries.zip
           echo '8928a0ff07f7deaabe95cfcf16589d7ef04de653f0c99310b6dff00bd1e63987  .cache/elephant-development-binaries.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16462267539/zip > .cache/walker-development-binary.zip
+          python3 -m image.toolchain.retained_inputs 16462267539 walker-development-binary.zip
           echo '7d616a5a781512f021c0650422f188f355411e57413bd675908758e9a9e404cb  .cache/walker-development-binary.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16449287582/zip > .cache/symbiont-runtime.zip
+          python3 -m image.toolchain.retained_inputs 16449287582 symbiont-runtime.zip
           echo '321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43  .cache/symbiont-runtime.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16454174044/zip > .cache/hyprland-runtime-rpms.zip
+          python3 -m image.toolchain.retained_inputs 16454174044 hyprland-runtime-rpms.zip
           echo '806797f8ca5f4dfb26388f9625709ee04dbe9cab0b6a7af8a0f514d3438f2173  .cache/hyprland-runtime-rpms.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16442768927/zip > .cache/launcher-runtime-rpms.zip
+          python3 -m image.toolchain.retained_inputs 16442768927 launcher-runtime-rpms.zip
           echo '0b16df855ee129f8e641ffbaf189198f89174c207fe4d2d398596e320beb8074  .cache/launcher-runtime-rpms.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16462162236/zip > .cache/symbiont-runtime-rpms.zip
+          python3 -m image.toolchain.retained_inputs 16462162236 symbiont-runtime-rpms.zip
           echo '0f81c1167509b2b8f7814ea7c0ec5b15ffaade81f22d7c524d8c27d440072ffe  .cache/symbiont-runtime-rpms.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16455973463/zip > .cache/portal-consent-prefix.zip
+          python3 -m image.toolchain.retained_inputs 16455973463 portal-consent-prefix.zip
           echo '93603937b9293b2c611b8e4fed8e9aefccebb972761f356a43134ca818f222ac  .cache/portal-consent-prefix.zip' | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16455470193/zip > .cache/portal-build-rpms.zip
+          python3 -m image.toolchain.retained_inputs 16455470193 portal-build-rpms.zip
           echo 'abe0b8e28600261f9f5ca635d5c8b6653f06955103f0b9675f64b32554924f22  .cache/portal-build-rpms.zip' | sha256sum --check --strict
           mapfile -t guiutils < <(python3 - <<'PY'
           from pathlib import Path
@@ -226,10 +232,10 @@ jobs:
           PY
           )
           test "${#guiutils[@]}" -eq 3
-          timeout 300 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${guiutils[0]}/zip" > .cache/guiutils-development-prefix.zip
+          python3 -m image.toolchain.retained_inputs "${guiutils[0]}" guiutils-development-prefix.zip
           test "$(stat --format=%s .cache/guiutils-development-prefix.zip)" -eq "${guiutils[1]}"
           echo "${guiutils[2]}  .cache/guiutils-development-prefix.zip" | sha256sum --check --strict
-          timeout 300 gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16445172840/zip > .cache/desktop-rpm-candidates.zip
+          python3 -m image.toolchain.retained_inputs 16445172840 desktop-rpm-candidates.zip
           echo '3ef1be57637e1f966994e2faeb96db81a25be4e27fdab899f4b1401a0efdda20  .cache/desktop-rpm-candidates.zip' | sha256sum --check --strict
       - name: Fetch exact publisher-signed Kitty bundle inputs
         run: |
@@ -266,25 +272,7 @@ jobs:
           PY
           )
           if [[ -n "$artifact" ]]; then
-            timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact" > .cache/media-rpm-artifact.json
-            run=$(python3 - <<'PY'
-          import json
-          from pathlib import Path
-          lock=json.loads(Path('image/desktop_packages/media-rpms.lock.json').read_text())
-          print(lock['closure']['artifact']['producer']['run_id'])
-          PY
-            )
-            timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/$run" > .cache/media-rpm-run.json
-            python3 - <<'PY'
-          import json
-          from pathlib import Path
-          from image.desktop_packages.media_contract import require_media_artifact_metadata
-          lock=json.loads(Path('image/desktop_packages/media-rpms.lock.json').read_text())
-          artifact=json.loads(Path('.cache/media-rpm-artifact.json').read_text())
-          run=json.loads(Path('.cache/media-rpm-run.json').read_text())
-          require_media_artifact_metadata(lock,artifact,run)
-          PY
-            timeout 300 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip" > .cache/media-rpm-candidates.zip
+            python3 -m image.toolchain.retained_inputs "$artifact" media-rpm-candidates.zip --media-provenance
             python3 - <<'PY'
           import hashlib, json
           from pathlib import Path

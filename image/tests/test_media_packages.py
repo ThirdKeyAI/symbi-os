@@ -1302,7 +1302,7 @@ else:
         self.assertIn("Desktop installation did not preserve the authenticated media closure", build)
         self.assertNotIn("package_inventory = install_output/'media/installed-after-stdout.log'", build)
         self.assertIn("media_selection_sha256", build)
-        self.assertLess(workflow.index("require_media_lock"), workflow.index("gh api \"repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip\""))
+        self.assertLess(workflow.index("require_media_lock"), workflow.index('media-rpm-candidates.zip --media-provenance'))
 
 
 class MediaPlayback(unittest.TestCase):

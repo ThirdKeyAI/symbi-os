@@ -28,6 +28,9 @@ on:
       - "image/toolchain/cosign.json"
       - "image/toolchain/keys/**"
       - ".github/workflows/elephant-build.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
       - "!image/**/README.md"
       - "!image/**/runtime-README.md"
   pull_request:
@@ -56,6 +59,9 @@ on:
       - "image/toolchain/cosign.json"
       - "image/toolchain/keys/**"
       - ".github/workflows/elephant-build.yml"
+      - "image/toolchain/retained_inputs.py"
+      - "image/retained-build-inputs.json"
+      - "image/container/transfer.py"
       - "!image/**/README.md"
       - "!image/**/runtime-README.md"
   workflow_dispatch:
@@ -84,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/16442908649/zip > .cache/elephant-build-rpms.zip
+          python3 -m image.toolchain.retained_inputs 16442908649 elephant-build-rpms.zip
           echo '93d46119c5df2e96d73a31225d3931f1b4935b1ea94ed4e00f3f7dee8873142d  .cache/elephant-build-rpms.zip' | sha256sum --check --strict
       - name: Build actual executables and probe native-provider refusal
         run: bash scripts/check-elephant-build.sh

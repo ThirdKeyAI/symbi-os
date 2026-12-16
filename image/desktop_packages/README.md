@@ -145,12 +145,22 @@ and manifest SHA-256
 The lock preserves the original run, commit, artifact ID and archive digest as
 recovery lineage.
 
-The promoted artifact expires at `2026-12-16T00:40:20Z`. Image assembly checks
-the live artifact record, including its exact expiry and `expired=false`, before
-download. After expiry, the input must be produced or byte-validly promoted
-again, bound to the replacement artifact ID, digest and expiry, and selected by
-a new image build. Editing the timestamp or reusing an unverified replacement
-does not reopen the gate.
+The promoted archive expired on 16 December 2026. Regeneration run
+[49726146922](https://github.com/ThirdKeyAI/symbi-os/actions/runs/49726146922)
+reproduced the same manifest, all 12 binary package hashes and both source RPMs.
+Its selected archive is `16967080062`; the hosted signature controls, unchanged
+installed inventory and cleanup checks passed with no OOM or OOM kill. The
+[compact result](../../docs/security/reports/P0-03-media-refresh/49726146922/summary.json)
+records the new producer and archive bindings. No package version changed.
+
+The archive is now copied byte-for-byte into the
+[retained build-input storage](../retained-build-inputs.md). Assembly checks the
+saved successful producer observation against the lock, then verifies the exact
+size and SHA-256 of the retained download. The observation records the artifact
+at retention time; it does not claim that the Actions copy is still available.
+Native installation still verifies package signatures and isolated keyrings.
+The new selection clears the image commit binding until a new image is built;
+the old tested image is not silently relabelled as using this producer.
 
 The lock records those exact candidate identities beside the retained 26
 November cve.bz MPlayer and mpv product-name responses. Those responses are
