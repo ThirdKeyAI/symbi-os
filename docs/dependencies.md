@@ -309,8 +309,12 @@ hashes and a static reverse-dependency map are in
 [the retained report](security/reports/P0-03-cve-bz/2026-11-26/README.md).
 No private source or project inventory was sent. Cargo.lock covers more than
 the shipped feature set, so match counts are not confirmed exploit counts.
-The actual runtime, image, source and tool pins are unchanged. A fix must be
-reviewed upstream first and the OS must rebuild/requalify the resulting pin.
+That lookup did not change the then-selected pins. The 26 December runtime
+refresh selects upstream `3ea446e`; its exact lockfile lookup found 26 advisory
+matches across 17 of 1,128 packages, including 13 maintenance-only packages.
+See the [current compact assessment](security/reports/P0-03-runtime-refresh/README.md).
+Feature/reachability review and release qualification remain open. A fix must
+land upstream first and the OS must rebuild/requalify the resulting pin.
 
 ## Portal build closure review
 

@@ -35,3 +35,20 @@ with separately explained maintenance notices. This is not a fresh dependency
 audit. OQ-05 remains open for exact-build dependency/cve.bz evidence and the
 separately pinned Cedar CLI used for OS schema fixtures. No release claim follows
 from selecting this revision or from passing workspace tests.
+
+## Current lockfile advisory lookup
+
+The owner-selected cve.bz API checked this exact public Cargo.lock on
+26 December 2026. It processed all 1,128 packages with none skipped and returned
+26 advisory matches across 17 packages. Thirteen packages have maintenance-only
+notices; Arrow data 57.3.0, heapless 0.8.0, lru 0.12.5 and rustix 1.0.8 have
+security advisories. The API suggests 57.3.2, 0.9.4, 0.18.2 and 1.1.6 respectively;
+these are advisory suggestions, not compatibility-tested upgrades.
+
+[The compact record](advisory-summary.json) retains request/response hashes,
+source identity, counts and advisory IDs. The earlier November assessment is
+historical evidence for a different lockfile. Neither result establishes which
+features ship or whether an affected path is reachable. No ignore entry, audit
+exemption or qualification approval follows from this lookup. OQ-05 remains open;
+runtime fixes must land upstream before another pinned OS build. The desktop
+preview remains explicitly experimental, with no security qualification claim.
