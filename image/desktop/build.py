@@ -201,6 +201,7 @@ def main():
                              (root/'image/desktop/verify.py','verify.py'),
                              (root/'image/fonts/verify.py','font_verify.py'),
                              (root/'image/desktop/portal.py','portal.py'),
+                             (root/'image/default_apps/terminal_probe.py','terminal_probe.py'),
                              (root/'image/hyprland/guest_inventory.py','guest_inventory.py'),
                              (root/'image/hyprland/tests/qualify_session_defaults.py','qualify_session_defaults.py')]:
             shutil.copyfile(source,qualification/name); (qualification/name).chmod(0o644)
@@ -245,6 +246,12 @@ def main():
             result = guest(name+'-version', '/usr/bin/'+name, ['--version'])
             record['checks'].append({'name': name+'-version', 'exit_code': result.returncode,
                                     'passed': result.returncode == 0 and result.stdout.strip() == expected})
+        for name in ('yazi', 'glum'):
+            result = guest(name+'-terminal-smoke', '/usr/bin/python3', ['/qualification/terminal_probe.py', name])
+            terminal = unique_json(result.stdout) if result.returncode == 0 else {}
+            record['checks'].append({'name': name+'-terminal-smoke', 'exit_code': result.returncode,
+                                    'passed': result.returncode == 0 and terminal.get('passed') is True})
+            record.setdefault('terminal_smoke', {})[name] = terminal
         for name in ('trivalent', 'swaylock'):
             result = guest(name+'-version', '/usr/bin/'+name, ['--version'])
             record['checks'].append({'name': name+'-version', 'exit_code': result.returncode,
