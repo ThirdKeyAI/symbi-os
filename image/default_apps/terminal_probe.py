@@ -9,6 +9,7 @@ import re
 import select
 import signal
 import struct
+import subprocess
 import sys
 import termios
 import time
@@ -63,6 +64,8 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ("yazi", "glum") or Path.cwd() != Path("/output"):
         raise SystemExit("Use the unprivileged installed-image terminal probe")
     name = sys.argv[1]
+    subprocess.run(["/usr/libexec/symbi-seed-config"], check=True, timeout=10,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     fixture = Path("/output/symbi-smoke.md")
     with fixture.open("x") as stream:
         stream.write("# Symbi desktop check\n\nLocal Markdown fixture.\n")

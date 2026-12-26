@@ -77,7 +77,9 @@ build. Governed agent reads and isolated-branch writes belong to P1-13. An agent
 write is presented as a diff and cannot merge or push without a separate human
 decision.
 
-Yazi ships with no downloaded theme or third-party Lua plugin. Its `ya pkg`
+Yazi starts with an image-owned Tokyo Night palette, seeded once without
+overwriting later user choices. It ships with no downloaded flavor or third-party
+Lua plugin. Its `ya pkg`
 network install and update route must be unavailable in the immutable OS build;
 reviewed extensions, if any, enter through the signed image recipe. File
 previews run under the user session with bounded resources and must not turn
