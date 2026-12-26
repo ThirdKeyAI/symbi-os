@@ -243,13 +243,13 @@ class ShortcutCompatibility(unittest.TestCase):
             "SUPER + TAB": 'workspace = "e+1"',
             "SUPER + SHIFT + TAB": 'workspace = "e-1"',
             "SUPER + CTRL + TAB": 'workspace = "previous"',
-            "SUPER + SHIFT + O": "hl.dsp.no_op()",
+            "SUPER + SHIFT + O": "symbi-desktop-commands.py notes",
         }
         for chord, handler in expected.items():
             with self.subTest(chord=chord):
                 self.assertIn(chord, self.by_chord)
                 self.assertIn(handler, self.by_chord[chord])
-        for chord in ("SUPER + ALT + Return", "SUPER + SHIFT + K",
+        for chord in ("SUPER + SHIFT + K",
                       "SUPER + CTRL + V", "Print", "ALT + Print"):
             with self.subTest(reserved=chord):
                 self.assertIn("hl.dsp.no_op()", self.by_chord[chord])

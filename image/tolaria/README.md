@@ -72,9 +72,11 @@ checks pass. Real GUI/vault behavior still requires a booted desktop.
 6. Boot each variant and exercise Walker, Super+Shift+O, vault edit/commit and the
    negative routes listed above. Only then change `selected` and `os_qualified`.
 
-Both new hosted workflows run on `main` or manual dispatch. Ordinary branch pushes
-therefore do not create additional heavy jobs. Neither workflow has signing,
-registry-write or release permission.
+Both compiler workflows require manual dispatch. Ordinary pushes create no
+additional heavy jobs. Compiler jobs have no signing, registry-write or release
+permission. The terminal workflow's separate intake-attestation mode can obtain
+an ephemeral GitHub identity; it executes no application code and never receives
+the protected OS signing key.
 
 ## Licence
 

@@ -21,6 +21,25 @@ disabled payload staging path or replace its provenance requirement. The
 Glum source-built candidate is separate from the historical official binary
 candidate below; its binary hash cannot be substituted into that release lock.
 
+The prepared `attest_candidates=true` mode uses a separate clean job with an
+ephemeral GitHub identity. It downloads only a fixed, reviewed build selection,
+checks the successful producer, exact archive and manifest, and uses the pinned
+publisher-authenticated Cosign to attest that intake. It never executes the
+applications or receives an OS release key. The retained Sigstore bundle must
+verify offline against its TUF-authenticated trust root, exact workflow/ref/SHA,
+subject digest and source bindings. Wrong subject, identity and commit are
+required negative controls. This is an intake attestation, not a claim that the
+original compilation meets a SLSA assurance level.
+
+`source_payload.py` is the new source-built layout. It preserves the fifteen-file
+allowlist, source-backed licences and exclusion of `ya`; Glum's binary and
+generated assets come from its source build. The packaged Tootles entry runs
+demo content with private disposable configuration; it cannot select real
+accounts. The historical release-backed `payload.py` below remains disabled.
+The new consumer also remains unusable until reviewed build/provenance locks
+and durable artifacts exist and real signature verification passes. Neither
+local schema tests nor a self-reported `verified` field selects a payload.
+
 `desktop-source-intake.yml` passively downloads and inventories these archives
 beside the existing Tolaria intake. It does not extract, execute, compile or
 install candidate code. The combined workflow replaces the former Tolaria-only

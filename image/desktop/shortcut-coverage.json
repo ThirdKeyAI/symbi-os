@@ -8,9 +8,9 @@
   },
   "overlay": {
     "path": "image/overlay/usr/share/symbiont/defaults/hypr/bindings.lua",
-    "sha256": "354840a238dd614b50d15a9193645bc83cf295dc84cbb5cfa42a1fc3aa21d09f",
+    "sha256": "6b93a8554471404affea352850a620251724a6517ba3ecd50ccc1fc49a6b72cb",
     "binding_count": 70,
-    "bindings_sha256": "9cc2fbf48dfdd1f52c0e23c454acea47a77a28cfe731b3f79a342e3a2534200a"
+    "bindings_sha256": "789cb68a7a19309c8c3a85c7f697c931ee453c692463d7892f13bd682cb094d0"
   },
   "status_meanings": {
     "implemented": "A non-no-op handler is present in the shipped source overlay; runtime behavior is untested",
@@ -18,8 +18,8 @@
     "blocked": "No binding for the recorded chord is present in the shipped source overlay"
   },
   "status_counts": {
-    "implemented": 59,
-    "reserved": 11,
+    "implemented": 63,
+    "reserved": 7,
     "blocked": 120
   },
   "reference_multi_bindings": [
@@ -219,18 +219,18 @@
     {"reference_index":165,"reference_sha256":"a2e2142e4cdfedc8ad4e8517499f543baeb1a42ba639c672dcaaf41c26f89ddb","reference_chord":"SUPER + CTRL + ALT + Z","reference_intent":"Reset zoom","status":"blocked","shipped":null},
     {"reference_index":166,"reference_sha256":"40a079e963129c4deed576ddb1862e91c816b6d0aa50d01e9ef2236cc349ae06","reference_chord":"SUPER + CTRL + L","reference_intent":"Lock system","status":"reserved","shipped":{"chord":"SUPER + CTRL + L","handler":"hl.dsp.no_op()","description":"Lock screen (reserved)","options":{}}},
     {"reference_index":167,"reference_sha256":"1d083a1eee670d4493be42ef4066be4641094640791a5ea74a9118e38a1b3b82","reference_chord":"SUPER + RETURN","reference_intent":"Terminal","status":"implemented","shipped":{"chord":"SUPER + Return","handler":"hl.dsp.exec_cmd(\"/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py terminal\")","description":"Terminal (Kitty; Foot if absent)","options":{}}},
-    {"reference_index":168,"reference_sha256":"48a0f9717581bace4376c19c8d8aba580b4db9ae2e768a594f1d99ca47b6f81e","reference_chord":"SUPER + ALT + RETURN","reference_intent":"Tmux","status":"reserved","shipped":{"chord":"SUPER + ALT + Return","handler":"hl.dsp.no_op()","description":"Tmux terminal (reserved)","options":{}}},
+    {"reference_index": 168, "reference_sha256": "48a0f9717581bace4376c19c8d8aba580b4db9ae2e768a594f1d99ca47b6f81e", "reference_chord": "SUPER + ALT + RETURN", "reference_intent": "Tmux", "status": "implemented", "shipped": {"chord": "SUPER + ALT + Return", "handler": "hl.dsp.exec_cmd(\"/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py tmux\")", "description": "Tmux terminal", "options": {}}},
     {"reference_index":169,"reference_sha256":"9ff3520a252b2655473c39c049cff05448a309f795bc435fa529e5050219d398","reference_chord":"SUPER + SHIFT + RETURN","reference_intent":"Browser","status":"reserved","shipped":{"chord":"SUPER + SHIFT + Return","handler":"hl.dsp.no_op()","description":"Browser (reserved)","options":{}}},
-    {"reference_index":170,"reference_sha256":"314be04475c002bb7e09be525d5f14520712fdd47711384954fa5a770adfe404","reference_chord":"SUPER + SHIFT + F","reference_intent":"File manager","status":"reserved","shipped":{"chord":"SUPER + SHIFT + F","handler":"hl.dsp.no_op()","description":"File manager (reserved)","options":{}}},
+    {"reference_index": 170, "reference_sha256": "314be04475c002bb7e09be525d5f14520712fdd47711384954fa5a770adfe404", "reference_chord": "SUPER + SHIFT + F", "reference_intent": "File manager", "status": "implemented", "shipped": {"chord": "SUPER + SHIFT + F", "handler": "hl.dsp.exec_cmd(\"/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py files\")", "description": "File manager (Yazi)", "options": {}}},
     {"reference_index":171,"reference_sha256":"c1823c65f584db91d622035af0b3e8cd6aed7bd3fc5586a16589916137f17879","reference_chord":"SUPER + SHIFT + ALT + F","reference_intent":"File manager (cwd)","status":"blocked","shipped":null},
     {"reference_index":172,"reference_sha256":"a6d7e7e36edb394be37c759292f023aae13e315894ac342bb19c39f0e62dd6bd","reference_chord":"SUPER + SHIFT + B","reference_intent":"Browser","status":"reserved","shipped":{"chord":"SUPER + SHIFT + B","handler":"hl.dsp.no_op()","description":"Browser (reserved alternate)","options":{}}},
     {"reference_index":173,"reference_sha256":"a9992c6b142680b0fc3b660c37a37ddb1433327c666ff0fd5c657a29d32fd52a","reference_chord":"SUPER + SHIFT + ALT + B","reference_intent":"Browser (private)","status":"blocked","shipped":null},
     {"reference_index":174,"reference_sha256":"73b3ee76701cde976662edf4417afc8f8cc88f3bef4a82b486117bac8d5d8e54","reference_chord":"SUPER + SHIFT + M","reference_intent":"Music","status":"blocked","shipped":null},
     {"reference_index":175,"reference_sha256":"bf69fe46dcd20952d846abd308ebc93ef7f61bb7a2bb7bfe09d1fb96e26b4c04","reference_chord":"SUPER + SHIFT + ALT + M","reference_intent":"Music TUI","status":"blocked","shipped":null},
-    {"reference_index":176,"reference_sha256":"e5340c6f0827b19c2dc00743c2fa7850162f1577c142c03430c6238ff55e4545","reference_chord":"SUPER + SHIFT + N","reference_intent":"Editor","status":"reserved","shipped":{"chord":"SUPER + SHIFT + N","handler":"hl.dsp.no_op()","description":"Editor (reserved)","options":{}}},
+    {"reference_index": 176, "reference_sha256": "e5340c6f0827b19c2dc00743c2fa7850162f1577c142c03430c6238ff55e4545", "reference_chord": "SUPER + SHIFT + N", "reference_intent": "Editor", "status": "implemented", "shipped": {"chord": "SUPER + SHIFT + N", "handler": "hl.dsp.exec_cmd(\"/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py editor\")", "description": "Editor (Neovim)", "options": {}}},
     {"reference_index":177,"reference_sha256":"4ed2c8e492a89b96da67d8e3561e72271597d26aaae16e864e442ca2409e11bc","reference_chord":"SUPER + SHIFT + D","reference_intent":"Docker","status":"blocked","shipped":null},
     {"reference_index":178,"reference_sha256":"05bd44893e95d5ef76d95ea27284068fb5a1149b131281abfb631dd39b86bb3d","reference_chord":"SUPER + SHIFT + G","reference_intent":"Signal","status":"blocked","shipped":null},
-    {"reference_index":179,"reference_sha256":"699fe74c12e9ad3dd5ba98dadd0b221832a8d057484c80e1ffdfd739c0d9d108","reference_chord":"SUPER + SHIFT + O","reference_intent":"Obsidian","status":"reserved","shipped":{"chord":"SUPER + SHIFT + O","handler":"hl.dsp.no_op()","description":"Tolaria second brain (reserved until qualified build)","options":{}}},
+    {"reference_index": 179, "reference_sha256": "699fe74c12e9ad3dd5ba98dadd0b221832a8d057484c80e1ffdfd739c0d9d108", "reference_chord": "SUPER + SHIFT + O", "reference_intent": "Obsidian", "status": "implemented", "shipped": {"chord": "SUPER + SHIFT + O", "handler": "hl.dsp.exec_cmd(\"/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py notes\")", "description": "Notes (Tolaria)", "options": {}}},
     {"reference_index":180,"reference_sha256":"f11d930faa3d585aaea48c80ffd24bfcbed264bf2736d62e4398883283aaf4e6","reference_chord":"SUPER + SHIFT + W","reference_intent":"Typora","status":"blocked","shipped":null},
     {"reference_index":181,"reference_sha256":"d5e075833139e62edafd6356ca2f793600fe274a1ebe86fdb1cb2522af0a1ce2","reference_chord":"SUPER + SHIFT + A","reference_intent":"ChatGPT","status":"blocked","shipped":null},
     {"reference_index":182,"reference_sha256":"ca8cb5bb2e090fb9b57cafb3da5005f257d7cf8f2092e349a42e6de12ae4794e","reference_chord":"SUPER + SHIFT + ALT + A","reference_intent":"Grok","status":"blocked","shipped":null},

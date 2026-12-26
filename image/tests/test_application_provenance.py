@@ -1,0 +1,103 @@
+"""Retained application inputs must be authenticated before extraction."""
+import base64
+import copy
+import json
+import hashlib
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from image.default_apps.provenance import (
+    inspect_zip, predicate, require_statement, verification_command, verify,
+)
+
+
+class ApplicationProvenance(unittest.TestCase):
+    def selection(self):
+        return {
+            "run_id": 123, "source_commit": "1" * 40,
+            "workflow": ".github/workflows/desktop-source-intake.yml",
+            "artifact": {"id": 456, "name": "default-app-source-build-candidates",
+                         "bytes": 100, "sha256": "2" * 64},
+            "manifest_sha256": "3" * 64,
+            "input_hashes": {"image/default_apps/source-inputs.json": "4" * 64},
+        }
+
+    def bundle(self, selected):
+        statement = {"_type": "https://in-toto.io/Statement/v1",
+                     "subject": [{"name": "applications.zip", "digest": {"sha256": "2" * 64}}],
+                     "predicateType": "https://slsa.dev/provenance/v1",
+                     "predicate": predicate(selected, "5" * 40, 789)}
+        return {"dsseEnvelope": {"payloadType": "application/vnd.in-toto+json",
+                "payload": base64.b64encode(json.dumps(statement).encode()).decode()}}, statement
+
+    def test_provenance_binds_producer_inputs_manifest_and_signer(self):
+        selected = self.selection()
+        bundle, statement = self.bundle(selected)
+        require_statement(bundle, selected, "5" * 40, 789)
+        for change in ("subject", "producer", "manifest", "input", "signer"):
+            bad = copy.deepcopy(statement)
+            if change == "subject":
+                bad["subject"][0]["digest"]["sha256"] = "0" * 64
+            else:
+                p = bad["predicate"]
+                if change == "producer": p["buildDefinition"]["externalParameters"]["source_commit"] = "0" * 40
+                if change == "manifest": p["buildDefinition"]["externalParameters"]["manifest_sha256"] = "0" * 64
+                if change == "input": p["buildDefinition"]["externalParameters"]["input_hashes"] = {}
+                if change == "signer": p["runDetails"]["builder"]["id"] += "wrong"
+            modified = copy.deepcopy(bundle)
+            modified["dsseEnvelope"]["payload"] = base64.b64encode(json.dumps(bad).encode()).decode()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                require_statement(modified, selected, "5" * 40, 789)
+
+    def test_verifier_requires_exact_identity_sha_and_transparency(self):
+        command = verification_command(Path("/cosign"), Path("/bundle.json"),
+            Path("/trusted-root.json"), "2" * 64, "refs/heads/card/P0-03-desktop-refresh", "5" * 40)
+        self.assertIn("verify-blob-attestation", command)
+        self.assertIn("--certificate-github-workflow-sha", command)
+        self.assertIn("--trusted-root", command)
+        self.assertIn("--check-claims=true", command)
+        self.assertNotIn("--certificate-identity-regexp", command)
+        self.assertFalse(any("insecure" in item or "ignore" in item for item in command))
+
+    def test_archive_rejects_paths_links_duplicates_and_unbounded_members(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "candidate.zip"
+            for bad in ("../escape", "/absolute", "a/../escape", "a\\escape"):
+                with zipfile.ZipFile(path, "w") as z: z.writestr(bad, b"x")
+                with self.subTest(path=bad), self.assertRaises(ValueError): inspect_zip(path)
+            link = zipfile.ZipInfo("link")
+            link.create_system = 3
+            link.external_attr = 0o120777 << 16
+            with zipfile.ZipFile(path, "w") as z: z.writestr(link, "target")
+            with self.assertRaises(ValueError): inspect_zip(path)
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("manifest.json", b"{}")
+                z.writestr("app/bin", b"ELF")
+            self.assertEqual(inspect_zip(path), {"manifest.json", "app/bin"})
+
+    def test_signature_failure_stops_before_archive_inspection(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            def fixture(name):
+                raw = (name + " fixture").encode(); path = root / name; path.write_bytes(raw)
+                return path, {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+            archive, archive_pin = fixture("archive")
+            bundle, bundle_pin = fixture("bundle")
+            trusted, trusted_pin = fixture("trusted")
+            tool, tool_pin = fixture("tool")
+            selected = self.selection(); selected["artifact"] = archive_pin
+            signer = {"bundle": bundle_pin, "trusted_root": trusted_pin,
+                      "ref": "refs/heads/card/P0-03-desktop-refresh", "source_commit": "5" * 40, "run_id": 789}
+            with patch("image.default_apps.provenance.subprocess.run", side_effect=subprocess.CalledProcessError(1, "cosign")), \
+                 patch("image.default_apps.provenance.inspect_zip") as inspect:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    verify(archive, bundle, trusted, selected, signer, tool, tool_pin, root / "verify.log")
+                inspect.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

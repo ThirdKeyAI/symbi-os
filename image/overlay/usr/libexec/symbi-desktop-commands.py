@@ -11,7 +11,15 @@ from typing import Callable, Sequence
 
 WALKER_COMMAND = ("/usr/bin/walker",)
 TERMINAL_CANDIDATES = ("/usr/bin/kitty", "/usr/bin/foot")
-MAIN_ACTIONS = ("Applications", "Terminal", "Keybindings", "System")
+APP_ACTIONS = {
+    "Files (Yazi)": ("files", "/usr/bin/yazi"),
+    "Notes (Tolaria)": ("notes", "/usr/bin/tolaria"),
+    "Markdown (Glum)": ("markdown", "/usr/bin/glum"),
+    "Social (Tootles preview)": ("social", "/usr/bin/tootles"),
+    "Editor": ("editor", "/usr/bin/nvim"),
+    "Tmux": ("tmux", "/usr/bin/tmux"),
+}
+MAIN_ACTIONS = ("Applications", "Terminal", *APP_ACTIONS, "Keybindings", "System")
 SYSTEM_COMMANDS = {
     "Suspend": ("/usr/bin/systemctl", "suspend"),
     "Restart": ("/usr/bin/systemctl", "reboot"),
@@ -21,6 +29,10 @@ HELP_ROWS = (
     ("SUPER + SPACE", "Application launcher"),
     ("SUPER + ALT + SPACE", "Main desktop menu"),
     ("SUPER + Return", "Terminal (Kitty; Foot if absent)"),
+    ("SUPER + ALT + Return", "Tmux terminal"),
+    ("SUPER + SHIFT + F", "File manager (Yazi)"),
+    ("SUPER + SHIFT + N", "Editor (Neovim)"),
+    ("SUPER + SHIFT + O", "Notes (Tolaria)"),
     ("SUPER + Escape", "System menu"),
     ("SUPER + K", "Keybinding help"),
     ("SUPER + W", "Close window"),
@@ -68,8 +80,20 @@ def resolve(
 ) -> tuple[str, ...] | None:
     if action == "terminal":
         return terminal_command(executable)
+    for _, (app_action, binary) in APP_ACTIONS.items():
+        if action == app_action:
+            if not executable(binary):
+                raise RuntimeError("the selected application is not installed")
+            if action == "notes":
+                return (binary,)
+            extra = ("new-session", "-A", "-s", "main") if action == "tmux" else ()
+            return (*terminal_command(executable), "-e", binary, *extra)
     if action == "menu":
-        choice = chooser("Menu", MAIN_ACTIONS)
+        available = tuple(label for label in MAIN_ACTIONS
+                          if label not in APP_ACTIONS or executable(APP_ACTIONS[label][1]))
+        choice = chooser("Menu", available)
+        if choice in APP_ACTIONS and choice in available:
+            return resolve(APP_ACTIONS[choice][0], chooser, executable)
         if choice == "Applications":
             return WALKER_COMMAND
         if choice == "Terminal":
@@ -90,8 +114,9 @@ def resolve(
 
 def main(arguments: Sequence[str] | None = None) -> int:
     arguments = tuple(sys.argv[1:] if arguments is None else arguments)
-    if len(arguments) != 1 or arguments[0] not in {"terminal", "menu", "system", "keybindings"}:
-        print("usage: symbi-desktop-commands.py terminal|menu|system|keybindings", file=sys.stderr)
+    allowed = {"terminal", "menu", "system", "keybindings"} | {row[0] for row in APP_ACTIONS.values()}
+    if len(arguments) != 1 or arguments[0] not in allowed:
+        print("usage: symbi-desktop-commands.py " + "|".join(sorted(allowed)), file=sys.stderr)
         return 2
     try:
         command = resolve(arguments[0])

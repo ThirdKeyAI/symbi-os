@@ -67,7 +67,7 @@ class DesktopCommandTests(unittest.TestCase):
     def test_active_shortcuts_keep_reference_chords_and_help_meanings(self):
         result = validate()
         self.assertEqual(result["status_counts"], {
-            "implemented": 59, "reserved": 11, "blocked": 120,
+            "implemented": 63, "reserved": 7, "blocked": 120,
         })
         helper = "/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py"
         expected = {
@@ -75,6 +75,10 @@ class DesktopCommandTests(unittest.TestCase):
             "SUPER + Return": helper + " terminal",
             "SUPER + Escape": helper + " system",
             "SUPER + K": helper + " keybindings",
+            "SUPER + ALT + Return": helper + " tmux",
+            "SUPER + SHIFT + F": helper + " files",
+            "SUPER + SHIFT + N": helper + " editor",
+            "SUPER + SHIFT + O": helper + " notes",
         }
         for chord, command in expected.items():
             with self.subTest(chord=chord):
@@ -90,10 +94,24 @@ class DesktopCommandTests(unittest.TestCase):
                 self.assertEqual(by_chord[chord]["status"], "implemented")
 
     def test_unavailable_application_shortcuts_remain_reserved(self):
-        for chord in ("SUPER + ALT + Return", "SUPER + SHIFT + F", "SUPER + SHIFT + O"):
+        for chord in ("Print", "SUPER + SHIFT + B", "SUPER + CTRL + L"):
             with self.subTest(chord=chord):
                 self.assertIn("hl.dsp.no_op()", self.binding_lines[chord])
-        self.assertNotRegex(COMMANDS.read_text().casefold(), r"\b(?:tolaria|yazi|glum|tootles)\b")
+
+    def test_requested_apps_use_fixed_argv_and_missing_apps_are_hidden(self):
+        present = {"/usr/bin/kitty", "/usr/bin/yazi", "/usr/bin/tolaria", "/usr/bin/tmux"}
+        self.assertEqual(desktop_commands.resolve("files", executable=present.__contains__),
+                         ("/usr/bin/kitty", "-e", "/usr/bin/yazi"))
+        self.assertEqual(desktop_commands.resolve("notes", executable=present.__contains__),
+                         ("/usr/bin/tolaria",))
+        self.assertEqual(desktop_commands.resolve("tmux", executable=present.__contains__),
+                         ("/usr/bin/kitty", "-e", "/usr/bin/tmux", "new-session", "-A", "-s", "main"))
+        with self.assertRaises(RuntimeError):
+            desktop_commands.resolve("social", executable=present.__contains__)
+        seen = []
+        self.assertIsNone(desktop_commands.resolve("menu", lambda _, choices: seen.extend(choices), present.__contains__))
+        self.assertIn("Notes (Tolaria)", seen)
+        self.assertNotIn("Social (Tootles preview)", seen)
 
     def test_waybar_and_fallback_terminal_keep_the_static_defaults(self):
         waybar = json.loads((DEFAULTS / "waybar/config.jsonc").read_text())
