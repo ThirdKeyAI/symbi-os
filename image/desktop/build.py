@@ -245,6 +245,10 @@ def main():
             result = guest(name+'-version', '/usr/bin/'+name, ['--version'])
             record['checks'].append({'name': name+'-version', 'exit_code': result.returncode,
                                     'passed': result.returncode == 0 and result.stdout.strip() == expected})
+        for name in ('trivalent', 'swaylock'):
+            result = guest(name+'-version', '/usr/bin/'+name, ['--version'])
+            record['checks'].append({'name': name+'-version', 'exit_code': result.returncode,
+                                    'passed': result.returncode == 0 and bool(result.stdout.strip())})
         result = guest('yazi-package-helper-absent', '/usr/bin/python3',
                        ['-c', 'import os; raise SystemExit(int(os.path.lexists("/usr/bin/ya")))'])
         record['checks'].append({'name': 'yazi-package-helper-absent', 'exit_code': result.returncode,

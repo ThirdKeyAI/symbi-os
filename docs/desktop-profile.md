@@ -102,8 +102,8 @@ paths and shell contents are omitted. It is reference data, not a configuration
 loader or a claim that these actions work in Symbi OS.
 
 The static [coverage ledger](../image/desktop/shortcut-coverage.json) accounts
-for every reference entry against the current source overlay: 63 have a
-non-no-op handler, 7 keep their chord as an explicit no-op reservation, and
+for every reference entry against the current source overlay: 66 have a
+non-no-op handler, 4 keep their chord as an explicit no-op reservation, and
 120 remain blocked because the overlay has no corresponding binding. Here,
 `implemented` means only that source code contains a reviewed handler. The
 validator makes no claim about compositor parsing, installed commands, desktop
@@ -272,8 +272,8 @@ qualification remain open, with every corresponding qualification flag false.
 ## First implementation tranche
 
 The image defaults now include a shared, reviewable Lua binding file with 70
-named chords. It implements 63 compositor, application, menu, ten-workspace and media bindings
-and keeps 7 unavailable application chords reserved with `no_op`. The existing
+named chords. It implements 66 compositor, application, menu, ten-workspace and media bindings
+and keeps 4 unavailable application chords reserved with `no_op`. The existing
 Super+Space launcher and Super+Alt+Space main-menu meanings are preserved. This
 is the first working subset of the 190-entry reference; every omitted or
 reserved entry still needs explicit booted-session accounting.

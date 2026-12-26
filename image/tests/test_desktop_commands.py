@@ -68,7 +68,7 @@ class DesktopCommandTests(unittest.TestCase):
     def test_active_shortcuts_keep_reference_chords_and_help_meanings(self):
         result = validate()
         self.assertEqual(result["status_counts"], {
-            "implemented": 63, "reserved": 7, "blocked": 120,
+            "implemented": 66, "reserved": 4, "blocked": 120,
         })
         helper = "/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py"
         expected = {
@@ -80,6 +80,9 @@ class DesktopCommandTests(unittest.TestCase):
             "SUPER + SHIFT + F": helper + " files",
             "SUPER + SHIFT + N": helper + " editor",
             "SUPER + SHIFT + O": helper + " notes",
+            "SUPER + SHIFT + Return": helper + " browser",
+            "SUPER + SHIFT + B": helper + " browser",
+            "SUPER + CTRL + L": helper + " lock",
         }
         for chord, command in expected.items():
             with self.subTest(chord=chord):
@@ -95,9 +98,15 @@ class DesktopCommandTests(unittest.TestCase):
                 self.assertEqual(by_chord[chord]["status"], "implemented")
 
     def test_unavailable_application_shortcuts_remain_reserved(self):
-        for chord in ("Print", "SUPER + SHIFT + B", "SUPER + CTRL + L"):
+        for chord in ("Print", "ALT + Print", "SUPER + CTRL + V", "SUPER + SHIFT + K"):
             with self.subTest(chord=chord):
                 self.assertIn("hl.dsp.no_op()", self.binding_lines[chord])
+
+    def test_existing_browser_and_lock_use_stock_safe_options(self):
+        self.assertEqual(desktop_commands.resolve("browser", executable=lambda _: True),
+                         ("/usr/bin/trivalent", "--new-window", "about:blank"))
+        self.assertEqual(desktop_commands.resolve("lock", executable=lambda _: True),
+                         ("/usr/bin/swaylock", "--color", "1a1b26"))
 
     def test_requested_apps_use_fixed_argv_and_missing_apps_are_hidden(self):
         present = {"/usr/bin/kitty", "/usr/bin/yazi", "/usr/bin/tolaria", "/usr/bin/tmux"}

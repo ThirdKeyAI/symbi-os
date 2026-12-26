@@ -12,12 +12,14 @@ from typing import Callable, Sequence
 WALKER_COMMAND = ("/usr/bin/walker",)
 TERMINAL_CANDIDATES = ("/usr/bin/kitty", "/usr/bin/foot")
 APP_ACTIONS = {
+    "Browser": ("browser", "/usr/bin/trivalent"),
     "Files (Yazi)": ("files", "/usr/bin/yazi"),
     "Notes (Tolaria)": ("notes", "/usr/bin/tolaria"),
     "Markdown (Glum)": ("markdown", "/usr/bin/glum"),
     "Social (Tootles preview)": ("social", "/usr/bin/tootles"),
     "Editor": ("editor", "/usr/bin/nvim"),
     "Tmux": ("tmux", "/usr/bin/tmux"),
+    "Lock screen": ("lock", "/usr/bin/swaylock"),
 }
 MAIN_ACTIONS = ("Applications", "Terminal", *APP_ACTIONS, "Keybindings", "System")
 SYSTEM_COMMANDS = {
@@ -33,6 +35,9 @@ HELP_ROWS = (
     ("SUPER + SHIFT + F", "File manager (Yazi)"),
     ("SUPER + SHIFT + N", "Editor (Neovim)"),
     ("SUPER + SHIFT + O", "Notes (Tolaria)"),
+    ("SUPER + SHIFT + Return", "Browser (Trivalent)"),
+    ("SUPER + SHIFT + B", "Browser (Trivalent)"),
+    ("SUPER + CTRL + L", "Lock screen (swaylock)"),
     ("SUPER + Escape", "System menu"),
     ("SUPER + K", "Keybinding help"),
     ("SUPER + W", "Close window"),
@@ -86,6 +91,10 @@ def resolve(
                 raise RuntimeError("the selected application is not installed")
             if action == "notes":
                 return (binary,)
+            if action == "browser":
+                return (binary, "--new-window", "about:blank")
+            if action == "lock":
+                return (binary, "--color", "1a1b26")
             extra = ("new-session", "-A", "-s", "main") if action == "tmux" else ()
             return (*terminal_command(executable), "-e", binary, *extra)
     if action == "menu":
