@@ -130,6 +130,15 @@ class DesktopCommandTests(unittest.TestCase):
             execute.assert_called_once_with("/usr/bin/kitty", ["/usr/bin/kitty", "-e", "/usr/bin/glum",
                                                               "--", "--generate-man; literal note.md"])
 
+    def test_markdown_menu_without_a_file_opens_the_installed_guide(self):
+        guide = "/usr/share/doc/symbi-os/desktop.md"
+        for action in ("markdown", "menu"):
+            with self.subTest(action=action), \
+                 patch.object(desktop_commands, "resolve", return_value=("/usr/bin/kitty", "-e", "/usr/bin/glum")), \
+                 patch.object(desktop_commands.os, "execv") as execute:
+                self.assertEqual(desktop_commands.main([action]), 0)
+                self.assertEqual(execute.call_args.args[1][-2:], ["--", guide])
+
     def test_waybar_and_fallback_terminal_keep_the_static_defaults(self):
         waybar = json.loads((DEFAULTS / "waybar/config.jsonc").read_text())
         menu = waybar["custom/menu"]

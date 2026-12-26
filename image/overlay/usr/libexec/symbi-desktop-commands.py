@@ -134,6 +134,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         command = resolve(arguments[0])
         if command is not None:
+            if command[-1] == "/usr/bin/glum" and document is None:
+                document = "/usr/share/doc/symbi-os/desktop.md"
             if document is not None:
                 command = (*command, "--", document)
             os.execv(command[0], list(command))
