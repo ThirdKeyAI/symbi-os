@@ -60,6 +60,47 @@ class RuntimeInputs(unittest.TestCase):
                 self.assertEqual((args['destination']/name).read_bytes(), raw)
                 self.assertEqual((args['destination']/name).stat().st_mode & 0o777, 0o755)
 
+    def unmodified_fixture(self, root):
+        args, members = self.fixture(root)
+        args['source_pin'].write_text(args['source_pin'].read_text()
+            + 'build_profile = "unmodified-upstream"\ncargo_lock_sha256 = "' + 'd'*64 + '"\n')
+        result = json.loads(args['build_result'].read_text())
+        result.update(schema=2, patch_applied=False, patch_sha256=None,
+                      workspace_passed=True, source_clean_after=True)
+        del result['baseline_passed'], result['patched_workspace_passed']
+        result['checks'] = [
+            {'phase': 'workspace', 'name': name, 'exit_code': 0,
+             'timeout': False, 'passed': True}
+            for name in ('build', 'test', 'clippy', 'fmt', 'fixture-python')]
+        args['build_result'].write_text(json.dumps(result)+'\n')
+        args['lock'].update(schema=2, patch_sha256=None,
+            source_pin_sha256=sha(args['source_pin'].read_bytes()),
+            build_result_sha256=sha(args['build_result'].read_bytes()))
+        return args, members
+
+    def test_unmodified_upstream_requires_one_complete_clean_workspace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, members = self.unmodified_fixture(Path(directory))
+            unpack_runtime(**args)
+            self.assertEqual((args['destination']/'symbi').read_bytes(), members[0][1])
+
+    def test_unmodified_upstream_rejects_patch_dirty_source_and_missing_checks(self):
+        for change in ('patch', 'dirty', 'failed', 'missing', 'duplicate', 'schema', 'lock'):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                args, _ = self.unmodified_fixture(Path(directory))
+                result = json.loads(args['build_result'].read_text())
+                if change == 'patch':result['patch_applied'] = True
+                elif change == 'dirty':result['source_clean_after'] = False
+                elif change == 'failed':result['workspace_passed'] = False
+                elif change == 'missing':result['checks'].pop()
+                elif change == 'duplicate':result['checks'][-1] = result['checks'][0]
+                elif change == 'schema':result['schema'] = 1
+                else:args['lock']['cargo_lock_sha256'] = 'e'*64
+                args['build_result'].write_text(json.dumps(result)+'\n')
+                args['lock']['build_result_sha256'] = sha(args['build_result'].read_bytes())
+                with self.assertRaises(ValueError):unpack_runtime(**args)
+                self.assertFalse(args['destination'].exists())
+
     def test_changed_source_evidence_or_incomplete_acceptance_refused(self):
         for change in ('source', 'result', 'build', 'tests', 'merge', 'binary', 'qualified'):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:

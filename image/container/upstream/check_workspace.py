@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the exact upstream baseline and fixture draft on hosted CI only."""
+"""Build and check one unmodified pinned upstream revision on hosted CI only."""
 import datetime
 import hashlib
 import json
@@ -13,11 +13,8 @@ import tomllib
 
 
 RUST = "1.100.0"
-PIN = "deddb9e997244d2289c217ad76b8fde0e9b0339b"
-PATCH = "a4545649b1c83f0a3402781f815ebc66ea2b507128d17f61e76c4febb5017bda"
-FILES = {"docs/gvisor-fixture-qualification.md", "scripts/container_fixture_profile.py",
-         "scripts/file_grant_backend.py", "scripts/test-git-source.py",
-         "scripts/test-source-broker.py", "scripts/test_container_fixture_profile.py"}
+PIN = "3ea446e95d061ed1f3fbedc590e51137cdeb0925"
+LOCK_SHA256 = "78fc341ef885c5a233f20dc9be86afe5076bd0ba5a5413cb1487d188b4722929"
 
 
 def require(condition, message):
@@ -59,8 +56,8 @@ def main():
         "memory.max": "8589934592", "memory.swap.max": "0",
         "cpu.max": "200000 100000", "pids.max": "256",
     }, "workspace resource limits changed")
-    record = {"schema": 1, "source_revision": PIN, "rust_version": RUST, "patch_sha256": PATCH, "checks": [],
-              "baseline_passed": False, "patched_workspace_passed": False,
+    record = {"schema": 2, "source_revision": PIN, "rust_version": RUST, "patch_sha256": None, "checks": [],
+              "patch_applied": False, "workspace_passed": False, "source_clean_after": False,
               "os_qualified": False, "source_commit": os.environ["GITHUB_SHA"],
               "scope": "Ubuntu hosted workspace and Python fixture checks; no Fedora, container or escape qualification"}
 
@@ -108,14 +105,17 @@ def main():
         return all(outcomes)
 
     try:
-        require(tomllib.loads(
-            (root / "upstream/symbiont.toml").read_text())["revision"] == PIN,
-            "upstream source pin changed")
+        pin = tomllib.loads((root / "upstream/symbiont.toml").read_text())
+        require(pin["revision"] == PIN
+                and pin.get("cargo_lock_sha256") == LOCK_SHA256
+                and pin.get("build_profile") == "unmodified-upstream",
+                "upstream source pin changed")
         require(git("rev-parse", "HEAD") == PIN
                 and not git("status", "--porcelain", "--untracked-files=all"),
                 "upstream source checkout is not the clean pinned commit")
         record["source_clean_before"] = True
         lock_hash = digest(source / "Cargo.lock")
+        require(lock_hash == LOCK_SHA256, "upstream dependency lock changed")
         record["cargo_lock_sha256"] = lock_hash
         record["started_at_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         record["host_memory_bytes"] = require_host_capacity(Path("/proc/meminfo").read_text())
@@ -125,36 +125,17 @@ def main():
         record["rustc"] = subprocess.check_output(["rustc", "+" + RUST, "--version", "--verbose"], text=True)
         record["protoc"] = subprocess.check_output(["protoc", "--version"], text=True).strip()
         save()
-        record["baseline_passed"] = workspace("baseline")
-        save()
+        focused = run("workspace", "fixture-python", [sys.executable, "scripts/test_container_fixture_profile.py", "-v"], 120)
+        gates = workspace("workspace")
         require(digest(source / "Cargo.lock") == lock_hash,
-                "baseline Cargo lock changed")
-        require(not git("status", "--porcelain", "--untracked-files=all"),
-                "baseline workspace changed")
-        if not record["baseline_passed"]:
-            raise RuntimeError("Unchanged baseline failed; fixture patch was not applied")
-        patch = root / "image/container/upstream/gvisor-fixtures.patch"
-        require(digest(patch) == PATCH, "fixture patch changed")
-        subprocess.run(["git", "apply", "--check", str(patch)], cwd=source, check=True)
-        subprocess.run(["git", "apply", "--index", str(patch)], cwd=source, check=True)
-        require(set(git("diff", "--cached", "--name-only").splitlines())
-                == FILES, "fixture patch changed an unexpected file")
-        require(not git("diff", "--name-only"),
-                "fixture patch left an unstaged source change")
-        record["patch_applied"] = True
-        save()
-        focused = run("fixture", "python", [sys.executable, "scripts/test_container_fixture_profile.py", "-v"], 120)
-        gates = workspace("fixture")
-        require(digest(source / "Cargo.lock") == lock_hash,
-                "patched Cargo lock changed")
+                "checked Cargo lock changed")
         require(git("rev-parse", "HEAD") == PIN
-                and not git("diff", "--name-only"),
-                "patched source base or worktree changed")
-        require(set(git("diff", "--cached", "--name-only").splitlines())
-                == FILES, "patched source file inventory changed")
-        record["patched_workspace_passed"] = focused and gates
-        if not record["patched_workspace_passed"]:
-            raise RuntimeError("Patched-source checks failed; no upstream commit is permitted")
+                and not git("status", "--porcelain", "--untracked-files=all"),
+                "checked source base or worktree changed")
+        record["source_clean_after"] = True
+        record["workspace_passed"] = focused and gates
+        if not record["workspace_passed"]:
+            raise RuntimeError("Pinned-source checks failed; no runtime artifact is accepted")
         record["binaries"] = {}
         for name in ("symbi", "symbi-sandbox-supervisor"):
             binary = root / ".cache/runtime-target/debug" / name

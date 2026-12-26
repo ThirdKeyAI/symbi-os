@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           repository: ThirdKeyAI/Symbiont
-          ref: deddb9e997244d2289c217ad76b8fde0e9b0339b
+          ref: 3ea446e95d061ed1f3fbedc590e51137cdeb0925
           path: .cache/runtime-source
           submodules: recursive
           persist-credentials: false
@@ -42,7 +42,7 @@ jobs:
           mkdir -p .cache/runtime-workspace-evidence
           dpkg-query -W protobuf-compiler libprotobuf-dev > .cache/runtime-workspace-evidence/host-build-packages.txt
           df -h / > .cache/runtime-workspace-evidence/host-disk.txt
-      - name: Check unchanged baseline, then the fixture draft, within hosted limits
+      - name: Check the unmodified pinned runtime once within hosted limits
         run: bash scripts/check-runtime-workspace.sh
       - name: Retain public workspace evidence including failures
         if: always()

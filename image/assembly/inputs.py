@@ -9,6 +9,8 @@ from image.toolchain.reuse import digest, exact_hash, unique_json
 BINARY_LIMITS = {'symbi': 550*1024**2, 'symbi-sandbox-supervisor': 32*1024**2}
 EXPECTED_CHECKS = {('baseline', name) for name in ('build', 'test', 'clippy', 'fmt')} | {
     ('fixture', name) for name in ('python', 'build', 'test', 'clippy', 'fmt')}
+UNMODIFIED_CHECKS = {('workspace', name) for name in
+                     ('build', 'test', 'clippy', 'fmt', 'fixture-python')}
 
 
 def require_runtime(lock, source_pin, build_result):
@@ -18,28 +20,46 @@ def require_runtime(lock, source_pin, build_result):
             raise ValueError('Runtime source pin or build evidence changed')
     source = tomllib.loads(source_pin.read_text())
     result = unique_json(build_result.read_bytes())
-    if (lock.get('schema') != 1 or lock.get('qualified') is not False
+    if (type(lock.get('schema')) is not int or lock['schema'] not in (1, 2)
+            or lock.get('qualified') is not False
             or lock.get('product_installation') is not False
             or type(lock.get('validation_run')) is not int or lock['validation_run'] <= 0
             or source.get('repository') != 'https://github.com/thirdkeyai/symbiont'
             or not exact_hash(source.get('revision'), 40) or source['revision'] != lock.get('source_revision')
             or not exact_hash(lock.get('validation_head'), 40)
             or not exact_hash(lock.get('validation_checked_merge'), 40)
-            or not isinstance(result, dict) or result.get('schema') != 1
+            or not isinstance(result, dict) or type(result.get('schema')) is not int
+            or result['schema'] != lock['schema']
             or result.get('os_qualified') is not False
-            or any(result.get(name) is not True for name in
-                   ('baseline_passed', 'patched_workspace_passed', 'source_clean_before', 'patch_applied'))
+            or result.get('source_clean_before') is not True
             or result.get('source_revision') != source['revision']
             or result.get('source_commit') != lock['validation_checked_merge']):
         raise ValueError('Runtime reuse requires the reviewed workspace acceptance and current source')
-    for field in ('patch_sha256', 'cargo_lock_sha256'):
+    if lock['schema'] == 1:
+        if (any(result.get(name) is not True for name in
+                ('baseline_passed', 'patched_workspace_passed', 'patch_applied'))
+                or not exact_hash(lock.get('patch_sha256'))
+                or result.get('patch_sha256') != lock['patch_sha256']):
+            raise ValueError('Legacy runtime requires its exact checked fixture patch')
+        expected_checks = EXPECTED_CHECKS
+    else:
+        if (lock.get('patch_sha256', False) is not None
+                or result.get('patch_sha256', False) is not None
+                or result.get('patch_applied') is not False
+                or result.get('workspace_passed') is not True
+                or result.get('source_clean_after') is not True
+                or source.get('build_profile') != 'unmodified-upstream'
+                or source.get('cargo_lock_sha256') != lock.get('cargo_lock_sha256')):
+            raise ValueError('Unmodified runtime requires a clean checked pinned source')
+        expected_checks = UNMODIFIED_CHECKS
+    for field in ('cargo_lock_sha256',):
         if not exact_hash(lock.get(field)) or result.get(field) != lock[field]:
             raise ValueError('Runtime source-build input changed: '+field)
     checks = result.get('checks')
-    if (not isinstance(checks, list) or len(checks) != len(EXPECTED_CHECKS)
+    if (not isinstance(checks, list) or len(checks) != len(expected_checks)
             or any(not isinstance(row, dict) or row.get('passed') is not True
                    or row.get('timeout') is not False or row.get('exit_code') != 0 for row in checks)
-            or {(row.get('phase'), row.get('name')) for row in checks} != EXPECTED_CHECKS):
+            or {(row.get('phase'), row.get('name')) for row in checks} != expected_checks):
         raise ValueError('Incomplete runtime workspace checks')
     binaries = lock.get('binaries')
     if (not isinstance(binaries, dict) or set(binaries) != set(BINARY_LIMITS)

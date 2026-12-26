@@ -8,13 +8,13 @@ not a claim that the build tools or future runtime have been audited.
 | --- | --- | --- |
 | Workspace Rust | 1.89.0 | Plan's MSRV; used for fmt, Clippy, tests, and docs |
 | Build-tool Rust | 1.95.0 | Separate reproducible compiler selection for installing checkers |
-| Cedar CLI | 4.5.2 | Matches Cedar in the selected runtime's Cargo.lock; schema fixture tests only |
+| Cedar CLI | 4.5.2 | Historical schema fixture checker; separate from the refreshed runtime's Cedar 4.15.0; release compatibility remains OQ-05 |
 | cargo-deny | 0.20.2 | Advisory, licence, version, and source checks |
 | cargo-vet | 0.10.3 | Enforces explicit audit requirements as crates enter the graph |
 | actions/checkout | 34e114876b0b11c390a56381ad16ebd13914f8d5 (v4.3.1) | Workspace checkout; credential persistence disabled |
-| Symbiont | deddb9e997244d2289c217ad76b8fde0e9b0339b (3.0.0) | Plan's revision resolved to full SHA; metadata only, not yet integrated |
+| Symbiont | 3ea446e95d061ed1f3fbedc590e51137cdeb0925 (3.0.2 plus unreleased fixes) | Unmodified upstream source and exact Cargo.lock; hosted development build pending; see runtime refresh review |
 
-Primary references: [pinned runtime lockfile](https://github.com/ThirdKeyAI/Symbiont/blob/deddb9e997244d2289c217ad76b8fde0e9b0339b/Cargo.lock),
+Primary references: [pinned runtime lockfile](https://github.com/ThirdKeyAI/Symbiont/blob/3ea446e95d061ed1f3fbedc590e51137cdeb0925/Cargo.lock),
 [Cedar schema grammar](https://docs.cedarpolicy.com/schema/human-readable-schema.html),
 [cargo-deny configuration](https://embarkstudios.github.io/cargo-deny/checks/cfg.html),
 [cargo-vet configuration](https://mozilla.github.io/cargo-vet/config.html), and
