@@ -131,9 +131,9 @@ The protected `symbi-os-release` environment, its required reviewer,
 self-review prevention, `v*` deployment policy and both expected secret names
 already exist. Secret values remain opaque and their match to the committed
 public key is unverified. Administrator bypass is currently enabled; disable it
-before release. The same audit found no repository ruleset and an unprotected
-`main`. Add the reviewed `main` and restricted `v*` rulesets described in
-`image/SIGNING.md`. The workflows independently require the tag to report as
+before release. Main and version-tag protection were configured and read back on
+26 December 2026; see `image/SIGNING.md` for the exact controls and their limits.
+The workflows independently require the tag to report as
 protected, bind the workflow definition to its exact commit, and fail closed
 unless the authenticated GitHub compare response proves that the exact tag
 commit equals or precedes the exact protected `main` head. No key is generated,

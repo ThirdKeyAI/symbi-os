@@ -127,10 +127,14 @@ non-reviewer initiate it for `jaschadub` to approve. Do not disable self-review
 protection to make a release pass. This repository does not generate replacement
 keys.
 
-The 1 Dec 2026 audit found no repository ruleset and an unprotected `main`. Add
-an active `main` ruleset that prevents force-push and deletion and requires
-reviewed checks, plus a `v*` tag ruleset restricting tag creation, update and
-deletion. Each release workflow requires the dispatch tag to report as protected
+The 26 December 2026 read-back confirms active main and version-tag rulesets;
+see the [settings record](../docs/security/reports/P0-01-protection-2026-12-26.json).
+Main requires a PR and an up-to-date successful GitHub Actions `check`, with no
+force-push/deletion bypass. There is no unconditional second-reviewer requirement
+on main. Version-tag creation is limited to repository administrators; version-tag
+updates and deletion are blocked without bypass actors. The signing environment's
+separate approval requirements above remain unchanged. Each release workflow
+requires the dispatch tag to report as protected
 and the workflow definition SHA to match the exact tag commit. It then uses
 authenticated branch and compare API responses to require that `main` is
 protected and that the exact tag commit equals or is an ancestor of the exact
