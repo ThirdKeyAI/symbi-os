@@ -47,6 +47,13 @@ changed retained packages, dangling dependencies and unrelated removals. Both
 patches were applied without fuzz to the exact source; the original eight
 managed-file hashes still match. No new dependency or audit exemption is added.
 
+Build attempt `52016999266` installed and authenticated the compiler successfully,
+but Cargo rejected that manually pruned lock before compilation. It recorded no
+OOM events. The separate `discover_managed_lock=true` mode asks the same pinned
+compiler for a proposal, retains the before/after locks, and compiles no
+application. The proposal must be reviewed and pinned before a production build;
+normal dependency fetches continue to require `--locked`.
+
 The disposable compiler installs exact verified RPMs offline, fetches language
 dependencies without lifecycle scripts, then compiles and tests as UID 10001
 with networking disabled, one Cargo job, two CPUs and a 6 GiB/no-swap cap. Its

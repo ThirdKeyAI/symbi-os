@@ -223,6 +223,17 @@
       "sha256": "b93767592d3673f1cf498d4027d6bc9e019996378cc153c448b3ec176b59f326",
       "asset_id": 948633500,
       "asset_name": "b93767592d3673f1cf498d4027d6bc9e019996378cc153c448b3ec176b59f326.zip"
+    },
+    "17936931209": {
+      "lock": "image/tolaria/build-rpms.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 17936931209,
+      "bytes": 244149808,
+      "sha256": "1ba70fa25a81b53e24778b04601e275e8460844667b62de151686ce6f5562648",
+      "asset_id": 948921757,
+      "asset_name": "1ba70fa25a81b53e24778b04601e275e8460844667b62de151686ce6f5562648.zip"
     }
   }
 }

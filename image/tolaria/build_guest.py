@@ -14,7 +14,7 @@ from image.hyprland.resolve_packages import require_keyring, require_verified_rp
 
 def main():
     phase = sys.argv[1]
-    if phase not in ("install", "fetch", "build") or not Path("/run/.containerenv").is_file():
+    if phase not in ("install", "fetch", "build", "discover-lock") or not Path("/run/.containerenv").is_file():
         raise SystemExit("Use the disposable Tolaria build container")
     if os.getuid() != (0 if phase == "install" else 10001):
         raise ValueError("Unexpected Tolaria builder identity")
@@ -95,7 +95,23 @@ def main():
                      json.loads((source / "mcp-server/package.json").read_text())["name"]]
             install = pnpm + ["--filter", names[0] + "...", "--filter", names[1], "install",
                               "--frozen-lockfile", "--ignore-scripts", "--store-dir", "/work/pnpm-store"]
-            if phase == "fetch":
+            if phase == "discover-lock":
+                # This resolves a proposal only. No application is compiled or
+                # selected; the production fetch below keeps --locked.
+                proposal = work / "lock-proposal"
+                proposal.mkdir()
+                shutil.copyfile(cargo_lock, proposal / "before.lock")
+                run("cargo-lock-discovery", ["cargo", "fetch"], source / "src-tauri", 1200)
+                shutil.copyfile(cargo_lock, proposal / "Cargo.lock")
+                (proposal / "proposal.json").write_text(json.dumps({
+                    "schema": 1, "compiled": False, "selected": False,
+                    "before_sha256": settings["lock_patch"]["after_sha256"],
+                    "candidate_sha256": digest(cargo_lock),
+                    "source_revision": pins["release"]["source_commit"],
+                    "rust_version": settings["rust_version"],
+                }, indent=2) + "\n")
+                record["lock_discovery_only"] = True
+            elif phase == "fetch":
                 run("cargo-fetch", ["cargo", "fetch", "--locked"], source / "src-tauri", 1200)
                 run("pnpm-fetch", install, source, 1500)
             else:
@@ -123,7 +139,8 @@ def main():
                     path.chmod(0o755 if path.is_dir() or path.name == "tolaria" else 0o644)
                 run("compiled-loader", ["ldd", str(binary)])
             require_patched_tree(source, pins)
-            if digest(cargo_lock) != settings["lock_patch"]["after_sha256"] or digest(npm_lock) != expected_npm:
+            if ((phase != "discover-lock" and digest(cargo_lock) != settings["lock_patch"]["after_sha256"])
+                    or digest(npm_lock) != expected_npm):
                 raise ValueError("The build changed a reviewed dependency lock")
         record["passed"] = True
     finally:

@@ -47,6 +47,11 @@ def main():
     podman = ["podman", "--cgroup-manager=cgroupfs", "--root", str(storage), "--runroot", str(runroot)]
     record = {"schema": 1, "passed": False, "compiled": False, "os_qualified": False,
               "source_commit": os.environ["GITHUB_SHA"], "limits": limits, "commands": [], "containers": {}}
+    discovery_value = os.environ.get("SYMBI_TOLARIA_LOCK_DISCOVERY", "false")
+    if discovery_value not in ("true", "false"):
+        raise ValueError("Unexpected Tolaria discovery mode")
+    discovery = discovery_value == "true"
+    record["lock_discovery_only"] = discovery
 
     def save():
         (evidence / "result.json").write_text(json.dumps(record, indent=2) + "\n")
@@ -129,7 +134,7 @@ def main():
             run("compiler-snapshot", podman + ["commit", name, compiler], 600)
         finally:
             remove(name)
-        for phase in ("fetch", "build"):
+        for phase in (("discover-lock",) if discovery else ("fetch", "build")):
             name = "symbi-tolaria-" + phase
             memory = "6g" if phase == "build" else "2g"
             network = "none" if phase == "build" else "slirp4netns:allow_host_loopback=false,enable_ipv6=false"
@@ -137,7 +142,7 @@ def main():
                 run("application-" + phase, podman + ["run", "--name=" + name, *common,
                     "--network=" + network, "--user=10001:10001", "--read-only", "--tmpfs=/tmp:rw,nosuid,nodev,size=512m",
                     "--memory=" + memory, "--memory-swap=" + memory, "--entrypoint=/usr/bin/python3",
-                    compiler, "-m", "image.tolaria.build_guest", phase], 3600 if phase == "fetch" else 4200)
+                    compiler, "-m", "image.tolaria.build_guest", phase], 4200 if phase == "build" else 3600)
             finally:
                 remove(name)
             retained_receipt = evidence / (phase + "-receipt.json")
@@ -148,23 +153,30 @@ def main():
             if receipt.get("passed") is not True or receipt.get("os_qualified") is not False:
                 raise ValueError("Tolaria build phase did not pass")
             release_file_cache(work)
-        payload = root / ".cache/tolaria-build-payload"
-        retain_bounded_path(work / "payload", payload,
-            max_files=1024, max_directories=128, max_depth=8,
-            max_file_bytes=256 * 1024**2, max_total_bytes=512 * 1024**2,
-            file_mode=0o644, directory_mode=0o755)
-        (payload / "tolaria").chmod(0o755)
-        files = inventory(payload)
-        if (len(files) > 1024 or any("target" in path.split("/") or "node_modules" in path.split("/") for path in files)
-                or sum(row.get("bytes", 0) for row in files.values()) > 512 * 1024**2):
-            raise ValueError("Tolaria payload exceeds its closed build boundary")
-        manifest = {"schema": 1, "compiled": True, "os_qualified": False, "security_qualified": False,
-                    "source_commit": record["source_commit"], "source_revision": pins["release"]["source_commit"],
-                    "source_pins_sha256": settings["source_pins_sha256"], "build_inputs_sha256": record["build_inputs_sha256"],
-                    "cargo_lock_sha256": settings["lock_patch"]["after_sha256"], "base": base["image"], "files": files,
-                    "scope": "Managed application build candidate; image-loader, desktop behavior, provenance and release qualification remain pending"}
-        (payload / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        record["compiled"] = True
+        if discovery:
+            record["lock_proposal"] = retain_bounded_path(
+                work / "lock-proposal", root / ".cache/tolaria-lock-proposal",
+                max_files=3, max_directories=1, max_depth=1,
+                max_file_bytes=1024**2, max_total_bytes=2 * 1024**2,
+                file_mode=0o644, directory_mode=0o755)
+        else:
+            payload = root / ".cache/tolaria-build-payload"
+            retain_bounded_path(work / "payload", payload,
+                max_files=1024, max_directories=128, max_depth=8,
+                max_file_bytes=256 * 1024**2, max_total_bytes=512 * 1024**2,
+                file_mode=0o644, directory_mode=0o755)
+            (payload / "tolaria").chmod(0o755)
+            files = inventory(payload)
+            if (len(files) > 1024 or any("target" in path.split("/") or "node_modules" in path.split("/") for path in files)
+                    or sum(row.get("bytes", 0) for row in files.values()) > 512 * 1024**2):
+                raise ValueError("Tolaria payload exceeds its closed build boundary")
+            manifest = {"schema": 1, "compiled": True, "os_qualified": False, "security_qualified": False,
+                        "source_commit": record["source_commit"], "source_revision": pins["release"]["source_commit"],
+                        "source_pins_sha256": settings["source_pins_sha256"], "build_inputs_sha256": record["build_inputs_sha256"],
+                        "cargo_lock_sha256": settings["lock_patch"]["after_sha256"], "base": base["image"], "files": files,
+                        "scope": "Managed application build candidate; image-loader, desktop behavior, provenance and release qualification remain pending"}
+            (payload / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            record["compiled"] = True
         record["passed"] = True
     finally:
         try:
