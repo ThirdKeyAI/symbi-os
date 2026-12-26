@@ -103,11 +103,11 @@ class TolariaInputs(unittest.TestCase):
         wrapper = (ROOT / "scripts/check-fedora-packages.sh").read_text()
         self.assertIn("tolaria-build", wrapper)
         workflow = (ROOT / ".github/workflows/tolaria-packages.yml").read_text()
-        self.assertIn("branches: [main]", workflow)
+        self.assertNotIn("\n  push:", workflow)
         self.assertNotIn('branches: ["**"]', workflow)
         self.assertNotIn("pull_request:", workflow)
 
-    def test_source_intake_is_bounded_unprivileged_and_main_or_manual_only(self):
+    def test_source_intake_is_bounded_unprivileged_and_manual_only(self):
         wrapper = (ROOT / "scripts/check-tolaria-intake.sh").read_text()
         for required in (
                 "--uid=\"$(id -u)\"", "MemoryMax=512M", "MemorySwapMax=0",
@@ -118,7 +118,7 @@ class TolariaInputs(unittest.TestCase):
         self.assertLess(wrapper.index("systemd-run"),
                         wrapper.index('mv -- "$hosted_log" "$evidence/hosted-intake.log"'))
         workflow = (ROOT / ".github/workflows/desktop-source-intake.yml").read_text()
-        self.assertIn("branches: [main]", workflow)
+        self.assertNotIn("\n  push:", workflow)
         self.assertIn("workflow_dispatch:", workflow)
         self.assertNotIn('branches: ["**"]', workflow)
         self.assertNotIn("pull_request:", workflow)

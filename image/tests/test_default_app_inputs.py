@@ -135,7 +135,7 @@ class DefaultApplicationInputs(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/desktop-source-intake.yml").read_text()
         self.assertIn("check-tolaria-intake.sh", workflow)
         self.assertIn("check-default-app-intake.sh", workflow)
-        self.assertIn("branches: [main]", workflow)
+        self.assertNotIn("\n  push:", workflow)
         self.assertIn("workflow_dispatch:", workflow)
         self.assertFalse((ROOT / ".github/workflows/tolaria-intake.yml").exists())
         self.assertNotIn("pull_request:", workflow)
