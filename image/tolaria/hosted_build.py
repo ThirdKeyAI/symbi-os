@@ -3,11 +3,11 @@ from contextlib import chdir
 import json
 import os
 from pathlib import Path
-import shutil
 import tomllib
 
 from image.default_apps.source_build import extract_regular_source
 from image.desktop.files import inventory, release_file_cache
+from image.evidence_retention import retain_bounded_path
 from image.hyprland.build_inputs import unpack_rpms
 from image.hyprland.inventory import require_subject
 from image.launcher.probes.bounded_process import run_bounded
@@ -72,6 +72,13 @@ def main():
             raise ValueError("Tolaria build container cleanup failed")
 
     try:
+        required = {"cpu", "memory", "pids"}
+        if ((group / "cgroup.procs").read_text().strip()
+                or not required.issubset((group / "cgroup.controllers").read_text().split())):
+            raise ValueError("Tolaria requires an empty parent with delegated resource controllers")
+        (group / "cgroup.subtree_control").write_text("+cpu +memory +pids")
+        if not required.issubset((group / "cgroup.subtree_control").read_text().split()):
+            raise ValueError("Tolaria child resource controllers were not enabled")
         pins, settings, rpm_lock = load_build_inputs(root)
         base = unique_json((root / "image/base-images.json").read_bytes())["variants"]["generic"]
         record["base"] = base["image"]
@@ -133,16 +140,24 @@ def main():
                     compiler, "-m", "image.tolaria.build_guest", phase], 3600 if phase == "fetch" else 4200)
             finally:
                 remove(name)
-            receipt = unique_json((work / "evidence" / (phase + ".json")).read_bytes())
+            retained_receipt = evidence / (phase + "-receipt.json")
+            retain_bounded_path(work / "evidence" / (phase + ".json"), retained_receipt,
+                max_files=1, max_directories=1, max_depth=1,
+                max_file_bytes=1024**2, max_total_bytes=1024**2, file_mode=0o644)
+            receipt = unique_json(retained_receipt.read_bytes())
             if receipt.get("passed") is not True or receipt.get("os_qualified") is not False:
                 raise ValueError("Tolaria build phase did not pass")
             release_file_cache(work)
-        files = inventory(work / "payload")
+        payload = root / ".cache/tolaria-build-payload"
+        retain_bounded_path(work / "payload", payload,
+            max_files=1024, max_directories=128, max_depth=8,
+            max_file_bytes=256 * 1024**2, max_total_bytes=512 * 1024**2,
+            file_mode=0o644, directory_mode=0o755)
+        (payload / "tolaria").chmod(0o755)
+        files = inventory(payload)
         if (len(files) > 1024 or any("target" in path.split("/") or "node_modules" in path.split("/") for path in files)
                 or sum(row.get("bytes", 0) for row in files.values()) > 512 * 1024**2):
             raise ValueError("Tolaria payload exceeds its closed build boundary")
-        payload = root / ".cache/tolaria-build-payload"
-        shutil.copytree(work / "payload", payload)
         manifest = {"schema": 1, "compiled": True, "os_qualified": False, "security_qualified": False,
                     "source_commit": record["source_commit"], "source_revision": pins["release"]["source_commit"],
                     "source_pins_sha256": settings["source_pins_sha256"], "build_inputs_sha256": record["build_inputs_sha256"],
@@ -152,23 +167,21 @@ def main():
         record["compiled"] = True
         record["passed"] = True
     finally:
-        guest = work / "evidence"
-        if guest.is_dir():
-            dest = evidence / "guest"
-            dest.mkdir()
-            rows = list(guest.iterdir())
-            if len(rows) > 512:
-                raise ValueError("Too many Tolaria build evidence files")
-            for file in rows:
-                if file.is_symlink() or not file.is_file() or file.stat().st_size > 1024**2:
-                    raise ValueError("Invalid Tolaria build evidence file")
-                shutil.copyfile(file, dest / file.name)
-        record["cgroup_final"] = {n: (group / n).read_text().strip()
-                                  for n in (*limits, "memory.peak", "memory.events", "cpu.stat")}
-        events = dict(line.split() for line in record["cgroup_final"]["memory.events"].splitlines())
-        if any(events.get(n) != "0" for n in ("oom", "oom_kill", "oom_group_kill")):
+        try:
+            record["guest_evidence"] = retain_bounded_path(work / "evidence", evidence / "guest",
+                max_files=512, max_directories=1, max_depth=1,
+                max_file_bytes=1024**2, max_total_bytes=64 * 1024**2,
+                file_mode=0o644, directory_mode=0o755, missing_ok=True)
+        except (OSError, ValueError):
             record["passed"] = False
-        save()
+            raise
+        finally:
+            record["cgroup_final"] = {n: (group / n).read_text().strip()
+                                      for n in (*limits, "memory.peak", "memory.events", "cpu.stat")}
+            events = dict(line.split() for line in record["cgroup_final"]["memory.events"].splitlines())
+            if any(events.get(n) != "0" for n in ("oom", "oom_kill", "oom_group_kill")):
+                record["passed"] = False
+            save()
     if not record["passed"]:
         raise ValueError("Tolaria hosted build did not pass")
 
