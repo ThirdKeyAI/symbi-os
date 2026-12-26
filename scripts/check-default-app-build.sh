@@ -5,7 +5,7 @@ set -euo pipefail
 }
 [[ "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[0-9]+$ ]] || exit 1
 root=$(git rev-parse --show-toplevel)
-work="$root/.cache/default-app-build"
+work="$RUNNER_TEMP/symbi-default-app-build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 [[ ! -e "$work" && ! -L "$work" ]] || { echo 'Refusing stale application build output.' >&2; exit 1; }
 mkdir -p "$work/home" "$work/evidence" "$work/cargo" "$work/target"
 rustup toolchain install 1.100.0 --profile minimal --no-self-update
@@ -33,6 +33,7 @@ for phase in fetch build; do
     /usr/bin/env -i "PATH=$HOME/.cargo/bin:/usr/bin:/bin" "HOME=$work/home" \
     "RUSTUP_HOME=$rustup_home" "CARGO_HOME=$work/cargo" "CARGO_TARGET_DIR=$work/target" \
     GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted "GITHUB_SHA=$GITHUB_SHA" \
+    "SYMBI_APP_BUILD_ROOT=$work" \
     LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 \
     CARGO_PROFILE_RELEASE_DEBUG=0 RUST_TEST_THREADS=1 RAYON_NUM_THREADS=1 \
     CMAKE_BUILD_PARALLEL_LEVEL=1 NUM_JOBS=1 MAKEFLAGS=-j1 \

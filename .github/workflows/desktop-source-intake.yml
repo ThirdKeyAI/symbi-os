@@ -57,14 +57,14 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: default-app-source-build-evidence
-          path: .cache/default-app-build/evidence/
+          path: ${{ runner.temp }}/symbi-default-app-build-${{ github.run_id }}-${{ github.run_attempt }}/evidence/
           retention-days: 14
           if-no-files-found: error
       - name: Retain candidate application files for provenance and image checks
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: default-app-source-build-candidates
-          path: .cache/default-app-build/output/
+          path: ${{ runner.temp }}/symbi-default-app-build-${{ github.run_id }}-${{ github.run_attempt }}/output/
           retention-days: 30
           compression-level: 0
           if-no-files-found: error

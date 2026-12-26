@@ -5,10 +5,20 @@ import tarfile
 import tempfile
 import unittest
 
-from image.default_apps.source_build import extract_regular_source, require_lock, source_plan
+from image.default_apps.source_build import build_directory, extract_regular_source, require_lock, source_plan
 
 
 class DefaultAppSourceBuildTests(unittest.TestCase):
+    def test_standalone_crates_cannot_inherit_the_os_workspace(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            repo = root / "repo"
+            repo.mkdir()
+            with self.assertRaisesRegex(ValueError, "outside the OS Cargo workspace"):
+                build_directory(repo, repo / ".cache/symbi-default-app-build-1-1")
+            expected = root / "symbi-default-app-build-1-1"
+            self.assertEqual(build_directory(repo, expected), expected)
+
     def test_only_requested_binaries_are_built(self):
         plan = source_plan()
         self.assertEqual(set(plan), {"yazi", "glum", "tootles"})

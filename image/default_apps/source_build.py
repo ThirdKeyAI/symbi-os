@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import tarfile
 
@@ -39,6 +40,16 @@ def require_lock(path, expected):
     path = Path(path)
     if path.is_symlink() or not path.is_file() or digest(path) != expected:
         raise ValueError("Application Cargo.lock differs from the reviewed source")
+
+
+def build_directory(repository, value):
+    path = Path(value)
+    repository = Path(repository).resolve()
+    if (not path.is_absolute() or path.resolve() != path
+            or path.is_relative_to(repository) or repository.is_relative_to(path)
+            or re.fullmatch(r"symbi-default-app-build-[0-9]+-[0-9]+", path.name) is None):
+        raise ValueError("Application builds require a private directory outside the OS Cargo workspace")
+    return path
 
 
 def extract_regular_source(archive, destination, root_name, omitted_links):
@@ -88,7 +99,7 @@ def main():
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         raise SystemExit("Use the bounded unprivileged hosted application builder")
     root = Path.cwd()
-    work = root / ".cache/default-app-build"
+    work = build_directory(root, os.environ["SYMBI_APP_BUILD_ROOT"])
     evidence = work / "evidence"
     evidence.mkdir(parents=True, exist_ok=True)
     group = Path("/sys/fs/cgroup") / Path(
