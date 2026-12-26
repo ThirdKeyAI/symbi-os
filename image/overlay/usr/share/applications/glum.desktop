@@ -2,7 +2,7 @@
 Type=Application
 Name=Glum
 Comment=Read Markdown in the terminal
-Exec=/usr/bin/kitty -e /usr/bin/glum %f
+Exec=/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py markdown %f
 TryExec=/usr/bin/glum
 Terminal=false
 Icon=text-markdown

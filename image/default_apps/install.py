@@ -84,6 +84,9 @@ def prepare(root, payload, storage, evidence):
         record["applications"][name] = {
             "artifact": app["artifact"], "producer_commit": app["source_commit"],
             "signature_verified": True, "files": stage_verified_archive(candidate, layout, payload)}
+        if name == "terminal":
+            record["applications"][name]["versions"] = {
+                app_name: item["version_output"] for app_name, item in manifest["applications"].items()}
         release_file_cache(payload)
     # Corresponding-source locations and both downstream patches accompany the
     # AGPL application. These are OS-owned documentation, not build assertions.

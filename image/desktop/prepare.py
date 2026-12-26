@@ -8,6 +8,7 @@ import subprocess
 from image.desktop.update_successor import stage_successor_marker
 from image.assembly.inputs import unpack_runtime
 from image.assembly.runtime_install import require_runtime_rpms
+from image.default_apps.install import prepare as prepare_applications
 from image.desktop.files import copy_regular, inventory, release_file_cache
 from image.desktop.inputs import select_prefix_files
 from image.desktop.portal import select_consent_files
@@ -218,6 +219,8 @@ def main():
         checkpoint('copy-symbiont')
         for name in ('symbi', 'symbi-sandbox-supervisor'):
             copy_regular(storage/'runtime'/name, payload/'usr/bin'/name, True)
+        checkpoint('prepare-authenticated-applications')
+        record['applications'] = prepare_applications(root, payload, storage, evidence)
         checkpoint('prepare-nerd-fonts')
         intake = unique_json((root/'.cache/font-intake-evidence/result.json').read_bytes())
         if (intake.get('passed') is not True or intake.get('source_commit') != record['source_commit']

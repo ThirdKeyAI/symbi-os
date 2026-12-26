@@ -233,6 +233,33 @@ def main():
             result=guest('ldd-'+name,'/usr/bin/ldd',['/usr/bin/'+name])
             passed=result.returncode==0 and 'not found' not in result.stdout+result.stderr
             record['checks'].append({'name':'ldd-'+name,'passed':passed,'exit_code':result.returncode})
+        applications = prepared['applications']
+        if applications.get('development_included') is not True:
+            raise ValueError('Requested applications are absent from the desktop preparation')
+        for name, executable in [('yazi', '/usr/bin/yazi'), ('glum', '/usr/bin/glum'),
+                                 ('tootles', '/usr/libexec/symbi-tootles'), ('tolaria', '/usr/bin/tolaria')]:
+            result = guest('ldd-'+name, '/usr/bin/ldd', [executable])
+            record['checks'].append({'name': 'ldd-'+name, 'exit_code': result.returncode,
+                'passed': result.returncode == 0 and 'not found' not in result.stdout+result.stderr})
+        for name, expected in applications['applications']['terminal']['versions'].items():
+            result = guest(name+'-version', '/usr/bin/'+name, ['--version'])
+            record['checks'].append({'name': name+'-version', 'exit_code': result.returncode,
+                                    'passed': result.returncode == 0 and result.stdout.strip() == expected})
+        result = guest('yazi-package-helper-absent', '/usr/bin/python3',
+                       ['-c', 'import os; raise SystemExit(int(os.path.lexists("/usr/bin/ya")))'])
+        record['checks'].append({'name': 'yazi-package-helper-absent', 'exit_code': result.returncode,
+                                'passed': result.returncode == 0})
+        result = guest('tootles-account-route-disabled', '/usr/bin/tootles', ['login'])
+        record['checks'].append({'name': 'tootles-account-route-disabled', 'exit_code': result.returncode,
+            'passed': result.returncode == 2 and not result.stdout
+                      and result.stderr.strip() == 'This image provides the Tootles preview. Use tootles --help.'})
+        result = guest('tootles-offline-render', '/usr/bin/tootles', ['--snapshot', '/output/preview.svg'])
+        preview = storage/'home-tootles-offline-render/preview.svg'
+        rendered = preview.is_file() and not preview.is_symlink() and 0 < preview.stat().st_size <= 1024**2
+        record['checks'].append({'name': 'tootles-offline-render', 'exit_code': result.returncode,
+                                'passed': result.returncode == 0 and rendered})
+        if rendered:
+            shutil.copyfile(preview, evidence/'tootles-preview.svg')
         if prepared.get('kitty', {}).get('selected') is True:
             for name in ('kitty', 'kitten'):
                 result = guest('ldd-'+name, '/usr/bin/ldd',

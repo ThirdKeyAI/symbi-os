@@ -114,6 +114,10 @@ def resolve(
 
 def main(arguments: Sequence[str] | None = None) -> int:
     arguments = tuple(sys.argv[1:] if arguments is None else arguments)
+    document = None
+    if len(arguments) == 2 and arguments[0] == "markdown":
+        document = arguments[1]
+        arguments = arguments[:1]
     allowed = {"terminal", "menu", "system", "keybindings"} | {row[0] for row in APP_ACTIONS.values()}
     if len(arguments) != 1 or arguments[0] not in allowed:
         print("usage: symbi-desktop-commands.py " + "|".join(sorted(allowed)), file=sys.stderr)
@@ -121,6 +125,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         command = resolve(arguments[0])
         if command is not None:
+            if document is not None:
+                command = (*command, "--", document)
             os.execv(command[0], list(command))
     except (OSError, RuntimeError, ValueError) as error:
         print(f"desktop command failed: {error}", file=sys.stderr)

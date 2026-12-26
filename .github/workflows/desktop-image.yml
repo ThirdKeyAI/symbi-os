@@ -81,6 +81,12 @@ jobs:
           echo "${guiutils[2]}  .cache/guiutils-development-prefix.zip" | sha256sum --check --strict
           python3 -m image.toolchain.retained_inputs 16445172840 desktop-rpm-candidates.zip
           echo '3ef1be57637e1f966994e2faeb96db81a25be4e27fdab899f4b1401a0efdda20  .cache/desktop-rpm-candidates.zip' | sha256sum --check --strict
+      - name: Fetch durable authenticated application inputs and the pinned verifier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOMAXPROCS: '1'
+          GOMEMLIMIT: 256MiB
+        run: python3 -m image.default_apps.install --fetch
       - name: Fetch exact publisher-signed Kitty bundle inputs
         run: |
           timeout 240 curl --fail --show-error --silent --location \

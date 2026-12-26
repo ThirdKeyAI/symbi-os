@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import unittest
+from unittest.mock import patch
 
 from image.desktop.shortcut_coverage import validate
 
@@ -112,6 +113,13 @@ class DesktopCommandTests(unittest.TestCase):
         self.assertIsNone(desktop_commands.resolve("menu", lambda _, choices: seen.extend(choices), present.__contains__))
         self.assertIn("Notes (Tolaria)", seen)
         self.assertNotIn("Social (Tootles preview)", seen)
+
+    def test_markdown_filename_is_one_literal_argument(self):
+        with patch.object(desktop_commands, "resolve", return_value=("/usr/bin/kitty", "-e", "/usr/bin/glum")), \
+             patch.object(desktop_commands.os, "execv") as execute:
+            self.assertEqual(desktop_commands.main(["markdown", "--generate-man; literal note.md"]), 0)
+            execute.assert_called_once_with("/usr/bin/kitty", ["/usr/bin/kitty", "-e", "/usr/bin/glum",
+                                                              "--", "--generate-man; literal note.md"])
 
     def test_waybar_and_fallback_terminal_keep_the_static_defaults(self):
         waybar = json.loads((DEFAULTS / "waybar/config.jsonc").read_text())
