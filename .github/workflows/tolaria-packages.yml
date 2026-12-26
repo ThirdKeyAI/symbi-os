@@ -1,27 +1,7 @@
 name: Tolaria Fedora build inputs
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/tolaria/build-requirements.json"
-      - "image/tolaria/source.json"
-      - "image/hyprland/package_inventory.py"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/fedora-build.repo"
-      - "image/hyprland/package-dnf.conf"
-      - "image/hyprland/package-repository-inputs.json"
-      - "image/hyprland/keys/**"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "scripts/check-fedora-packages.sh"
-      - ".github/workflows/tolaria-packages.yml"
+  # Register manual branch dispatch while implementation is absent on main.
   workflow_dispatch:
 
 permissions:
