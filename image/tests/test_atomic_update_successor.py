@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from image.atomic import git_ancestry
+from image.boot.inputs import WORKFLOW
 from image.desktop import prepare as desktop_prepare
 from image.desktop import update_successor as successor
 from image.toolchain.reuse import unique_json
@@ -26,7 +27,7 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
         plan = successor.validate_plan(
             ROOT, "generic", require_current=False)
         with self.assertRaisesRegex(
-                ValueError, "Retained preflight probe inputs changed"):
+                ValueError, "selected predecessor changed after the successor plan froze"):
             successor.validate_plan(ROOT, "generic", require_current=True)
         predecessor = plan["predecessor"]
         self.assertEqual(predecessor["preflight"]["controller"]["schema"], 2)
@@ -79,7 +80,8 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
 
     def test_marker_binds_new_source_and_makes_payload_identity_distinct(self):
         commit = "f" * 40
-        raw = successor.render_successor_marker(ROOT, commit, "generic")
+        plan = successor.validate_plan(ROOT, "generic", require_current=False)
+        raw = successor._render_successor_marker(plan, commit, "generic")
         marker = unique_json(raw)
         plan = self.plan()
         self.assertEqual(marker["source_commit"], commit)
@@ -90,9 +92,8 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                          plan["predecessor"]["controller_identity_sha256"])
         self.assertTrue(all(value is False for value in marker["claims"].values()))
         with self.assertRaisesRegex(ValueError, "distinct source commit"):
-            successor.render_successor_marker(
-                ROOT, plan["predecessor"]["image"]["tested_commit"],
-                "generic")
+            successor._render_successor_marker(
+                plan, plan["predecessor"]["image"]["tested_commit"], "generic")
         with self.assertRaisesRegex(ValueError, "unavailable"):
             successor.successor_marker(ROOT, commit, "nvidia")
         nvidia_plan = copy.deepcopy(plan)
@@ -104,10 +105,13 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
             successor._successor_marker(nvidia_plan, commit, "generic")
 
     def test_staged_marker_is_direct_bounded_and_recorded(self):
-        with tempfile.TemporaryDirectory() as directory:
+        plan = successor.validate_plan(ROOT, "generic", require_current=False)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                successor, "validate_plan", return_value=plan) as validate:
             payload = Path(directory).resolve()
             record = successor.stage_successor_marker(
                 ROOT, payload, "f" * 40, "generic")
+            validate.assert_called_once_with(ROOT, "generic", require_current=True)
             target = payload / successor.MARKER
             self.assertTrue(target.is_file())
             self.assertFalse(target.is_symlink())
@@ -138,6 +142,7 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
         selected["producer"]["head_sha"] = selected["tested_commit"]
         selected["producer"]["head_tree"] = "e" * 40
         selected["producer"]["job"]["id"] += 100
+        selected["producer"]["workflow"] = copy.deepcopy(WORKFLOW)
         selected["manifest"]["source_commit"] = selected["tested_commit"]
         selected["manifest"]["archive"]["image_id"] = "sha256:" + "d" * 64
         selected["artifact"]["id"] += 100
@@ -206,7 +211,13 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                     marker, expected_marker, manifest_digest, "generic")
 
     def test_current_selection_cannot_be_proposed_as_its_own_successor(self):
-        with self.assertRaisesRegex(ValueError, "distinct"):
+        original = successor._direct_bytes
+        def read(path, maximum, description):
+            if Path(path) == ROOT / "image/desktop-images.lock.json":
+                return json.dumps({"images": {"generic": self.plan()["predecessor"]["image"]}}).encode()
+            return original(path, maximum, description)
+        with mock.patch.object(successor, "_direct_bytes", side_effect=read), \
+                self.assertRaisesRegex(ValueError, "distinct"):
             successor.require_successor_pair(
                 ROOT,
                 ROOT / git_ancestry.receipt_path(
@@ -338,14 +349,14 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                 self.assertTrue(any(fnmatch.fnmatch(relative, pattern)
                                     for pattern in patterns),
                                 (event, relative))
-        self.assertEqual(
-            hashlib.sha256(workflow.read_bytes()).hexdigest(),
-            "e7062809aba690f938fdf0adfe9a28de260d2b6ff14ba068a543580245e829b6")
+        self.assertEqual(hashlib.sha256(workflow.read_bytes()).hexdigest(), WORKFLOW["sha256"])
         selected = unique_json(
             (ROOT / "image/desktop-images.lock.json").read_bytes())[
                 "images"]["generic"]
         frozen = self.plan()["predecessor"]["image"]
-        self.assertEqual(frozen, selected)
+        self.assertNotEqual(frozen, selected)
+        with self.assertRaisesRegex(ValueError, "selected predecessor changed"):
+            successor.render_successor_marker(ROOT, "f" * 40, "generic")
         self.assertEqual(
             frozen["producer"]["workflow"]["sha256"],
             "43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea")

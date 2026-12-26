@@ -88,11 +88,8 @@ class ContainerRuntimeImage(unittest.TestCase):
         return summary, bindings, guest, guest_raw, bindings_raw
 
     def test_selected_artifacts_and_workflow_metadata_are_exact(self):
-        requirements = inputs.validate_selection(ROOT, self.lock, "generic")
-        self.assertEqual(
-            requirements["packages"],
-            ["moby-engine", "docker-cli", "container-selinux"],
-        )
+        with self.assertRaisesRegex(ValueError, "desktop image producer selection changed"):
+            inputs.validate_selection(ROOT, self.lock, "generic")
         requirements = inputs.validate_selection(
             self.fixture_root, self.lock, "generic")
         self.assertEqual(requirements["packages"], ["moby-engine", "docker-cli", "container-selinux"])

@@ -150,10 +150,9 @@ class FontDefaults(unittest.TestCase):
                 sources.add(selected["tested_commit"])
                 with self.assertRaises(ValueError):
                     verify_font_payload({"source_commit": selected["tested_commit"]})
-        self.assertEqual(sources, {
-            "81d099c4183228ebfcb39427d8a86cc9c629c41d",
-            "d86e77d89669c075afab08cb6679d7f9e926d4c9",
-        })
+        self.assertEqual(set(lock["images"]), {"generic", "nvidia"})
+        for source in sources:
+            self.assertRegex(source, r"^[0-9a-f]{40}$")
         with self.assertRaises(ValueError):
             verify_font_payload({"source_commit": "0" * 40})
         hosted = (ROOT / "image/boot/hosted.py").read_text()

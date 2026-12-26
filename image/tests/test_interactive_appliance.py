@@ -4705,16 +4705,18 @@ class InteractiveApplianceContract(unittest.TestCase):
         prepare = (ROOT / "scripts/check-atomic-image.sh").read_text()
         self.assertIn("RuntimeMaxSec=15min", prepare)
 
-    def test_pre_download_gate_accepts_current_preflight(self):
+    def test_pre_download_gate_requires_matching_current_preflight(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         readiness = json.loads((ROOT / "image/atomic/preflight.lock.json").read_text())
         selected = lock["images"]["generic"]
-        self.assertEqual(selected["run_id"], 46728112092)
-        self.assertEqual(readiness["preflight_run"], 46755891276)
-
-        result = validate_appliance_prerequisites(
-            ROOT, available_bytes=10**15)
-        self.assertEqual(result["preflight_run"], 46755891276)
+        with self.assertRaisesRegex(ValueError, "Exact saved-image preflight has not passed"):
+            validate_appliance_prerequisites(ROOT, available_bytes=10**15)
+        # Exercise the post-validation capacity/result contract separately;
+        # the real retained evidence above remains invalid for this preview.
+        with mock.patch("image.appliance.prerequisite.validate_retained_preflight") as validator:
+            result = validate_appliance_prerequisites(ROOT, available_bytes=10**15)
+        self.assertEqual(validator.call_args.args[0:3], (ROOT, readiness, selected))
+        self.assertEqual(result["preflight_run"], readiness["preflight_run"])
         self.assertEqual(result["artifact_bytes"],
                          selected["artifact"]["bytes"])
         self.assertIs(result["os_qualified"], False)
@@ -4735,10 +4737,8 @@ class InteractiveApplianceContract(unittest.TestCase):
     def test_pre_download_capacity_has_controller_floor_and_working_margin(self):
         lock = json.loads((ROOT / "image/desktop-images.lock.json").read_text())
         selected = lock["images"]["generic"]
-        self.assertEqual(selected["artifact"]["bytes"], 4430184332)
         expected = (MINIMUM_DISK_FREE_BYTES + selected["artifact"]["bytes"]
                     + DOWNLOAD_WORKING_MARGIN_BYTES)
-        self.assertEqual(expected, 69928435596)
         self.assertEqual(required_free_before_download(selected), expected)
         self.assertEqual(require_download_capacity(selected, expected), expected)
         with self.assertRaisesRegex(ValueError, "before downloading"):

@@ -22,6 +22,12 @@ WORKFLOW = {
 # no other producer may use the historical workflow hash.
 LEGACY_WORKFLOW_PRODUCERS = frozenset({
     (
+        46594762002, 'c3ff681741d4115a121d1ea18b7f5fb2998442b8',
+        15462300060, 'desktop-development-image-generic', 4178111956,
+        '5a501026e331cc6ca48d51bbd117a474e648269a0b79f4656e62422fa62e5b80',
+        '43bbad770bf3c1dbb8c85c4c06f889c61a28acaa142ae427d573aa76850523ea',
+    ),
+    (
         48661462966, '73533703bef267331f03c522ffaccb06c23abf48',
         16464795609, 'desktop-development-image-generic', 4527656475,
         '1273d4119b99eec73e8d76d87e32c3d845b71b65497a86b6ba4f04cc365640a3',

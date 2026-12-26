@@ -161,6 +161,11 @@ class AtomicPreflightReconcileTests(unittest.TestCase):
         summary = json.loads((ROOT / self.selected["evidence"]).read_text())
         inspect["installed_files"]["installed_files_checked"] = \
             summary["checks"]["installed_files_checked"]
+        controller = json.loads((ROOT / "docs/security/reports/P0-03-desktop"
+            / str(self.selected["run_id"]) / "controller-inputs.json").read_text())
+        inspect["installed_files"]["installed_package_count"] = \
+            controller["package_inventory"]["entries"]
+        inspect["installed_files"]["fonts"]["scanned_fonts"] = controller["fonts"]["font_count"]
         return ((json.dumps(prepare, indent=2) + "\n").encode(),
                 (json.dumps(inspect, indent=2) + "\n").encode())
 

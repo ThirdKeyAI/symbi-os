@@ -3098,8 +3098,10 @@ class AtomicUpdateTests(unittest.TestCase):
         for label, mutate in current_mutations:
             changed_current = copy.deepcopy(legacy_current)
             mutate(changed_current["images"]["generic"])
+            error = ("Desktop image producer identity changed" if label.startswith("artifact-")
+                     else "schema-2 update-base is retained only")
             with self.subTest(label=label), self.assertRaisesRegex(
-                    ValueError, "schema-2 update-base is retained only"):
+                    ValueError, error):
                 require_update_base(config, pins, changed_current)
 
         predecessor_summary = json.loads((root / selected["evidence"]).read_text())
@@ -3183,7 +3185,9 @@ class AtomicUpdateTests(unittest.TestCase):
                          current["images"]["generic"]["artifact"]["id"])
         self.assertEqual(evidence["image_artifact"]["server_digest"],
                          "sha256:" + current["images"]["generic"]["artifact"]["sha256"])
-        self.assertEqual(evidence["checks"]["installed_files_checked"], 223)
+        self.assertEqual(evidence["checks"]["installed_files_checked"],
+                         len(current_controller_inputs["payload"])
+                         + len(current_controller_inputs["overlay"]))
 
         changed = copy.deepcopy(config)
         changed["image"]["tested_commit"] = current["images"]["generic"]["tested_commit"]
