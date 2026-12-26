@@ -8,15 +8,18 @@ A desktop Linux system where AI agents are visible, least-privileged principals
 and the human is the only source of authority. The target platform is a signed
 Fedora Atomic image with Hyprland and the upstream Symbiont runtime.
 
-**Current state: P0 image development.** The scaffold and five TLA+ design models
-are complete. Generic and NVIDIA development OCI images now build with maintained
+**Current state: P0 image development.** Five bounded TLA+ design models and their
+checks are in place; they are not a verification of the OS implementation.
+Generic and NVIDIA development OCI images now build with maintained
 Hyprland, Walker, the restricted Elephant application provider, Symbiont 3.0
 and its sandbox supervisor, plus the patched Hyprland portal and share picker.
 Their installed-file, package, loader, CLI and configuration checks pass; see
-the currently selected [generic evidence](docs/security/reports/P0-03-desktop/46728112092/summary.json)
+the currently selected [generic evidence](docs/security/reports/P0-03-desktop/52009312331/summary.json)
 and [NVIDIA evidence](docs/security/reports/P0-03-desktop/46592299296/summary.json).
-The selected generic image carrying the Symbiont Plymouth splash and Tokyo Night
-wallpaper booted through SDDM into Hyprland and shut down cleanly in hosted run
+The 26 December generic build includes the checked upstream runtime revision
+`3ea446e` and still awaits a fresh desktop-preview boot. An earlier image carrying
+the Symbiont Plymouth splash and Tokyo Night wallpaper booted through SDDM into
+Hyprland and shut down cleanly in hosted run
 `46736550527`; its checked, short-lived qcow2 is recorded in the
 [preview evidence](docs/security/reports/P0-06-preview/46736550527/README.md).
 That workflow proves one disposable, offline graphical boot, but it does not
@@ -40,21 +43,23 @@ and acceptance gates are tracked in [P0-07](docs/cards/P0-07.md); an optional
 future Firecracker worker tier is planned separately in
 [P5-08](docs/cards/P5-08.md).
 
-The current generic image includes the initial Tokyo Night defaults and 98
-JetBrains Mono/Symbols Nerd Font faces. The rest of the requested
-[Ombuntu desktop profile](docs/desktop-profile.md), including full shortcut
-parity, Kitty as the default terminal, terminal tweaks and MPlayer/mpv, still
-needs integration and booted-session qualification.
+The current generic image includes Kitty as the default terminal, MPlayer/mpv,
+Tokyo Night defaults, 98 JetBrains Mono/Symbols Nerd Font faces, SPICE and QEMU
+guest packages, and the initial terminal tools. Full
+[Ombuntu desktop profile](docs/desktop-profile.md) and shortcut parity, plus
+booted-session qualification of the refreshed image, remain unfinished.
 Tolaria is now the selected default second-brain application: its Git-backed
 Markdown vaults are intended for the human and governed agents. The exact source,
 tool input and fail-closed OS patch are prepared, but the application is not yet
-present in the built images; signed Fedora build inputs, an offline source build,
-loader checks and a real desktop launch remain required.
+present in the built images. Its 180 signed Fedora compiler packages and reviewed
+updater-removal lock are pinned; an offline source build, loader checks and a real
+desktop launch remain required.
 The requested desktop set also includes Yazi as the terminal file manager, Glum
 as a terminal Markdown reader, and Tootles as the keyboard-first Mastodon and
-Bluesky client. These are selected requirements, not claims about the current
-images; exact signed inputs, disabled runtime package downloads, credential
-handling and installed-image tests remain gates.
+Bluesky client. Their [offline source build passed](docs/security/reports/P0-03-default-apps/README.md),
+but executable provenance and installed-image checks remain gates. The prepared
+Tootles launcher exposes demo content only until real-account credential storage
+is qualified. Tolaria's governed-agent integration belongs to P1-13.
 Security review uses the [cve.bz API](https://cve.bz/api/public/openapi.json);
 [retained findings](docs/security/reports/P0-03-cve-bz/2026-11-26/native/README.md)
 remain open where source, package or reachability verification is incomplete.
