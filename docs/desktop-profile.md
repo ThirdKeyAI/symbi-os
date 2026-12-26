@@ -8,6 +8,30 @@ integration. The
 requirements below are pending; the already-built generic and NVIDIA images do
 not yet contain this full profile.
 
+## Current image inventory — 26 December 2026
+
+The [generic image build](security/reports/P0-03-desktop/52009312331/summary.json)
+passed assembly with the updated Symbiont runtime. Its installed-file checks
+cover Kitty 0.51.0, Walker/Elephant menus, the Tokyo Night defaults and branded
+wallpaper/splash files. Its RPM inventory includes MPlayer 1.5.1, mpv 0.41.0,
+SPICE vdagent 0.23.0 and QEMU guest agent 11.1.3. Font verification scanned 98
+Nerd Font files and selected JetBrainsMono Nerd Font for monospace text.
+
+The terminal tools include zoxide, fzf, eza, bat, fd, ripgrep, tmux, Neovim,
+btop, fastfetch and lazygit. These are installed-image observations, not claims
+that every GUI action, media device or guest integration has been exercised.
+The complete reference shortcut set is still not implemented; the coverage
+ledger below records that limitation.
+
+Yazi, Glum, Tootles, Tolaria, Starship and mise are **not installed** in this
+image. The owner requested that the four applications be included before the
+next test VM. The manual source-intake workflow now has an opt-in terminal-app
+build: it validates the existing pinned archives and lockfiles, fetches build
+dependencies, then compiles/tests sequentially without networking. Those
+outputs remain candidates until provenance verification and image integration
+pass. Tolaria keeps its separate patched-source and Fedora build path. No
+pending package is counted as installed just because it appears in a plan.
+
 ## Local reference and intended defaults
 
 The owner's Ubuntu 26.04.1 desktop was inspected without changing its settings.

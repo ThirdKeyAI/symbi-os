@@ -6,6 +6,21 @@ qualified in the current images. The source records pin Yazi v26.9.1, Glum
 v0.4.1 and Tootles v0.2.0 to exact commits, archive bytes, required files,
 licences and complete Cargo dependency identities.
 
+The manual `desktop-source-intake.yml` workflow now accepts
+`build_terminal_apps=true`. This selects the source-build job instead of
+repeating passive intake. It builds the exact three source candidates with
+Rust 1.100.0, unchanged Cargo locks, one Cargo job and one application at a
+time. Fetching and compilation run in separate resource units; compilation
+and tests have no network, no capabilities and no privilege escalation.
+Only the private build directory is writable. Compilation is capped at
+6 GiB, two CPUs and zero swap on a disposable hosted runner.
+
+The resulting binaries, source-backed assets, generated Glum completions/man
+page and manifest are development candidates. This does not enable the
+disabled payload staging path or replace its provenance requirement. The
+Glum source-built candidate is separate from the historical official binary
+candidate below; its binary hash cannot be substituted into that release lock.
+
 `desktop-source-intake.yml` passively downloads and inventories these archives
 beside the existing Tolaria intake. It does not extract, execute, compile or
 install candidate code. The combined workflow replaces the former Tolaria-only

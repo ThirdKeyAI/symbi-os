@@ -3,6 +3,12 @@ name: Desktop source intake
 on:
   # Register manual branch dispatch while implementation is absent on main.
   workflow_dispatch:
+    inputs:
+      build_terminal_apps:
+        description: Build and test the pinned Yazi, Glum and Tootles sources offline
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -13,6 +19,7 @@ concurrency:
 
 jobs:
   inspect:
+    if: ${{ ! inputs.build_terminal_apps }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -33,4 +40,31 @@ jobs:
             .cache/tolaria-intake-evidence/
             .cache/default-app-intake-evidence/
           retention-days: 14
+          if-no-files-found: error
+  build:
+    if: ${{ inputs.build_terminal_apps }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check out the exact application build controller
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Compile and test one application at a time with no network
+        run: bash scripts/check-default-app-build.sh
+      - name: Retain bounded development build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: default-app-source-build-evidence
+          path: .cache/default-app-build/evidence/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retain candidate application files for provenance and image checks
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: default-app-source-build-candidates
+          path: .cache/default-app-build/output/
+          retention-days: 30
+          compression-level: 0
           if-no-files-found: error
