@@ -41,9 +41,12 @@ The compiler uses Rust 1.100.1 and Node 22.23.4 from those signed RPMs.
 `build-inputs.json` also binds a second, removal-only Cargo lock patch. The
 original managed patch removes the updater from Cargo.toml, so keeping the
 original lock verbatim would prevent a locked build. The second patch removes
-that root edge and exactly nine newly unreachable packages, retaining every
-remaining package identity and checksum. A structural check rejects additions,
-changed retained packages, dangling dependencies and unrelated removals. Both
+that root edge and seventeen newly unreachable packages, retaining every
+remaining package identity and checksum. The compiler also removes five updater-
+enabled dependency edges from reqwest 0.13.4 and normalizes references to the
+remaining JNI version. A structural check accepts only these reviewed semantic
+changes and rejects additions, changed identities/checksums, dangling dependencies
+and unrelated removals. Both
 patches were applied without fuzz to the exact source; the original eight
 managed-file hashes still match. No new dependency or audit exemption is added.
 
@@ -52,7 +55,10 @@ but Cargo rejected that manually pruned lock before compilation. It recorded no
 OOM events. The separate `discover_managed_lock=true` mode asks the same pinned
 compiler for a proposal, retains the before/after locks, and compiles no
 application. The proposal must be reviewed and pinned before a production build;
-normal dependency fetches continue to require `--locked`.
+normal dependency fetches continue to require `--locked`. Discovery run
+`52018432080` passed; its reviewed result is now the pinned managed lock. The
+[compact comparison](../../docs/security/reports/P0-03-default-apps/52018432080/summary.json)
+records every removed package and feature edge.
 
 The disposable compiler installs exact verified RPMs offline, fetches language
 dependencies without lifecycle scripts, then compiles and tests as UID 10001

@@ -36,6 +36,12 @@ authenticated and installed the compiler inputs, then stopped before compilation
 because Cargo rejected the manually pruned updater lock. No OOM event occurred.
 A separate, non-compiling discovery mode retains an unselected lock proposal;
 production fetch and build operations still require the reviewed lock.
+Discovery [52018432080](https://github.com/ThirdKeyAI/symbi-os/actions/runs/52018432080)
+passed. Its [comparison](52018432080/summary.json) removes seventeen packages in
+total, including eight omitted by the manual proposal. Only five explicitly
+reviewed updater-enabled reqwest edges are removed from retained packages; JNI
+reference spelling is normalized without changing the resolved version. No
+package is added and every retained version and checksum remains unchanged.
 
 Tolaria compilation, actual intake-signature verification and the new installed
 image are pending. All OS, security and release qualification flags remain

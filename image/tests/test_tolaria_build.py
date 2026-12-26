@@ -33,3 +33,26 @@ class TolariaBuildInputs(unittest.TestCase):
         before, after = self.fixture()
         with self.assertRaises(ValueError):
             require_lock_removal(before, after[:1])
+
+    def test_cargo_reference_normalization_keeps_the_same_package(self):
+        before, after = self.fixture()
+        before[0]["dependencies"][0] = "kept 1"
+        self.assertEqual(len(require_lock_removal(before, after)), 2)
+
+    def test_reviewed_updater_feature_edges_can_be_pruned(self):
+        before, after = self.fixture()
+        names = ["hyper-rustls", "rustls", "rustls-pki-types",
+                 "rustls-platform-verifier", "tokio-rustls"]
+        for rows in (before, after):
+            rows[0]["dependencies"].append("reqwest")
+            rows.append({"name": "reqwest", "version": "0.13.4",
+                         "source": "registry+https://github.com/rust-lang/crates.io-index",
+                         "checksum": "same", "dependencies": list(names) if rows is before else []})
+        before.extend({"name": name, "version": "1", "source": "registry"} for name in names)
+        self.assertEqual(len(require_lock_removal(before, after)), 7)
+        # A further feature removal remains forbidden even when versions match.
+        for rows in (before, after):
+            rows.append({"name": "unrelated", "version": "1", "source": "registry"})
+        next(row for row in before if row["name"] == "reqwest")["dependencies"].append("unrelated")
+        with self.assertRaises(ValueError):
+            require_lock_removal(before, after)

@@ -34,7 +34,44 @@
  ]
  
  [[package]]
-@@ -2515,12 +2495,6 @@
+@@ -2266,36 +2246,6 @@
+ ]
+ 
+ [[package]]
+-name = "jni"
+-version = "0.22.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498"
+-dependencies = [
+- "cfg-if",
+- "combine",
+- "jni-macros",
+- "jni-sys 0.4.1",
+- "log",
+- "simd_cesu8",
+- "thiserror 2.0.19",
+- "walkdir",
+- "windows-link 0.2.1",
+-]
+-
+-[[package]]
+-name = "jni-macros"
+-version = "0.22.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "rustc_version",
+- "simd_cesu8",
+- "syn 2.0.119",
+-]
+-
+-[[package]]
+ name = "jni-sys"
+ version = "0.3.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2515,12 +2465,6 @@
  version = "0.3.17"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
@@ -47,7 +84,7 @@
  
  [[package]]
  name = "miniz_oxide"
-@@ -2872,18 +2846,6 @@
+@@ -2872,18 +2816,6 @@
  ]
  
  [[package]]
@@ -66,7 +103,7 @@
  name = "objc2-quartz-core"
  version = "0.3.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
-@@ -3049,20 +3011,6 @@
+@@ -3049,20 +2981,6 @@
   "objc2-ui-kit",
   "serde",
   "windows-sys 0.61.2",
@@ -87,7 +124,113 @@
  ]
  
  [[package]]
-@@ -4592,17 +4540,6 @@
+@@ -3655,20 +3573,15 @@
+  "http-body",
+  "http-body-util",
+  "hyper",
+- "hyper-rustls",
+  "hyper-util",
+  "js-sys",
+  "log",
+  "percent-encoding",
+  "pin-project-lite",
+- "rustls",
+- "rustls-pki-types",
+- "rustls-platform-verifier",
+  "serde",
+  "serde_json",
+  "sync_wrapper",
+  "tokio",
+- "tokio-rustls",
+  "tokio-util",
+  "tower",
+  "tower-http",
+@@ -3777,18 +3690,6 @@
+ ]
+ 
+ [[package]]
+-name = "rustls-native-certs"
+-version = "0.8.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "dab5152771c58876a2146916e53e35057e1a4dfa2b9df0f0305b07f611fdea4d"
+-dependencies = [
+- "openssl-probe",
+- "rustls-pki-types",
+- "schannel",
+- "security-framework",
+-]
+-
+-[[package]]
+ name = "rustls-pki-types"
+ version = "1.15.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -3797,33 +3698,6 @@
+  "web-time",
+  "zeroize",
+ ]
+-
+-[[package]]
+-name = "rustls-platform-verifier"
+-version = "0.7.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "26d1e2536ce4f35f4846aa13bff16bd0ff40157cdb14cc056c7b14ba41233ba0"
+-dependencies = [
+- "core-foundation",
+- "core-foundation-sys",
+- "jni 0.22.4",
+- "log",
+- "once_cell",
+- "rustls",
+- "rustls-native-certs",
+- "rustls-platform-verifier-android",
+- "rustls-webpki",
+- "security-framework",
+- "security-framework-sys",
+- "webpki-root-certs",
+- "windows-sys 0.61.2",
+-]
+-
+-[[package]]
+-name = "rustls-platform-verifier-android"
+-version = "0.1.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f87165f0995f63a9fbeea62b64d10b4d9d8e78ec6d7d51fb2125fda7bb36788f"
+ 
+ [[package]]
+ name = "rustls-webpki"
+@@ -4298,22 +4172,6 @@
+ version = "0.3.10"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+-
+-[[package]]
+-name = "simd_cesu8"
+-version = "1.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "11031e251abf8611c80f460e19dbdeb54a66db918e49c65a7065b46ac7aec520"
+-dependencies = [
+- "rustc_version",
+- "simdutf8",
+-]
+-
+-[[package]]
+-name = "simdutf8"
+-version = "0.1.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+ 
+ [[package]]
+ name = "siphasher"
+@@ -4558,7 +4416,7 @@
+  "gdkwayland-sys",
+  "gdkx11-sys",
+  "gtk",
+- "jni 0.21.1",
++ "jni",
+  "libc",
+  "log",
+  "ndk",
+@@ -4592,17 +4450,6 @@
  ]
  
  [[package]]
@@ -105,7 +248,16 @@
  name = "target-lexicon"
  version = "0.12.16"
  source = "registry+https://github.com/rust-lang/crates.io-index"
-@@ -4887,39 +4824,6 @@
+@@ -4627,7 +4474,7 @@
+  "http",
+  "http-range",
+  "image",
+- "jni 0.21.1",
++ "jni",
+  "libc",
+  "log",
+  "mime",
+@@ -4887,39 +4734,6 @@
  ]
  
  [[package]]
@@ -145,7 +297,25 @@
  name = "tauri-runtime"
  version = "2.11.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
-@@ -5239,7 +5143,6 @@
+@@ -4929,7 +4743,7 @@
+  "dpi",
+  "gtk",
+  "http",
+- "jni 0.21.1",
++ "jni",
+  "objc2",
+  "objc2-ui-kit",
+  "objc2-web-kit",
+@@ -4952,7 +4766,7 @@
+ dependencies = [
+  "gtk",
+  "http",
+- "jni 0.21.1",
++ "jni",
+  "log",
+  "objc2",
+  "objc2-app-kit",
+@@ -5239,7 +5053,6 @@
   "tauri-plugin-prevent-default",
   "tauri-plugin-process",
   "tauri-plugin-single-instance",
@@ -153,7 +323,32 @@
   "tempfile",
   "tokio",
   "uuid",
-@@ -6539,16 +6442,6 @@
+@@ -5865,15 +5678,6 @@
+ ]
+ 
+ [[package]]
+-name = "webpki-root-certs"
+-version = "1.0.9"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b96554aa2acc8ccdb7e1c9a58a7a68dd5d13bccc69cd124cb09406db612a1c9b"
+-dependencies = [
+- "rustls-pki-types",
+-]
+-
+-[[package]]
+ name = "webpki-roots"
+ version = "1.0.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -6491,7 +6295,7 @@
+  "gtk",
+  "http",
+  "javascriptcore-rs",
+- "jni 0.21.1",
++ "jni",
+  "libc",
+  "ndk",
+  "objc2",
+@@ -6539,16 +6343,6 @@
  ]
  
  [[package]]
@@ -170,7 +365,7 @@
  name = "yaml-rust2"
  version = "0.8.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
-@@ -6724,18 +6617,6 @@
+@@ -6724,18 +6518,6 @@
  ]
  
  [[package]]

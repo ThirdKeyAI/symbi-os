@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "run_id": 52018432080,
+  "source_commit": "61b9b5bd3dd31ca8b9a1fa61a5005554e34f5441",
+  "compiled": false,
+  "selected_for_release": false,
+  "security_qualified": false,
+  "original_lock_sha256": "130ee33ea734efc9cf65816258f4bf8b84f7dd6f50c8c6cd832bd6f404d854f1",
+  "managed_lock_sha256": "1cbfb4699c6c0e5908bf21ae58883fa8c3ac0fd084f198c881d81286a231691d",
+  "removed_packages": [
+    [
+      "arbitrary",
+      "1.4.2",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "derive_arbitrary",
+      "1.4.2",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "jni",
+      "0.22.4",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "jni-macros",
+      "0.22.4",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "minisign-verify",
+      "0.2.5",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "objc2-osa-kit",
+      "0.3.2",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "osakit",
+      "0.3.1",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "rustls-native-certs",
+      "0.8.4",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "rustls-platform-verifier",
+      "0.7.0",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "rustls-platform-verifier-android",
+      "0.1.1",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "simd_cesu8",
+      "1.2.0",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "simdutf8",
+      "0.1.5",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "tar",
+      "0.4.46",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "tauri-plugin-updater",
+      "2.10.1",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "webpki-root-certs",
+      "1.0.9",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "xattr",
+      "1.6.1",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ],
+    [
+      "zip",
+      "4.6.1",
+      "registry+https://github.com/rust-lang/crates.io-index"
+    ]
+  ],
+  "retained_versions_and_checksums_unchanged": true,
+  "feature_edges_removed": {
+    "reqwest 0.13.4": [
+      "hyper-rustls",
+      "rustls",
+      "rustls-pki-types",
+      "rustls-platform-verifier",
+      "tokio-rustls"
+    ]
+  },
+  "reference_normalization": "Cargo shortens jni 0.21.1 to jni after removing jni 0.22.4; resolved package identities are unchanged",
+  "proposal_artifacts": [
+    {
+      "id": 17939807428,
+      "name": "tolaria-managed-build-evidence",
+      "size_in_bytes": 126106,
+      "digest": "sha256:a5ae53e80d4cfa619373d0e8495732eaf1cd3d2613dee7ee37b63ba52e826784"
+    },
+    {
+      "id": 17939088918,
+      "name": "tolaria-managed-lock-proposal",
+      "size_in_bytes": 74977,
+      "digest": "sha256:634d5c5632f9b2dfad975f2c7d29441591351d817db37c531ce1cc0a065b72ba"
+    }
+  ],
+  "resource_result": {
+    "memory.peak": "8603856896",
+    "memory.events": "low 0\nhigh 0\nmax 14391\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+    "memory.swap.max": "0"
+  }
+}

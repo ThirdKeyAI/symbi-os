@@ -15,12 +15,41 @@ def require_lock_removal(before, after):
     if len(roots) != 1 or roots[0] not in new:
         raise ValueError("Missing unique Tolaria lock root")
     root = roots[0]
-    expected = dict(old[root])
-    expected["dependencies"] = [d for d in expected["dependencies"] if d != "tauri-plugin-updater"]
-    if len(expected["dependencies"]) + 1 != len(old[root]["dependencies"]) or new[root] != expected:
-        raise ValueError("The lock patch must remove exactly the updater root dependency")
-    if any(row != old[key] for key, row in new.items() if key != root):
-        raise ValueError("The lock patch changed a retained dependency")
+    def edges(rows, key):
+        result = set()
+        for dependency in rows[key].get("dependencies", []):
+            fields = dependency.split(" ", 2)
+            choices = [candidate for candidate in rows
+                       if candidate[0] == fields[0]
+                       and (len(fields) == 1 or candidate[1] == fields[1])
+                       and (len(fields) < 3 or "(" + candidate[2] + ")" == fields[2])]
+            if len(choices) != 1 or choices[0] in result:
+                raise ValueError("Ambiguous, repeated or dangling lock dependency")
+            result.add(choices[0])
+        return result
+
+    # Pinned compiler proposal 52018432080: removing the updater also disables
+    # these reqwest 0.13.4 feature edges. No dependency's identity or checksum
+    # may change. Cargo can shorten references once a duplicate version is gone.
+    feature_owner = ("reqwest", "0.13.4", "registry+https://github.com/rust-lang/crates.io-index")
+    feature_names = {"hyper-rustls", "rustls", "rustls-pki-types",
+                     "rustls-platform-verifier", "tokio-rustls"}
+    for key, row in new.items():
+        metadata = lambda item: {k: v for k, v in item.items() if k != "dependencies"}
+        if metadata(row) != metadata(old[key]):
+            raise ValueError("The lock patch changed a retained dependency")
+        previous, current = edges(old, key), edges(new, key)
+        allowed = set()
+        if key == root:
+            allowed = {edge for edge in previous if edge[0] == "tauri-plugin-updater"}
+            if len(allowed) != 1:
+                raise ValueError("Missing unique updater root dependency")
+        elif key == feature_owner:
+            allowed = {edge for edge in previous if edge[0] in feature_names}
+            if {edge[0] for edge in allowed} != feature_names:
+                raise ValueError("Reviewed updater feature dependencies changed")
+        if current != previous - allowed:
+            raise ValueError("The lock patch changed an unreviewed dependency edge")
 
     def reachable(rows):
         seen = set()
@@ -30,14 +59,7 @@ def require_lock_removal(before, after):
             if key in seen:
                 continue
             seen.add(key)
-            for dependency in rows[key].get("dependencies", []):
-                fields = dependency.split(" ", 2)
-                choices = [candidate for candidate in rows
-                           if candidate[0] == fields[0]
-                           and (len(fields) == 1 or candidate[1] == fields[1])]
-                if len(choices) != 1:
-                    raise ValueError("Ambiguous or dangling lock dependency")
-                todo.append(choices[0])
+            todo.extend(edges(rows, key))
         return seen
 
     removed = old.keys() - new.keys()

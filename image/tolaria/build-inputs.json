@@ -4,10 +4,10 @@
   "rpm_lock_sha256": "4af79c7357b483e79220c1f5a13d3569158e834805d8152b4ffbdf814fad1b9b",
   "lock_patch": {
     "path": "image/tolaria/patches/0002-remove-disabled-updater-dependencies.patch",
-    "sha256": "ba9164458d3c2a0a58dc98d54c8e11482fb4c0c751693d143be89cd9a9b91518",
-    "bytes": 4288,
+    "sha256": "572837239924fbd19da5a8a5cd7648476e3334efaa244fdd11809c6a6a9e5dc6",
+    "bytes": 8406,
     "before_sha256": "130ee33ea734efc9cf65816258f4bf8b84f7dd6f50c8c6cd832bd6f404d854f1",
-    "after_sha256": "bebed7459878f4a8f6df0f1fbfa72587145c589c2098f9af782519331e5fa2ce"
+    "after_sha256": "1cbfb4699c6c0e5908bf21ae58883fa8c3ac0fd084f198c881d81286a231691d"
   },
   "rust_version": "1.100.1",
   "node_version": "v22.23.4",
