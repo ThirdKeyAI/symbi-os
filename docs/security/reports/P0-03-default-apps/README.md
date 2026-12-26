@@ -21,8 +21,9 @@ Glum completions. Yazi's `ya` package helper is excluded. Tootles' default
 launcher uses a disposable demo configuration; real-account storage remains
 unqualified. No native application code was executed on the development host.
 
-The cve.bz lookup of the exact public Cargo locks returned package matches in
-Yazi (17), Glum (4), Tootles (5) and patched Tolaria (26). The
+The cve.bz lookup of the exact public Cargo locks matched 17 packages in Yazi,
+4 in Glum, 5 in Tootles and 25 in the final managed Tolaria lock. Tolaria's
+613-package lock has 36 advisory entries across those 25 matched packages. The
 [advisory record](advisories-2026-12-26.json) retains request/response hashes and
 the returned advisory identities. These include maintenance advisories and
 platform/feature-dependent dependencies; the counts do not establish shipped

@@ -24,3 +24,11 @@ The supplied plan also describes subscription tokens inside workspace-mode
 sandboxes as an exception to INV-6, while the invariant itself forbids secrets
 there. This must be resolved in the relevant design review before implementing
 subscription mode; P0-01 neither enables nor normalizes that exception.
+
+OQ-05 also covers the requested desktop applications. Their
+[exact-lock cve.bz record](security/reports/P0-03-default-apps/README.md) remains
+open for feature/reachability review and upstream fixes. The final managed
+Tolaria lock contains 613 packages and returned 36 advisory entries across 25
+matched packages, including maintenance notices. JavaScript and native-package
+coverage remain separate; none of these development inputs has a release audit
+exemption or security-qualification claim.

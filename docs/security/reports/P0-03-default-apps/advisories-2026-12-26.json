@@ -649,14 +649,14 @@
     },
     "tolaria": {
       "source_revision": "a87d074c0f35acd6475b6e37145ccbfd6fbecffd",
-      "lockfile_sha256": "bebed7459878f4a8f6df0f1fbfa72587145c589c2098f9af782519331e5fa2ce",
-      "lockfile_bytes": 161420,
-      "response_sha256": "82a8b64602e2f72831d32ce74060315eca6fab5823f7c0a1211bc05c09e3e7af",
-      "response_bytes": 17637,
       "url": "https://cve.bz/api/public/check-stack?name=Cargo.lock",
-      "retrieved_at": "2026-12-26T22:17:06.763412+00:00",
-      "packages_checked": 621,
       "scope": "Exact public Cargo lock only; no private source, reachability, npm coverage, security or release qualification",
+      "lockfile_sha256": "1cbfb4699c6c0e5908bf21ae58883fa8c3ac0fd084f198c881d81286a231691d",
+      "lockfile_bytes": 158976,
+      "response_sha256": "c615a03aaee30ac38539678d1eda4d5ffda2a8805d07565bfab430453847168c",
+      "response_bytes": 17172,
+      "retrieved_at": "2026-12-26T22:59:19.173337+00:00",
+      "packages_checked": 613,
       "matched": [
         {
           "package": "pkg:cargo/chrono-tz@0.10.4",
@@ -1032,21 +1032,6 @@
               "fixed": "2.5.9",
               "cves": [],
               "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0592"
-            }
-          ]
-        },
-        {
-          "package": "pkg:cargo/webpki-root-certs@1.0.9",
-          "advisories": [
-            {
-              "id": "RUSTSEC-2026-0383",
-              "severity": "medium",
-              "summary": "Bundled root certificates allow trust in distrusted emSign intermediates",
-              "fixed": "1.0.10",
-              "cves": [
-                "CVE-2026-111943"
-              ],
-              "url": "https://cve.bz/cve/CVE-2026-111943"
             }
           ]
         },
