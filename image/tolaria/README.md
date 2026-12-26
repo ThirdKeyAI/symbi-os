@@ -30,6 +30,31 @@ or expose it. P1-13 will present smaller named contracts through the governed
 runtime, with read-only access by default and writes on an isolated Git
 branch/worktree. The service cannot merge or push.
 
+## Development compiler
+
+The manual `tolaria-packages.yml` workflow accepts `build_managed_app=true` to
+consume the reviewed package selection and build the managed application.
+Discovery run `52011536737` authenticated 180 Fedora RPMs (243,908,230 bytes);
+`build-rpms.lock.json` binds its exact archive and per-package signatures.
+The compiler uses Rust 1.100.1 and Node 22.23.4 from those signed RPMs.
+
+`build-inputs.json` also binds a second, removal-only Cargo lock patch. The
+original managed patch removes the updater from Cargo.toml, so keeping the
+original lock verbatim would prevent a locked build. The second patch removes
+that root edge and exactly nine newly unreachable packages, retaining every
+remaining package identity and checksum. A structural check rejects additions,
+changed retained packages, dangling dependencies and unrelated removals. Both
+patches were applied without fuzz to the exact source; the original eight
+managed-file hashes still match. No new dependency or audit exemption is added.
+
+The disposable compiler installs exact verified RPMs offline, fetches language
+dependencies without lifecycle scripts, then compiles and tests as UID 10001
+with networking disabled, one Cargo job, two CPUs and a 6 GiB/no-swap cap. Its
+controller has an 8 GiB cap for package/image overhead. The candidate includes
+the binary, application resources, icon and AGPL licence. It remains unselected
+until provenance, unchanged-base loader compatibility and installed-image
+checks pass. Real GUI/vault behavior still requires a booted desktop.
+
 ## Build sequence
 
 1. Run the bounded source-intake workflow. It downloads exact public bytes,
@@ -38,7 +63,8 @@ branch/worktree. The service cannot merge or push.
 2. Run the separate Fedora package discovery profile. It authenticates the
    selected secureblue base and Fedora RPMs but installs nothing.
 3. Review and pin that RPM artifact. Prepare an isolated compiler image; fetch
-   only dependencies named by the unchanged pnpm and Cargo lockfiles.
+   only dependencies named by the unchanged pnpm lock and the reviewed
+   updater-removal Cargo lock.
 4. Build and test with no network, one Cargo job, at most two CPUs, 6 GiB memory
    and no swap. Produce a source-bound payload and retain its manifest.
 5. Check loader closure on the unchanged selected base, then integrate the binary,

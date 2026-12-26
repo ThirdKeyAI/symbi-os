@@ -3,9 +3,16 @@ name: Tolaria Fedora build inputs
 on:
   # Register manual branch dispatch while implementation is absent on main.
   workflow_dispatch:
+    inputs:
+      build_managed_app:
+        description: Build the patched application using the already reviewed package selection
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: tolaria-packages-${{ github.ref }}
@@ -13,6 +20,7 @@ concurrency:
 
 jobs:
   packages:
+    if: ${{ ! inputs.build_managed_app }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -38,5 +46,39 @@ jobs:
             .cache/fedora-package-output/rpms/
             .cache/fedora-package-output/evidence/result.json
           retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+  build:
+    if: ${{ inputs.build_managed_app }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 170
+    steps:
+      - name: Check out the exact managed application controller
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Download the fixed signed Fedora compiler inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .cache
+          gh api repos/ThirdKeyAI/symbi-os/actions/artifacts/17936931209/zip > .cache/tolaria-build-rpms.zip
+          echo '1ba70fa25a81b53e24778b04601e275e8460844667b62de151686ce6f5562648  .cache/tolaria-build-rpms.zip' | sha256sum --check --strict
+      - name: Build the managed application offline within hosted limits
+        run: bash scripts/check-tolaria-build.sh
+      - name: Retain bounded public compiler evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tolaria-managed-build-evidence
+          path: .cache/tolaria-build-evidence/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retain the managed application candidate for provenance and image checks
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tolaria-managed-build-candidate
+          path: .cache/tolaria-build-payload/
+          retention-days: 30
           compression-level: 0
           if-no-files-found: error
