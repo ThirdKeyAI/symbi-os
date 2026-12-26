@@ -14,7 +14,7 @@ WORKFLOW = {
     'id': 431169773,
     'name': 'Desktop image assembly',
     'path': '.github/workflows/desktop-image.yml',
-    'sha256': 'e7062809aba690f938fdf0adfe9a28de260d2b6ff14ba068a543580245e829b6',
+    'sha256': 'd1edc7b3359092a69c98dbfdce21885f2363b68f422cbe13be08a244498156e8',
 }
 
 # These immutable images predate the current workflow bytes. Their exact

@@ -1,27 +1,7 @@
 name: Image tool compatibility
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/toolchain/**"
-      - "image/recipe.py"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "scripts/check-image-tools.sh"
-      - ".github/workflows/image-tools.yml"
-      - "!image/**/README.md"
-      - "!image/**/runtime-README.md"
-  pull_request:
-    paths:
-      - "image/toolchain/**"
-      - "image/recipe.py"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "scripts/check-image-tools.sh"
-      - ".github/workflows/image-tools.yml"
-      - "!image/**/README.md"
-      - "!image/**/runtime-README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

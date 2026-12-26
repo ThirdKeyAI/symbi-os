@@ -1,65 +1,7 @@
 name: Retained image assembly input compatibility
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/assembly/**"
-      - "image/runtime_packages/requirements.json"
-      - "image/hyprland/build_inputs.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/keys/**"
-      - "image/walker/inputs.py"
-      - "image/development-builder.lock.json"
-      - "image/toolchain/reuse.py"
-      - "image/toolchain/qualify.py"
-      - "image/toolchain/bluebuild.json"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "image/launcher/probes/bounded_process.py"
-      - "image/hyprland/inventory.py"
-      - "image/recipe.py"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "upstream/symbiont.toml"
-      - "scripts/check-assembly-inputs.sh"
-      - ".github/workflows/assembly-inputs.yml"
-      - "image/toolchain/retained_inputs.py"
-      - "image/retained-build-inputs.json"
-      - "image/container/transfer.py"
-      - "!image/assembly/README.md"
-  pull_request:
-    paths:
-      - "image/assembly/**"
-      - "image/runtime_packages/requirements.json"
-      - "image/hyprland/build_inputs.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/keys/**"
-      - "image/walker/inputs.py"
-      - "image/development-builder.lock.json"
-      - "image/toolchain/reuse.py"
-      - "image/toolchain/qualify.py"
-      - "image/toolchain/bluebuild.json"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "image/launcher/probes/bounded_process.py"
-      - "image/hyprland/inventory.py"
-      - "image/recipe.py"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "upstream/symbiont.toml"
-      - "scripts/check-assembly-inputs.sh"
-      - ".github/workflows/assembly-inputs.yml"
-      - "image/toolchain/retained_inputs.py"
-      - "image/retained-build-inputs.json"
-      - "image/container/transfer.py"
-      - "!image/assembly/README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
     inputs:
       runtime_observe_only:

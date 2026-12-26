@@ -1,59 +1,7 @@
 name: Source-built Walker compatibility
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/walker/**"
-      - "!image/walker/README.md"
-      - "image/launcher/walker-source.json"
-      - "image/launcher/walker-build-requirements.json"
-      - "image/launcher/walker-build-rpms.lock.json"
-      - "image/launcher/runtime-requirements.json"
-      - "image/launcher/runtime-rpms.lock.json"
-      - "image/launcher/probes/bounded_process.py"
-      - "image/hyprland/build_inputs.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/inventory.py"
-      - "image/hyprland/keys/**"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "scripts/check-walker-build.sh"
-      - ".github/workflows/walker-build.yml"
-      - "image/toolchain/retained_inputs.py"
-      - "image/retained-build-inputs.json"
-      - "image/container/transfer.py"
-  pull_request:
-    paths:
-      - "image/walker/**"
-      - "!image/walker/README.md"
-      - "image/launcher/walker-source.json"
-      - "image/launcher/walker-build-requirements.json"
-      - "image/launcher/walker-build-rpms.lock.json"
-      - "image/launcher/runtime-requirements.json"
-      - "image/launcher/runtime-rpms.lock.json"
-      - "image/launcher/probes/bounded_process.py"
-      - "image/hyprland/build_inputs.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/inventory.py"
-      - "image/hyprland/keys/**"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "scripts/check-walker-build.sh"
-      - ".github/workflows/walker-build.yml"
-      - "image/toolchain/retained_inputs.py"
-      - "image/retained-build-inputs.json"
-      - "image/container/transfer.py"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

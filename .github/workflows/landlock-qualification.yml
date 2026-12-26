@@ -1,43 +1,7 @@
 name: Fedora Landlock qualification
 
 on:
-  push:
-    branches: [main, card/P0-04-hosted-fix]
-    paths:
-      - "image/qualification/**"
-      - "image/variants.py"
-      - "image/atomic/**"
-      - "image/evidence_retention.py"
-      - "image/assembly/runtime-development.lock.json"
-      - "image/desktop-images.lock.json"
-      - "image/desktop/verify.py"
-      - "image/desktop/controller_inputs.py"
-      - "docs/security/reports/P0-03-desktop/**/controller-inputs.json"
-      - "image/container/fedora-runtime-*.lock.json"
-      - "image/container/runtime_image_inputs.py"
-      - "image/container/native-fixture.lock.json"
-      - "image/container/native-fixture-image.lock.json"
-      - "image/container/native_fixture_inputs.py"
-      - "image/container/native_image_inputs.py"
-      - "image/container/transfer.py"
-      - "image/tests/test_container_native_fixture_input.py"
-      - "image/base-images.json"
-      - "image/release-trust.json"
-      - "image/keys/**"
-      - "image/boot/inputs.py"
-      - "image/boot/preflight.py"
-      - "image/boot/hosted.py"
-      - "upstream/symbiont.toml"
-      - "scripts/check-atomic-image.sh"
-      - "scripts/check-landlock-qualification.sh"
-      - "scripts/check-container-preflight.sh"
-      - "scripts/check-container-qualification.sh"
-      - "scripts/check-container-fixture-native-transfer.sh"
-      - "scripts/check-container-fixture-native-input.sh"
-      - "scripts/check-container-runtime-native-transfer.sh"
-      - "scripts/check-container-runtime-native-input.sh"
-      - ".github/workflows/landlock-qualification.yml"
-      - "!image/qualification/README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
     inputs:
       qualification:

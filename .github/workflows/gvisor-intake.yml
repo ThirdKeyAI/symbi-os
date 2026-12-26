@@ -1,15 +1,7 @@
 name: gVisor release intake
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/container/gvisor-inputs.json"
-      - "image/container/runtime_inputs.py"
-      - "image/container/intake.py"
-      - "image/tests/test_container_runtime_inputs.py"
-      - "scripts/check-gvisor-intake.sh"
-      - ".github/workflows/gvisor-intake.yml"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

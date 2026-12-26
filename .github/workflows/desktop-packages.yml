@@ -1,45 +1,7 @@
 name: Desktop signed package discovery
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/desktop_packages/**"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/inventory.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/package-dnf.conf"
-      - "image/hyprland/keys/**"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/reuse.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "image/launcher/probes/bounded_process.py"
-      - "scripts/check-desktop-packages.sh"
-      - ".github/workflows/desktop-packages.yml"
-      - "!image/desktop_packages/README.md"
-  pull_request:
-    paths:
-      - "image/desktop_packages/**"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/inventory.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/package-dnf.conf"
-      - "image/hyprland/keys/**"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/reuse.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "image/launcher/probes/bounded_process.py"
-      - "scripts/check-desktop-packages.sh"
-      - ".github/workflows/desktop-packages.yml"
-      - "!image/desktop_packages/README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

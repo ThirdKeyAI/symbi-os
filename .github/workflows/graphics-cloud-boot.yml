@@ -1,37 +1,7 @@
 name: Hosted Fedora graphics boot
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/hyprland/graphics/**"
-      - "image/hyprland/keys/fedora-45-primary.asc"
-      - "scripts/check-hosted-cloud-boot.sh"
-      - "image/hyprland/inventory.py"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - ".github/workflows/graphics-cloud-boot.yml"
-      - "!image/**/README.md"
-      - "!image/**/runtime-README.md"
-  pull_request:
-    paths:
-      - "image/hyprland/graphics/**"
-      - "image/hyprland/keys/fedora-45-primary.asc"
-      - "scripts/check-hosted-cloud-boot.sh"
-      - "image/hyprland/inventory.py"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - ".github/workflows/graphics-cloud-boot.yml"
-      - "!image/**/README.md"
-      - "!image/**/runtime-README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

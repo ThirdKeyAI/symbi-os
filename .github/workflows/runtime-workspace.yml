@@ -1,12 +1,7 @@
 name: Pinned runtime workspace
 
 on:
-  pull_request:
-    paths:
-      - image/container/upstream/**
-      - scripts/check-runtime-workspace.sh
-      - upstream/symbiont.toml
-      - .github/workflows/runtime-workspace.yml
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

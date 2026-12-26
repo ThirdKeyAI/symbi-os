@@ -1,67 +1,7 @@
 name: Signed Hyprland portal build package discovery
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/portal/source-inputs.json"
-      - "image/portal/build-requirements.json"
-      - "image/portal/inputs.py"
-      - "image/portal/hosted_discover.py"
-      - "image/portal/reviewed/**"
-      - "image/hyprland/candidate-inputs.json"
-      - "image/hyprland/development-prefix.lock.json"
-      - "image/hyprland/build-rpms.lock.json"
-      - "image/hyprland/build-requirements.json"
-      - "image/hyprland/patches/**"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/inventory.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/fedora-build.repo"
-      - "image/hyprland/package-dnf.conf"
-      - "image/hyprland/package-repository-inputs.json"
-      - "image/hyprland/keys/**"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/reuse.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "image/launcher/probes/bounded_process.py"
-      - "scripts/check-portal-packages.sh"
-      - ".github/workflows/portal-packages.yml"
-  pull_request:
-    paths:
-      - "image/portal/source-inputs.json"
-      - "image/portal/build-requirements.json"
-      - "image/portal/inputs.py"
-      - "image/portal/hosted_discover.py"
-      - "image/portal/reviewed/**"
-      - "image/hyprland/candidate-inputs.json"
-      - "image/hyprland/development-prefix.lock.json"
-      - "image/hyprland/build-rpms.lock.json"
-      - "image/hyprland/build-requirements.json"
-      - "image/hyprland/patches/**"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/inventory.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/fedora-build.repo"
-      - "image/hyprland/package-dnf.conf"
-      - "image/hyprland/package-repository-inputs.json"
-      - "image/hyprland/keys/**"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/reuse.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - "image/launcher/probes/bounded_process.py"
-      - "scripts/check-portal-packages.sh"
-      - ".github/workflows/portal-packages.yml"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

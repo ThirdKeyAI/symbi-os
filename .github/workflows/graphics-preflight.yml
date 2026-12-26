@@ -1,35 +1,7 @@
 name: Hosted virtual graphics preflight
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/hyprland/graphics/**"
-      - "scripts/check-hosted-graphics.sh"
-      - "image/hyprland/inventory.py"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - ".github/workflows/graphics-preflight.yml"
-      - "!image/**/README.md"
-      - "!image/**/runtime-README.md"
-  pull_request:
-    paths:
-      - "image/hyprland/graphics/**"
-      - "scripts/check-hosted-graphics.sh"
-      - "image/hyprland/inventory.py"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - ".github/workflows/graphics-preflight.yml"
-      - "!image/**/README.md"
-      - "!image/**/runtime-README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

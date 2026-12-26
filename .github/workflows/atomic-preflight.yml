@@ -1,25 +1,7 @@
 name: Atomic image preflight
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/boot/**"
-      - "image/desktop-images.lock.json"
-      - "image/base-images.json"
-      - "image/release-trust.json"
-      - "image/signing.py"
-      - "image/keys/**"
-      - "image/desktop/verify.py"
-      - "image/desktop/controller_inputs.py"
-      - "image/variants.py"
-      - "image/evidence_retention.py"
-      - "docs/security/reports/P0-03-desktop/**/controller-inputs.json"
-      - "image/toolchain/reuse.py"
-      - "image/launcher/probes/bounded_process.py"
-      - "scripts/check-atomic-image.sh"
-      - ".github/workflows/atomic-preflight.yml"
-      - "!image/boot/README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
     inputs:
       variant:

@@ -3956,7 +3956,9 @@ class HostedLandlock(unittest.TestCase):
         self.assertIn("deddb9e997244d2289c217ad76b8fde0e9b0339b", workflow)
         self.assertIn("persist-credentials: false", workflow)
         self.assertIn("SYMBI_QUALIFICATION: landlock", workflow)
-        self.assertIn("branches: [main, card/P0-04-hosted-fix]", workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertNotIn("\n  push:", workflow)
+        self.assertNotIn("\n  pull_request:", workflow)
         self.assertIn("cancel-in-progress: true", workflow)
         self.assertIn("include-hidden-files: true", workflow)
 

@@ -1,53 +1,7 @@
 name: Launcher Fedora package input discovery
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/launcher/runtime-requirements.json"
-      - "image/launcher/candidates.json"
-      - "image/hyprland/package_inventory.py"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/inventory.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/fedora-build.repo"
-      - "image/hyprland/package-dnf.conf"
-      - "image/hyprland/package-repository-inputs.json"
-      - "image/hyprland/keys/**"
-      - "scripts/check-fedora-packages.sh"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - ".github/workflows/launcher-packages.yml"
-      - "!image/**/README.md"
-      - "!image/**/runtime-README.md"
-  pull_request:
-    paths:
-      - "image/launcher/runtime-requirements.json"
-      - "image/launcher/candidates.json"
-      - "image/hyprland/package_inventory.py"
-      - "image/hyprland/resolve_packages.py"
-      - "image/hyprland/guest_inventory.py"
-      - "image/hyprland/inventory.py"
-      - "image/hyprland/fedora-package-trust.json"
-      - "image/hyprland/fedora-build.repo"
-      - "image/hyprland/package-dnf.conf"
-      - "image/hyprland/package-repository-inputs.json"
-      - "image/hyprland/keys/**"
-      - "scripts/check-fedora-packages.sh"
-      - "image/base-images.json"
-      - "image/keys/**"
-      - "image/recipe.py"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/keys/**"
-      - ".github/workflows/launcher-packages.yml"
-      - "!image/**/README.md"
-      - "!image/**/runtime-README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:

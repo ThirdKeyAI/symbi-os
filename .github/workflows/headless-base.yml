@@ -1,39 +1,7 @@
 name: Headless securecore base verification
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/__init__.py"
-      - "image/headless/__init__.py"
-      - "image/headless/base-images.json"
-      - "image/headless/base-contract.json"
-      - "image/headless/bounded_process.py"
-      - "image/headless/guest_inventory.py"
-      - "image/headless/verify_base.py"
-      - "scripts/check-headless-base.sh"
-      - "image/keys/secureblue-2026.pub"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/reuse.py"
-      - "image/toolchain/keys/**"
-      - ".github/workflows/headless-base.yml"
-  pull_request:
-    paths:
-      - "image/__init__.py"
-      - "image/headless/__init__.py"
-      - "image/headless/base-images.json"
-      - "image/headless/base-contract.json"
-      - "image/headless/bounded_process.py"
-      - "image/headless/guest_inventory.py"
-      - "image/headless/verify_base.py"
-      - "scripts/check-headless-base.sh"
-      - "image/keys/secureblue-2026.pub"
-      - "image/toolchain/bootstrap_cosign.py"
-      - "image/toolchain/cosign.json"
-      - "image/toolchain/reuse.py"
-      - "image/toolchain/keys/**"
-      - ".github/workflows/headless-base.yml"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
 
 permissions:
