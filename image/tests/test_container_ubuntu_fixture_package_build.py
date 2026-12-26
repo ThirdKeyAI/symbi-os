@@ -20,7 +20,11 @@ from image.container import ubuntu_fixture_package_build as build
 from image.container import ubuntu_fixture_packages as packages
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from image.tests.retained_image_fixture import retained_runtime_fixture_root
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = retained_runtime_fixture_root(SOURCE_ROOT)
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
 DEFAULT_TIME = object()
 

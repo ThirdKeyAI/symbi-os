@@ -24,7 +24,11 @@ from image.container import ubuntu_fixture_package_hosted as hosted
 from image.container import ubuntu_fixture_packages as packages
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from image.tests.retained_image_fixture import retained_runtime_fixture_root
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = retained_runtime_fixture_root(SOURCE_ROOT)
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
 FALSE_CLAIMS = (
     "verified", "qualified", "container_qualified", "signature_qualified",
@@ -139,6 +143,10 @@ def write_zip(path, members):
 
 
 class UbuntuFixtureInputContract(unittest.TestCase):
+    def test_historical_packages_cannot_claim_the_updated_runtime(self):
+        with self.assertRaisesRegex(ValueError, "offline fixture source does not match"):
+            inputs.validate_selected_lock(SOURCE_ROOT, self.selected)
+
     def setUp(self):
         self.selected = packages.unique_json(
             ROOT, "image/container/ubuntu-fixture-packages.lock.json",

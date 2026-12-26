@@ -15,7 +15,11 @@ import zipfile
 from image.container import native_fixture_inputs as inputs
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from image.tests.retained_image_fixture import retained_runtime_fixture_root
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = retained_runtime_fixture_root(SOURCE_ROOT)
 
 
 def digest(raw):
@@ -40,6 +44,10 @@ def pending_selection_fixture(selected):
 
 
 class NativeFixtureInput(unittest.TestCase):
+    def test_old_fixture_cannot_qualify_the_updated_shipping_runtime(self):
+        with self.assertRaisesRegex(ValueError, "reviewed fixture source pin is incomplete"):
+            inputs.load_fixture_pin(SOURCE_ROOT)
+
     def setUp(self):
         self.selected = json.loads(
             (ROOT / "image/container/native-fixture-image.lock.json").read_text())

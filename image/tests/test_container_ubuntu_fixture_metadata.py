@@ -22,7 +22,11 @@ from image.container import ubuntu_fixture_packages as packages
 from image.container import ubuntu_fixture_inputs as inputs
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from image.tests.retained_image_fixture import retained_runtime_fixture_root
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = retained_runtime_fixture_root(SOURCE_ROOT)
 NOW = datetime(2026, 11, 28, 6, 0, tzinfo=timezone.utc)
 
 

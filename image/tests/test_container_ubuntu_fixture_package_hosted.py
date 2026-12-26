@@ -18,7 +18,11 @@ from image.container import ubuntu_fixture_packages as packages
 from image.container import ubuntu_fixture_inputs as inputs
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from image.tests.retained_image_fixture import retained_runtime_fixture_root
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = retained_runtime_fixture_root(SOURCE_ROOT)
 READY_CONTRACT_SHA256 = (
     "2c22f3e33c7081c4011a78a247b5f8f845a3386ac4ce44db0d07a03b84a6d841"
 )

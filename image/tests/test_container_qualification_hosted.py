@@ -11,7 +11,11 @@ from image.container import native_fixture_inputs
 from image.tests.retained_image_fixture import retained_container_source_root
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from image.tests.retained_image_fixture import retained_runtime_fixture_root
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = retained_runtime_fixture_root(SOURCE_ROOT)
 
 
 class FedoraContainerController(unittest.TestCase):

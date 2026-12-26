@@ -1,8 +1,34 @@
 """Small private roots for tests of superseded retained image inputs."""
 import copy
+import atexit
+from functools import lru_cache
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import tempfile
+
+
+@lru_cache(maxsize=1)
+def retained_runtime_fixture_root(source):
+    """Keep historical qualification tests independent of the shipping runtime.
+
+    One private copy is shared by these test modules and removed at process exit.
+    It preserves all current validators and exact historical fixture locks; only
+    the runtime pin is restored to their original baseline. Production continues
+    to reject those locks against a different selected runtime.
+    """
+    temporary = tempfile.TemporaryDirectory(prefix="symbi-retained-runtime-tests-")
+    atexit.register(temporary.cleanup)
+    destination = Path(temporary.name) / "repository"
+    shutil.copytree(source, destination, ignore=shutil.ignore_patterns(
+        ".git", ".cache", ".tools", "target", "__pycache__"))
+    subprocess.run(["git", "init", "--quiet", "--template=", str(destination)],
+                   check=True, timeout=10, capture_output=True)
+    (destination / "upstream/symbiont.toml").write_text(
+        '# Historical unit-test fixture only; no build or qualification.\n'
+        'revision = "deddb9e997244d2289c217ad76b8fde0e9b0339b"\n')
+    return destination
 
 
 def retained_desktop_selection(root, run_id):

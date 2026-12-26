@@ -25,7 +25,11 @@ from image.container import native_fixture_inputs as inputs
 from image.container.hosted import check as hosted
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from image.tests.retained_image_fixture import retained_runtime_fixture_root
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = retained_runtime_fixture_root(SOURCE_ROOT)
 
 
 def digest(raw):
