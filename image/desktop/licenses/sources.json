@@ -95,7 +95,7 @@
     {
       "name": "Symbiont",
       "repository": "https://github.com/ThirdKeyAI/Symbiont",
-      "revision": "deddb9e997244d2289c217ad76b8fde0e9b0339b",
+      "revision": "3ea446e95d061ed1f3fbedc590e51137cdeb0925",
       "path": "LICENSE",
       "retained_path": "image/desktop/licenses/Symbiont.LICENSE",
       "bytes": 10784,

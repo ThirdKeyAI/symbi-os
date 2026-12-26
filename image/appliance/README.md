@@ -13,23 +13,19 @@ requests early `virtio_gpu` loading for its virtual display. Plymouth begins wit
 the kernel; hardware or VM firmware shown
 before that point remains outside this appliance.
 
-The selected generic target is image run `46728112092` at
-`81d099c4183228ebfcb39427d8a86cc9c629c41d`, artifact `15533213663`. Its
-retained preparation, package inventory, and reviewed image summary are in the
-repository. The combined image
-lock also preserves the NVIDIA entry. Atomic preflight run `46755891276` passed at
-exact source head `64c217d634475a3caa8a994c7b667af181110d12` and binds selected branded
-image run `46728112092`, artifact `15533213663`, and manifest
-`sha256:4e3908707f74959f4d06e6057c4593ee08d47448b08f9d2d9949d4568ae444e6`.
-Its reviewed evidence artifact `15544863840` has SHA-256
-`0f7329952549a52bbc9ebe771a6a1af0311b38667a7aed7df3357a22262056c5`.
-That preflight satisfies the protected interactive-appliance workflow's exact
-intake gate before capacity checks and download. The standalone `desktop-preview`
-workflow remains independent of this selector. The read-only preflight did not
-install, boot, update or roll back the image. Installation, boot, update,
-rollback, signature, Landlock, containment, OS and release claims all remain
-false. Hosted appliance runtime, independent reboot and a successful current
-build remain outstanding.
+The selected generic and NVIDIA image identities are recorded in
+[`image/desktop-images.lock.json`](../desktop-images.lock.json). The strict
+appliance additionally requires [`image/atomic/preflight.lock.json`](../atomic/preflight.lock.json)
+to match that exact image, complete controller inputs and current verifier.
+Historical preflight evidence is retained for review, but is rejected after
+its selected image or verifier changes. A passing repository test does not
+promote that evidence or open the appliance gate.
+
+The separate [desktop preview](../preview/README.md) has produced graphical
+qcow2 images for hands-on testing. Its one-boot receipt is narrower than this
+appliance's acceptance criteria, and it intentionally remains independent of
+the strict preflight selector. All release and security qualification claims
+remain false.
 
 No downloadable appliance has passed validation yet. Hosted run `46167625881` at
 source commit `42db24b80ac04741fdced8dbce38e72ef45c7962` timed out while selecting the
@@ -74,8 +70,8 @@ disk.
 
 Before any download, the workflow invokes the same retained-preflight validator as
 the controller and requires a preflight selected by the current strict lock. It also
-requires the 60 GiB controller floor plus the exact 4,430,184,332-byte retained ZIP
-and a 1 GiB preparation margin after a matching preflight is selected. The nine
+requires the 60 GiB controller floor plus the exact retained ZIP size from the
+selected image lock and a 1 GiB preparation margin after a matching preflight is selected. The nine
 workflow steps have hard limits of 5, 1, 2, 20, 20, 215, 10, 10, and 30 minutes:
 313 minutes total inside a 360-minute job, leaving 47
 minutes of outer margin. The download's 30-second metadata and 900-second archive caps leave

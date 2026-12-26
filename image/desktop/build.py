@@ -274,7 +274,7 @@ def main():
             record['checks'].append({'name': 'ldd-portal-'+name,
                 'passed': result.returncode == 0 and 'not found' not in result.stdout+result.stderr, 'exit_code': result.returncode})
         for name,executable,args,expected in [
-                ('symbi-version','/usr/bin/symbi',['--version'],'symbi 3.0.0'),
+                ('symbi-version','/usr/bin/symbi',['--version'],'symbi 3.0.2'),
                 ('walker-version','/usr/bin/walker',['--version'],'2.17.2'),
                 ('elephant-provider','/usr/bin/elephant',['listproviders'],'desktopapplications'),
                 ('portal-version', '/usr/lib/symbi/portal/libexec/xdg-desktop-portal-hyprland', ['--version'],
