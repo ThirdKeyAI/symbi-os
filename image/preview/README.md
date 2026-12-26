@@ -145,3 +145,9 @@ does not install or activate it. Use the same chord in that snippet to enter and
 leave the submap, and release QEMU with `CTRL + ALT + G` when finished.
 
 Use it only with disposable data and accounts.
+
+The password-locked preview account cannot unlock swaylock. The desktop helper
+recognizes the exact root-owned preview autologin configuration and presents a
+notice for the lock menu/shortcut. The regular image retains its swaylock route;
+this preview-specific notice neither supplies a password nor changes account
+authentication.

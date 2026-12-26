@@ -42,3 +42,6 @@ is separate from guest settings.
 The disposable desktop preview has no network interface. Its `ujust update-system`
 command explains how to replace the preview with a newer image. Signed updates,
 rollback, native isolation and OS security qualification remain unfinished.
+
+The preview account has no usable password. Its lock-screen shortcut displays a
+notice instead of locking you out. Normal installed user accounts use swaylock.

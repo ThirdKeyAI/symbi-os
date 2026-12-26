@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -107,6 +108,19 @@ class DesktopCommandTests(unittest.TestCase):
                          ("/usr/bin/trivalent", "--new-window", "about:blank"))
         self.assertEqual(desktop_commands.resolve("lock", executable=lambda _: True),
                          ("/usr/bin/swaylock", "--color", "1a1b26"))
+
+    def test_preview_lock_explains_the_locked_account_without_starting_swaylock(self):
+        from image.preview.provision import SDDM_CONFIGURATION
+        self.assertEqual(desktop_commands.PREVIEW_CONFIG_SHA256,
+                         hashlib.sha256(SDDM_CONFIGURATION.encode()).hexdigest())
+        command = desktop_commands.resolve("lock", executable=lambda _: True,
+                                           preview=lambda: True)
+        self.assertEqual(command[:5], ("/usr/bin/kitty", "--hold", "-e", "/usr/bin/printf", "%s\n"))
+        self.assertNotIn("/usr/bin/swaylock", command)
+        self.assertIn("password-locked", command[-1])
+        via_menu = desktop_commands.resolve("menu", lambda *_: "Lock screen",
+                                             lambda _: True, preview=lambda: True)
+        self.assertEqual(command, via_menu)
 
     def test_requested_apps_use_fixed_argv_and_missing_apps_are_hidden(self):
         present = {"/usr/bin/kitty", "/usr/bin/yazi", "/usr/bin/tolaria", "/usr/bin/tmux"}

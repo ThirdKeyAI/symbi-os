@@ -2,8 +2,10 @@
 """Resolve the small set of commands exposed by the default desktop."""
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 from typing import Callable, Sequence
@@ -48,6 +50,21 @@ HELP_ROWS = (
     ("SUPER + CTRL + TAB", "Former workspace"),
 )
 HELP_OPTIONS = tuple(f"{chord}  {description}" for chord, description in HELP_ROWS)
+PREVIEW_CONFIG_SHA256 = "2ba6765ccad1d4d78305578cb37407e639b33015cc2e3679d4fd265fc325cd2e"
+
+
+def is_preview_session() -> bool:
+    """Recognize the existing disposable autologin fixture for a UI notice."""
+    try:
+        fd = os.open("/etc/sddm.conf.d/90-symbi-desktop-preview.conf",
+                     os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            return (stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                    and not info.st_mode & 0o022 and 0 < info.st_size <= 1024
+                    and hashlib.sha256(stream.read(1025)).hexdigest() == PREVIEW_CONFIG_SHA256)
+    except OSError:
+        return False
 
 
 def is_executable(path: str) -> bool:
@@ -82,6 +99,7 @@ def resolve(
     action: str,
     chooser: Callable[[str, Sequence[str]], str | None] = select,
     executable: Callable[[str], bool] = is_executable,
+    preview: Callable[[], bool] = is_preview_session,
 ) -> tuple[str, ...] | None:
     if action == "terminal":
         return terminal_command(executable)
@@ -94,6 +112,10 @@ def resolve(
             if action == "browser":
                 return (binary, "--new-window", "about:blank")
             if action == "lock":
+                if preview():
+                    return (*terminal_command(executable), "--hold", "-e", "/usr/bin/printf", "%s\n",
+                            "Screen locking is unavailable for this disposable preview's password-locked account. "
+                            "Close this window to return to the desktop.")
                 return (binary, "--color", "1a1b26")
             extra = ("new-session", "-A", "-s", "main") if action == "tmux" else ()
             return (*terminal_command(executable), "-e", binary, *extra)
@@ -102,7 +124,7 @@ def resolve(
                           if label not in APP_ACTIONS or executable(APP_ACTIONS[label][1]))
         choice = chooser("Menu", available)
         if choice in APP_ACTIONS and choice in available:
-            return resolve(APP_ACTIONS[choice][0], chooser, executable)
+            return resolve(APP_ACTIONS[choice][0], chooser, executable, preview)
         if choice == "Applications":
             return WALKER_COMMAND
         if choice == "Terminal":
