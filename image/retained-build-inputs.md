@@ -3,8 +3,9 @@
 The experimental desktop build consumes 17 selected archives from the
 [development-input storage release](https://github.com/ThirdKeyAI/symbi-os/releases/tag/development-inputs-2026-12-16).
 This prerelease stores build inputs; it is not an installable OS release or a
-security qualification. It contains 1,390,105,922 bytes of original archives,
-plus checksums and the small retention manifest.
+security qualification. The initial retention stored 1,390,105,922 bytes of original archives,
+plus checksums and a small retention manifest. The current selection is recorded
+in the repository manifest; superseded archives remain available for history.
 
 Actions retention previously removed selected packages before the next image
 build. A longer expiry only postpones that failure. The retained copies use
@@ -45,3 +46,14 @@ Keep archives out of Git. Delete redundant local copies only after the remote
 copy has been checked. Small manifests and summaries stay in the repository;
 raw diagnostics keep their separate retention policy. This change retains
 component inputs, not the large OCI images or QCOW2 test disks.
+
+## Runtime refresh, 26 December 2026
+
+The current 17-input selection replaces the old runtime archive with the
+538,098,968-byte archive from successful hosted run `52003328182`. Its SHA-256
+is `b93767592d3673f1cf498d4027d6bc9e019996378cc153c448b3ec176b59f326` and its retained
+asset ID is `948633500`. Original archive bytes and both binaries were independently
+hashed before upload; the published asset length and digest match. The storage
+release also retains `runtime-refresh-2026-12-26.json`, a compact acceptance record.
+The original archive and initial manifest were not overwritten. See the
+[runtime review](../docs/security/reports/P0-03-runtime-refresh/README.md).

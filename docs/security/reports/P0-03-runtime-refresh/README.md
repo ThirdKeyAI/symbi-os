@@ -52,3 +52,19 @@ features ship or whether an affected path is reachable. No ignore entry, audit
 exemption or qualification approval follows from this lookup. OQ-05 remains open;
 runtime fixes must land upstream before another pinned OS build. The desktop
 preview remains explicitly experimental, with no security qualification claim.
+
+## Checked runtime selected for the next desktop
+
+[Hosted run 52003328182](https://github.com/ThirdKeyAI/symbi-os/actions/runs/52003328182)
+passed the fixture Python checks and all four Rust workspace gates at OS builder
+commit `d1fedea969c6253bc562ff57cdac85b7407fc4d9`. Build, test, Clippy and formatting
+took approximately 996, 1,010, 393 and 2 seconds respectively. The upstream source
+and exact Cargo.lock remained unchanged before and after the checks.
+
+The independently downloaded 538,098,968-byte ZIP and both member hashes match
+the retained build result. [Compact acceptance](build-acceptance.json) records
+those identities and the resource receipt. Hosted peak memory reached the 8 GiB
+limit with 8,752 memory-limit events, zero swap and zero OOM, kill or group-kill
+events. Local collection used a 384 MiB cap and zero swap; no binary was executed
+locally. The runtime selector uses schema 2's clean, unmodified-source checks.
+This is development binary acceptance only, not native isolation or OS qualification.

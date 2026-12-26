@@ -2,7 +2,7 @@
   "schema": 1,
   "repository": "ThirdKeyAI/symbi-os",
   "release_tag": "development-inputs-2026-12-16",
-  "source_commit": "de930d016846428e72db35e744f73a0de4624367",
+  "source_commit": "0f02d9fd26167aa85d66a06747c2e780f5318a88",
   "artifacts": {
     "16444154893": {
       "lock": "image/development-builder.lock.json",
@@ -14,17 +14,6 @@
       "sha256": "d400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe",
       "asset_id": 888853971,
       "asset_name": "d400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe.zip"
-    },
-    "16449287582": {
-      "lock": "image/assembly/runtime-development.lock.json",
-      "keys": [
-        "artifact"
-      ],
-      "id": 16449287582,
-      "bytes": 529348360,
-      "sha256": "321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43",
-      "asset_id": 888857475,
-      "asset_name": "321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43.zip"
     },
     "16462162236": {
       "lock": "image/assembly/runtime-rpms.lock.json",
@@ -223,6 +212,17 @@
           }
         }
       }
+    },
+    "17935476285": {
+      "lock": "image/assembly/runtime-development.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 17935476285,
+      "bytes": 538098968,
+      "sha256": "b93767592d3673f1cf498d4027d6bc9e019996378cc153c448b3ec176b59f326",
+      "asset_id": 948633500,
+      "asset_name": "b93767592d3673f1cf498d4027d6bc9e019996378cc153c448b3ec176b59f326.zip"
     }
   }
 }

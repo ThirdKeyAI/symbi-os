@@ -50,8 +50,8 @@ jobs:
           echo '8928a0ff07f7deaabe95cfcf16589d7ef04de653f0c99310b6dff00bd1e63987  .cache/elephant-development-binaries.zip' | sha256sum --check --strict
           python3 -m image.toolchain.retained_inputs 16462267539 walker-development-binary.zip
           echo '7d616a5a781512f021c0650422f188f355411e57413bd675908758e9a9e404cb  .cache/walker-development-binary.zip' | sha256sum --check --strict
-          python3 -m image.toolchain.retained_inputs 16449287582 symbiont-runtime.zip
-          echo '321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43  .cache/symbiont-runtime.zip' | sha256sum --check --strict
+          python3 -m image.toolchain.retained_inputs 17935476285 symbiont-runtime.zip
+          echo 'b93767592d3673f1cf498d4027d6bc9e019996378cc153c448b3ec176b59f326  .cache/symbiont-runtime.zip' | sha256sum --check --strict
           python3 -m image.toolchain.retained_inputs 16454174044 hyprland-runtime-rpms.zip
           echo '806797f8ca5f4dfb26388f9625709ee04dbe9cab0b6a7af8a0f514d3438f2173  .cache/hyprland-runtime-rpms.zip' | sha256sum --check --strict
           python3 -m image.toolchain.retained_inputs 16442768927 launcher-runtime-rpms.zip
