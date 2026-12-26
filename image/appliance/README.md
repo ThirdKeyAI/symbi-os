@@ -421,23 +421,20 @@ autologin again after logout. If the automatic session cannot start, close or re
 the VM; there is no password recovery path. Never store real data or accounts in
 this disk.
 
-This retained image exercises Hyprland, Waybar, Walker, the Hyprland portal, and the
-seeded Tokyo Night defaults. `SUPER + SPACE` opens Walker, `SUPER + Return` opens
-Foot, and the implemented window and workspace bindings are available. Foot and
-Thunar come from the selected base. Kitty is not installed; its seeded profile is
-inactive. Tolaria, Yazi, Glum, Tootles, MPlayer, and mpv are not in this retained
-image. Browser, file-manager, editor, lock-screen, system-menu, screenshot, recording,
-clipboard, Tmux, and Tolaria shortcuts are reserved no-ops in this slice. The VM has
-no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does not
-exercise physical NVIDIA hardware.
+Applications and bindings come from the exact selected desktop image. Consult
+its retained installed inventory and [desktop profile](../desktop/README.md);
+package lists from older image probes do not describe a newer candidate. The VM
+has no virtual NIC, audio device, shared folder, or host-GPU passthrough. It does
+not exercise physical NVIDIA hardware.
 
-The strict preflight lock names run `46755891276`, which binds selected branded
-image run `46728112092`, source `81d099c4183228ebfcb39427d8a86cc9c629c41d`,
-artifact `15533213663` and its exact manifest. The current head therefore passes
-the exact pre-download binding gate; capacity and the remaining runtime gates
-still apply. The separate `desktop-preview` workflow can still produce a hands-on
-qcow2. No current appliance build has succeeded; ordinary pushes and pull
-requests never schedule the protected workflow. A controller failure before the
+Historical preflight run `46755891276` binds image run `46728112092`, source
+`81d099c4183228ebfcb39427d8a86cc9c629c41d` and artifact `15533213663` only.
+The read-only preflight did not install, boot, update or roll back the image.
+Each candidate must pass the exact pre-download binding gate against its selected
+image and current verifier; historical success cannot qualify a changed candidate.
+The standalone `desktop-preview` workflow can produce a hands-on qcow2 without
+this strict selector. No current appliance build has succeeded; ordinary pushes
+and pull requests never schedule the protected workflow. A controller failure before the
 evidence upload can retain only a bounded all-false receipt and the systemd record
 after the wrapper validates both files. If the appliance controller produced the receipt, it
 contains a fixed stage, source commit/tree, local cleanup, exact cgroup

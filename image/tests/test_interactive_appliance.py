@@ -4802,18 +4802,16 @@ class InteractiveApplianceContract(unittest.TestCase):
         self.assertIn("Immediately before the successful download upload", readme)
         self.assertIn("already uploaded diagnostic evidence can remain", readme_flat)
         self.assertIn("already\n  uploaded diagnostic evidence may remain", card)
-        self.assertIn("The strict preflight lock names run `46755891276`",
-                      readme_flat)
-        self.assertIn("selected generic target is image run `46728112092`",
-                      readme_flat.lower())
+        self.assertIn("image/desktop-images.lock.json", readme)
+        self.assertIn("image/atomic/preflight.lock.json", readme)
         self.assertIn(
-            "binds selected branded image run `46728112092`, source "
-            "`81d099c4183228ebfcb39427d8a86cc9c629c41d`, artifact "
-            "`15533213663` and its exact manifest",
+            "Each candidate must pass the exact pre-download binding gate",
             readme_flat)
         self.assertIn(
+            "historical success cannot qualify a changed candidate", readme_flat)
+        self.assertNotIn(
             "current head therefore passes the exact pre-download binding gate",
-                      readme_flat.lower())
+            readme_flat.lower())
         self.assertIn("standalone `desktop-preview` workflow", readme_flat)
         self.assertIn(
             "read-only preflight satisfies the guarded manual workflow's exact "
@@ -4826,8 +4824,6 @@ class InteractiveApplianceContract(unittest.TestCase):
             "The read-only preflight did not install, boot, update or roll back "
             "the image",
             readme_flat)
-        self.assertNotIn("exact pre-download binding gate rejects the manual workflow",
-                         readme_flat.lower())
 
     def test_manual_keyboard_grab_guide_is_explicit_and_host_only(self):
         readme = (ROOT / "image/appliance/README.md").read_text()

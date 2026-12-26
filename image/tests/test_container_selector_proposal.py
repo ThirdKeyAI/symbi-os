@@ -10,12 +10,18 @@ from unittest import mock
 import yaml
 
 from image.container import selector_proposal as proposal
+from image.tests.retained_image_fixture import retained_runtime_fixture_root
 
 
-ROOT = Path(__file__).resolve().parents[2]
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+ROOT = retained_runtime_fixture_root(SOURCE_ROOT)
 
 
 class ContainerSelectorProposalTests(unittest.TestCase):
+    def test_current_runtime_rejects_the_historical_fixture_selector(self):
+        with self.assertRaisesRegex(ValueError, "reviewed fixture source pin"):
+            proposal.validate_pending(SOURCE_ROOT, "native-fixture", "generic")
+
     def run_record(self, *, kind="native-fixture", run_id=46547608569,
                    branch="card/P0-integration-next"):
         return {
