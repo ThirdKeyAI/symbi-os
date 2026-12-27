@@ -16,7 +16,7 @@ class CompilerProfile(unittest.TestCase):
         name, text = render(self.template, '123', '1')
         peers = [line.split('peer=', 1)[1].removesuffix(',')
                  for line in text.splitlines() if 'signal (send' in line]
-        self.assertEqual(peers, [name, name + '//&crun'])
+        self.assertEqual(peers, [name, name + '//&crun', 'crun//&' + name])
         self.assertNotIn('change_profile', text)
         for rule in ('deny mount,', 'deny @{PROC}/sysrq-trigger rwklx,',
                      'deny @{PROC}/kcore rwklx,', 'deny /sys/kernel/security/** rwklx,',
@@ -38,6 +38,7 @@ class CompilerProfile(unittest.TestCase):
                  'identity': ['Uid: 10001 10001 10001 10001', 'Gid: 10001 10001 10001 10001',
                               'NoNewPrivs: 1', 'Seccomp: 2']}
         require_compiler_identity(value, profile)
+        require_compiler_identity({**value, 'attr/current': 'crun//&' + profile + ' (mixed)'}, profile)
         for label in ('unconfined', profile + ' (complain)', profile + '* (enforce)',
                       profile + '//&unconfined (mixed)', 'other (enforce)'):
             with self.subTest(label=label), self.assertRaises(ValueError):

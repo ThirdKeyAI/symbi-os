@@ -28,7 +28,9 @@ def process_identity(pid):
 def require_compiler_identity(value, profile):
     if re.fullmatch(r'symbi-tolaria-[1-9][0-9]{0,19}-[1-9][0-9]{0,19}', profile) is None:
         raise ValueError('Unexpected compiler profile identity')
-    labels = {profile + ' (enforce)', profile + '//&crun (enforce)', profile + '//&crun (mixed)'}
+    labels = {profile + ' (enforce)', *(stack + mode
+              for stack in (profile + '//&crun', 'crun//&' + profile)
+              for mode in (' (enforce)', ' (mixed)'))}
     if value.get('attr/current') not in labels:
         raise ValueError('Native compiler process left its expected AppArmor profile')
     fields = dict(line.split(':', 1) for line in value['identity'])

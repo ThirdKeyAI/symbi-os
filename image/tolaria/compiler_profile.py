@@ -11,7 +11,8 @@ def render(template, run_id, attempt):
     profile = template.replace('SYMBI_TOLARIA_PROFILE', name)
     send_rules = [line.strip() for line in profile.splitlines() if 'signal (send' in line]
     if send_rules != [f'signal (send,receive) peer={name},',
-                      f'signal (send,receive) peer={name}//&crun,']:
+                      f'signal (send,receive) peer={name}//&crun,',
+                      f'signal (send,receive) peer=crun//&{name},']:
         raise ValueError('Compiler signals must stay within the same confined profile')
     return name, profile
 
@@ -49,4 +50,4 @@ else:
 def identity(template, name, profile):
     return {'name': name, 'template_sha256': hashlib.sha256(template.encode()).hexdigest(),
             'rendered_sha256': hashlib.sha256(profile.encode()).hexdigest(),
-            'send_peers': [name, name + '//&crun'], 'host_policy_disabled': False}
+            'send_peers': [name, name + '//&crun', 'crun//&' + name], 'host_policy_disabled': False}

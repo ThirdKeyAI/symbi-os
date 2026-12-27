@@ -67,6 +67,38 @@
         "oom_group_kill": 0
       },
       "containers_removed_and_absent": true
+    },
+    {
+      "run_id": 52031610121,
+      "source_commit": "7f00408837f721eb1cc897d8823ccc949b9d197d",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17944657186,
+        "bytes": 134408,
+        "sha256": "65a30031a227964cb706144b59143ed980749260786d9ec643496e898d4a8ffc"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true,
+      "compiler_profile": {
+        "name": "symbi-tolaria-52031610121-1",
+        "template_sha256": "75e618d881bb7bbaf75072d59e383d378e8e26589f0afee5e251f282e1e5b3cc",
+        "rendered_sha256": "4f988a95c40b258367fde9a1368b453a8a6d026d4766d7b9bdedccd80476387d",
+        "send_peers": [
+          "symbi-tolaria-52031610121-1",
+          "symbi-tolaria-52031610121-1//&crun"
+        ],
+        "host_policy_disabled": false,
+        "outside_peer_control": {
+          "outside_peer_signal_denied": true,
+          "sender_label": "symbi-tolaria-52031610121-1 (enforce)",
+          "errno": 13
+        },
+        "unloaded": true
+      }
     }
   ],
   "observed": {
@@ -87,9 +119,10 @@
     "parent_and_child_apparmor_label": "containers-default-0.66.0//&crun (mixed)",
     "no_new_privileges": true,
     "seccomp_filtering": true,
-    "ubuntu_24_04_apparmor_label": "containers-default-0.57.4-apparmor1//&crun (mixed)"
+    "ubuntu_24_04_apparmor_label": "containers-default-0.57.4-apparmor1//&crun (mixed)",
+    "custom_profile_kernel_ordering": "crun//&symbi-tolaria-52031610121-1 (mixed)"
   },
-  "next_action": "Require an enforcing per-job profile with only exact same-profile stacked signal peers, reject an outside-peer signal, then require native child cancellation before compiling. Preserve all other container restrictions and tests.",
+  "next_action": "Admit both exact kernel orderings of the same compiler/crun profiles. Recheck enforcing outside-peer denial and native child cancellation before compiling; preserve all other container restrictions and tests.",
   "reference": "https://github.com/containerd/containerd/issues/14485",
   "scope": "Observed same-label child-signal denial; no kernel bisection or application qualification claim."
 }

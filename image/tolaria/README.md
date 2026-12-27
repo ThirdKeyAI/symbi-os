@@ -82,7 +82,8 @@ changing runners alone did not fix it.
 The next producer loads a uniquely named, enforcing [compiler profile](compiler.apparmor)
 on its disposable hosted runner. It retains the file/mount denials from the
 [pinned containers/common template](https://github.com/containers/common/blob/215e898615b7de5f789be60784b8303f2ab6de3d/pkg/apparmor/apparmor_linux_template.go).
-Its added signal peer is exactly that same profile stacked with `crun`, with no
+Its added signal peers are exactly that same profile stacked with `crun` in
+either kernel label ordering, with no
 wildcard or outside send peer. Before compiling, a negative control must reject
 a signal to a disposable host child; the native container preflight must then
 cancel its own child and retain UID 10001, no-new-privileges, seccomp and the
@@ -90,6 +91,13 @@ expected AppArmor label. The profile is removed only after every container is
 confirmed absent. No host sysctl, capability, network restriction or test is
 relaxed; the Fedora/compiler/input pins stay fixed. This change is pending
 hosted verification and does not yet establish application qualification.
+
+Run `52031610121` passed the enforcing outside-peer denial control and retained
+the expected UID/no-new-privileges/seccomp boundary. Native preflight then
+recorded `crun//&symbi-tolaria-52031610121-1 (mixed)`, the reverse of the earlier
+stock-profile ordering. It stopped before compilation, removed all containers
+and unloaded the profile without OOM. The next check admits both exact orderings
+of these same two profiles; other profiles and unconfined stacks stay excluded.
 
 The disposable compiler installs exact verified RPMs offline, fetches language
 dependencies without lifecycle scripts, then compiles and tests as UID 10001
