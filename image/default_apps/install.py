@@ -43,6 +43,7 @@ def fetch_inputs(root):
         destination = tool_root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / relative, destination)
+    (tool_root / ".cache").mkdir(mode=0o700)
     bootstrap(tool_root, evidence, scope="Experimental image application intake; no signing keys")
 
 

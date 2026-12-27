@@ -4,6 +4,7 @@ import copy
 import json
 import hashlib
 import os
+import shutil
 from contextlib import chdir
 from pathlib import Path
 import subprocess
@@ -16,10 +17,29 @@ from image.default_apps.provenance import (
     inspect_zip, predicate, require_statement, verification_command, verify,
 )
 from image.default_apps.attest import main as attest_main, require_selection
-from image.default_apps.install import load
+from image.default_apps.install import fetch_inputs, load
 
 
 class ApplicationProvenance(unittest.TestCase):
+    def test_image_fetch_reaches_authentication_with_a_clean_verifier_workspace(self):
+        repository = Path(__file__).resolve().parents[2]
+        pins = json.loads((repository / "image/toolchain/cosign.json").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".cache").mkdir()
+            for relative in ("image/toolchain/cosign.json", pins["public_key_path"]):
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(repository / relative, target)
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}), \
+                 patch("image.default_apps.install.load", return_value=(
+                     {"applications": {"terminal": {"artifact": {"id": 1}}}}, {"artifact": {"id": 2}})), \
+                 patch("image.default_apps.install.fetch"), \
+                 patch("image.toolchain.bootstrap_cosign.subprocess.run", side_effect=RuntimeError("fixture transport failure")):
+                with self.assertRaisesRegex(RuntimeError, "fixture transport failure"):
+                    fetch_inputs(root)
+            self.assertTrue((root / ".cache/application-verifier-evidence/cosign-bootstrap/pins.json").is_file())
+
     def test_clean_intake_workspace_retains_a_bootstrap_failure(self):
         with tempfile.TemporaryDirectory() as directory, chdir(directory), \
              patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
