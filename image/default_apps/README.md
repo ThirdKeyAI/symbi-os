@@ -1,6 +1,6 @@
 # Requested terminal applications
 
-The next test image selects Yazi, Glum and Tootles. The owner deferred Tolaria
+The current test image selects Yazi, Glum and Tootles. The owner deferred Tolaria
 on 27 December after its native Git tests failed. A selection must contain the
 terminal bundle; Tolaria is optional and unknown bundles remain forbidden.
 Every selected bundle still requires the same exact producer, source hashes,
@@ -10,8 +10,11 @@ does not bypass a verifier or admit its failed build.
 This directory binds the first reviewed candidate versions for Yazi, Glum and
 Tootles. They are now included in the selected experimental OCI image from
 run `52043360630`: real offline provenance verification and all 39 installed-image
-checks passed. The new booted desktop preview and security/release qualification
-remain pending. The source records pin Yazi v26.9.1, Glum
+checks passed. Hosted run `52044967837` then booted that exact image through SDDM
+into Hyprland and retained a structurally checked qcow2 after guest shutdown;
+see the [preview receipt](../../docs/security/reports/P0-06-preview/52044967837/README.md).
+Interactive application tests and security/release qualification remain pending.
+The source records pin Yazi v26.9.1, Glum
 v0.4.1 and Tootles v0.2.0 to exact commits, archive bytes, required files,
 licences and complete Cargo dependency identities.
 
@@ -25,9 +28,9 @@ Only the private build directory is writable. Compilation is capped at
 6 GiB, two CPUs and zero swap on a disposable hosted runner.
 
 The resulting binaries, source-backed assets, generated Glum completions/man
-page and manifest are development candidates. This does not enable the
-disabled payload staging path or replace its provenance requirement. The
-Glum source-built candidate is separate from the historical official binary
+page and manifest are development candidates admitted through `source_payload.py`
+and the selected provenance lock. The historical release-backed staging path
+remains disabled. The Glum source-built candidate is separate from the historical official binary
 candidate below; its binary hash cannot be substituted into that release lock.
 
 The prepared `attest_candidates=true` mode uses a separate clean job with an
@@ -45,9 +48,10 @@ allowlist, source-backed licences and exclusion of `ya`; Glum's binary and
 generated assets come from its source build. The packaged Tootles entry runs
 demo content with private disposable configuration; it cannot select real
 accounts. The historical release-backed `payload.py` below remains disabled.
-The new consumer also remains unusable until reviewed build/provenance locks
-and durable artifacts exist and real signature verification passes. Neither
-local schema tests nor a self-reported `verified` field selects a payload.
+The selected build/provenance locks and durable artifacts passed actual offline
+signature verification in intake run `52040018678` and again during image
+assembly. Neither local schema tests nor a self-reported `verified` field
+selects a payload.
 
 `desktop-source-intake.yml` passively downloads and inventories these archives
 beside the existing Tolaria intake. It does not extract, execute, compile or
@@ -66,11 +70,12 @@ signature check was observed over the exact asset using that certificate's
 public key. The untrusted certificate fields state the expected release
 workflow, tag and source commit, but its Fulcio trust chain and transparency-log
 entry have not been verified. Full Sigstore publisher trust is therefore not
-established, and the candidate remains unselected and unqualified. Yazi and
-Tootles still need authenticated executable provenance.
+established, and this historical release-backed candidate remains unselected
+and unqualified. The current source-built bundle uses the separately verified
+intake attestation described above.
 
 Yazi is the terminal file manager launched in Kitty. Only the `yazi` binary is
-in the planned payload: the `ya` package manager is explicitly excluded, and
+in the selected payload: the `ya` package manager is explicitly excluded, and
 the immutable profile ships no downloaded plugins or themes. Its one pinned Git
 dependency and 557-package Cargo lock remain review inputs. Glum is the local
 terminal Markdown reader. Tootles is the human's Mastodon and Bluesky client,
@@ -80,11 +85,10 @@ are stored through a qualified secret boundary and cannot enter governed
 sessions.
 
 The convenience installation commands in upstream documentation are never OS
-build inputs. Exact toolchains, complete release trust verification, dependency
-audits, native package compatibility and installed-image acceptance remain
-unresolved.
+build inputs. Dependency reachability review, native desktop interaction,
+real-account storage and release qualification remain open.
 
-## Offline image-payload boundary
+## Historical release-backed payload boundary
 
 `payload-contract.json` fixes the only files a future hosted build may add to
 an image payload. The allowlist contains the three ELF executables, the exact
@@ -105,7 +109,8 @@ requires that authenticated lock and an external expected source commit; a
 manifest cannot authenticate its own commit. The static file check requires
 the exact full mode, including absence of setuid, setgid and sticky bits.
 
-The desktop preparer does not call this path. Even a self-consistent development
+The desktop preparer uses `source_payload.py` and does not call this historical
+release-backed path. Even a self-consistent development
 payload, lock and self-reported attestation are refused. Source intake is not
 executable payload authentication. The contract, security and OS qualification
 flags remain false until the verifier exists, a separately attested build is

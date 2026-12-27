@@ -205,16 +205,19 @@
   },
   "next_gate": {
     "desktop_preview_required": true,
-    "desktop_preview_requirement_satisfied": false,
+    "desktop_preview_requirement_satisfied": true,
     "atomic_preflight_required": true,
     "atomic_preflight_requirement_satisfied": false,
     "current_preflight_lock_matches_this_image": false,
     "landlock_ready": false,
     "current_preflight_lock_run": 46755891276,
     "current_preflight_lock_source_commit": "64c217d634475a3caa8a994c7b667af181110d12",
-    "preflight_evidence": "docs/security/reports/P0-03-atomic-preflight/46755891276-reconciled.json"
+    "preflight_evidence": "docs/security/reports/P0-03-atomic-preflight/46755891276-reconciled.json",
+    "desktop_preview_run": 52044967837,
+    "desktop_preview_evidence": "docs/security/reports/P0-06-preview/52044967837/receipt.json",
+    "desktop_preview_receipt_sha256": "ea2af1a68cb809ced0fac5aacea4d1287e841faba1baf6fa8d3525635df2c205"
   },
-  "scope": "Successful generic image assembly with authenticated Yazi, Glum and demo-only Tootles. Tolaria excluded by owner decision. Graphical preview, native isolation and release/update qualification remain pending.",
+  "scope": "Successful generic image assembly with authenticated Yazi, Glum and demo-only Tootles, followed by one hosted graphical preview boot and guest shutdown. Tolaria excluded by owner decision. Interactive desktop, native isolation and release/update qualification remain pending.",
   "controller_inputs": {
     "path": "docs/security/reports/P0-03-desktop/52043360630/controller-inputs.json",
     "bytes": 132398,

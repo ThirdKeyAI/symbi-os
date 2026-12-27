@@ -117,6 +117,9 @@ The product image is Fedora Atomic (bootc), built with [BlueBuild](https://blue-
 - Hyprland, Waybar and Walker configs adapted from Omarchy, plus an Agents section in the single Super + Alt + Space menu.
 - Owner-selected desktop profile: MPlayer, Ombuntu-style menus, Tokyo Night as the initial theme, Kitty as the default terminal, Nerd Fonts and the inspected local terminal customizations. Preserve the owner's existing keyboard shortcuts, including local overrides; the application launcher stays on Super + Space and the main menu on Super + Alt + Space. Exact requirements, local observations and the full shortcut reference are in [Desktop defaults and Ombuntu compatibility](desktop-profile.md). These additions remain pending in P0-03.
 - Tolaria as the default Git-backed Markdown second brain. The OS source build
+  is deferred from the December experimental test image by owner decision;
+  inclusion requires passing native Git tests and desktop launch checks. The
+  planned managed build
   disables its self-updater, unauthenticated writable loopback bridge, runtime
   package downloads, direct model-provider routes, direct agent launches and
   durable writes to real harness configuration. Super+Shift+O keeps the existing

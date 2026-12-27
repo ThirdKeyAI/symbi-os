@@ -11,13 +11,13 @@ screen before the kernel starts. The preview installer repeats the graphical
 splash arguments explicitly and requests early `virtio_gpu` loading so the serial
 evidence console cannot suppress the VM display splash.
 
-Hosted run `46736550527` passed this path at commit
-`fd37a98e2fb3ce82248ace16c88546859420abb1` and tree
-`e7bf0a59b375785da3b61f6d93da68ee18b09c1d`. The no-NIC guest booted once,
+Hosted run `52044967837` passed this path at commit
+`d1d35506ddb9b4417a9f103734c107f29f318a69` and tree
+`bb64fed406613d4ef3f5e535ac03720f90c6e35b`. The no-NIC guest booted once,
 the workflow accepted its bound report for active SDDM plus a Hyprland process
 whose four Linux UID fields were 1000,
 and the guest shut down cleanly before the source-bound qcow2 was retained. The
-compact evidence is [retained here](../../docs/security/reports/P0-06-preview/46736550527/README.md).
+compact evidence is [retained here](../../docs/security/reports/P0-06-preview/52044967837/README.md).
 The image build verifies the installed branding bytes and initramfs inputs; the
 preview receipt does not visually attest either theme. This one hosted boot makes
 no qualification claim; every qualification flag remains false.

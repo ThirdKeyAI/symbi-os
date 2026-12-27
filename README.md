@@ -14,14 +14,13 @@ Generic and NVIDIA development OCI images now build with maintained
 Hyprland, Walker, the restricted Elephant application provider, Symbiont 3.0
 and its sandbox supervisor, plus the patched Hyprland portal and share picker.
 Their installed-file, package, loader, CLI and configuration checks pass; see
-the currently selected [generic evidence](docs/security/reports/P0-03-desktop/52009312331/summary.json)
+the currently selected [generic evidence](docs/security/reports/P0-03-desktop/52043360630/summary.json)
 and [NVIDIA evidence](docs/security/reports/P0-03-desktop/46592299296/summary.json).
-The 26 December generic build includes the checked upstream runtime revision
-`3ea446e` and still awaits a fresh desktop-preview boot. An earlier image carrying
-the Symbiont Plymouth splash and Tokyo Night wallpaper booted through SDDM into
-Hyprland and shut down cleanly in hosted run
-`46736550527`; its checked, short-lived qcow2 is recorded in the
-[preview evidence](docs/security/reports/P0-06-preview/46736550527/README.md).
+The 27 December generic build includes the checked upstream runtime revision
+`3ea446e`, Yazi, Glum and demo-only Tootles. This image booted through SDDM into
+Hyprland and shut down cleanly in hosted run `52044967837`; its checked,
+short-lived qcow2 is recorded in the
+[preview evidence](docs/security/reports/P0-06-preview/52044967837/README.md).
 That workflow proves one disposable, offline graphical boot, but it does not
 visually attest the splash or wallpaper and is not OS qualification. The stricter
 interactive-appliance route is blocked until a fresh preflight is selected for
@@ -47,7 +46,7 @@ The current generic image includes Kitty as the default terminal, MPlayer/mpv,
 Tokyo Night defaults, 98 JetBrains Mono/Symbols Nerd Font faces, SPICE and QEMU
 guest packages, and the initial terminal tools. Full
 [Ombuntu desktop profile](docs/desktop-profile.md) and shortcut parity, plus
-booted-session qualification of the refreshed image, remain unfinished.
+interactive qualification of the refreshed image, remain unfinished.
 Tolaria remains planned as the second-brain application, but the owner deferred
 it from the next test image on 27 December. Its managed source compiled; native
 Git tests failed and stalled, so it is excluded until those tests, loader checks
@@ -56,8 +55,8 @@ remain available for later work.
 The requested desktop set also includes Yazi as the terminal file manager, Glum
 as a terminal Markdown reader, and Tootles as the keyboard-first Mastodon and
 Bluesky client. Their [offline source build passed](docs/security/reports/P0-03-default-apps/README.md),
-and the selected experimental OCI image passed application provenance and all
-39 installed-image checks. The new graphical VM preview is still pending. The prepared
+and the selected experimental OCI image passed application provenance, all
+39 installed-image checks, and the hosted graphical preview. The prepared
 Tootles launcher exposes demo content only until real-account credential storage
 is qualified. Tolaria's governed-agent integration belongs to P1-13.
 Security review uses the [cve.bz API](https://cve.bz/api/public/openapi.json);
