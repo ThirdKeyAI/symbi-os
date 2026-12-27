@@ -100,7 +100,9 @@ def require_statement(bundle, selected, signer_commit, signer_run):
             raise ValueError("Unexpected application attestation content type")
         statement = json.loads(base64.b64decode(envelope["payload"], validate=True))
         subjects = statement["subject"]
-        if (statement["_type"] != "https://in-toto.io/Statement/v1"
+        # The pinned Cosign 3.1.5 emits a v0.1 statement wrapper even for
+        # the SLSA provenance v1 predicate. Require that exact emitted format.
+        if (statement["_type"] != "https://in-toto.io/Statement/v0.1"
                 or statement["predicateType"] != "https://slsa.dev/provenance/v1"
                 or len(subjects) != 1
                 or subjects[0]["digest"] != {"sha256": selected["artifact"]["sha256"]}

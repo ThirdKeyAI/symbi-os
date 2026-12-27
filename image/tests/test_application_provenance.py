@@ -45,7 +45,7 @@ class ApplicationProvenance(unittest.TestCase):
         }
 
     def bundle(self, selected):
-        statement = {"_type": "https://in-toto.io/Statement/v1",
+        statement = {"_type": "https://in-toto.io/Statement/v0.1",
                      "subject": [{"name": "applications.zip", "digest": {"sha256": "2" * 64}}],
                      "predicateType": "https://slsa.dev/provenance/v1",
                      "predicate": predicate(selected, "5" * 40, 789)}
@@ -102,9 +102,11 @@ class ApplicationProvenance(unittest.TestCase):
         selected = self.selection()
         bundle, statement = self.bundle(selected)
         require_statement(bundle, selected, "5" * 40, 789)
-        for change in ("subject", "producer", "manifest", "input", "signer"):
+        for change in ("statement_type", "subject", "producer", "manifest", "input", "signer"):
             bad = copy.deepcopy(statement)
-            if change == "subject":
+            if change == "statement_type":
+                bad["_type"] = "https://example.invalid/statement"
+            elif change == "subject":
                 bad["subject"][0]["digest"]["sha256"] = "0" * 64
             else:
                 p = bad["predicate"]
