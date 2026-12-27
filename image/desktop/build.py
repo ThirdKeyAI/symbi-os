@@ -261,7 +261,21 @@ def main():
             record['checks'].append({'name': name+'-terminal-smoke', 'exit_code': result.returncode,
                                     'passed': result.returncode == 0 and terminal.get('passed') is True})
             record.setdefault('terminal_smoke', {})[name] = terminal
-        for name in ('trivalent', 'swaylock'):
+        # Trivalent's launcher enters Bubblewrap even for --version. The
+        # capability-free image probe cannot supply its nested mount namespace.
+        # Preserve the browser sandbox and bind the installed package instead;
+        # browser launch remains a booted-desktop check, never a container claim.
+        browser_packages = [line for line in package_inventory.read_text().splitlines()
+                            if line.startswith('trivalent\t')]
+        if len(browser_packages) != 1:
+            raise ValueError('Missing unique retained Trivalent package identity')
+        result = guest('trivalent-package', '/usr/bin/rpm',
+                       ['-q', '--qf', '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n', 'trivalent'])
+        record['checks'].append({'name': 'trivalent-package', 'exit_code': result.returncode,
+                                'passed': result.returncode == 0
+                                          and result.stdout.splitlines() == browser_packages})
+        record['browser_launch_qualified'] = False
+        for name in ('swaylock',):
             result = guest(name+'-version', '/usr/bin/'+name, ['--version'])
             record['checks'].append({'name': name+'-version', 'exit_code': result.returncode,
                                     'passed': result.returncode == 0 and bool(result.stdout.strip())})
