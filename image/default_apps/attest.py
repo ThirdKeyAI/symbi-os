@@ -70,7 +70,7 @@ def main():
     selected = read_json(root / "image/default_apps/build-selection.json")
     require_selection(selected, root)
     work = root / ".cache/application-provenance"
-    work.mkdir(mode=0o700)
+    work.mkdir(mode=0o700, parents=True)
     evidence, output = work / "evidence", work / "output"
     evidence.mkdir(); output.mkdir()
     signer_commit, signer_run = os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_ID"])

@@ -3,6 +3,8 @@ import base64
 import copy
 import json
 import hashlib
+import os
+from contextlib import chdir
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,11 +15,25 @@ import zipfile
 from image.default_apps.provenance import (
     inspect_zip, predicate, require_statement, verification_command, verify,
 )
-from image.default_apps.attest import require_selection
+from image.default_apps.attest import main as attest_main, require_selection
 from image.default_apps.install import load
 
 
 class ApplicationProvenance(unittest.TestCase):
+    def test_clean_intake_workspace_retains_a_bootstrap_failure(self):
+        with tempfile.TemporaryDirectory() as directory, chdir(directory), \
+             patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                 "GITHUB_REPOSITORY": "ThirdKeyAI/symbi-os", "GITHUB_EVENT_NAME": "workflow_dispatch",
+                 "GITHUB_SHA": "1" * 40, "GITHUB_RUN_ID": "123", "GITHUB_REF": "refs/heads/test"}), \
+             patch("image.default_apps.attest.read_json", return_value={}), \
+             patch("image.default_apps.attest.require_selection"), \
+             patch("image.default_apps.attest.bootstrap", side_effect=RuntimeError("fixture failure")):
+            with self.assertRaisesRegex(RuntimeError, "fixture failure"):
+                attest_main()
+            result = json.loads(Path(".cache/application-provenance/output/result.json").read_text())
+            self.assertIs(result["passed"], False)
+            self.assertEqual(result["applications"], {})
+
     def selection(self):
         return {
             "run_id": 123, "source_commit": "1" * 40,
