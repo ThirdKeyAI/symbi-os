@@ -186,7 +186,6 @@ class GuiutilsWorkflow(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/desktop-image.yml').read_text()
         prepare = (ROOT / 'image/desktop/prepare.py').read_text()
         verify = (ROOT / 'image/desktop/verify.py').read_text()
-        self.assertIn('image/guiutils/**', workflow)
         self.assertIn('.cache/guiutils-development-prefix.zip', workflow)
         self.assertIn("checkpoint('extract-hyprland-dialog')", prepare)
         self.assertIn("dialog.symlink_to('../lib/symbi/guiutils/bin/hyprland-dialog')", prepare)

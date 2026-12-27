@@ -1,6 +1,5 @@
 """Fail-closed tests for the schema-2 Atomic update successor path."""
 import copy
-import fnmatch
 import hashlib
 import json
 import os
@@ -321,7 +320,7 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
                 "GITHUB_EVENT_NAME": "workflow_dispatch",
             }, "nvidia")
 
-    def test_desktop_workflow_watches_the_plan_and_binds_both_workflow_revisions(self):
+    def test_manual_desktop_workflow_binds_both_workflow_revisions(self):
         import yaml
         workflow = ROOT / ".github/workflows/desktop-image.yml"
         document = yaml.safe_load(workflow.read_text())
@@ -342,13 +341,7 @@ class AtomicUpdateSuccessorTests(unittest.TestCase):
         self.assertIn(
             '"SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR='
             '$SYMBI_EXPERIMENTAL_WITHOUT_UPDATE_SUCCESSOR"', wrapper)
-        for event in ("push", "pull_request"):
-            patterns = document[True][event]["paths"]
-            for relative in (successor.PLAN.as_posix(),
-                             "image/desktop/update_successor.py"):
-                self.assertTrue(any(fnmatch.fnmatch(relative, pattern)
-                                    for pattern in patterns),
-                                (event, relative))
+        self.assertEqual(set(document[True]), {"workflow_dispatch"})
         self.assertEqual(hashlib.sha256(workflow.read_bytes()).hexdigest(), WORKFLOW["sha256"])
         selected = unique_json(
             (ROOT / "image/desktop-images.lock.json").read_bytes())[

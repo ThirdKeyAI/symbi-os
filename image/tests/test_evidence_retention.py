@@ -327,13 +327,5 @@ class BoundedEvidenceRetentionTests(unittest.TestCase):
             '("image.evidence_retention", "image/evidence_retention.py")',
             preflight,
         )
-        for workflow in (
-                "atomic-boot.yml", "atomic-preflight.yml",
-                "landlock-qualification.yml",
-                "elephant-build.yml", "runtime-packages.yml"):
-            text = (ROOT / ".github/workflows" / workflow).read_text()
-            self.assertIn('"image/evidence_retention.py"', text)
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -1187,8 +1187,11 @@ def validate_bundle(manifest_path, evidence_root, *, release_trust=None,
             and bases.get("schema") == 1 and pins.get("schema") == 1
             and crane_pins.get("schema") == 1
             and syft_pins.get("schema") == 1
-            and runtime_pin.get("schema") == 1,
+            and type(runtime_pin.get("schema")) is int
+            and runtime_pin["schema"] in (1, 2),
             "unsupported release evidence or configuration schema")
+    require(runtime_pin["schema"] != 2 or runtime_pin.get("patch_sha256", False) is None,
+            "Unmodified runtime must not claim a downstream patch")
     purpose = manifest.get("purpose")
     require(purpose in ("release", "upstream-candidate")
             and (expected_purpose is None or purpose == expected_purpose),

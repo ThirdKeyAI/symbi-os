@@ -21,16 +21,15 @@ HEAVY = {
 
 
 class WorkflowScopeTests(unittest.TestCase):
-    def test_heavy_workflows_are_main_or_manual(self):
+    def test_heavy_workflows_require_explicit_dispatch(self):
         root = ROOT / ".github/workflows"
         for name in sorted(HEAVY):
             with self.subTest(workflow=name):
                 document = yaml.safe_load((root / name).read_text())
                 triggers = document[True]
-                self.assertIn("workflow_dispatch", triggers)
-                self.assertEqual(triggers["push"]["branches"], ["main"])
+                self.assertEqual(set(triggers), {"workflow_dispatch"})
 
-    def test_heavy_workflows_run_trusted_prs_and_refuse_forks(self):
+    def test_heavy_workflows_cannot_be_triggered_by_a_pull_request(self):
         root = ROOT / ".github/workflows"
         expected = (
             "github.event_name != 'pull_request' || "
@@ -45,8 +44,7 @@ class WorkflowScopeTests(unittest.TestCase):
                 covered.add(name)
                 self.assertEqual(document["jobs"][next(iter(document["jobs"]))]["if"],
                                  expected)
-        self.assertEqual(len(covered), 25)
-        self.assertIn("headless-base.yml", covered)
+        self.assertEqual(covered, set())
 
     def test_workspace_checks_cover_main_integration_and_pull_requests(self):
         document = yaml.safe_load(
@@ -60,26 +58,13 @@ class WorkflowScopeTests(unittest.TestCase):
         self.assertIn("workflow_dispatch", triggers)
         self.assertEqual(document["permissions"], {"contents": "read"})
 
-    def test_headless_base_tracks_all_imported_verifier_inputs(self):
+    def test_headless_base_requires_manual_dispatch_of_the_checked_out_controller(self):
         document = yaml.safe_load(
             (ROOT / ".github/workflows/headless-base.yml").read_text())
         triggers = document[True]
-        required = {
-            "image/__init__.py",
-            "image/headless/__init__.py",
-            "image/headless/base-images.json",
-            "image/headless/base-contract.json",
-            "image/headless/bounded_process.py",
-            "image/headless/guest_inventory.py",
-            "image/headless/verify_base.py",
-            "image/toolchain/bootstrap_cosign.py",
-            "image/toolchain/cosign.json",
-            "image/toolchain/reuse.py",
-            "scripts/check-headless-base.sh",
-        }
-        for event in ("push", "pull_request"):
-            self.assertTrue(required <= set(triggers[event]["paths"]))
-        self.assertEqual(triggers["push"]["branches"], ["main"])
+        self.assertEqual(set(triggers), {"workflow_dispatch"})
+        steps = document["jobs"]["verify"]["steps"]
+        self.assertTrue(any(step.get("run") == "bash scripts/check-headless-base.sh" for step in steps))
         self.assertEqual(
             document["jobs"]["verify"]["if"],
             "github.event_name != 'pull_request' || "

@@ -1053,23 +1053,5 @@ int main(void) {{
             snippets.index("COPY image/atomic/selinux/ /tmp/symbi-atomic-update-policy/"),
             snippets.index("RUN bash /tmp/symbi-harden-image.sh && rm /tmp/symbi-harden-image.sh"))
 
-    def test_desktop_workflow_watches_atomic_controller_and_policy_on_both_events(self):
-        workflow = (ROOT / ".github/workflows/desktop-image.yml").read_text()
-        for event in ("push", "pull_request"):
-            match = re.search(
-                rf"(?ms)^  {event}:\n(?P<body>.*?)(?=^  [a-z_]+:)", workflow)
-            self.assertIsNotNone(match, event)
-            paths = re.search(
-                r"(?ms)^    paths:\n(?P<items>(?:^      - .*\n)+)",
-                match.group("body"))
-            self.assertIsNotNone(paths, event)
-            watched = {
-                line.strip()[2:].strip().strip('"')
-                for line in paths.group("items").splitlines()
-            }
-            self.assertIn("image/atomic/update_guest.py", watched, event)
-            self.assertIn("image/atomic/selinux/**", watched, event)
-
-
 if __name__ == "__main__":
     unittest.main()

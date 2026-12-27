@@ -14,13 +14,19 @@ WORKFLOW = {
     'id': 431169773,
     'name': 'Desktop image assembly',
     'path': '.github/workflows/desktop-image.yml',
-    'sha256': '155e320b26e2ccee6e7a1ae7d4a084ed4ebca092d52d07f8f2272033ac192702',
+    'sha256': '7270c1ac80185143399ec5479a80a45e9677edc9ac47443d06179a149d2aae87',
 }
 
 # These immutable images predate the current workflow bytes. Their exact
 # run, commit, artifact and historical workflow identities remain consumable;
 # no other producer may use the historical workflow hash.
 LEGACY_WORKFLOW_PRODUCERS = frozenset({
+    (
+        52009312331, '593edc61ed6586a5b614302042a3b2868632a5e7',
+        17936323933, 'desktop-development-image-generic', 4529711573,
+        'ba831b5ab9ee3442145e4b8acfb20c350aeeb2c9f9062bf1aca77524b9770895',
+        '155e320b26e2ccee6e7a1ae7d4a084ed4ebca092d52d07f8f2272033ac192702',
+    ),
     (
         46594762002, 'c3ff681741d4115a121d1ea18b7f5fb2998442b8',
         15462300060, 'desktop-development-image-generic', 4178111956,

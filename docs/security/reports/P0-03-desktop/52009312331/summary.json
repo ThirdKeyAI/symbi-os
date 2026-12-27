@@ -105,7 +105,52 @@
     "atomic_preflight_required": true,
     "atomic_preflight_requirement_satisfied": false,
     "current_preflight_lock_matches_this_image": false,
-    "landlock_ready": false
+    "landlock_ready": false,
+    "current_preflight_lock_run": 46755891276,
+    "current_preflight_lock_source_commit": "64c217d634475a3caa8a994c7b667af181110d12",
+    "preflight_evidence": "docs/security/reports/P0-03-atomic-preflight/46755891276-reconciled.json"
   },
-  "scope": "Successful generic image assembly with the updated unmodified runtime. Requested Yazi, Glum, Tootles, Tolaria, Starship and mise remain absent. Not a complete requested desktop profile or a release."
+  "scope": "Successful generic image assembly with the updated unmodified runtime. Requested Yazi, Glum, Tootles, Tolaria, Starship and mise remain absent. Not a complete requested desktop profile or a release.",
+  "controller_inputs": {
+    "path": "docs/security/reports/P0-03-desktop/52009312331/controller-inputs.json",
+    "bytes": 128781,
+    "sha256": "a5da042b712af2c95238bd421e0e96b4a1b94ea244bab29bf97aec3c4fed91c9",
+    "producer_bound": true,
+    "raw_inputs_committed": false,
+    "source_bytes_rederived": true,
+    "current_controller_context_matched": true,
+    "derived_from": {
+      "preparation": {
+        "bytes": 373992,
+        "sha256": "536d3c0d28cc9a53018e03d911a0a8ea6b2f6fd9923ffd103da9874c1ef21ff9"
+      },
+      "installed_package_inventory": {
+        "bytes": 89208,
+        "sha256": "0e8a22041399569fc5cd06bbe36e03854f8778a01ffa35b73dc83cff3ecc5315",
+        "entries": 2219,
+        "unique_entries": 2219,
+        "sorted_sha256": "a361baee8b9d2c84a5de9fcf7fe96ef0d18a8b15422ec8bb63aa7287a43c9078"
+      }
+    }
+  },
+  "vm_guest_packages": {
+    "reviewed_evidence_artifact_id": 17936003614,
+    "source_member": "install/installed-after-stdout.log",
+    "inventory": {
+      "raw_sha256": "0e8a22041399569fc5cd06bbe36e03854f8778a01ffa35b73dc83cff3ecc5315",
+      "entries": 2219,
+      "unique_entries": 2219,
+      "sorted_sha256": "a361baee8b9d2c84a5de9fcf7fe96ef0d18a8b15422ec8bb63aa7287a43c9078"
+    },
+    "identities": {
+      "qemu-guest-agent": {
+        "identity": "qemu-guest-agent\t2\t11.1.3\t1.fc45\tx86_64",
+        "occurrences": 1
+      },
+      "spice-vdagent": {
+        "identity": "spice-vdagent\t0\t0.23.0\t3.fc45\tx86_64",
+        "occurrences": 1
+      }
+    }
+  }
 }

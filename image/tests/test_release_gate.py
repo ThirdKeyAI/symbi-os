@@ -911,6 +911,22 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertTrue(result["evidence_contract_satisfied"])
         self.assertFalse(result["release_qualified"])
 
+    def test_runtime_lock_versions_do_not_bypass_release_qualification(self):
+        for schema in (0, 3, True, "2", 2.0):
+            self.bundle.runtime_pin["schema"] = schema
+            with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, "schema"):
+                self.validate()
+        self.bundle.runtime_pin["schema"] = 2
+        self.bundle.runtime_pin["qualified"] = False
+        with self.assertRaisesRegex(ValueError, "OQ-05 unresolved"):
+            self.validate()
+
+    def test_unmodified_runtime_cannot_claim_an_applied_patch(self):
+        self.bundle.runtime_pin["schema"] = 2
+        self.bundle.runtime_pin["patch_sha256"] = "e" * 64
+        with self.assertRaisesRegex(ValueError, "Unmodified runtime"):
+            self.validate()
+
     def test_candidate_tool_archive_rejects_changed_authentication(self):
         descriptor = self.bundle.manifest["candidate_tool_authentication"]
         document = json.loads((self.root / descriptor["path"]).read_text())

@@ -2651,17 +2651,17 @@ class AtomicUpdateTests(unittest.TestCase):
     def test_hosted_controller_imports(self):
         self.assertTrue(callable(run_update))
 
-    def test_retained_preflight_matches_current_image_selection(self):
+    def test_retained_preflight_remains_stale_for_current_image_selection(self):
         root = Path(__file__).resolve().parents[2]
         lock_path = root / "image/desktop-images.lock.json"
         lock = json.loads(lock_path.read_text())
         pins = json.loads((root / "image/base-images.json").read_text())
         readiness = json.loads((root / "image/atomic/preflight.lock.json").read_text())
         selected = lock["images"]["generic"]
-        self.assertEqual((selected["tested_commit"], selected["run_id"],
-                          selected["artifact"]["id"]),
-                         ("73533703bef267331f03c522ffaccb06c23abf48",
-                          48661462966, 16464795609))
+        current_summary = json.loads((root / selected["evidence"]).read_text())
+        self.assertEqual(selected["tested_commit"], current_summary["run"]["head_sha"])
+        self.assertEqual(selected["run_id"], current_summary["run"]["id"])
+        self.assertEqual(selected["artifact"], current_summary["artifacts"]["image"])
         nvidia = lock["images"]["nvidia"]
         self.assertEqual((nvidia["tested_commit"], nvidia["run_id"],
                           nvidia["artifact"]["id"]),
@@ -3181,10 +3181,10 @@ class AtomicUpdateTests(unittest.TestCase):
                          current["images"]["generic"]["tested_commit"])
         self.assertEqual(evidence["manifest"],
                          current["images"]["generic"]["manifest"])
-        self.assertEqual(evidence["image_artifact"]["id"],
+        self.assertEqual(evidence["artifacts"]["image"]["id"],
                          current["images"]["generic"]["artifact"]["id"])
-        self.assertEqual(evidence["image_artifact"]["server_digest"],
-                         "sha256:" + current["images"]["generic"]["artifact"]["sha256"])
+        self.assertEqual(evidence["artifacts"]["image"]["sha256"],
+                         current["images"]["generic"]["artifact"]["sha256"])
         self.assertEqual(evidence["checks"]["installed_files_checked"],
                          len(current_controller_inputs["payload"])
                          + len(current_controller_inputs["overlay"]))

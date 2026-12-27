@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "passed": false,
+  "application_selected": false,
+  "os_qualified": false,
+  "runs": [
+    {
+      "run_id": 52019197619,
+      "source_commit": "6400fdf3c9ed3dbfaa4f99be0d7f5f873bbe77f1",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17942912040,
+        "bytes": 185426,
+        "sha256": "75cddfd1a436311935840af0f5ddac54bc347f6bba93e615058540e8b3ff3625"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true
+    },
+    {
+      "run_id": 52028625781,
+      "source_commit": "489e98561e8eb2c71b30abcb5e89fc54f5437c71",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17943433513,
+        "bytes": 131508,
+        "sha256": "a97bee853d45d02a235367331187fbeb998321b74bfbc0682267ed28d1e60717"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true
+    },
+    {
+      "run_id": 52029347714,
+      "source_commit": "14be1b8ad616a2553a0f8215c819d3c229b5e4a3",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17944180834,
+        "bytes": 132824,
+        "sha256": "122b6fdb1d48e72cdf73469c84df06d12eddfd99f9500e330924243a26d8ca41"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true
+    }
+  ],
+  "observed": {
+    "compiler_release_build_passed_in": 52019197619,
+    "native_preflight_denied_before_compilation_in": [
+      52028625781,
+      52029347714
+    ],
+    "signal": "SIGKILL",
+    "errno": 13,
+    "parent_and_child_uid": [
+      10001,
+      10001,
+      10001,
+      10001
+    ],
+    "parent_and_child_apparmor_label": "containers-default-0.66.0//&crun (mixed)",
+    "no_new_privileges": true,
+    "seccomp_filtering": true
+  },
+  "next_action": "Use the existing Ubuntu 24.04 hosted-builder platform and require the same native preflight before compilation. Keep all container restrictions and test requirements.",
+  "reference": "https://github.com/containerd/containerd/issues/14485",
+  "scope": "Observed same-label child-signal denial; no kernel bisection or application qualification claim."
+}

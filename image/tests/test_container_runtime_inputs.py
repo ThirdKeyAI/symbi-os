@@ -197,10 +197,7 @@ class ContainerRuntimeInputs(unittest.TestCase):
         variant = triggers["workflow_dispatch"]["inputs"]["variant"]
         self.assertEqual(variant["options"], ["generic", "nvidia"])
         self.assertEqual(variant["default"], "generic")
-        self.assertEqual(
-            triggers["push"]["branches"],
-            ["main"],
-        )
+        self.assertEqual(set(triggers), {"workflow_dispatch"})
         job = document["jobs"]["packages"]
         selected = job["env"]["SYMBI_FEDORA_PACKAGE_PROFILE"]
         self.assertEqual(
@@ -311,10 +308,7 @@ class ContainerRuntimeInputs(unittest.TestCase):
         intake_path = ROOT / ".github/workflows/gvisor-intake.yml"
         intake_workflow = intake_path.read_text()
         intake_document = yaml.safe_load(intake_workflow)
-        self.assertEqual(
-            intake_document[True]["push"]["branches"],
-            ["main"],
-        )
+        self.assertEqual(set(intake_document[True]), {"workflow_dispatch"})
         self.assertIn("workflow_dispatch:", intake_workflow)
         self.assertNotIn('branches: ["**"]', intake_workflow)
         self.assertNotIn("pull_request:", intake_workflow)

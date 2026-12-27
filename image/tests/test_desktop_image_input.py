@@ -620,7 +620,7 @@ class DesktopImageInput(unittest.TestCase):
             "identities",
         })
         self.assertEqual(reviewed["reviewed_evidence_artifact_id"],
-                         summary["evidence_artifact"]["id"])
+                         summary["artifacts"]["evidence"]["id"])
         self.assertEqual(reviewed["source_member"],
                          "install/installed-after-stdout.log")
         self.assertEqual(reviewed["inventory"], {

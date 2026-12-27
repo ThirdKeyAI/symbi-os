@@ -1002,11 +1002,7 @@ class HeadlessSelinuxPackageTests(unittest.TestCase):
         rendered = "\n".join(str(name) for name in names)
         self.assertIn("headless-selinux-fedora-package-evidence", rendered)
         self.assertIn("headless-selinux-rpm-candidates", rendered)
-        self.assertNotIn(
-            "card/P0-07-headless-image", document[True]["push"]["branches"])
-        self.assertFalse(any(
-            str(path).startswith("image/headless/")
-            for path in document[True]["push"]["paths"]))
+        self.assertEqual(set(document[True]), {"workflow_dispatch"})
         wrapper = (ROOT / "scripts/check-fedora-packages.sh").read_text()
         self.assertIn("headless-selinux", wrapper)
         for boundary in (
