@@ -218,6 +218,7 @@ def main():
                 '--mount',f'type=bind,src={home},dst=/output','--workdir=/output',
                 '--env=HOME=/output','--env=XDG_CONFIG_HOME=/output/config','--env=XDG_CACHE_HOME=/output/cache',
                 '--env=XDG_RUNTIME_DIR=/output/runtime','--env=PATH=/usr/bin:/bin','--env=LANG=C.UTF-8',
+                '--env=XDG_SESSION_TYPE=wayland',
                 '--env=PYTHONDONTWRITEBYTECODE=1','--env=RAYON_NUM_THREADS=1','--env=TOKIO_WORKER_THREADS=1','--env=GOMAXPROCS=1',
                 '--entrypoint='+executable,image_id,*arguments]
             try: return run(name,command,timeout,check=False)
