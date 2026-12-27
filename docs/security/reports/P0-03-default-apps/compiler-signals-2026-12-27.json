@@ -51,13 +51,30 @@
         "oom_group_kill": 0
       },
       "containers_removed_and_absent": true
+    },
+    {
+      "run_id": 52029991158,
+      "source_commit": "4afe12a6965f3a200d2462225dbf47e6a5cd40a6",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17943024382,
+        "bytes": 133012,
+        "sha256": "7d9862fffbc95fbca405ea408f5d4919b155a4e0174dd7f3ed830b309d0451a8"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true
     }
   ],
   "observed": {
     "compiler_release_build_passed_in": 52019197619,
     "native_preflight_denied_before_compilation_in": [
       52028625781,
-      52029347714
+      52029347714,
+      52029991158
     ],
     "signal": "SIGKILL",
     "errno": 13,
@@ -69,9 +86,10 @@
     ],
     "parent_and_child_apparmor_label": "containers-default-0.66.0//&crun (mixed)",
     "no_new_privileges": true,
-    "seccomp_filtering": true
+    "seccomp_filtering": true,
+    "ubuntu_24_04_apparmor_label": "containers-default-0.57.4-apparmor1//&crun (mixed)"
   },
-  "next_action": "Use the existing Ubuntu 24.04 hosted-builder platform and require the same native preflight before compilation. Keep all container restrictions and test requirements.",
+  "next_action": "Require an enforcing per-job profile with only exact same-profile stacked signal peers, reject an outside-peer signal, then require native child cancellation before compiling. Preserve all other container restrictions and tests.",
   "reference": "https://github.com/containerd/containerd/issues/14485",
   "scope": "Observed same-label child-signal denial; no kernel bisection or application qualification claim."
 }

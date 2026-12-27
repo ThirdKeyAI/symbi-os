@@ -12,6 +12,7 @@ from image.hyprland.build_inputs import unpack_rpms
 from image.hyprland.inventory import require_subject
 from image.launcher.probes.bounded_process import run_bounded
 from image.tolaria.build_inputs import load_build_inputs, require_lock_removal
+from image.tolaria.compiler_profile import identity, reject_outside_peer, render
 from image.tolaria.inputs import digest, inspect_source, inspect_pnpm, require_patched_tree
 from image.tolaria.intake import download
 from image.toolchain.bootstrap_cosign import bootstrap
@@ -52,6 +53,8 @@ def main():
         raise ValueError("Unexpected Tolaria discovery mode")
     discovery = discovery_value == "true"
     record["lock_discovery_only"] = discovery
+    profile_loaded = False
+    profile_path = private / "compiler.apparmor"
 
     def save():
         (evidence / "result.json").write_text(json.dumps(record, indent=2) + "\n")
@@ -70,6 +73,7 @@ def main():
         return result
 
     def remove(name):
+        record["containers"][name] = {"removed": False, "absent": False}
         run(name + "-security-label", podman + ["inspect", "--format", "{{.AppArmorProfile}}", name], check=False)
         removed = run(name + "-remove", podman + ["rm", "--force", "--ignore", name], check=False)
         absent = run(name + "-absent", podman + ["container", "exists", name], check=False)
@@ -85,6 +89,15 @@ def main():
         (group / "cgroup.subtree_control").write_text("+cpu +memory +pids")
         if not required.issubset((group / "cgroup.subtree_control").read_text().split()):
             raise ValueError("Tolaria child resource controllers were not enabled")
+        template = (root / "image/tolaria/compiler.apparmor").read_text()
+        profile_name, profile = render(template, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"])
+        profile_path.write_text(profile)
+        profile_path.chmod(0o600)
+        record["compiler_profile"] = identity(template, profile_name, profile)
+        run("compiler-profile-load", ["/usr/sbin/apparmor_parser", "--add", "--skip-cache", str(profile_path)], 30)
+        profile_loaded = True
+        record["compiler_profile"]["outside_peer_control"] = unique_json(reject_outside_peer(run, profile_name))
+        save()
         pins, settings, rpm_lock = load_build_inputs(root)
         base = unique_json((root / "image/base-images.json").read_bytes())["variants"]["generic"]
         record["base"] = base["image"]
@@ -116,6 +129,7 @@ def main():
         auth.write_text('{"auths": {}}\n')
         run("pull-base", podman + ["pull", "--authfile", str(auth), base["image"]], 1200)
         common = ["--pull=never", "--http-proxy=false", "--security-opt=no-new-privileges", "--cap-drop=ALL",
+                  "--security-opt=apparmor=" + profile_name, "--env=SYMBI_COMPILER_PROFILE=" + profile_name,
                   "--cgroup-parent=/" + str(group.relative_to("/sys/fs/cgroup")),
                   "--mount", f"type=bind,src={root},dst=/controller,ro",
                   "--mount", f"type=bind,src={private / 'packages'},dst=/packages,ro",
@@ -128,6 +142,7 @@ def main():
                   "--env=GIT_CONFIG_NOSYSTEM=1", "--env=GIT_CONFIG_GLOBAL=/dev/null", "--env=CI=true"]
         compiler = "localhost/symbi-tolaria-compiler:" + os.environ["GITHUB_RUN_ID"]
         name = "symbi-tolaria-install"
+        record["containers"][name] = {"removed": False, "absent": False}
         try:
             run("compiler-install", podman + ["run", "--name=" + name, *common, "--network=none", "--user=0",
                 "--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETGID,SETUID,SETFCAP", "--memory=2g", "--memory-swap=2g",
@@ -137,6 +152,7 @@ def main():
             remove(name)
         for phase in (("discover-lock",) if discovery else ("fetch", "build")):
             name = "symbi-tolaria-" + phase
+            record["containers"][name] = {"removed": False, "absent": False}
             memory = "6g" if phase == "build" else "2g"
             network = "none" if phase == "build" else "slirp4netns:allow_host_loopback=false,enable_ipv6=false"
             try:
@@ -189,6 +205,16 @@ def main():
             record["passed"] = False
             raise
         finally:
+            if profile_loaded:
+                if all(all(state.values()) for state in record["containers"].values()):
+                    unloaded = run("compiler-profile-unload", ["/usr/sbin/apparmor_parser", "--remove", "--skip-cache", str(profile_path)], 30, check=False)
+                    record["compiler_profile"]["unloaded"] = unloaded.returncode == 0
+                    if unloaded.returncode != 0:
+                        record["passed"] = False
+                else:
+                    # Never remove confinement from a container that might still run.
+                    record["compiler_profile"]["unloaded"] = False
+                    record["passed"] = False
             record["cgroup_final"] = {n: (group / n).read_text().strip()
                                       for n in (*limits, "memory.peak", "memory.events", "cpu.stat")}
             events = dict(line.split() for line in record["cgroup_final"]["memory.events"].splitlines())

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -24,6 +25,20 @@ def process_identity(pid):
     return result
 
 
+def require_compiler_identity(value, profile):
+    if re.fullmatch(r'symbi-tolaria-[1-9][0-9]{0,19}-[1-9][0-9]{0,19}', profile) is None:
+        raise ValueError('Unexpected compiler profile identity')
+    labels = {profile + ' (enforce)', profile + '//&crun (enforce)', profile + '//&crun (mixed)'}
+    if value.get('attr/current') not in labels:
+        raise ValueError('Native compiler process left its expected AppArmor profile')
+    fields = dict(line.split(':', 1) for line in value['identity'])
+    if (fields.get('Uid', '').split() != ['10001'] * 4
+            or fields.get('Gid', '').split() != ['10001'] * 4
+            or fields.get('NoNewPrivs', '').strip() != '1'
+            or fields.get('Seccomp', '').strip() != '2'):
+        raise ValueError('Native compiler process changed its privilege boundary')
+
+
 def check_processes():
     child = subprocess.Popen(['sh', '-c', 'echo ready; exec sleep 30'],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -35,8 +50,11 @@ def check_processes():
         time.sleep(0.1)
         if child.poll() is not None:
             raise ValueError('Compiler sleep fixture exited prematurely')
-        print(json.dumps({'parent': process_identity(os.getpid()),
-                          'child': process_identity(child.pid)}), flush=True)
+        identities = {'parent': process_identity(os.getpid()), 'child': process_identity(child.pid)}
+        print(json.dumps(identities), flush=True)
+        if 'SYMBI_COMPILER_PROFILE' in os.environ:
+            for value in identities.values():
+                require_compiler_identity(value, os.environ['SYMBI_COMPILER_PROFILE'])
         child.kill()
         if child.wait(timeout=5) != -signal.SIGKILL:
             raise ValueError('Compiler process cancellation did not produce SIGKILL')
@@ -77,6 +95,8 @@ def check_git(root):
 def main():
     if not Path('/run/.containerenv').is_file() or os.getuid() != 10001:
         raise SystemExit('Use the disposable unprivileged compiler')
+    if not os.environ.get('SYMBI_COMPILER_PROFILE'):
+        raise ValueError('Native compiler profile was not selected')
     check_processes()
     with tempfile.TemporaryDirectory(prefix='tolaria-native-') as directory:
         check_git(Path(directory))

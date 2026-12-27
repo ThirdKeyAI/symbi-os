@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Based on containers/common 215e898615b7de5f789be60784b8303f2ab6de3d,
+# pkg/apparmor/apparmor_linux_template.go. Retains its file/mount denials.
+# The added send peer is the exact same profile stacked with crun.
+#include <tunables/global>
+profile SYMBI_TOLARIA_PROFILE flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  network,
+  capability,
+  file,
+  umount,
+
+  signal (receive) peer=unconfined,
+  signal (receive) peer={/usr/bin/,/usr/sbin/,}crun,
+  signal (receive) peer={/usr/bin/,/usr/sbin/,}podman,
+  signal (send,receive) peer=SYMBI_TOLARIA_PROFILE,
+  signal (send,receive) peer=SYMBI_TOLARIA_PROFILE//&crun,
+  ptrace (trace,read) peer=SYMBI_TOLARIA_PROFILE,
+
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9]*}/** w,
+  deny @{PROC}/sys/[^k]** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+  deny mount,
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+}
