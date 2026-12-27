@@ -70,6 +70,7 @@ def main():
         return result
 
     def remove(name):
+        run(name + "-security-label", podman + ["inspect", "--format", "{{.AppArmorProfile}}", name], check=False)
         removed = run(name + "-remove", podman + ["rm", "--force", "--ignore", name], check=False)
         absent = run(name + "-absent", podman + ["container", "exists", name], check=False)
         record["containers"][name] = {"removed": removed.returncode == 0, "absent": absent.returncode == 1}

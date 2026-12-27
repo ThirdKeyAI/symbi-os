@@ -8,6 +8,22 @@ import tempfile
 import time
 
 
+def process_identity(pid):
+    root = Path('/proc') / str(pid)
+    result = {'pid': pid}
+    for name in ('attr/current', 'attr/apparmor/current'):
+        try:
+            result[name] = (root / name).read_text()[:512].strip()
+        except OSError as error:
+            result[name] = {'errno': error.errno}
+    try:
+        result['identity'] = [line for line in (root / 'status').read_text().splitlines()
+                              if line.startswith(('Uid:', 'Gid:', 'NoNewPrivs:', 'Seccomp:'))]
+    except OSError as error:
+        result['identity'] = {'errno': error.errno}
+    return result
+
+
 def check_processes():
     child = subprocess.Popen(['sh', '-c', 'echo ready; exec sleep 30'],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -19,6 +35,8 @@ def check_processes():
         time.sleep(0.1)
         if child.poll() is not None:
             raise ValueError('Compiler sleep fixture exited prematurely')
+        print(json.dumps({'parent': process_identity(os.getpid()),
+                          'child': process_identity(child.pid)}), flush=True)
         child.kill()
         if child.wait(timeout=5) != -signal.SIGKILL:
             raise ValueError('Compiler process cancellation did not produce SIGKILL')
