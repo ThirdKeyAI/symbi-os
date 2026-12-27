@@ -70,6 +70,17 @@ and stops a test process after three minutes without output. Bounded process
 state is retained on failure; no test is skipped and the compiler's isolation
 and resource ceilings are unchanged.
 
+Preflight runs `52028625781` and `52029347714` reproduced `EACCES` when
+UID 10001 tried to send SIGKILL to its own UID-10001 child. The latter records
+both AppArmor labels as `containers-default-0.66.0//&crun (mixed)`, with
+`NoNewPrivs: 1` and seccomp filtering active. This matches the stacked-peer
+signal failure described in [containerd issue 14485](https://github.com/containerd/containerd/issues/14485),
+although this producer uses Podman/crun. The compiler job now uses Ubuntu 24.04,
+matching the other Fedora image builders, and must pass the native preflight
+there before compilation. The Fedora image/compiler/input pins are unchanged;
+no AppArmor profile, host sysctl, capability, network restriction or test has
+been relaxed. This runner change is not yet evidence of a successful build.
+
 The disposable compiler installs exact verified RPMs offline, fetches language
 dependencies without lifecycle scripts, then compiles and tests as UID 10001
 with networking disabled, one Cargo job, two CPUs and a 6 GiB/no-swap cap. Its
