@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "development_included": true,
+  "selected_for_release": false,
+  "security_qualified": false,
+  "os_qualified": false,
+  "selection_sha256": "b1e8fd83109b03247155ef2f37176ed3e62264784dbf9587fd7e638db7de5d0f",
+  "signer": {
+    "source_commit": "ad1ea365fd1566685f7fafc0ea8425bd365fc6f0",
+    "run_id": 52040018678,
+    "ref": "refs/heads/card/P0-03-desktop-refresh"
+  },
+  "artifact": {
+    "id": 17946679684,
+    "bytes": 23037,
+    "sha256": "3fefad852dba76f987b3beb9d8dc8f5e77a7df36ead98704d2ed4f00e990d346"
+  },
+  "trusted_root": {
+    "bytes": 6787,
+    "sha256": "6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66"
+  },
+  "bundles": {
+    "terminal": {
+      "bytes": 13600,
+      "sha256": "219f5cb1918266b62c608429e7e418efbb67da4da5da1b1018de986a3e73664e"
+    }
+  }
+}

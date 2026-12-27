@@ -247,6 +247,17 @@
       "sha256": "09fa46d39958009e138b479b85b55043d4b3968d8b18fab01e391de56dbf6251",
       "asset_id": 948934693,
       "asset_name": "09fa46d39958009e138b479b85b55043d4b3968d8b18fab01e391de56dbf6251.zip"
+    },
+    "17946679684": {
+      "lock": "image/default_apps/development-payload.lock.json",
+      "keys": [
+        "artifact"
+      ],
+      "id": 17946679684,
+      "bytes": 23037,
+      "sha256": "3fefad852dba76f987b3beb9d8dc8f5e77a7df36ead98704d2ed4f00e990d346",
+      "asset_id": 949718878,
+      "asset_name": "3fefad852dba76f987b3beb9d8dc8f5e77a7df36ead98704d2ed4f00e990d346.zip"
     }
   }
 }

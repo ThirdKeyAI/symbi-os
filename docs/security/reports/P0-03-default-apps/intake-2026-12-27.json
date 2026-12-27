@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "run_id": 52040018678,
+  "source_commit": "ad1ea365fd1566685f7fafc0ea8425bd365fc6f0",
+  "passed": true,
+  "selected_applications": [
+    "yazi",
+    "glum",
+    "tootles"
+  ],
+  "tolaria_included": false,
+  "artifact": {
+    "id": 17946679684,
+    "bytes": 23037,
+    "sha256": "3fefad852dba76f987b3beb9d8dc8f5e77a7df36ead98704d2ed4f00e990d346"
+  },
+  "retained_asset_id": 949718878,
+  "offline_signature_verified": true,
+  "rejected_controls": [
+    "wrong subject digest",
+    "wrong workflow commit",
+    "wrong signing identity"
+  ],
+  "selected_for_release": false,
+  "security_qualified": false,
+  "os_qualified": false,
+  "scope": "Successful clean intake of the retained terminal source-build archive; installed-image acceptance remains pending"
+}
