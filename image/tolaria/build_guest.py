@@ -115,11 +115,15 @@ def main():
                 run("cargo-fetch", ["cargo", "fetch", "--locked"], source / "src-tauri", 1200)
                 run("pnpm-fetch", install, source, 1500)
             else:
+                run("native-environment", ["python3", "-m", "image.tolaria.process_probe", "native-probe",
+                    "python3", "-m", "image.tolaria.environment_probe"], source, 240)
                 run("pnpm-offline-install", install + ["--offline"], source, 600)
                 for name in ("build", "bundle-mcp", "agent-docs"):
                     run("frontend-" + name, pnpm + ["run", name], source, 1800)
                 run("rust-build", ["cargo", "build", "--release", "--locked", "--offline", "--bin", "tolaria"], source / "src-tauri", 4200)
-                run("rust-tests", ["cargo", "test", "--release", "--locked", "--offline", "--lib", "--", "--test-threads=1"], source / "src-tauri", 3000)
+                run("rust-test-compile", ["cargo", "test", "--release", "--locked", "--offline", "--lib", "--no-run"], source / "src-tauri", 900)
+                run("rust-tests", ["python3", "-m", "image.tolaria.process_probe", "rust-test-detail",
+                    "cargo", "test", "--release", "--locked", "--offline", "--lib", "--", "--test-threads=1", "--nocapture"], source / "src-tauri", 1900)
                 run("frontend-tests", pnpm + ["exec", "vitest", "run", "--maxWorkers=1", "--no-file-parallelism"], source, 1800)
                 payload = work / "payload"
                 payload.mkdir()

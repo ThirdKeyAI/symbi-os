@@ -60,6 +60,16 @@ normal dependency fetches continue to require `--locked`. Discovery run
 [compact comparison](../../docs/security/reports/P0-03-default-apps/52018432080/summary.json)
 records every removed package and feature edge.
 
+Run `52019197619` passed frontend and Rust release compilation, but the library
+tests did not pass: process-cancellation and clipboard-timeout cases failed,
+then the local-Git missing-upstream case stalled until the build deadline.
+The controller recorded zero OOM events. No application payload was selected or
+retained from that failed producer. The next attempt checks native shell
+cancellation and local Git before compiling, prints test failures immediately,
+and stops a test process after three minutes without output. Bounded process
+state is retained on failure; no test is skipped and the compiler's isolation
+and resource ceilings are unchanged.
+
 The disposable compiler installs exact verified RPMs offline, fetches language
 dependencies without lifecycle scripts, then compiles and tests as UID 10001
 with networking disabled, one Cargo job, two CPUs and a 6 GiB/no-swap cap. Its
