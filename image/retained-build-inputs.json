@@ -234,6 +234,19 @@
       "sha256": "1ba70fa25a81b53e24778b04601e275e8460844667b62de151686ce6f5562648",
       "asset_id": 948921757,
       "asset_name": "1ba70fa25a81b53e24778b04601e275e8460844667b62de151686ce6f5562648.zip"
+    },
+    "17938816308": {
+      "lock": "image/default_apps/build-selection.json",
+      "keys": [
+        "applications",
+        "terminal",
+        "artifact"
+      ],
+      "id": 17938816308,
+      "bytes": 41790054,
+      "sha256": "09fa46d39958009e138b479b85b55043d4b3968d8b18fab01e391de56dbf6251",
+      "asset_id": 948934693,
+      "asset_name": "09fa46d39958009e138b479b85b55043d4b3968d8b18fab01e391de56dbf6251.zip"
     }
   }
 }

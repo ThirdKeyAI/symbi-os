@@ -237,8 +237,16 @@ def main():
         applications = prepared['applications']
         if applications.get('development_included') is not True:
             raise ValueError('Requested applications are absent from the desktop preparation')
-        for name, executable in [('yazi', '/usr/bin/yazi'), ('glum', '/usr/bin/glum'),
-                                 ('tootles', '/usr/libexec/symbi-tootles'), ('tolaria', '/usr/bin/tolaria')]:
+        executables = [('yazi', '/usr/bin/yazi'), ('glum', '/usr/bin/glum'),
+                       ('tootles', '/usr/libexec/symbi-tootles')]
+        if 'tolaria' in applications['applications']:
+            executables.append(('tolaria', '/usr/bin/tolaria'))
+        else:
+            result = guest('tolaria-excluded', '/usr/bin/python3',
+                           ['-c', 'import os; raise SystemExit(int(os.path.lexists("/usr/bin/tolaria")))'])
+            record['checks'].append({'name': 'tolaria-excluded', 'exit_code': result.returncode,
+                                    'passed': result.returncode == 0})
+        for name, executable in executables:
             result = guest('ldd-'+name, '/usr/bin/ldd', [executable])
             record['checks'].append({'name': 'ldd-'+name, 'exit_code': result.returncode,
                 'passed': result.returncode == 0 and 'not found' not in result.stdout+result.stderr})

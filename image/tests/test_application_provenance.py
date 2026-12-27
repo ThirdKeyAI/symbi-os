@@ -13,6 +13,8 @@ import zipfile
 from image.default_apps.provenance import (
     inspect_zip, predicate, require_statement, verification_command, verify,
 )
+from image.default_apps.attest import require_selection
+from image.default_apps.install import load
 
 
 class ApplicationProvenance(unittest.TestCase):
@@ -33,6 +35,52 @@ class ApplicationProvenance(unittest.TestCase):
                      "predicate": predicate(selected, "5" * 40, 789)}
         return {"dsseEnvelope": {"payloadType": "application/vnd.in-toto+json",
                 "payload": base64.b64encode(json.dumps(statement).encode()).decode()}}, statement
+
+    def test_terminal_selection_can_exclude_tolaria_without_admitting_unknown_apps(self):
+        root = Path(__file__).resolve().parents[2]
+        terminal = self.selection()
+        relative = "image/default_apps/source-inputs.json"
+        terminal["input_hashes"] = {relative: hashlib.sha256((root / relative).read_bytes()).hexdigest()}
+        selected = {"schema": 1, "selected_for_release": False, "security_qualified": False,
+                    "applications": {"terminal": terminal}}
+        require_selection(selected, root)
+        for names in ((), ("tolaria",), ("terminal", "unknown")):
+            bad = copy.deepcopy(selected)
+            bad["applications"] = {name: terminal for name in names}
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                require_selection(bad, root)
+        tolaria = copy.deepcopy(terminal)
+        tolaria["workflow"] = ".github/workflows/tolaria-packages.yml"
+        tolaria["artifact"]["name"] = "tolaria-managed-build-candidate"
+        selected["applications"]["tolaria"] = tolaria
+        require_selection(selected, root)
+
+    def test_payload_requires_bundles_for_exactly_the_selected_apps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            appdir = root / "image/default_apps"
+            appdir.mkdir(parents=True)
+            source = appdir / "source-inputs.json"
+            source.write_bytes(b"fixture")
+            terminal = self.selection()
+            terminal["input_hashes"] = {"image/default_apps/source-inputs.json": hashlib.sha256(source.read_bytes()).hexdigest()}
+            selected = {"schema": 1, "selected_for_release": False, "security_qualified": False,
+                        "applications": {"terminal": terminal}}
+            selection_path = appdir / "build-selection.json"
+            selection_path.write_text(json.dumps(selected))
+            lock = {"schema": 1, "development_included": True, "selected_for_release": False,
+                    "security_qualified": False, "os_qualified": False,
+                    "selection_sha256": hashlib.sha256(selection_path.read_bytes()).hexdigest(),
+                    "signer": {"source_commit": "5" * 40, "run_id": 789, "ref": "refs/heads/test"},
+                    "artifact": {}, "trusted_root": {}, "bundles": {"terminal": {}}}
+            lock_path = appdir / "development-payload.lock.json"
+            lock_path.write_text(json.dumps(lock))
+            self.assertEqual(load(root)[0], selected)
+            for bundles in ({}, {"terminal": {}, "tolaria": {}}):
+                lock["bundles"] = bundles
+                lock_path.write_text(json.dumps(lock))
+                with self.subTest(bundles=bundles), self.assertRaises(ValueError):
+                    load(root)
 
     def test_provenance_binds_producer_inputs_manifest_and_signer(self):
         selected = self.selection()

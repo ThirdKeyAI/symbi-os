@@ -1,5 +1,12 @@
 # Requested terminal applications
 
+The next test image selects Yazi, Glum and Tootles. The owner deferred Tolaria
+on 27 December after its native Git tests failed. A selection must contain the
+terminal bundle; Tolaria is optional and unknown bundles remain forbidden.
+Every selected bundle still requires the same exact producer, source hashes,
+offline signature verification and installed-image acceptance. Omitting Tolaria
+does not bypass a verifier or admit its failed build.
+
 This directory binds the first reviewed candidate versions for Yazi, Glum and
 Tootles. They are selected desktop requirements, but they are not installed or
 qualified in the current images. The source records pin Yazi v26.9.1, Glum

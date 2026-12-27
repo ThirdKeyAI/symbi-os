@@ -137,6 +137,80 @@
       "rust_library_build_passed": false,
       "compiler_error": "rustc-LLVM ERROR: out of memory; Allocation failed",
       "guest_memory_peak": 4167368704
+    },
+    {
+      "run_id": 52035929773,
+      "source_commit": "81925e39f62a0865007fde3197e21041fbb13e91",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17947173593,
+        "bytes": 193090,
+        "sha256": "7e4a01ab51832a62eb20dd53d29adc16256f3f7e3c44b22786eab34e740482a8"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true,
+      "compiler_profile": {
+        "name": "symbi-tolaria-52035929773-1",
+        "template_sha256": "cbf4964a7ff7e041ebe6477c40ef8f5ffd4d2f04a8a6df9b51c6003b16755bdf",
+        "rendered_sha256": "8ced90f305333d69206541296b623f724ce2fcd91cad0b28524e146d1bb7f96e",
+        "send_peers": [
+          "symbi-tolaria-52035929773-1",
+          "symbi-tolaria-52035929773-1//&crun",
+          "crun//&symbi-tolaria-52035929773-1"
+        ],
+        "host_policy_disabled": false,
+        "outside_peer_control": {
+          "outside_peer_signal_denied": true,
+          "sender_label": "symbi-tolaria-52035929773-1 (enforce)",
+          "errno": 13
+        },
+        "unloaded": true
+      },
+      "native_preflight_passed": true,
+      "frontend_build_passed": true,
+      "rust_library_build_passed": true,
+      "rust_tests_passed": false,
+      "test_failure": "configured-upstream pull/push assertion followed by missing-upstream test idle timeout",
+      "guest_memory_peak": 4399464448,
+      "allocation_environment": {
+        "kernel": "7.0.0-1021-aws",
+        "rlimits": {
+          "AS": [
+            18446744073709551615,
+            18446744073709551615
+          ],
+          "DATA": [
+            18446744073709551615,
+            18446744073709551615
+          ],
+          "STACK": [
+            16777216,
+            18446744073709551615
+          ],
+          "NPROC": [
+            1048576,
+            1048576
+          ],
+          "NOFILE": [
+            1048576,
+            1048576
+          ]
+        },
+        "memory": {
+          "MemAvailable": "13470268 kB",
+          "CommitLimit": "11184472 kB",
+          "Committed_AS": "3004880 kB"
+        },
+        "vm": {
+          "max_map_count": "1048576",
+          "overcommit_memory": "0",
+          "overcommit_ratio": "50"
+        }
+      }
     }
   ],
   "observed": {
@@ -162,7 +236,7 @@
     "signal_and_native_git_controls_passed_in": 52032425933,
     "subsequent_failure": "LLVM allocation failure on Ubuntu 24.04; exact allocation constraint not captured; no kernel OOM kill"
   },
-  "next_action": "Return to the Ubuntu 26.04 runner that previously completed the same pinned Rust build. Retain enforcing profile controls and all resource limits; record read-only allocation environment before compiling.",
+  "next_action": "Owner deferred Tolaria from the next desktop image. Stop Tolaria builds; retain failure evidence for later native Git test investigation. Proceed with the successfully built terminal applications.",
   "reference": "https://github.com/containerd/containerd/issues/14485",
   "scope": "Observed same-label child-signal denial; no kernel bisection or application qualification claim."
 }

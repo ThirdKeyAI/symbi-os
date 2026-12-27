@@ -48,12 +48,11 @@ Tokyo Night defaults, 98 JetBrains Mono/Symbols Nerd Font faces, SPICE and QEMU
 guest packages, and the initial terminal tools. Full
 [Ombuntu desktop profile](docs/desktop-profile.md) and shortcut parity, plus
 booted-session qualification of the refreshed image, remain unfinished.
-Tolaria is now the selected default second-brain application: its Git-backed
-Markdown vaults are intended for the human and governed agents. The exact source,
-tool input and fail-closed OS patch are prepared, but the application is not yet
-present in the built images. Its 180 signed Fedora compiler packages and reviewed
-updater-removal lock are pinned; an offline source build, loader checks and a real
-desktop launch remain required.
+Tolaria remains planned as the second-brain application, but the owner deferred
+it from the next test image on 27 December. Its managed source compiled; native
+Git tests failed and stalled, so it is excluded until those tests, loader checks
+and a real desktop launch pass. The pinned source, OS patch and failure evidence
+remain available for later work.
 The requested desktop set also includes Yazi as the terminal file manager, Glum
 as a terminal Markdown reader, and Tootles as the keyboard-first Mastodon and
 Bluesky client. Their [offline source build passed](docs/security/reports/P0-03-default-apps/README.md),

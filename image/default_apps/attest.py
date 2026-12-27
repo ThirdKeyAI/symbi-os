@@ -22,7 +22,8 @@ PRODUCERS = {
 def require_selection(value, root):
     if (set(value) != {"schema", "selected_for_release", "security_qualified", "applications"}
             or value["schema"] != 1 or value["selected_for_release"] is not False
-            or value["security_qualified"] is not False or set(value["applications"]) != set(PRODUCERS)):
+            or value["security_qualified"] is not False
+            or set(value["applications"]) not in ({"terminal"}, {"terminal", "tolaria"})):
         raise ValueError("Unexpected reviewed application selection")
     for name, row in value["applications"].items():
         artifact = row["artifact"]

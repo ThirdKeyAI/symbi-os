@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "selected_for_release": false,
+  "security_qualified": false,
+  "applications": {
+    "terminal": {
+      "run_id": 52012775611,
+      "source_commit": "76fcae367b01658310a04a036d5c6f10f6e44356",
+      "workflow": ".github/workflows/desktop-source-intake.yml",
+      "artifact": {
+        "id": 17938816308,
+        "name": "default-app-source-build-candidates",
+        "bytes": 41790054,
+        "sha256": "09fa46d39958009e138b479b85b55043d4b3968d8b18fab01e391de56dbf6251"
+      },
+      "manifest_sha256": "6dcd20ba1914dd887a8189e6a6c9073f4d589ed0381bfa9fc1cd864a36510758",
+      "input_hashes": {
+        "image/default_apps/inputs.py": "16746b2eff143afdcf900e238e40f3bcc6cabd2d713f826c7a2224db073113ca",
+        "image/default_apps/intake.py": "666fef520bc01332d8c30bbb2d653aee138374bfaa8e619046e9156f250aea88",
+        "image/default_apps/source-inputs.json": "cc91fc05ece93c561f446111ddfac5be307f1de4ad0258ecb00616297657ee21",
+        "image/default_apps/source_build.py": "a3bc16ee55e18ebd411f8692c1dd715b43ca6b95ebb38ee884f0280bc7ad4792",
+        "image/launcher/probes/bounded_process.py": "f1f8ea68bc82b70b719123e1812d6b0ff01592c6dfcbb385bfd682fe39675356",
+        "scripts/check-default-app-build.sh": "e39fd5d7c6233bb655545ee7a731d2febae8ba6aa5778d969b56a9a94430bfd4"
+      }
+    }
+  }
+}

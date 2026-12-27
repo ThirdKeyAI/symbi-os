@@ -22,7 +22,7 @@ def load(root):
             or lock["schema"] != 1 or lock["development_included"] is not True
             or any(lock[k] is not False for k in ("selected_for_release", "security_qualified", "os_qualified"))
             or lock["selection_sha256"] != digest(root / "image/default_apps/build-selection.json")
-            or set(lock["bundles"]) != {"terminal", "tolaria"}
+            or set(lock["bundles"]) != set(selected["applications"])
             or set(lock["signer"]) != {"source_commit", "run_id", "ref"}
             or type(lock["signer"]["run_id"]) is not int or lock["signer"]["run_id"] <= 0):
         raise ValueError("Application payload selection is incomplete or promoted without evidence")
@@ -52,7 +52,7 @@ def prepare(root, payload, storage, evidence):
     output.mkdir(mode=0o700)
     archive = root / ".cache/application-provenance.zip"
     regular(archive, lock["artifact"], 32 * 1024**2)
-    # The entire evidence archive is hash-pinned. Materialize only the three
+    # The entire evidence archive is hash-pinned. Materialize only the selected
     # bounded verification files, never archive-chosen destinations or code.
     verification_files = {"trusted-root.json": lock["trusted_root"],
                           **{name + ".sigstore.json": row for name, row in lock["bundles"].items()}}
@@ -90,18 +90,19 @@ def prepare(root, payload, storage, evidence):
         release_file_cache(payload)
     # Corresponding-source locations and both downstream patches accompany the
     # AGPL application. These are OS-owned documentation, not build assertions.
-    notice = payload / "usr/share/doc/tolaria"
-    notice.mkdir(parents=True)
-    for name in ("SOURCE.md", "source.json", "build-inputs.json"):
-        copy_regular(root / "image/tolaria" / name, notice / name)
-    for path in sorted((root / "image/tolaria/patches").glob("*.patch")):
-        copy_regular(path, notice / path.name)
-    producer = selected["applications"]["tolaria"]
-    (notice / "build-provenance.json").write_text(json.dumps({
-        "producer": producer,
-        "build_source": "https://github.com/ThirdKeyAI/symbi-os/tree/"
-                        + producer["source_commit"] + "/image/tolaria",
-    }, indent=2) + "\n")
+    if "tolaria" in selected["applications"]:
+        notice = payload / "usr/share/doc/tolaria"
+        notice.mkdir(parents=True)
+        for name in ("SOURCE.md", "source.json", "build-inputs.json"):
+            copy_regular(root / "image/tolaria" / name, notice / name)
+        for path in sorted((root / "image/tolaria/patches").glob("*.patch")):
+            copy_regular(path, notice / path.name)
+        producer = selected["applications"]["tolaria"]
+        (notice / "build-provenance.json").write_text(json.dumps({
+            "producer": producer,
+            "build_source": "https://github.com/ThirdKeyAI/symbi-os/tree/"
+                            + producer["source_commit"] + "/image/tolaria",
+        }, indent=2) + "\n")
     return record
 
 

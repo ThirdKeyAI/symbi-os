@@ -17,7 +17,6 @@ glum -- ~/Documents/note.md
 | Super + Space | Application launcher |
 | Super + Alt + Space | Desktop menu |
 | Super + Shift + F | Yazi file manager |
-| Super + Shift + O | Tolaria notes |
 | Super + Shift + N | Neovim editor |
 | Super + Shift + B | Trivalent browser |
 | Super + Ctrl + L | Lock screen |
@@ -26,9 +25,9 @@ glum -- ~/Documents/note.md
 Tokyo Night is the first-login theme. Your later configuration changes are
 preserved. MPlayer, mpv, terminal tools and Nerd Fonts are included in the image.
 
-Tolaria edits local Markdown vaults and Git history. Its managed integration
-disables direct agent launches, provider-key routes and self-updates. Governed
-agent access is still being developed.
+Tolaria is deferred from this preview while its native Git tests are fixed.
+Use Neovim and Git for disposable Markdown notes. Its existing notes shortcut
+is reserved for a later image; it does not launch an application here.
 
 Tootles opens with demo content. Real-account use is not enabled in the default
 launcher while credential storage is being qualified.
