@@ -99,6 +99,17 @@ stock-profile ordering. It stopped before compilation, removed all containers
 and unloaded the profile without OOM. The next check admits both exact orderings
 of these same two profiles; other profiles and unconfined stacks stay excluded.
 
+Run `52032425933` passed both signal controls and the local Git preflight.
+Frontend compilation passed, then LLVM aborted while compiling the application
+library with `out of memory` / `Allocation failed`. The guest peaked at
+4,167,368,704 bytes under its unchanged 6 GiB cap; guest and parent recorded no
+kernel OOM or OOM-kill event. That does not make the allocation failure a pass.
+The exact allocation constraint was not captured in this attempt. The producer
+returns to Ubuntu 26.04, where run `52019197619` completed this same pinned Rust
+build, retaining the now-tested enforcing profile and every existing resource
+limit. Native preflight also records the kernel, process resource limits,
+commit-memory counters and virtual-memory settings; it changes none of them.
+
 The disposable compiler installs exact verified RPMs offline, fetches language
 dependencies without lifecycle scripts, then compiles and tests as UID 10001
 with networking disabled, one Cargo job, two CPUs and a 6 GiB/no-swap cap. Its

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import signal
 import subprocess
 import tempfile
@@ -99,6 +100,16 @@ def main():
         raise SystemExit('Use the disposable unprivileged compiler')
     if not os.environ.get('SYMBI_COMPILER_PROFILE'):
         raise ValueError('Native compiler profile was not selected')
+    memory = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
+    print(json.dumps({'allocation_environment': {
+        'kernel': os.uname().release,
+        'rlimits': {name: resource.getrlimit(getattr(resource, 'RLIMIT_' + name))
+                    for name in ('AS', 'DATA', 'STACK', 'NPROC', 'NOFILE')},
+        'memory': {name: memory[name].strip() for name in
+                   ('MemAvailable', 'CommitLimit', 'Committed_AS')},
+        'vm': {name: (Path('/proc/sys/vm') / name).read_text().strip()
+               for name in ('max_map_count', 'overcommit_memory', 'overcommit_ratio')},
+    }}), flush=True)
     check_processes()
     with tempfile.TemporaryDirectory(prefix='tolaria-native-') as directory:
         check_git(Path(directory))

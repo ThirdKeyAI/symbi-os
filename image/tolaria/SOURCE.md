@@ -26,3 +26,10 @@ and the original Rust lockfile with only the disabled updater dependencies
 removed. The build fetches dependencies separately, then compiles offline.
 No signing key is required to rebuild the application. Final OS image release
 qualification is a separate process.
+
+The exact upstream archive is also retained alongside the development inputs:
+https://github.com/ThirdKeyAI/symbi-os/releases/download/development-inputs-2026-12-16/application-source-5c1ce4b2eec123589e02f8a99352356652ceb53a10626a7196a12921d60828b9.tar.gz
+
+SHA-256: `5c1ce4b2eec123589e02f8a99352356652ceb53a10626a7196a12921d60828b9`. Apply the two adjacent patches to that
+archive using the pinned compiler inputs above. This retained copy does not
+change the selected source revision or imply release qualification.

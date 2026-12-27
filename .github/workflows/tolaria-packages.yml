@@ -55,7 +55,7 @@ jobs:
           if-no-files-found: error
   build:
     if: ${{ inputs.build_managed_app != inputs.discover_managed_lock }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 170
     env:
       SYMBI_TOLARIA_LOCK_DISCOVERY: ${{ inputs.discover_managed_lock && 'true' || 'false' }}

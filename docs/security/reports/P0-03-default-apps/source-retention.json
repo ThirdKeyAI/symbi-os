@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "release_tag": "development-inputs-2026-12-16",
+  "sources": [
+    {
+      "application": "yazi",
+      "upstream_url": "https://github.com/sxyazi/yazi/archive/8dd895c695a5950330c2623eb43debf323b60654.tar.gz",
+      "bytes": 1175996,
+      "sha256": "ff68e645d81c5b275e12f7be5493e8cae170026fce9537f40c67a786cfac235c",
+      "asset_name": "application-source-ff68e645d81c5b275e12f7be5493e8cae170026fce9537f40c67a786cfac235c.tar.gz",
+      "asset_id": 949501579,
+      "retained_url": "https://github.com/ThirdKeyAI/symbi-os/releases/download/development-inputs-2026-12-16/application-source-ff68e645d81c5b275e12f7be5493e8cae170026fce9537f40c67a786cfac235c.tar.gz"
+    },
+    {
+      "application": "glum",
+      "upstream_url": "https://github.com/jaschadub/glum/archive/9cc45ced6ee0fc0bb5c6d90db65b453e6c2e650b.tar.gz",
+      "bytes": 4823054,
+      "sha256": "01c0d6d97c58bdb48061eb7d5220f3ba2bad220800ff1f909e11b38f55b527f0",
+      "asset_name": "application-source-01c0d6d97c58bdb48061eb7d5220f3ba2bad220800ff1f909e11b38f55b527f0.tar.gz",
+      "asset_id": 949501578,
+      "retained_url": "https://github.com/ThirdKeyAI/symbi-os/releases/download/development-inputs-2026-12-16/application-source-01c0d6d97c58bdb48061eb7d5220f3ba2bad220800ff1f909e11b38f55b527f0.tar.gz"
+    },
+    {
+      "application": "tootles",
+      "upstream_url": "https://github.com/tootles-dev/tootles/archive/40d7a63c5ec0e08cb3eb8241b50a2af6cf76c98a.tar.gz",
+      "bytes": 1006391,
+      "sha256": "0706d047171f58683a5611fb400749ac89a60b22688f887c843d60402bff181e",
+      "asset_name": "application-source-0706d047171f58683a5611fb400749ac89a60b22688f887c843d60402bff181e.tar.gz",
+      "asset_id": 949501584,
+      "retained_url": "https://github.com/ThirdKeyAI/symbi-os/releases/download/development-inputs-2026-12-16/application-source-0706d047171f58683a5611fb400749ac89a60b22688f887c843d60402bff181e.tar.gz"
+    },
+    {
+      "application": "tolaria",
+      "upstream_url": "https://github.com/refactoringhq/tolaria/archive/a87d074c0f35acd6475b6e37145ccbfd6fbecffd.tar.gz",
+      "bytes": 19818838,
+      "sha256": "5c1ce4b2eec123589e02f8a99352356652ceb53a10626a7196a12921d60828b9",
+      "asset_name": "application-source-5c1ce4b2eec123589e02f8a99352356652ceb53a10626a7196a12921d60828b9.tar.gz",
+      "asset_id": 949501577,
+      "retained_url": "https://github.com/ThirdKeyAI/symbi-os/releases/download/development-inputs-2026-12-16/application-source-5c1ce4b2eec123589e02f8a99352356652ceb53a10626a7196a12921d60828b9.tar.gz"
+    }
+  ]
+}

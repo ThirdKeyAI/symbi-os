@@ -99,6 +99,44 @@
         },
         "unloaded": true
       }
+    },
+    {
+      "run_id": 52032425933,
+      "source_commit": "004dc25d3a8279ee79ae0663378ed7c5d6ff5ce2",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17946520922,
+        "bytes": 187749,
+        "sha256": "d5933058faca25cac41c4695a9c8d343245127306a2617692da548f71ef75b2e"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true,
+      "compiler_profile": {
+        "name": "symbi-tolaria-52032425933-1",
+        "template_sha256": "cbf4964a7ff7e041ebe6477c40ef8f5ffd4d2f04a8a6df9b51c6003b16755bdf",
+        "rendered_sha256": "f929fa0e663a6716c4996eb086c19fef65fc2e14e26e682772ca9080a7fa5475",
+        "send_peers": [
+          "symbi-tolaria-52032425933-1",
+          "symbi-tolaria-52032425933-1//&crun",
+          "crun//&symbi-tolaria-52032425933-1"
+        ],
+        "host_policy_disabled": false,
+        "outside_peer_control": {
+          "outside_peer_signal_denied": true,
+          "sender_label": "symbi-tolaria-52032425933-1 (enforce)",
+          "errno": 13
+        },
+        "unloaded": true
+      },
+      "native_preflight_passed": true,
+      "frontend_build_passed": true,
+      "rust_library_build_passed": false,
+      "compiler_error": "rustc-LLVM ERROR: out of memory; Allocation failed",
+      "guest_memory_peak": 4167368704
     }
   ],
   "observed": {
@@ -120,9 +158,11 @@
     "no_new_privileges": true,
     "seccomp_filtering": true,
     "ubuntu_24_04_apparmor_label": "containers-default-0.57.4-apparmor1//&crun (mixed)",
-    "custom_profile_kernel_ordering": "crun//&symbi-tolaria-52031610121-1 (mixed)"
+    "custom_profile_kernel_ordering": "crun//&symbi-tolaria-52031610121-1 (mixed)",
+    "signal_and_native_git_controls_passed_in": 52032425933,
+    "subsequent_failure": "LLVM allocation failure on Ubuntu 24.04; exact allocation constraint not captured; no kernel OOM kill"
   },
-  "next_action": "Admit both exact kernel orderings of the same compiler/crun profiles. Recheck enforcing outside-peer denial and native child cancellation before compiling; preserve all other container restrictions and tests.",
+  "next_action": "Return to the Ubuntu 26.04 runner that previously completed the same pinned Rust build. Retain enforcing profile controls and all resource limits; record read-only allocation environment before compiling.",
   "reference": "https://github.com/containerd/containerd/issues/14485",
   "scope": "Observed same-label child-signal denial; no kernel bisection or application qualification claim."
 }
