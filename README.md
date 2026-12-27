@@ -56,7 +56,8 @@ remain available for later work.
 The requested desktop set also includes Yazi as the terminal file manager, Glum
 as a terminal Markdown reader, and Tootles as the keyboard-first Mastodon and
 Bluesky client. Their [offline source build passed](docs/security/reports/P0-03-default-apps/README.md),
-but executable provenance and installed-image checks remain gates. The prepared
+and the selected experimental OCI image passed application provenance and all
+39 installed-image checks. The new graphical VM preview is still pending. The prepared
 Tootles launcher exposes demo content only until real-account credential storage
 is qualified. Tolaria's governed-agent integration belongs to P1-13.
 Security review uses the [cve.bz API](https://cve.bz/api/public/openapi.json);

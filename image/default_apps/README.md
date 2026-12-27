@@ -8,8 +8,10 @@ offline signature verification and installed-image acceptance. Omitting Tolaria
 does not bypass a verifier or admit its failed build.
 
 This directory binds the first reviewed candidate versions for Yazi, Glum and
-Tootles. They are selected desktop requirements, but they are not installed or
-qualified in the current images. The source records pin Yazi v26.9.1, Glum
+Tootles. They are now included in the selected experimental OCI image from
+run `52043360630`: real offline provenance verification and all 39 installed-image
+checks passed. The new booted desktop preview and security/release qualification
+remain pending. The source records pin Yazi v26.9.1, Glum
 v0.4.1 and Tootles v0.2.0 to exact commits, archive bytes, required files,
 licences and complete Cargo dependency identities.
 
