@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "card": "P0-03",
+  "run": {
+    "id": 46615755230,
+    "attempt": 1,
+    "event": "workflow_dispatch",
+    "head": "d144b4e8a4f08e8e4f3641aaad37d5cf99bf3db2",
+    "tree": "e52643ccdffe6bf9f2b58db19cc496703d0b9266",
+    "parent": "e96863a360a78df6025cd840139ca1fc2f08c369",
+    "job_id": 142532289967,
+    "run_started_utc": "2026-12-01T09:22:09Z",
+    "run_completed_utc": "2026-12-01T09:29:14Z",
+    "native_step_started_utc": "2026-12-01T09:24:01Z",
+    "native_step_completed_utc": "2026-12-01T09:29:10Z",
+    "conclusion": "failure"
+  },
+  "artifact": {
+    "id": 15470298227,
+    "name": "atomic-development-boot-generic",
+    "bytes": 55712,
+    "github_digest": "sha256:ffb21eadff327482f68a9084afd6c46a7a819f73d2e02d0caea864165f34fcb3",
+    "downloaded_zip_sha256": "ffb21eadff327482f68a9084afd6c46a7a819f73d2e02d0caea864165f34fcb3",
+    "zip_integrity": true,
+    "safe_regular_relative_members": 69,
+    "uncompressed_bytes": 132140
+  },
+  "failure": {
+    "stage": "controller-compatibility-before-installation",
+    "exception": "ValueError: legacy Atomic update controller identity requires migration",
+    "installation_attempted": false,
+    "guest_booted": false,
+    "interpretation": "The selected current image has the schema-2 private-interpreter controller. The retained predecessor has a schema-1 controller. The equality gate rejected the pair before predecessor installation or any guest update effect."
+  },
+  "inputs": {
+    "current_image": {
+      "run_id": 46594762002,
+      "source_commit": "c3ff681741d4115a121d1ea18b7f5fb2998442b8",
+      "artifact_id": 15462300060,
+      "preflight_run": 46607350372,
+      "manifest_digest": "sha256:f52dec9933e4a0505861a0534302db0b9fc8edf81d2d4b3971db09a20063dcd5",
+      "controller_schema": 2
+    },
+    "predecessor_image": {
+      "run_id": 46296722813,
+      "source_commit": "4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d",
+      "artifact_id": 15324711615,
+      "preflight_run": 46329031662,
+      "manifest_digest": "sha256:2750175cc77c1bdfa24ea83bcf731878e8a90b3b48bf9e37effa8303af62f221",
+      "controller_schema": 1
+    }
+  },
+  "reachability": {
+    "current_image_metadata_verified": true,
+    "current_image_streamed_and_authenticated": true,
+    "source_authentication_positive": true,
+    "source_signature_negative_controls": {
+      "unsigned": true,
+      "wrong-key": true,
+      "wrong-reference": true,
+      "altered-signature": true
+    },
+    "predecessor_installation_attempted": false,
+    "update_action_observed": false,
+    "updated_boot_observed": false,
+    "rollback_observed": false
+  },
+  "resources": {
+    "outer": {
+      "memory_max": 5368709120,
+      "memory_peak": 5368709120,
+      "memory_swap_max": 0,
+      "cpu_max": "200000 100000",
+      "pids_max": 256,
+      "memory_events": {
+        "max": 22797,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      }
+    },
+    "source_authentication": {
+      "memory_max": 1073741824,
+      "memory_peak": 96870400,
+      "memory_swap_max": 0,
+      "cpu_max": "100000 100000",
+      "pids_max": 64,
+      "memory_events": {
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      }
+    },
+    "added_swap": false
+  },
+  "cleanup": {
+    "fixture_private_keys_removed": true,
+    "fixture_signer_removed": true,
+    "fixture_signer_absent": true,
+    "loaded_image_removed": true,
+    "private_storage_removed": true,
+    "private_runroot_removed": true
+  },
+  "critical_evidence_sha256": {
+    "atomic-update-evidence/result.json": "f9c74a6155dd23238492b62e201577c17435e6490bf141d8eeb37cf323b38d87",
+    "atomic-disk-evidence/result.json": "2eb3f379de2e8799e5be71b6b35a89f4332eee17ab71ae3ccb166fd77f0a0914",
+    "atomic-disk-evidence/source-authentication/result.json": "6b2803867695e36c8f7c18223a6b9c5ba070728e6808071eed9d848b127997e3",
+    "atomic-disk-evidence/systemd-result.txt": "f33816c11abd96073511bd0aa87cd739b5bee5d36bb770ea2d6b60ae09518ebc",
+    "atomic-image-evidence/prepare.json": "0e86385aeb74a3ba6ef1e18da2f558addd86234882e2c6f470dee1c6931a4bfb"
+  },
+  "correction": {
+    "status": "implemented-pending-final-schema-2-image-pair",
+    "legacy_controller_accepted_for_update": false,
+    "pre_download_controller_compatibility_gate": true,
+    "large_image_download_required_for_known_incompatible_pair": false,
+    "required_next_pair": "Distinct predecessor and current images with byte-equal schema-2 controller identities"
+  },
+  "claims": {
+    "passed": false,
+    "guest_booted": false,
+    "signed_update_accepted": false,
+    "four_guest_signature_rejections_passed": false,
+    "updated_boot_passed": false,
+    "rollback_passed": false,
+    "release_qualified": false,
+    "os_qualified": false,
+    "p0_03_qualified": false
+  },
+  "retention": {
+    "raw_logs_committed": false,
+    "raw_disk_images_committed": false,
+    "private_keys_committed": false,
+    "downloaded_artifact_path": "/tmp/symbi-atomic-run-46615755230.zip",
+    "note": "Only compact facts and hashes are retained in Git; the downloaded artifact remains outside the repository."
+  }
+}

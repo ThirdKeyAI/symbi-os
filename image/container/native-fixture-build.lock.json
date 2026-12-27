@@ -1,0 +1,75 @@
+{
+  "schema": 3,
+  "state": "artifact-ready",
+  "selected": false,
+  "built": false,
+  "qualified": false,
+  "container_qualified": false,
+  "os_qualified": false,
+  "release_qualified": false,
+  "signature_qualified": false,
+  "fixture_source": {
+    "revision": "cd4b34282ade880c8ac3d5136d31ff80cde92794",
+    "tree": "2b2379d0de4eaaf4a57cf52c96355015bb3dc25d",
+    "drivers": {
+      "test-filesystem-grants.py": "c5dc5d798c285f99e8db72b64d55749f127aa4139645425b7bd69d48dd7e9ded",
+      "test-source-broker.py": "ae2b6490cca43924e0f14aa84e71943c4684f298103db72b62eef534a16d1d2e",
+      "test-git-source.py": "82a02079c1a13799d03295e33ea4bc6f6120af7b8c4d25a840dcf023b4e0a075"
+    }
+  },
+  "package_selection": {
+    "path": "image/container/ubuntu-fixture-packages.lock.json",
+    "sha256": "dd0d73ddf90ecc25bf3169b4ea185ac0bee31505bca0b6a7a0af88233518b6a4",
+    "state": "selected"
+  },
+  "limits": {
+    "compressed_oci_bytes": 536870912,
+    "expanded_oci_bytes": 1073741824,
+    "manifest_bytes": 65536,
+    "producer_cpu": 1
+  },
+  "execution": {
+    "authorized": true,
+    "network": "none",
+    "offline_install": true,
+    "fixture_profiles": 6,
+    "deterministic_export": true,
+    "remove_before_cold_load": true
+  },
+  "cold_load": {
+    "required": true,
+    "timing": "same-run",
+    "network": "none",
+    "reference": "manifest-digest",
+    "repository": "localhost/symbi-ci/native-fixture"
+  },
+  "evidence_review": {
+    "state": "reviewed",
+    "workflow": {
+      "id": 430851146,
+      "path": ".github/workflows/container-fixtures.yml"
+    },
+    "producer": {
+      "run_id": 46329760399,
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "head_sha": "5b054aaa5eccc81705c34b8980ee08c6753ead8b",
+      "head_branch": "card/P0-05-native-fixture-artifact",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    "artifact": {
+      "id": 15337068738,
+      "name": "container-fixture-evidence",
+      "bytes": 4400813,
+      "sha256": "57f8f41d830dbb4434de494126c65d9a58b887cda6ea6fbe7360a43631191569"
+    },
+    "result_sha256": "140d333bcddf1faae00b042e769bf23dc85ea86aa8a49dc82d18642bcdc14dc9"
+  },
+  "artifact_upload": {
+    "enabled": true,
+    "approval": "reviewed-hosted-success",
+    "name": "container-native-fixture-image"
+  },
+  "scope": "Reviewed hosted fixture evidence authorizes a subsequent successful run to retain its independently revalidated OCI; native container, OS, release and signature qualification remain open"
+}

@@ -2,5 +2,59 @@
 /.tools/
 /.cache/
 /artifacts/
+
+# The selected headless SELinux payload is a generated, reviewed build-context
+# input. Keep this one narrow path out of Git while leaving it available to the
+# container builder; .dockerignore deliberately does not exclude it.
+/build-inputs/headless-selinux-selected/
+
+# Local language and test caches are disposable. They caused noisy worktrees
+# during bounded qualification checks and must never become retained evidence.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+.venv/
+venv/
+
+# VM disks, installer images, and OCI/Docker exports are large generated
+# payloads. Keep them in owner-only local capture storage or authenticated,
+# durable, digest-bound storage when selected as build inputs. Short-lived CI
+# artifacts are for disposable diagnostics; expiry previously broke rebuilds.
+# Commit only reviewed manifests, hashes, and summaries. Keep archive copies
+# in /.cache/ and verify them before deleting a redundant local copy.
+*.qcow2
+*.qcow2.zst
+*.raw
+*.raw.xz
+*.raw.zst
+*.vdi
+*.vmdk
+*.iso
+*.oci.tar
+*.oci.tar.gz
+*.docker.tar
+
+# New raw command logs and timing dumps belong in bounded CI artifacts. Older
+# reviewed evidence already tracked by Git remains tracked after these rules.
+*.log
+*.time
+
+# Never stage local credentials or environment overrides. Public verification
+# keys use their explicit repository paths and .pub extensions.
+.env
+.env.*
+!.env.example
+*.key
+*.p12
+*.pfx
+
+# Crash and editor residue can be very large or contain process memory.
+core
+core.*
+*.core
 *.swp
 *~

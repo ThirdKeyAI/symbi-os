@@ -3,6 +3,17 @@ name: Desktop source intake
 on:
   # Register manual branch dispatch while implementation is absent on main.
   workflow_dispatch:
+    inputs:
+      build_terminal_apps:
+        description: Build and test the pinned Yazi, Glum and Tootles sources offline
+        type: boolean
+        default: false
+        required: true
+      attest_candidates:
+        description: Authenticate the fixed reviewed application build selection without executing it
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -13,6 +24,7 @@ concurrency:
 
 jobs:
   inspect:
+    if: ${{ ! inputs.build_terminal_apps && ! inputs.attest_candidates }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -33,4 +45,64 @@ jobs:
             .cache/tolaria-intake-evidence/
             .cache/default-app-intake-evidence/
           retention-days: 14
+          if-no-files-found: error
+  build:
+    if: ${{ inputs.build_terminal_apps && ! inputs.attest_candidates }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check out the exact application build controller
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Compile and test one application at a time with no network
+        run: bash scripts/check-default-app-build.sh
+      - name: Retain bounded development build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: default-app-source-build-evidence
+          path: ${{ runner.temp }}/symbi-default-app-build-${{ github.run_id }}-${{ github.run_attempt }}/evidence/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retain candidate application files for provenance and image checks
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: default-app-source-build-candidates
+          path: ${{ runner.temp }}/symbi-default-app-build-${{ github.run_id }}-${{ github.run_attempt }}/output/
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+  attest:
+    if: ${{ inputs.attest_candidates && ! inputs.build_terminal_apps }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: Check out the exact intake controller
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Authenticate reviewed application artifacts in a clean job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOMAXPROCS: '1'
+          GOMEMLIMIT: 256MiB
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          export HOME="$RUNNER_TEMP/symbi-application-signing-home"
+          mkdir -m 700 "$HOME"
+          python3 -m image.default_apps.attest
+      - name: Retain public provenance and verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: application-build-provenance
+          path: |
+            .cache/application-provenance/evidence/
+            .cache/application-provenance/output/
+          retention-days: 30
           if-no-files-found: error

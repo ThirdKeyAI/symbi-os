@@ -1,36 +1,7 @@
 name: Fedora Landlock qualification
 
 on:
-  push:
-    branches: [main, card/P0-04-hosted-fix]
-    paths:
-      - "image/qualification/**"
-      - "image/atomic/**"
-      - "image/assembly/runtime-development.lock.json"
-      - "image/desktop-images.lock.json"
-      - "image/container/fedora-runtime-image.lock.json"
-      - "image/container/native-fixture.lock.json"
-      - "image/container/native-fixture-image.lock.json"
-      - "image/container/native_fixture_inputs.py"
-      - "image/container/native_image_inputs.py"
-      - "image/tests/test_container_native_fixture_input.py"
-      - "image/base-images.json"
-      - "image/release-trust.json"
-      - "image/keys/**"
-      - "image/boot/inputs.py"
-      - "image/boot/preflight.py"
-      - "image/boot/hosted.py"
-      - "upstream/symbiont.toml"
-      - "scripts/check-atomic-image.sh"
-      - "scripts/check-landlock-qualification.sh"
-      - "scripts/check-container-preflight.sh"
-      - "scripts/check-container-qualification.sh"
-      - "scripts/check-container-fixture-native-transfer.sh"
-      - "scripts/check-container-fixture-native-input.sh"
-      - "scripts/check-container-runtime-native-transfer.sh"
-      - "scripts/check-container-runtime-native-input.sh"
-      - ".github/workflows/landlock-qualification.yml"
-      - "!image/qualification/README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
     inputs:
       qualification:
@@ -41,21 +12,29 @@ on:
         options:
           - landlock
           - containers
+      variant:
+        description: Exact desktop/runtime image variant to qualify
+        required: true
+        default: generic
+        type: choice
+        options:
+          - generic
+          - nvidia
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: fedora-landlock-qualification-${{ github.ref }}
+  group: fedora-${{ inputs.qualification || 'landlock' }}-qualification-${{ inputs.variant || 'generic' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   qualify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
-      SYMBI_IMAGE_VARIANT: generic
+      SYMBI_IMAGE_VARIANT: ${{ inputs.variant || 'generic' }}
       SYMBI_QUALIFICATION: landlock
       SYMBI_REQUESTED_QUALIFICATION: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification || 'landlock' }}
     steps:
@@ -85,27 +64,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          artifact=$(python3 - <<'PY'
-          import json
+          readarray -t selected < <(python3 - <<'PY'
+          import json, os
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
           lock=json.loads(Path('image/desktop-images.lock.json').read_text())
           pins=json.loads(Path('image/base-images.json').read_text())
-          require_desktop_image(lock,pins,'generic')
-          print(lock['images']['generic']['artifact']['id'])
+          variant=os.environ['SYMBI_IMAGE_VARIANT']
+          require_desktop_image(lock,pins,variant)
+          print(lock['images'][variant]['artifact']['id'])
+          print(lock['images'][variant]['run_id'])
           PY
           )
-          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact" > .cache/atomic-image-artifact.json
-          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip" > .cache/atomic-development-image.zip
+          [[ ${#selected[@]} == 2 ]]
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}" > .cache/atomic-image-run.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}" > .cache/atomic-image-artifact.json
+          python3 -m image.boot.producer_metadata "$SYMBI_IMAGE_VARIANT"
+          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" > .cache/atomic-development-image.zip
       - name: Validate and download the exact retained native fixture image
         if: env.SYMBI_REQUESTED_QUALIFICATION == 'containers'
         env:
-          GH_TOKEN: ${{ github.token }}
+          SYMBI_GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/check-container-fixture-native-transfer.sh
       - name: Validate and download the exact retained container-runtime image
         if: env.SYMBI_REQUESTED_QUALIFICATION == 'containers'
         env:
-          GH_TOKEN: ${{ github.token }}
+          SYMBI_GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/check-container-runtime-native-transfer.sh
       - name: Verify metadata and stream the exact retained image
         if: env.SYMBI_REQUESTED_QUALIFICATION != 'containers'
@@ -120,6 +105,7 @@ jobs:
         if: env.SYMBI_REQUESTED_QUALIFICATION == 'containers'
         run: bash scripts/check-container-preflight.sh
       - name: Run the selected fail-closed native gate
+        timeout-minutes: 315
         run: |
           case "$SYMBI_REQUESTED_QUALIFICATION" in
             landlock) bash scripts/check-landlock-qualification.sh ;;
@@ -130,7 +116,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: fedora-${{ env.SYMBI_REQUESTED_QUALIFICATION }}-qualification
+          name: fedora-${{ env.SYMBI_REQUESTED_QUALIFICATION }}-qualification-${{ env.SYMBI_IMAGE_VARIANT }}
           path: |
             .cache/atomic-image-evidence
             .cache/atomic-disk-evidence

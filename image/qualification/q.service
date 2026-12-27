@@ -1,0 +1,34 @@
+[Unit]
+Description=Fixed bootc status observation for hosted runtime qualification
+ConditionPathExists=!/etc/initrd-release
+Requires=p.service u.service q.socket
+After=local-fs.target p.service u.service q.socket
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/dd if=/dev/stdin of=/dev/null bs=1 count=1 status=none
+ExecStart=/usr/bin/bootc status --json
+ExecStartPost=/usr/bin/printf SYMBI_STATUS_COMPLETE
+Environment=LANG=C.UTF-8
+UMask=0022
+User=root
+Group=root
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN
+AmbientCapabilities=
+PrivatePIDs=yes
+PrivateMounts=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=32
+LimitFSIZE=256K
+TimeoutStartSec=90
+TimeoutStopSec=15
+StandardInput=socket
+StandardOutput=append:/run/symbi-qualification/status.records
+StandardError=journal+console

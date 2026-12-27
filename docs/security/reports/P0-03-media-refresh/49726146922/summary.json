@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "scope": "Exact reproduction of selected development inputs; no OS, security or release qualification",
+  "producer_run": 49726146922,
+  "producer_commit": "235c7ee82317e2f6ec9cc41e007fa9ff3df7490b",
+  "producer_job": 153181033118,
+  "artifact": {
+    "id": 16967080062,
+    "name": "media-rpms-fedora-45-x86_64",
+    "producer": {
+      "repository": "ThirdKeyAI/symbi-os",
+      "workflow": ".github/workflows/media-closure.yml",
+      "run_id": 49726146922,
+      "head_sha": "235c7ee82317e2f6ec9cc41e007fa9ff3df7490b"
+    },
+    "resolution_base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "bytes": 20473876,
+    "sha256": "53590722a782911c22608a7ea7d0d66497edac2c2b4969cf301641c4413f969e",
+    "manifest_sha256": "47339ad2d01d2cb97950cf3ef9d1d3ac58e402519abfd99fd677af24a704e4e6",
+    "expires_at": "2027-03-16T05:24:16Z"
+  },
+  "binary_packages": 12,
+  "source_packages": 2,
+  "previous_manifest_and_all_package_hashes_unchanged": true,
+  "hosted_signature_and_negative_controls_passed": true,
+  "installed_inventory_unchanged": true,
+  "cleanup_passed": true,
+  "oom": 0,
+  "oom_kill": 0,
+  "memory_peak": 3280297984,
+  "evidence_archive": {
+    "id": 16966657042,
+    "bytes": 82688,
+    "sha256": "f05fc08f4c1cf0882d633a3a583e6c659c978d3f93fa19eff3866c9ebfe3041a"
+  },
+  "security_qualified": false,
+  "os_qualified": false,
+  "release_qualified": false
+}

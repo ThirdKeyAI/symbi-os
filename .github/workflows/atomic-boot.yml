@@ -1,32 +1,22 @@
 name: Atomic development disk boot
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "image/atomic/**"
-      - "image/boot/inputs.py"
-      - "image/boot/preflight.py"
-      - "image/boot/hosted.py"
-      - "image/desktop-images.lock.json"
-      - "image/base-images.json"
-      - "image/release-trust.json"
-      - "image/signing.py"
-      - "image/keys/**"
-      - "image/toolchain/reuse.py"
-      - "image/launcher/probes/bounded_process.py"
-      - "scripts/check-atomic-image.sh"
-      - "scripts/check-atomic-boot.sh"
-      - ".github/workflows/atomic-boot.yml"
-      - "!image/atomic/README.md"
+  # Run expensive producers explicitly for the reviewed input selection.
   workflow_dispatch:
+    inputs:
+      variant:
+        description: Exact image variant and same-variant update lineage to qualify
+        required: true
+        default: generic
+        type: choice
+        options: [generic, nvidia]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: atomic-development-boot-${{ github.ref }}
+  group: atomic-development-boot-${{ inputs.variant || 'generic' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -34,38 +24,92 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      SYMBI_IMAGE_VARIANT: generic
+      SYMBI_IMAGE_VARIANT: ${{ inputs.variant || 'generic' }}
       SYMBI_QUALIFICATION: update
     steps:
       - name: Check out the proposed boot harness
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      - name: Reject stale or incompatible Atomic update inputs
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from image.atomic.hosted import validate_retained_preflight
+          from image.atomic.update_contract import require_update_base
+          from image.atomic.update_hosted import (
+              load_retained_predecessor_controller,
+              require_matching_update_controllers,
+          )
+          from image.boot.inputs import require_desktop_image
+          from image.boot.preflight import expected_inputs
+          from image.desktop.controller_inputs import (
+              load_controller_inputs,
+              validate_current_context,
+          )
+          from image.toolchain.reuse import unique_json
+          from image.variants import preflight_lock_path, update_base_lock_path
+
+          root = Path.cwd().resolve()
+          lock = unique_json((root / 'image/desktop-images.lock.json').read_bytes())
+          pins = unique_json((root / 'image/base-images.json').read_bytes())
+          variant = os.environ['SYMBI_IMAGE_VARIANT']
+          manifest = require_desktop_image(lock, pins, variant)
+          retained = load_controller_inputs(root, lock, manifest, variant)
+          validate_current_context(root, retained)
+          readiness = unique_json(
+              preflight_lock_path(root, variant).read_bytes())
+          reports = validate_retained_preflight(
+              root, readiness, lock['images'][variant], manifest,
+              expected_inputs(root, lock, pins, variant))
+          update_lock = unique_json(
+              update_base_lock_path(root, variant).read_bytes())
+          predecessor = require_update_base(update_lock, pins, lock, variant)
+          predecessor_controller, _ = load_retained_predecessor_controller(
+              root, update_lock, predecessor)
+          require_matching_update_controllers(
+              predecessor_controller,
+              reports['inspect']['installed_files']['atomic_update_controller'])
+          PY
       - name: Download the exact retained development artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .cache
-          artifact=$(python3 - <<'PY'
-          import json
+          readarray -t selected < <(python3 - <<'PY'
+          import os
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
-          lock=json.loads(Path('image/desktop-images.lock.json').read_text())
-          pins=json.loads(Path('image/base-images.json').read_text())
-          require_desktop_image(lock,pins,'generic')
-          print(lock['images']['generic']['artifact']['id'])
+          from image.toolchain.reuse import unique_json
+          lock=unique_json(Path('image/desktop-images.lock.json').read_bytes())
+          pins=unique_json(Path('image/base-images.json').read_bytes())
+          variant=os.environ['SYMBI_IMAGE_VARIANT']
+          require_desktop_image(lock,pins,variant)
+          print(lock['images'][variant]['artifact']['id'])
+          print(lock['images'][variant]['run_id'])
           PY
           )
-          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact" > .cache/atomic-image-artifact.json
-          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip" > .cache/atomic-development-image.zip
+          [[ ${#selected[@]} == 2 ]]
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}" > .cache/atomic-image-run.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}" > .cache/atomic-image-artifact.json
+          python3 -m image.boot.producer_metadata "$SYMBI_IMAGE_VARIANT"
+          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" > .cache/atomic-development-image.zip
           predecessor=$(python3 - <<'PY'
-          import json
+          import os
           from pathlib import Path
-          from image.atomic.update_contract import require_update_base
-          lock=json.loads(Path('image/atomic/update-base.lock.json').read_text())
-          pins=json.loads(Path('image/base-images.json').read_text())
-          current=json.loads(Path('image/desktop-images.lock.json').read_text())
-          print(require_update_base(lock,pins,current)['artifact']['id'])
+          from image.atomic.update_contract import (
+              load_retained_preflight_evidence, require_update_base)
+          from image.toolchain.reuse import unique_json
+          from image.variants import update_base_lock_path
+          variant=os.environ['SYMBI_IMAGE_VARIANT']
+          lock=unique_json(update_base_lock_path(Path('.'),variant).read_bytes())
+          pins=unique_json(Path('image/base-images.json').read_bytes())
+          current=unique_json(Path('image/desktop-images.lock.json').read_bytes())
+          selected=require_update_base(lock,pins,current,variant)
+          load_retained_preflight_evidence(Path('.'),lock,selected)
+          print(selected['artifact']['id'])
           PY
           )
           timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$predecessor" > .cache/atomic-update-artifact.json
@@ -78,7 +122,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: atomic-development-boot-generic
+          name: atomic-development-boot-${{ env.SYMBI_IMAGE_VARIANT }}
           path: |
             .cache/atomic-image-evidence
             .cache/atomic-disk-evidence

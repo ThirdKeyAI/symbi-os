@@ -1,0 +1,1095 @@
+{
+  "schema": 1,
+  "service": "cve.bz",
+  "reachability_review_complete": false,
+  "security_qualified": false,
+  "applications": {
+    "yazi": {
+      "source_revision": "8dd895c695a5950330c2623eb43debf323b60654",
+      "lockfile_sha256": "d0b740be4916d9ec6a1d54532e31370dfd5342cf8ed41478c7bf1532ba2162e2",
+      "lockfile_bytes": 139948,
+      "response_sha256": "adf4489646f5100aaedaa594303406a83fea4cf7f23d435225bd1ebd8f858b63",
+      "response_bytes": 14705,
+      "url": "https://cve.bz/api/public/check-stack?name=Cargo.lock",
+      "retrieved_at": "2026-12-26T22:17:06.058735+00:00",
+      "packages_checked": 557,
+      "scope": "Exact public Cargo lock only; no private source, reachability, npm coverage, security or release qualification",
+      "matched": [
+        {
+          "package": "pkg:cargo/bincode@1.3.3",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2025-0141",
+              "severity": "medium",
+              "summary": "Bincode is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2025-0141"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/chrono@0.4.45",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0543",
+              "severity": "medium",
+              "summary": "chrono is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0543"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/crypto-bigint@0.7.5",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0387",
+              "severity": "medium",
+              "summary": "Multiple timing variability issues in operations intended to be constant-time",
+              "fixed": "0.7.6",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0387"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/ctutils@0.4.2",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0385",
+              "severity": "medium",
+              "summary": "Non-constant-time mask generation and `u128` comparisons",
+              "fixed": "0.4.4",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0385"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/curve25519-dalek@5.0.0",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0620",
+              "severity": "medium",
+              "summary": "Scalar Multiplication Arithmetic Bug in AVX-512 Backend",
+              "fixed": "5.1.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0620"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/p521@0.14.0",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0662",
+              "severity": "medium",
+              "summary": "`p521` can potentially leak private keys used with digest/prehash signing APIs",
+              "fixed": "0.14.1",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0662"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/pageant@0.2.2",
+          "advisories": [
+            {
+              "id": "GHSA-662x-8wvj-2276",
+              "severity": "low",
+              "summary": "pageant: unbounded frame buffering on peer-controlled 4-byte length prefix (memory-exhaustion DoS)",
+              "fixed": "0.2.5",
+              "cves": [
+                "CVE-2026-116775"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-116775"
+            },
+            {
+              "id": "GHSA-g4mp-vgx3-xrvm",
+              "severity": "medium",
+              "summary": "pageant: Out-of-bounds read / oversized allocation in `pageant` MemoryMap::read via a malicious Pageant agent (Windows)",
+              "fixed": "0.2.3",
+              "cves": [
+                "CVE-2026-102820"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-102820"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/paste@1.0.15",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2024-0436",
+              "severity": "medium",
+              "summary": "paste - no longer maintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2024-0436"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/rsa@0.10.0-rc.18",
+          "advisories": [
+            {
+              "id": "GHSA-c38w-74pg-36hr",
+              "severity": "medium",
+              "summary": "Marvin Attack: potential key recovery through timing sidechannels",
+              "fixed": "0.10.0",
+              "cves": [
+                "CVE-2023-49092"
+              ],
+              "url": "https://cve.bz/cve/CVE-2023-49092"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/russh@0.63.1",
+          "advisories": [
+            {
+              "id": "GHSA-35g8-35p8-c8fw",
+              "severity": "medium",
+              "summary": "Russh: Unbounded memory exhaustion via CHANNEL_OPEN flood during a client-stalled rekey",
+              "fixed": "0.63.2",
+              "cves": [
+                "CVE-2026-102821"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-102821"
+            },
+            {
+              "id": "GHSA-4p9f-7p9m-5vfg",
+              "severity": "medium",
+              "summary": "russh's SSH client is susceptible to unbounded allocations via EXT_INFO packets",
+              "fixed": "0.65",
+              "cves": [
+                "CVE-2026-116773"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-116773"
+            },
+            {
+              "id": "GHSA-4wc5-f2rc-q74m",
+              "severity": "medium",
+              "summary": "russh: Unbounded memory allocation in agent protocol server via crafted constraint records",
+              "fixed": "0.64.1",
+              "cves": [
+                "CVE-2026-111061"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-111061"
+            },
+            {
+              "id": "GHSA-9264-jvgf-6w2f",
+              "severity": "low",
+              "summary": "russh kex_done: Shared-secret callback runs before server host-key verification",
+              "fixed": "0.65.1",
+              "cves": [
+                "CVE-2026-128087"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-128087"
+            },
+            {
+              "id": "GHSA-9wfm-jcj8-jfv9",
+              "severity": "low",
+              "summary": "russh's SSH agent server is susceptible to unbound allocations via repeated SSH_AGENT_CONSTRAIN_CONFIRM messages",
+              "fixed": "0.65.0",
+              "cves": [
+                "CVE-2026-116696"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-116696"
+            },
+            {
+              "id": "GHSA-fw5c-8223-6h42",
+              "severity": "medium",
+              "summary": "russh: peer-declared zero maximum packet size permanently stalls channel writes (silent AsyncWrite hang)",
+              "fixed": "0.65",
+              "cves": [
+                "CVE-2026-116774"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-116774"
+            },
+            {
+              "id": "GHSA-j7h2-66j4-ghjf",
+              "severity": "low",
+              "summary": "A russh SSH server accepts a publickey authentication whose signature uses a different algorithm than the one named in the request",
+              "fixed": "0.64.0",
+              "cves": [
+                "CVE-2026-111062"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-111062"
+            },
+            {
+              "id": "GHSA-vp5q-ff62-jwqv",
+              "severity": "high",
+              "summary": "russh: Agent server never calls `Agent::confirm`, so keys added with the confirm constraint (`ssh-add -c`) sign without confirmation",
+              "fixed": "0.65",
+              "cves": [
+                "CVE-2026-116794"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-116794"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/rustix@1.1.4",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0486",
+              "severity": "medium",
+              "summary": "xattr functions mark unwritten bytes as initialized when given a zero-length buffer",
+              "fixed": "1.1.6",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0486"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/rustls-webpki@0.103.15",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0382",
+              "severity": "medium",
+              "summary": "Certificate verification may accept distrusted intermediates",
+              "fixed": "0.103.16",
+              "cves": [
+                "CVE-2026-111943"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-111943"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/rustls@0.23.43",
+          "advisories": [
+            {
+              "id": "GHSA-2mjx-qc3c-rqvc",
+              "severity": "medium",
+              "summary": "Rustls: TLS 1.3 handshake messages incorrectly accepted across encryption level boundaries",
+              "fixed": "0.23.45",
+              "cves": [
+                "CVE-2026-123613"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-123613"
+            },
+            {
+              "id": "GHSA-c8m5-c952-6cm4",
+              "severity": "medium",
+              "summary": "Rustls: Session Debug formatting exposes TLS master secrets and resumption PSKs",
+              "fixed": "0.23.46",
+              "cves": [
+                "CVE-2026-123609"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-123609"
+            },
+            {
+              "id": "GHSA-h2v8-394m-p7vv",
+              "severity": "low",
+              "summary": "Rustls: Brotli certificate decompression can allocate an attacker-controlled amount of memory up to 1 GiB before authentication.",
+              "fixed": "0.23.46",
+              "cves": [
+                "CVE-2026-123610"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-123610"
+            },
+            {
+              "id": "GHSA-w44r-93j7-qv28",
+              "severity": "low",
+              "summary": "rustls: An unauthenticated ServerHello poisons the per-name key-exchange record, so later ClientHellos carry only a classical X25519 share",
+              "fixed": "0.23.46",
+              "cves": [
+                "CVE-2026-123611"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-123611"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/serde_json@1.0.151",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0649",
+              "severity": "medium",
+              "summary": "Deserializing RawValue from Map skips JSON validation",
+              "fixed": "1.0.157",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0649"
+            },
+            {
+              "id": "RUSTSEC-2026-0650",
+              "severity": "medium",
+              "summary": "Parsing Value from untrusted input can overflow stack",
+              "fixed": "1.0.157",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0650"
+            },
+            {
+              "id": "RUSTSEC-2026-0659",
+              "severity": "medium",
+              "summary": "Deserialization of `bool` in a map key can produce non-UTF-8 error message",
+              "fixed": "1.0.156",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0659"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/tokio@1.53.1",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0386",
+              "severity": "medium",
+              "summary": "`AsyncFd::new` and related constructors violate I/O safety",
+              "fixed": "1.53.3",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0386"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/url@2.5.8",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0592",
+              "severity": "medium",
+              "summary": "Stack overflow in `Url::origin()` on nested `blob:` URLs",
+              "fixed": "2.5.9",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0592"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/webpki-root-certs@1.0.9",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0383",
+              "severity": "medium",
+              "summary": "Bundled root certificates allow trust in distrusted emSign intermediates",
+              "fixed": "1.0.10",
+              "cves": [
+                "CVE-2026-111943"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-111943"
+            }
+          ]
+        }
+      ]
+    },
+    "glum": {
+      "source_revision": "9cc45ced6ee0fc0bb5c6d90db65b453e6c2e650b",
+      "lockfile_sha256": "205fe28ce3c1c12434eb5180f48a61a7c725563c0fe49927a413f72e8d7c3a01",
+      "lockfile_bytes": 62138,
+      "response_sha256": "a560aca05615b70a5f6d2fa4369e83a64b45430f0ddf15ed191af110386d9542",
+      "response_bytes": 6251,
+      "url": "https://cve.bz/api/public/check-stack?name=Cargo.lock",
+      "retrieved_at": "2026-12-26T22:17:06.240592+00:00",
+      "packages_checked": 264,
+      "scope": "Exact public Cargo lock only; no private source, reachability, npm coverage, security or release qualification",
+      "matched": [
+        {
+          "package": "pkg:cargo/anyhow@1.0.102",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0190",
+              "severity": "medium",
+              "summary": "Unsoundness in `Error::downcast_mut()`",
+              "fixed": "1.0.103",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0190"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/lru@0.12.5",
+          "advisories": [
+            {
+              "id": "GHSA-rhfx-m35p-ff5j",
+              "severity": "low",
+              "summary": "`IterMut` violates Stacked Borrows by invalidating internal pointer",
+              "fixed": "0.16.3",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/GHSA-rhfx-m35p-ff5j"
+            },
+            {
+              "id": "RUSTSEC-2026-0253",
+              "severity": "medium",
+              "summary": "Potential use-after-free due to lack of panic safety in `LruCache::pop()`",
+              "fixed": "0.18.2",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0253"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/paste@1.0.15",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2024-0436",
+              "severity": "medium",
+              "summary": "paste - no longer maintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2024-0436"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/serde_json@1.0.149",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0649",
+              "severity": "medium",
+              "summary": "Deserializing RawValue from Map skips JSON validation",
+              "fixed": "1.0.157",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0649"
+            },
+            {
+              "id": "RUSTSEC-2026-0650",
+              "severity": "medium",
+              "summary": "Parsing Value from untrusted input can overflow stack",
+              "fixed": "1.0.157",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0650"
+            },
+            {
+              "id": "RUSTSEC-2026-0659",
+              "severity": "medium",
+              "summary": "Deserialization of `bool` in a map key can produce non-UTF-8 error message",
+              "fixed": "1.0.156",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0659"
+            }
+          ]
+        }
+      ]
+    },
+    "tootles": {
+      "source_revision": "40d7a63c5ec0e08cb3eb8241b50a2af6cf76c98a",
+      "lockfile_sha256": "32b6b97c8b3723684521b1905154176a65f7df0d5e142e1e305c14ba6cc021d7",
+      "lockfile_bytes": 97714,
+      "response_sha256": "9122cb095582c1ff90dd28b1f5f745c5647a83b943155b644a639707595bb4fc",
+      "response_bytes": 8787,
+      "url": "https://cve.bz/api/public/check-stack?name=Cargo.lock",
+      "retrieved_at": "2026-12-26T22:17:06.446871+00:00",
+      "packages_checked": 402,
+      "scope": "Exact public Cargo lock only; no private source, reachability, npm coverage, security or release qualification",
+      "matched": [
+        {
+          "package": "pkg:cargo/chrono@0.4.45",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0543",
+              "severity": "medium",
+              "summary": "chrono is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0543"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/serde_json@1.0.154",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0649",
+              "severity": "medium",
+              "summary": "Deserializing RawValue from Map skips JSON validation",
+              "fixed": "1.0.157",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0649"
+            },
+            {
+              "id": "RUSTSEC-2026-0650",
+              "severity": "medium",
+              "summary": "Parsing Value from untrusted input can overflow stack",
+              "fixed": "1.0.157",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0650"
+            },
+            {
+              "id": "RUSTSEC-2026-0659",
+              "severity": "medium",
+              "summary": "Deserialization of `bool` in a map key can produce non-UTF-8 error message",
+              "fixed": "1.0.156",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0659"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/zstd-safe@7.2.4",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0395",
+              "severity": "medium",
+              "summary": "Use-after-free with `CParameter::StableInBuffer`",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0395"
+            },
+            {
+              "id": "RUSTSEC-2026-0396",
+              "severity": "medium",
+              "summary": "`Seekable` reads a NULL or out-of-bounds seek table",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0396"
+            },
+            {
+              "id": "RUSTSEC-2026-0397",
+              "severity": "medium",
+              "summary": "`OutBuffer::around_pos` exposes uninitialized memory",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0397"
+            },
+            {
+              "id": "RUSTSEC-2026-0398",
+              "severity": "medium",
+              "summary": "`Seekable::decompress` sets a `Vec` length beyond its capacity for offsets past the end",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0398"
+            },
+            {
+              "id": "RUSTSEC-2026-0399",
+              "severity": "medium",
+              "summary": "Use-after-free through `init_using_cdict` and `init_using_ddict`",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0399"
+            },
+            {
+              "id": "RUSTSEC-2026-0400",
+              "severity": "medium",
+              "summary": "Use-after-free of a dictionary after a one-shot call on a context with an open stream",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0400"
+            },
+            {
+              "id": "RUSTSEC-2026-0401",
+              "severity": "medium",
+              "summary": "Out-of-bounds read in `train_from_buffer` when sample sizes overflow",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0401"
+            },
+            {
+              "id": "RUSTSEC-2026-0402",
+              "severity": "medium",
+              "summary": "Heap buffer overflow in `CCtx::try_clone` on a multithreaded context",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0402"
+            },
+            {
+              "id": "RUSTSEC-2026-0403",
+              "severity": "medium",
+              "summary": "Uninitialized memory exposed when streaming decompression of a legacy frame fails",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0403"
+            },
+            {
+              "id": "RUSTSEC-2026-0404",
+              "severity": "medium",
+              "summary": "Double free in `DCtx::try_clone`",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0404"
+            },
+            {
+              "id": "RUSTSEC-2026-0405",
+              "severity": "medium",
+              "summary": "Out-of-bounds read with an out-of-range `InBuffer::pos`",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0405"
+            },
+            {
+              "id": "RUSTSEC-2026-0406",
+              "severity": "medium",
+              "summary": "Use-after-free when changing a multithreaded context with an unfinished frame",
+              "fixed": "7.4.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0406"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/zstd-sys@2.0.16+zstd.1.5.7",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0410",
+              "severity": "medium",
+              "summary": "WebAssembly allocator shim corrupts memory on allocation failure",
+              "fixed": "2.1.2",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0410"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/zstd@0.13.3",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0391",
+              "severity": "medium",
+              "summary": "Data from an abandoned stream leaks into the next stream on a reused context",
+              "fixed": "0.13.4",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0391"
+            }
+          ]
+        }
+      ]
+    },
+    "tolaria": {
+      "source_revision": "a87d074c0f35acd6475b6e37145ccbfd6fbecffd",
+      "url": "https://cve.bz/api/public/check-stack?name=Cargo.lock",
+      "scope": "Exact public Cargo lock only; no private source, reachability, npm coverage, security or release qualification",
+      "lockfile_sha256": "1cbfb4699c6c0e5908bf21ae58883fa8c3ac0fd084f198c881d81286a231691d",
+      "lockfile_bytes": 158976,
+      "response_sha256": "c615a03aaee30ac38539678d1eda4d5ffda2a8805d07565bfab430453847168c",
+      "response_bytes": 17172,
+      "retrieved_at": "2026-12-26T22:59:19.173337+00:00",
+      "packages_checked": 613,
+      "matched": [
+        {
+          "package": "pkg:cargo/chrono-tz@0.10.4",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0555",
+              "severity": "medium",
+              "summary": "chrono-tz is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0555"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/chrono@0.4.45",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0543",
+              "severity": "medium",
+              "summary": "chrono is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0543"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/cookie@0.18.1",
+          "advisories": [
+            {
+              "id": "GHSA-8wcq-xq25-7fhm",
+              "severity": "medium",
+              "summary": "cookie: Private cookie nonces can repeat in processes that fork",
+              "fixed": "0.18.3",
+              "cves": [
+                "CVE-2026-140014"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-140014"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/event-listener@5.4.1",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0221",
+              "severity": "medium",
+              "summary": "`event-listener` allows `!Send` tags to cross thread boundaries via `StackSlot`",
+              "fixed": "5.4.2",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0221"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/glib@0.18.5",
+          "advisories": [
+            {
+              "id": "GHSA-wrw7-89jp-8q8g",
+              "severity": "medium",
+              "summary": "Unsoundness in `Iterator` and `DoubleEndedIterator` impls for `glib::VariantStrIter`",
+              "fixed": "0.20.0",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/GHSA-wrw7-89jp-8q8g"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/proc-macro-error@1.0.4",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2024-0370",
+              "severity": "medium",
+              "summary": "proc-macro-error is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2024-0370"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/quinn-proto@0.11.16",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0338",
+              "severity": "medium",
+              "summary": "Remote peer can panic quinn-proto with zero-length STREAM frames during unordered reads",
+              "fixed": "0.11.18",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0338"
+            },
+            {
+              "id": "RUSTSEC-2026-0339",
+              "severity": "medium",
+              "summary": "Unbounded growth of pending connection ID retirements in quinn-proto",
+              "fixed": "0.11.17",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0339"
+            },
+            {
+              "id": "RUSTSEC-2026-0340",
+              "severity": "high",
+              "summary": "Peer minimum ACK delay can panic quinn-proto when ACK_FREQUENCY transmission is enabled",
+              "fixed": "0.11.18",
+              "cves": [
+                "CVE-2026-145176"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-145176"
+            },
+            {
+              "id": "RUSTSEC-2026-0341",
+              "severity": "high",
+              "summary": "Stream reassembly memory-exhaustion guard in quinn-proto can be bypassed",
+              "fixed": "0.11.17",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0341"
+            },
+            {
+              "id": "RUSTSEC-2026-0342",
+              "severity": "medium",
+              "summary": "Zero-length DATAGRAM frames bypass the receive buffer limit in quinn-proto",
+              "fixed": "0.11.17",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0342"
+            },
+            {
+              "id": "RUSTSEC-2026-0523",
+              "severity": "medium",
+              "summary": "MAX_STREAM_DATA frame can open streams beyond the stream limit",
+              "fixed": "0.11.19",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0523"
+            },
+            {
+              "id": "RUSTSEC-2026-0524",
+              "severity": "medium",
+              "summary": "Long Retry token can panic or exhaust memory in a QUIC client",
+              "fixed": "0.11.19",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0524"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/quinn-udp@0.5.15",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0538",
+              "severity": "medium",
+              "summary": "Receive loop can spin after a truncated datagram",
+              "fixed": "0.5.16",
+              "cves": [
+                "CVE-2026-145181"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-145181"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/rustix@1.1.4",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0486",
+              "severity": "medium",
+              "summary": "xattr functions mark unwritten bytes as initialized when given a zero-length buffer",
+              "fixed": "1.1.6",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0486"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/rustls-webpki@0.103.13",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0382",
+              "severity": "medium",
+              "summary": "Certificate verification may accept distrusted intermediates",
+              "fixed": "0.103.16",
+              "cves": [
+                "CVE-2026-111943"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-111943"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/rustls@0.23.42",
+          "advisories": [
+            {
+              "id": "GHSA-2mjx-qc3c-rqvc",
+              "severity": "medium",
+              "summary": "Rustls: TLS 1.3 handshake messages incorrectly accepted across encryption level boundaries",
+              "fixed": "0.23.45",
+              "cves": [
+                "CVE-2026-123613"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-123613"
+            },
+            {
+              "id": "GHSA-c8m5-c952-6cm4",
+              "severity": "medium",
+              "summary": "Rustls: Session Debug formatting exposes TLS master secrets and resumption PSKs",
+              "fixed": "0.23.46",
+              "cves": [
+                "CVE-2026-123609"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-123609"
+            },
+            {
+              "id": "GHSA-h2v8-394m-p7vv",
+              "severity": "low",
+              "summary": "Rustls: Brotli certificate decompression can allocate an attacker-controlled amount of memory up to 1 GiB before authentication.",
+              "fixed": "0.23.46",
+              "cves": [
+                "CVE-2026-123610"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-123610"
+            },
+            {
+              "id": "GHSA-w44r-93j7-qv28",
+              "severity": "low",
+              "summary": "rustls: An unauthenticated ServerHello poisons the per-name key-exchange record, so later ClientHellos carry only a classical X25519 share",
+              "fixed": "0.23.46",
+              "cves": [
+                "CVE-2026-123611"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-123611"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/serde_json@1.0.151",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0649",
+              "severity": "medium",
+              "summary": "Deserializing RawValue from Map skips JSON validation",
+              "fixed": "1.0.157",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0649"
+            },
+            {
+              "id": "RUSTSEC-2026-0650",
+              "severity": "medium",
+              "summary": "Parsing Value from untrusted input can overflow stack",
+              "fixed": "1.0.157",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0650"
+            },
+            {
+              "id": "RUSTSEC-2026-0659",
+              "severity": "medium",
+              "summary": "Deserialization of `bool` in a map key can produce non-UTF-8 error message",
+              "fixed": "1.0.156",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0659"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/tao@0.35.3",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0717",
+              "severity": "medium",
+              "summary": "Null pointer dereference if no X11 display can be opened",
+              "fixed": "0.37.2",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0717"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/tokio@1.53.0",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0386",
+              "severity": "medium",
+              "summary": "`AsyncFd::new` and related constructors violate I/O safety",
+              "fixed": "1.53.3",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0386"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/unic-char-property@0.9.0",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2025-0081",
+              "severity": "medium",
+              "summary": "`unic-char-property` is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2025-0081"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/unic-char-range@0.9.0",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2025-0075",
+              "severity": "medium",
+              "summary": "`unic-char-range` is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2025-0075"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/unic-common@0.9.0",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2025-0080",
+              "severity": "medium",
+              "summary": "`unic-common` is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2025-0080"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/unic-ucd-ident@0.9.0",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2025-0100",
+              "severity": "medium",
+              "summary": "`unic-ucd-ident` is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2025-0100"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/unic-ucd-version@0.9.0",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2025-0098",
+              "severity": "medium",
+              "summary": "`unic-ucd-version` is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2025-0098"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/unsafe-libyaml@0.2.11",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2024-0449",
+              "severity": "medium",
+              "summary": "unsafe-libyaml is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2024-0449"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/url@2.5.8",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0592",
+              "severity": "medium",
+              "summary": "Stack overflow in `Url::origin()` on nested `blob:` URLs",
+              "fixed": "2.5.9",
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0592"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/webpki-roots@1.0.9",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0381",
+              "severity": "medium",
+              "summary": "Bundled root certificates allow trust in distrusted emSign intermediates",
+              "fixed": "1.0.10",
+              "cves": [
+                "CVE-2026-111943"
+              ],
+              "url": "https://cve.bz/cve/CVE-2026-111943"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/zbus_names@4.3.4",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0371",
+              "severity": "medium",
+              "summary": "`zbus_names` is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0371"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/zvariant@5.13.1",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0370",
+              "severity": "medium",
+              "summary": "`zvariant` is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0370"
+            }
+          ]
+        },
+        {
+          "package": "pkg:cargo/zvariant_derive@5.13.1",
+          "advisories": [
+            {
+              "id": "RUSTSEC-2026-0372",
+              "severity": "medium",
+              "summary": "`zvariant_derive` is unmaintained",
+              "fixed": null,
+              "cves": [],
+              "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0372"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

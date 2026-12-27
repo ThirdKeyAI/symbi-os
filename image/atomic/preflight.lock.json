@@ -1,0 +1,15 @@
+{
+  "evidence_artifact_bytes": 64904,
+  "evidence_artifact_id": 15544863840,
+  "evidence_artifact_sha256": "0f7329952549a52bbc9ebe771a6a1af0311b38667a7aed7df3357a22262056c5",
+  "independent_check_sha256": "b54d6f42e880c9fde806898e4813bf155d28b1bb7a7841b72b031e8cee49823f",
+  "inspect_sha256": "84c860e7174afd3c0277f76d7f89c61ea83e826ce465ed86085d79ecc5ad55f0",
+  "kernel_observation_sha256": "b7dc1e24510f1f91e9f1fcb0bd9ed8d78c6c0742dafce99b6105c5b635977b8c",
+  "manifest_digest": "sha256:4e3908707f74959f4d06e6057c4593ee08d47448b08f9d2d9949d4568ae444e6",
+  "preflight_run": 46755891276,
+  "prepare_sha256": "a7fba9a6bab0c5f8422b0ccf89375fa8e156593fd3cdd21c9fe30e88244350a2",
+  "repository_id": 1472078858,
+  "schema": 1,
+  "source_commit": "64c217d634475a3caa8a994c7b667af181110d12",
+  "variant": "generic"
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tolaria
+Comment=Local Markdown notes and Git vaults
+Exec=/usr/bin/tolaria
+TryExec=/usr/bin/tolaria
+Terminal=false
+Icon=tolaria
+Categories=Office;Utility;
+StartupWMClass=Tolaria

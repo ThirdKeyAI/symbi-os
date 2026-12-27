@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "variant": "generic",
+  "selected": true,
+  "installed": false,
+  "qualified": false,
+  "os_qualified": false,
+  "repository": {
+    "id": 1472078858,
+    "full_name": "ThirdKeyAI/symbi-os"
+  },
+  "workflow": ".github/workflows/fedora-packages.yml",
+  "profile": "container-runtime",
+  "run_id": 46763250758,
+  "run_attempt": 1,
+  "source_commit": "8ce36daa2fc44aad6952276a022498b5f4fe63fe",
+  "package_count": 108,
+  "package_bytes": 116891715,
+  "source_package_plan": {
+    "inventory": {
+      "run_id": 46728112092,
+      "retained_from_run_id": 46107995231,
+      "path": "docs/security/reports/P0-03-desktop/46107995231/install/installed-after-stdout.log",
+      "bytes": 88016,
+      "sha256": "4142fa70cff7227a164225f6ebff5bbbaf7816c5d5d864a4a47c454969445387",
+      "canonical_sha256": "7af38020fc34399648c491a007e089982395582ad2f79448fb853a57c93effc4",
+      "package_count": 2184
+    },
+    "controller_inputs": {
+      "path": "docs/security/reports/P0-03-desktop/46728112092/controller-inputs.json",
+      "bytes": 56134,
+      "sha256": "f47a9fbd850106194970080300e17d82e2712736df789b7ff81a67b49e122d2c"
+    },
+    "requested_root_nevras": {
+      "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch",
+      "docker-cli": "docker-cli-29.9.3-1.fc45.x86_64",
+      "moby-engine": "moby-engine-29.9.3-1.fc45.x86_64"
+    },
+    "additive_nevras": [],
+    "replacements_allowed": false
+  },
+  "candidate_artifact": {
+    "id": 15548204884,
+    "name": "container-runtime-rpm-candidates",
+    "bytes": 117042283,
+    "sha256": "8af9af7dba386fe42847149ee99165eba91586bfc80747e80f94fb4d3029de30"
+  },
+  "evidence_artifact": {
+    "id": 15548830628,
+    "name": "container-runtime-fedora-package-evidence",
+    "bytes": 129457,
+    "sha256": "ae6b00ce64ee211327c24c79f9506780b592b73625d93f0bee3c1e4bfeea92ab"
+  },
+  "source_image_producer": {
+    "repository": {
+      "id": 1472078858,
+      "full_name": "ThirdKeyAI/symbi-os"
+    },
+    "head_repository": {
+      "id": 1472078858,
+      "full_name": "ThirdKeyAI/symbi-os"
+    },
+    "workflow": {
+      "id": 431169773,
+      "path": ".github/workflows/desktop-image.yml"
+    },
+    "run_id": 46728112092,
+    "run_attempt": 1,
+    "event": "workflow_dispatch",
+    "head_sha": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
+    "head_branch": "card/P0-integration-next",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "scope": "Signed empty-rpmdb closure retained as provenance; exact roots exist in the current producer-bound source inventory and the source-aware RPM transaction is empty"
+}

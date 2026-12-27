@@ -1,0 +1,51 @@
+name: Source-built Elephant provider acceptance
+
+on:
+  # Run expensive producers explicitly for the reviewed input selection.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: elephant-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launcher:
+    # Trusted same-repository pull requests run; fork pull requests are refused.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the proposed OS revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Download exact signed Fedora compiler and OCR test bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .cache
+          python3 -m image.toolchain.retained_inputs 16442908649 elephant-build-rpms.zip
+          echo '93d46119c5df2e96d73a31225d3931f1b4935b1ea94ed4e00f3f7dee8873142d  .cache/elephant-build-rpms.zip' | sha256sum --check --strict
+      - name: Build actual executables and probe native-provider refusal
+        run: bash scripts/check-elephant-build.sh
+      - name: Retain public source-build and acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: elephant-build-evidence
+          path: .cache/elephant-build-evidence/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retain unqualified compiled inputs before any later reuse
+        if: ${{ always() && hashFiles('.cache/elephant-build-payload/manifest.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: elephant-development-binaries
+          path: .cache/elephant-build-payload/
+          retention-days: 90
+          compression-level: 0
+          if-no-files-found: error

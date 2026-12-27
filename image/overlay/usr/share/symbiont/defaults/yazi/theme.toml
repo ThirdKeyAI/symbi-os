@@ -1,0 +1,32 @@
+# Image-owned Tokyo Night colors; no downloaded flavor or Lua extension.
+# Seeded once so later user choices remain intact.
+[app]
+overall = { fg = "#a9b1d6", bg = "#1a1b26" }
+
+[mgr]
+cwd = { fg = "#7aa2f7" }
+border_style = { fg = "#414868" }
+find_keyword = { fg = "#e0af68", bold = true }
+marker_copied = { fg = "#9ece6a", bg = "#9ece6a" }
+marker_cut = { fg = "#f7768e", bg = "#f7768e" }
+marker_selected = { fg = "#e0af68", bg = "#e0af68" }
+
+[tabs]
+active = { fg = "#1a1b26", bg = "#7aa2f7", bold = true }
+inactive = { fg = "#a9b1d6", bg = "#24283b" }
+
+[mode]
+normal_main = { fg = "#1a1b26", bg = "#7aa2f7", bold = true }
+normal_alt = { fg = "#7aa2f7", bg = "#24283b" }
+select_main = { fg = "#1a1b26", bg = "#bb9af7", bold = true }
+select_alt = { fg = "#bb9af7", bg = "#24283b" }
+
+[status]
+overall = { fg = "#a9b1d6", bg = "#1a1b26" }
+
+[input]
+border = { fg = "#7aa2f7" }
+
+[confirm]
+border = { fg = "#7aa2f7" }
+title = { fg = "#7aa2f7" }

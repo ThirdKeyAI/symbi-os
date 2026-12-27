@@ -1,0 +1,29 @@
+{
+  "schema": 2,
+  "scope": "Checked unmodified upstream development runtime; no OS qualification",
+  "source_revision": "3ea446e95d061ed1f3fbedc590e51137cdeb0925",
+  "patch_sha256": null,
+  "cargo_lock_sha256": "78fc341ef885c5a233f20dc9be86afe5076bd0ba5a5413cb1487d188b4722929",
+  "validation_run": 52003328182,
+  "validation_head": "d1fedea969c6253bc562ff57cdac85b7407fc4d9",
+  "validation_checked_merge": "d1fedea969c6253bc562ff57cdac85b7407fc4d9",
+  "artifact": {
+    "id": 17935476285,
+    "bytes": 538098968,
+    "sha256": "b93767592d3673f1cf498d4027d6bc9e019996378cc153c448b3ec176b59f326"
+  },
+  "binaries": {
+    "symbi": {
+      "bytes": 528922224,
+      "sha256": "51a134027387d5ef64b65d7b868615570910b01aaee76308c1a83c6e535a4d78"
+    },
+    "symbi-sandbox-supervisor": {
+      "bytes": 9176480,
+      "sha256": "ef10ce785c9576b21ea65f7a14efa73080d28de383ea27380fd7dc55de3e39c1"
+    }
+  },
+  "qualified": false,
+  "product_installation": false,
+  "source_pin_sha256": "76fcbc7d6ab9e36fcbff378b838c22a9ee9673a515cb549c5c6e485da8ea666b",
+  "build_result_sha256": "b453527148aafb7c9c68f6100cce8c7f572cc820158744bd270ac61f829e2c74"
+}

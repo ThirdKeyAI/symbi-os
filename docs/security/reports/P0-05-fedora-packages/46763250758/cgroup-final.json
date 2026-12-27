@@ -1,0 +1,11 @@
+{
+  "memory.max": "3221225472",
+  "memory.swap.max": "0",
+  "cpu.max": "200000 100000",
+  "pids.max": "256",
+  "memory.peak": "3241472000",
+  "memory.current": "2609217536",
+  "memory.swap.current": "0",
+  "memory.events": "low 0\nhigh 0\nmax 48078\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "cpu.stat": "usage_usec 168366914\nuser_usec 101944070\nsystem_usec 66422844\nnice_usec 98774000\ncore_sched.force_idle_usec 0\nnr_periods 1839\nnr_throttled 561\nthrottled_usec 31912511\nnr_bursts 0\nburst_usec 0"
+}

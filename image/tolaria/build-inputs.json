@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "source_pins_sha256": "181f81869acc629d3d5dd6ab64df5472e35b7dac9ed7336b8a85ce9cfc47a77e",
+  "rpm_lock_sha256": "4af79c7357b483e79220c1f5a13d3569158e834805d8152b4ffbdf814fad1b9b",
+  "lock_patch": {
+    "path": "image/tolaria/patches/0002-remove-disabled-updater-dependencies.patch",
+    "sha256": "572837239924fbd19da5a8a5cd7648476e3334efaa244fdd11809c6a6a9e5dc6",
+    "bytes": 8406,
+    "before_sha256": "130ee33ea734efc9cf65816258f4bf8b84f7dd6f50c8c6cd832bd6f404d854f1",
+    "after_sha256": "1cbfb4699c6c0e5908bf21ae58883fa8c3ac0fd084f198c881d81286a231691d"
+  },
+  "rust_version": "1.100.1",
+  "node_version": "v22.23.4",
+  "selected": false,
+  "security_qualified": false,
+  "os_qualified": false,
+  "scope": "Original managed patch plus dependency-removal-only lock adjustment; no new dependency or audit exemption"
+}

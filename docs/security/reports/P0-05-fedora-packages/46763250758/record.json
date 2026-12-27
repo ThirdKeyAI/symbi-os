@@ -1,0 +1,135 @@
+{
+  "candidate_rpm_artifact": {
+    "bytes": 117042283,
+    "digest": "sha256:8af9af7dba386fe42847149ee99165eba91586bfc80747e80f94fb4d3029de30",
+    "expires_at": "2026-12-15T22:50:14Z",
+    "id": 15548204884,
+    "name": "container-runtime-rpm-candidates",
+    "retained_in_git": false
+  },
+  "cgroups": {
+    "guest": {
+      "memory_peak_bytes": 472961024,
+      "memory_swap_max": 0,
+      "oom_events": 0,
+      "oom_group_kill_events": 0,
+      "oom_kill_events": 0
+    },
+    "host": {
+      "memory_peak_bytes": 3241472000,
+      "memory_swap_max": 0,
+      "oom_events": 0,
+      "oom_group_kill_events": 0,
+      "oom_kill_events": 0
+    }
+  },
+  "closure": {
+    "fedora_signing_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E",
+    "input_bindings_sha256": "cd586dbc7a530cc612e3073bb0933a6ebd879b3c390ba290747ff7071b61c235",
+    "installed_after_sha256": "d72226ef94e271e4211c45ed3dd6803ed9c35de19c3bd47d8a2e17390672c759",
+    "installed_before_sha256": "d72226ef94e271e4211c45ed3dd6803ed9c35de19c3bd47d8a2e17390672c759",
+    "installed_packages_unchanged": true,
+    "negative_controls": {
+      "missing_key_rejected": true,
+      "tampered_package_rejected": true
+    },
+    "offline_closure_verified": true,
+    "package_bytes": 116891715,
+    "packages": 108,
+    "private_database_after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "private_database_before_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "root_nevras": {
+      "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch",
+      "docker-cli": "docker-cli-29.9.3-1.fc45.x86_64",
+      "moby-engine": "moby-engine-29.9.3-1.fc45.x86_64"
+    },
+    "rpm_manifest_sha256": "17455b2d544b29bc28db244135eff64faa06689392a1c8ee60df5cc64960f195"
+  },
+  "evidence_artifact": {
+    "bytes": 129457,
+    "digest": "sha256:ae6b00ce64ee211327c24c79f9506780b592b73625d93f0bee3c1e4bfeea92ab",
+    "expires_at": "2026-12-15T22:50:13Z",
+    "id": 15548830628,
+    "name": "container-runtime-fedora-package-evidence"
+  },
+  "os_qualified": false,
+  "qualified": false,
+  "release_qualified": false,
+  "remaining_gate": "Produce and select the exact current-source derived image, then execute the native six-run qualification matrix, managed gVisor route, escape suite, and review.",
+  "retained_files": {
+    "candidate-manifest.json": {
+      "bytes": 49930,
+      "sha256": "e40d15ae758070e052695788b7745e335148ddfb5e9dd065e8143d153e653cdc"
+    },
+    "cgroup-final.json": {
+      "bytes": 525,
+      "sha256": "d39c9d5ad4300001bc5d307df72e2f933324d5f4bda29d84ea2fd9e0af3d4019"
+    },
+    "guest/cgroup-final.json": {
+      "bytes": 449,
+      "sha256": "adf9499988c6d088252131ee1eb85820240dbeae2cdf3a67fd3ee3065a05a4ae"
+    },
+    "input-bindings.json": {
+      "bytes": 856,
+      "sha256": "cd586dbc7a530cc612e3073bb0933a6ebd879b3c390ba290747ff7071b61c235"
+    },
+    "result.json": {
+      "bytes": 1168,
+      "sha256": "62462c474ef7d9fa86a6acf69851921ea345b6a230dcf4bbf24a79b23c4c22cf"
+    }
+  },
+  "retention": "Selected structured JSON only. The package manifest omits command transcripts. Raw logs and RPM payloads are not committed.",
+  "run": {
+    "conclusion": "success",
+    "event": "workflow_dispatch",
+    "head_branch": "card/P0-integration-next",
+    "head_sha": "8ce36daa2fc44aad6952276a022498b5f4fe63fe",
+    "id": 46763250758,
+    "job_id": 143057090155,
+    "job_name": "packages",
+    "run_attempt": 1,
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/46763250758",
+    "workflow_id": 430800151,
+    "workflow_path": ".github/workflows/fedora-packages.yml"
+  },
+  "schema": 1,
+  "scope": "Passive signed Fedora package-closure candidate; no image installation, runtime selection, or OS qualification",
+  "source_evidence": {
+    "base-signature.json": {
+      "bytes": 1281,
+      "sha256": "84d643016b3b90fe0a6815be1d9938d96cdfc287a9f8d6419c5bb4af7a14eead"
+    },
+    "guest/missing-key-control.log": {
+      "bytes": 351,
+      "sha256": "d2fa8942d8784554c53c70cf7fa2106e3f1be65206249d452999edf0cc612016"
+    },
+    "guest/offline-closure-test.log": {
+      "bytes": 158,
+      "sha256": "416a216d15e775861d1854fadb6ebb68943d1c9aee631d8e855e7ff7321dbbd3"
+    },
+    "guest/result.json": {
+      "bytes": 131928,
+      "sha256": "17455b2d544b29bc28db244135eff64faa06689392a1c8ee60df5cc64960f195"
+    },
+    "guest/tampered-package-control.log": {
+      "bytes": 753,
+      "sha256": "e21f5f7f3d8b86fa7c69457bd4d67e62ae181c7a9e43585a89c321e4065c9420"
+    }
+  },
+  "source_image": {
+    "artifact_id": 15533213663,
+    "controller_inputs": {
+      "bytes": 56134,
+      "sha256": "f47a9fbd850106194970080300e17d82e2712736df789b7ff81a67b49e122d2c"
+    },
+    "inventory": {
+      "bytes": 88016,
+      "canonical_sha256": "7af38020fc34399648c491a007e089982395582ad2f79448fb853a57c93effc4",
+      "packages": 2184,
+      "retained_from_run_id": 46107995231,
+      "sha256": "4142fa70cff7227a164225f6ebff5bbbaf7816c5d5d864a4a47c454969445387"
+    },
+    "run_id": 46728112092,
+    "tested_commit": "81d099c4183228ebfcb39427d8a86cc9c629c41d"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+  "source_commit": "8ce36daa2fc44aad6952276a022498b5f4fe63fe",
+  "profile": "container-runtime",
+  "requirements_sha256": "58cf196461bc5c05f98e9420c767d142d2d95c164e7609b6d29c10cc293e8f4e",
+  "repository_configuration_sha256": "535aaceeafda783decd20f72553aa4cf93f281b02555b43d93712710d7048757",
+  "input_bindings_sha256": "cd586dbc7a530cc612e3073bb0933a6ebd879b3c390ba290747ff7071b61c235",
+  "packages": 108,
+  "rpm_manifest_sha256": "17455b2d544b29bc28db244135eff64faa06689392a1c8ee60df5cc64960f195",
+  "os_qualified": false,
+  "scope": "Candidate signed package closure; not installed, compiled or qualified",
+  "installed_root_nevras": {
+    "moby-engine": "moby-engine-29.9.3-1.fc45.x86_64",
+    "docker-cli": "docker-cli-29.9.3-1.fc45.x86_64",
+    "container-selinux": "container-selinux-4:2.251.0-1.fc45.noarch"
+  },
+  "downloaded_root_nevras": [
+    "container-selinux-4:2.251.0-1.fc45.noarch",
+    "docker-cli-29.9.3-1.fc45.x86_64",
+    "moby-engine-29.9.3-1.fc45.x86_64"
+  ],
+  "offline_closure_verified": true
+}

@@ -1,0 +1,14 @@
+{
+  "source_commit": "8ce36daa2fc44aad6952276a022498b5f4fe63fe",
+  "profile": "container-runtime",
+  "requirements_source": "image/container/runtime-requirements.json",
+  "files": {
+    "resolve_packages.py": "fe741ef774b074ef792b46276ce97443d10870b2a8ec7916042f53ae7e12e6a9",
+    "guest_inventory.py": "7dbb0447871760b33fe31a53871ecae30c8d2b9b0e0bc7a6b373440ef91fdf2f",
+    "build-requirements.json": "58cf196461bc5c05f98e9420c767d142d2d95c164e7609b6d29c10cc293e8f4e",
+    "fedora-package-trust.json": "3801b3f6ad666bc0f762f2502fdaebac0eb051fbbadcb343fd2559e3b05ec443",
+    "fedora-45-primary.asc": "846912c73a910dab32da8ef0c0d68cb89d11ff514f598d2d1dd96d04d58b2425",
+    "dnf.conf": "7efd0964186fedfa5269c023d97a94d7ad2ad4a6cbf14b0197e5d89b3b6de0f7",
+    "repos/fedora-build.repo": "535aaceeafda783decd20f72553aa4cf93f281b02555b43d93712710d7048757"
+  }
+}

@@ -1,0 +1,242 @@
+{
+  "schema": 1,
+  "passed": false,
+  "application_selected": false,
+  "os_qualified": false,
+  "runs": [
+    {
+      "run_id": 52019197619,
+      "source_commit": "6400fdf3c9ed3dbfaa4f99be0d7f5f873bbe77f1",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17942912040,
+        "bytes": 185426,
+        "sha256": "75cddfd1a436311935840af0f5ddac54bc347f6bba93e615058540e8b3ff3625"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true
+    },
+    {
+      "run_id": 52028625781,
+      "source_commit": "489e98561e8eb2c71b30abcb5e89fc54f5437c71",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17943433513,
+        "bytes": 131508,
+        "sha256": "a97bee853d45d02a235367331187fbeb998321b74bfbc0682267ed28d1e60717"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true
+    },
+    {
+      "run_id": 52029347714,
+      "source_commit": "14be1b8ad616a2553a0f8215c819d3c229b5e4a3",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17944180834,
+        "bytes": 132824,
+        "sha256": "122b6fdb1d48e72cdf73469c84df06d12eddfd99f9500e330924243a26d8ca41"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true
+    },
+    {
+      "run_id": 52029991158,
+      "source_commit": "4afe12a6965f3a200d2462225dbf47e6a5cd40a6",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17943024382,
+        "bytes": 133012,
+        "sha256": "7d9862fffbc95fbca405ea408f5d4919b155a4e0174dd7f3ed830b309d0451a8"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true
+    },
+    {
+      "run_id": 52031610121,
+      "source_commit": "7f00408837f721eb1cc897d8823ccc949b9d197d",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17944657186,
+        "bytes": 134408,
+        "sha256": "65a30031a227964cb706144b59143ed980749260786d9ec643496e898d4a8ffc"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true,
+      "compiler_profile": {
+        "name": "symbi-tolaria-52031610121-1",
+        "template_sha256": "75e618d881bb7bbaf75072d59e383d378e8e26589f0afee5e251f282e1e5b3cc",
+        "rendered_sha256": "4f988a95c40b258367fde9a1368b453a8a6d026d4766d7b9bdedccd80476387d",
+        "send_peers": [
+          "symbi-tolaria-52031610121-1",
+          "symbi-tolaria-52031610121-1//&crun"
+        ],
+        "host_policy_disabled": false,
+        "outside_peer_control": {
+          "outside_peer_signal_denied": true,
+          "sender_label": "symbi-tolaria-52031610121-1 (enforce)",
+          "errno": 13
+        },
+        "unloaded": true
+      }
+    },
+    {
+      "run_id": 52032425933,
+      "source_commit": "004dc25d3a8279ee79ae0663378ed7c5d6ff5ce2",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17946520922,
+        "bytes": 187749,
+        "sha256": "d5933058faca25cac41c4695a9c8d343245127306a2617692da548f71ef75b2e"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true,
+      "compiler_profile": {
+        "name": "symbi-tolaria-52032425933-1",
+        "template_sha256": "cbf4964a7ff7e041ebe6477c40ef8f5ffd4d2f04a8a6df9b51c6003b16755bdf",
+        "rendered_sha256": "f929fa0e663a6716c4996eb086c19fef65fc2e14e26e682772ca9080a7fa5475",
+        "send_peers": [
+          "symbi-tolaria-52032425933-1",
+          "symbi-tolaria-52032425933-1//&crun",
+          "crun//&symbi-tolaria-52032425933-1"
+        ],
+        "host_policy_disabled": false,
+        "outside_peer_control": {
+          "outside_peer_signal_denied": true,
+          "sender_label": "symbi-tolaria-52032425933-1 (enforce)",
+          "errno": 13
+        },
+        "unloaded": true
+      },
+      "native_preflight_passed": true,
+      "frontend_build_passed": true,
+      "rust_library_build_passed": false,
+      "compiler_error": "rustc-LLVM ERROR: out of memory; Allocation failed",
+      "guest_memory_peak": 4167368704
+    },
+    {
+      "run_id": 52035929773,
+      "source_commit": "81925e39f62a0865007fde3197e21041fbb13e91",
+      "conclusion": "failure",
+      "evidence": {
+        "id": 17947173593,
+        "bytes": 193090,
+        "sha256": "7e4a01ab51832a62eb20dd53d29adc16256f3f7e3c44b22786eab34e740482a8"
+      },
+      "oom_events": {
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0
+      },
+      "containers_removed_and_absent": true,
+      "compiler_profile": {
+        "name": "symbi-tolaria-52035929773-1",
+        "template_sha256": "cbf4964a7ff7e041ebe6477c40ef8f5ffd4d2f04a8a6df9b51c6003b16755bdf",
+        "rendered_sha256": "8ced90f305333d69206541296b623f724ce2fcd91cad0b28524e146d1bb7f96e",
+        "send_peers": [
+          "symbi-tolaria-52035929773-1",
+          "symbi-tolaria-52035929773-1//&crun",
+          "crun//&symbi-tolaria-52035929773-1"
+        ],
+        "host_policy_disabled": false,
+        "outside_peer_control": {
+          "outside_peer_signal_denied": true,
+          "sender_label": "symbi-tolaria-52035929773-1 (enforce)",
+          "errno": 13
+        },
+        "unloaded": true
+      },
+      "native_preflight_passed": true,
+      "frontend_build_passed": true,
+      "rust_library_build_passed": true,
+      "rust_tests_passed": false,
+      "test_failure": "configured-upstream pull/push assertion followed by missing-upstream test idle timeout",
+      "guest_memory_peak": 4399464448,
+      "allocation_environment": {
+        "kernel": "7.0.0-1021-aws",
+        "rlimits": {
+          "AS": [
+            18446744073709551615,
+            18446744073709551615
+          ],
+          "DATA": [
+            18446744073709551615,
+            18446744073709551615
+          ],
+          "STACK": [
+            16777216,
+            18446744073709551615
+          ],
+          "NPROC": [
+            1048576,
+            1048576
+          ],
+          "NOFILE": [
+            1048576,
+            1048576
+          ]
+        },
+        "memory": {
+          "MemAvailable": "13470268 kB",
+          "CommitLimit": "11184472 kB",
+          "Committed_AS": "3004880 kB"
+        },
+        "vm": {
+          "max_map_count": "1048576",
+          "overcommit_memory": "0",
+          "overcommit_ratio": "50"
+        }
+      }
+    }
+  ],
+  "observed": {
+    "compiler_release_build_passed_in": 52019197619,
+    "native_preflight_denied_before_compilation_in": [
+      52028625781,
+      52029347714,
+      52029991158
+    ],
+    "signal": "SIGKILL",
+    "errno": 13,
+    "parent_and_child_uid": [
+      10001,
+      10001,
+      10001,
+      10001
+    ],
+    "parent_and_child_apparmor_label": "containers-default-0.66.0//&crun (mixed)",
+    "no_new_privileges": true,
+    "seccomp_filtering": true,
+    "ubuntu_24_04_apparmor_label": "containers-default-0.57.4-apparmor1//&crun (mixed)",
+    "custom_profile_kernel_ordering": "crun//&symbi-tolaria-52031610121-1 (mixed)",
+    "signal_and_native_git_controls_passed_in": 52032425933,
+    "subsequent_failure": "LLVM allocation failure on Ubuntu 24.04; exact allocation constraint not captured; no kernel OOM kill"
+  },
+  "next_action": "Owner deferred Tolaria from the next desktop image. Stop Tolaria builds; retain failure evidence for later native Git test investigation. Proceed with the successfully built terminal applications.",
+  "reference": "https://github.com/containerd/containerd/issues/14485",
+  "scope": "Observed same-label child-signal denial; no kernel bisection or application qualification claim."
+}

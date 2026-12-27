@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "version": "v1.57.2",
+  "source_revision": "1a72047fd46c72e0a12ee77e24b23d2316753d08",
+  "release_identity": "https://github.com/anchore/syft/.github/workflows/release.yaml@refs/heads/main",
+  "release_repository": "anchore/syft",
+  "oidc_issuer": "https://token.actions.githubusercontent.com",
+  "assets": [
+    {
+      "name": "syft_1.57.2_checksums.txt",
+      "bytes": 2690,
+      "sha256": "73e421a829285be9a2af92d56ff93d8287c34f0515eaac7c2081f06031cab4bd"
+    },
+    {
+      "name": "syft_1.57.2_checksums.txt.sigstore.json",
+      "bytes": 10178,
+      "sha256": "2f1b4a5819f2d759f1cce46f8e2ffff31174ec9b0b643595d90d0063eab88c26"
+    },
+    {
+      "name": "syft_1.57.2_linux_amd64.tar.gz",
+      "bytes": 31486443,
+      "sha256": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"
+    }
+  ],
+  "binary": {
+    "name": "syft",
+    "bytes_maximum": 104857600,
+    "sha256": "17cc40c1e40dbfdeb8c84b6d9928909bceb793f22e8a8023ef408625f1d96ec5"
+  }
+}

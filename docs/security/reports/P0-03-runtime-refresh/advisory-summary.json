@@ -1,0 +1,180 @@
+{
+  "source_revision": "3ea446e95d061ed1f3fbedc590e51137cdeb0925",
+  "request_sha256": "78fc341ef885c5a233f20dc9be86afe5076bd0ba5a5413cb1487d188b4722929",
+  "request_bytes": 306785,
+  "scope": "Public lockfile advisory lookup; no reachability or release qualification",
+  "private_source_uploaded": false,
+  "requests": [
+    {
+      "url": "https://cve.bz/api/public/openapi.json",
+      "method": "GET",
+      "retrieved_at": "2026-12-26T20:33:17.613757+00:00",
+      "status": 200,
+      "bytes": 30362,
+      "sha256": "fbe4c9e411c3196d6934e57b5b2299de5eabf547505b4fa7a7adf3cc2fffa1f0"
+    },
+    {
+      "url": "https://cve.bz/api/public/check-stack?name=Cargo.lock",
+      "method": "POST",
+      "retrieved_at": "2026-12-26T20:33:18.236409+00:00",
+      "status": 200,
+      "bytes": 12874,
+      "sha256": "fdc69ad06e5d5b2551b9f2cf30e9063fcff04bfa21918bb541545f3bb78d6c2f"
+    }
+  ],
+  "lockfile_packages": 1128,
+  "packages_checked": 1128,
+  "response_generated_at": "2026-12-26T20:33:18Z",
+  "matched_packages": 17,
+  "advisory_matches": 26,
+  "maintenance_only_packages": 13,
+  "feature_reachability_reviewed": false,
+  "release_qualified": false,
+  "matches": [
+    {
+      "purl": "pkg:cargo/arrow-data@57.3.0",
+      "suggested_upgrade": "57.3.2",
+      "advisory_ids": [
+        "RUSTSEC-2026-0442"
+      ],
+      "maintenance_only": false
+    },
+    {
+      "purl": "pkg:cargo/chrono-tz@0.10.4",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2026-0555"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/chrono@0.4.45",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2026-0543"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/derivative@2.2.0",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2024-0388"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/heapless@0.8.0",
+      "suggested_upgrade": "0.9.4",
+      "advisory_ids": [
+        "RUSTSEC-2026-0574",
+        "RUSTSEC-2026-0575",
+        "RUSTSEC-2026-0576",
+        "RUSTSEC-2026-0577",
+        "RUSTSEC-2026-0578",
+        "RUSTSEC-2026-0579",
+        "RUSTSEC-2026-0580",
+        "RUSTSEC-2026-0581",
+        "RUSTSEC-2026-0582"
+      ],
+      "maintenance_only": false
+    },
+    {
+      "purl": "pkg:cargo/humantime@2.2.0",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2026-0542"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/instant@0.1.13",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2024-0384"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/lru@0.12.5",
+      "suggested_upgrade": "0.18.2",
+      "advisory_ids": [
+        "GHSA-rhfx-m35p-ff5j",
+        "RUSTSEC-2026-0253"
+      ],
+      "maintenance_only": false
+    },
+    {
+      "purl": "pkg:cargo/number_prefix@0.4.0",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2025-0119"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/paste@1.0.15",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2024-0436"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/pin-utils@0.1.0",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2026-0441"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/rustix@1.0.8",
+      "suggested_upgrade": "1.1.6",
+      "advisory_ids": [
+        "RUSTSEC-2026-0486"
+      ],
+      "maintenance_only": false
+    },
+    {
+      "purl": "pkg:cargo/rustls-pemfile@2.2.0",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2025-0134"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/unsafe-libyaml@0.2.11",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2024-0449"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/zbus_names@2.6.1",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2026-0371"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/zvariant@3.15.2",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2026-0370"
+      ],
+      "maintenance_only": true
+    },
+    {
+      "purl": "pkg:cargo/zvariant_derive@3.15.2",
+      "suggested_upgrade": null,
+      "advisory_ids": [
+        "RUSTSEC-2026-0372"
+      ],
+      "maintenance_only": true
+    }
+  ]
+}

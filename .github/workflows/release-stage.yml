@@ -1,0 +1,126 @@
+name: Protected release staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      generic_image_run_id:
+        description: Tagged generic desktop-image run
+        required: true
+        type: string
+      nvidia_image_run_id:
+        description: Tagged NVIDIA desktop-image run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  packages: write
+
+concurrency:
+  # Serialize all uses of the dedicated key, including different release tags.
+  group: symbi-os-protected-signing
+  cancel-in-progress: false
+
+jobs:
+  sign-for-native-qualification:
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment:
+      name: symbi-os-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the exact tag without persisted credentials
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require exact tagged commit on protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_REF_PROTECTED" = true
+          case "$GITHUB_REF:$GITHUB_REF_NAME" in
+            refs/tags/v*:v*) ;;
+            *) echo 'An exact v* tag is required.' >&2; exit 1 ;;
+          esac
+          mkdir -p .cache/github-source
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" \
+            > .cache/github-source/main.json
+          python3 image/release/github_state.py protected-main \
+            --branch .cache/github-source/main.json \
+            --output .cache/github-source/main.sha
+          main_sha="$(cat .cache/github-source/main.sha)"
+          gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$main_sha" \
+            > .cache/github-source/compare.json
+          python3 image/release/github_state.py protected-source \
+            --branch .cache/github-source/main.json \
+            --compare .cache/github-source/compare.json \
+            --source-commit "$GITHUB_SHA"
+      - name: Fetch and hash-check both exact image artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GENERIC_IMAGE_RUN_ID: ${{ inputs.generic_image_run_id }}
+          NVIDIA_IMAGE_RUN_ID: ${{ inputs.nvidia_image_run_id }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 image/release/fetch_inputs.py \
+            --images-only --destination .cache/release-inputs \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --generic-image-run-id "$GENERIC_IMAGE_RUN_ID" \
+            --nvidia-image-run-id "$NVIDIA_IMAGE_RUN_ID"
+      - name: Require isolated private qualification packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .cache/github-packages
+          gh api /orgs/ThirdKeyAI/packages/container/symbiont-os-qualification \
+            > .cache/github-packages/generic.json
+          gh api /orgs/ThirdKeyAI/packages/container/symbiont-os-nvidia-qualification \
+            > .cache/github-packages/nvidia.json
+          python3 image/release/github_state.py packages \
+            --generic .cache/github-packages/generic.json \
+            --nvidia .cache/github-packages/nvidia.json
+      - name: Authenticate pinned Cosign
+        id: cosign
+        run: |
+          mkdir -p .cache/stage-tool-evidence
+          python3 image/toolchain/bootstrap_cosign.py \
+            --evidence .cache/stage-tool-evidence \
+            --scope 'Protected pre-qualification legacy image signing' \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Install the pinned SLSA verifier
+        uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
+      - name: Authenticate pinned Crane from its SLSA provenance
+        id: crane
+        run: |
+          python3 image/toolchain/bootstrap_crane.py \
+            --evidence .cache/stage-tool-evidence \
+            --verifier "$(command -v slsa-verifier)" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Push, legacy-sign and verify both staging subjects
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          COSIGN_BIN: ${{ steps.cosign.outputs.cosign }}
+          CRANE_BIN: ${{ steps.crane.outputs.crane }}
+        run: |
+          python3 image/release/stage.py \
+            --inputs-root .cache/release-inputs \
+            --output .cache/release-stage \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --cosign "$COSIGN_BIN" \
+            --crane "$CRANE_BIN" \
+            --tool-evidence .cache/stage-tool-evidence
+      - name: Retain subjects for native update and rollback qualification
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: symbi-os-signed-staging
+          path: .cache/release-stage
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

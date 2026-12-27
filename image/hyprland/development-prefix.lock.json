@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "scope": "Compiled development prefix only; native-loading and selected-base runtime acceptance remain pending",
+  "run_id": 48630089309,
+  "head": "4eae1a5550887124f43e206085bf9415671b2d73",
+  "tested_merge": "4eae1a5550887124f43e206085bf9415671b2d73",
+  "artifact": {
+    "id": 16453308577,
+    "bytes": 73647662,
+    "sha256": "58666ea98b17c07377cc9c053c71d71c8d4106ed5e80646d581daf055a3a35fd"
+  },
+  "manifest_sha256": "ef094333b0ca801dc0ffc0cce7eed9c4f12363b314620b6c87f886dcf888ba80",
+  "manifest": {
+    "schema": 1,
+    "compiled": true,
+    "os_qualified": false,
+    "native_loading_qualified": false,
+    "selected_base_qualified": false,
+    "scope": "Unqualified development prefix; requires separately retained acceptance results",
+    "source_commit": "4eae1a5550887124f43e206085bf9415671b2d73",
+    "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "source_revisions": [
+      {
+        "name": "Hyprland",
+        "url": "https://github.com/hyprwm/Hyprland.git",
+        "rev": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947"
+      },
+      {
+        "name": "aquamarine",
+        "url": "https://github.com/hyprwm/aquamarine.git",
+        "rev": "9887f39574f2afeae3aeb6687db6cd0c030ccf94"
+      },
+      {
+        "name": "hyprutils",
+        "url": "https://github.com/hyprwm/hyprutils.git",
+        "rev": "7e1f69209cd910615d0573a93fa970408f643539"
+      },
+      {
+        "name": "hyprlang",
+        "url": "https://github.com/hyprwm/hyprlang.git",
+        "rev": "9508458be316a0d70d37ebed1ab725ccd10411ff"
+      },
+      {
+        "name": "hyprcursor",
+        "url": "https://github.com/hyprwm/hyprcursor.git",
+        "rev": "2dda8586322cfc7c03532687de248ee851a49738"
+      },
+      {
+        "name": "hyprgraphics",
+        "url": "https://github.com/hyprwm/hyprgraphics.git",
+        "rev": "ade4ef0a887d2740efb9c9af2ddb175633365e1b"
+      },
+      {
+        "name": "hyprwayland-scanner",
+        "url": "https://github.com/hyprwm/hyprwayland-scanner.git",
+        "rev": "62e62c1ca23da17612c6890d4ad2064f575643db"
+      },
+      {
+        "name": "hyprland-protocols",
+        "url": "https://github.com/hyprwm/hyprland-protocols.git",
+        "rev": "cd1aba6bd78775825eb230b3a4274c48b6705eb7"
+      },
+      {
+        "name": "hyprwire",
+        "url": "https://github.com/hyprwm/hyprwire.git",
+        "rev": "a546e42d45e161682f729ebf52375bd4800d7041"
+      },
+      {
+        "name": "glaze",
+        "url": "https://github.com/stephenberry/glaze.git",
+        "rev": "b518eec7a22e56ffa238b072c07f47efa7cea97f"
+      },
+      {
+        "name": "Hyprland/subprojects/udis86",
+        "url": "https://github.com/canihavesomecoffee/udis86.git",
+        "rev": "5336633af70f3917760a6d441ff02d93477b0c86"
+      }
+    ],
+    "payload_sha256": "c41d4ada92c8a6d10ba9c5faee9dc962a107f0c3af2df822d34f692370e7f4dc",
+    "compile_report_sha256": "1aff0698588b282c30de2b86f27d6aa99ec3d83f7e5540bfa5943610b0fd0d00",
+    "rpm_lock_sha256": "bb1c85218df96ec980fd71833fd066921e1f0e93624093964b53f8fbcad7dadc",
+    "native_patch_sha256": "068d061f29c6ccbef25d402972a14c72195811e40888027b71760f6656f6eeff",
+    "binaries": {
+      "Hyprland": "88473d527421d47145d1a031eb685cc307047c893a3f9398bc892f9337e35651",
+      "hyprctl": "683ed4ff31f059a018ea745f20bad543fa0ba7b655eabfcba4ed47755d1df028",
+      "start-hyprland": "18ca476287127f35fbdbf54edc04f257354f0b9648361934ccd58a4428ccfabb"
+    }
+  },
+  "local_large_download": false,
+  "qualified": false,
+  "product_installation": false
+}

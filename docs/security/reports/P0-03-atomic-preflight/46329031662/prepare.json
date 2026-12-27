@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "passed": true,
+  "os_qualified": false,
+  "guest_booted": false,
+  "installation_attempted": false,
+  "source_commit": "ee42457a705d7bfcf0307d3a33efc7e75cf0635d",
+  "image_source_commit": "4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d",
+  "variant": "generic",
+  "phase": "prepare",
+  "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+  "limits": {
+    "memory.max": "1073741824",
+    "memory.swap.max": "0",
+    "cpu.max": "100000 100000",
+    "pids.max": "64"
+  },
+  "commands": [],
+  "lock_sha256": "49cdc8ffda620c93e6abcc46623d5d5b6e86142795b0d2869b6376bf01059e88",
+  "scope": "Read-only saved development image preflight; no disk, installation, boot or release qualification",
+  "expected_inputs": {
+    "os": {
+      "ID": "secureblue",
+      "ID_LIKE": "fedora",
+      "VERSION_ID": "45",
+      "VARIANT_ID": "sericea-main-hardened",
+      "IMAGE_ID": "sericea-main-hardened"
+    },
+    "kernel": "7.3.4-300.secureblue.1.fc45.x86_64",
+    "bootc_version": "1.17.1",
+    "packages": [
+      "bootc\t0\t1.17.1\t1.fc45\tx86_64",
+      "kernel-core\t0\t7.3.4\t300.secureblue.1.fc45\tx86_64"
+    ],
+    "trust": {
+      "etc/containers/policy.json": "974d657b12acca4cd4db7ca6f4788f65b0f366d2193bdb6f0502d6c239c1a7a5",
+      "etc/containers/registries.d/symbiont.yaml": "336ad92f00b0f2fb6954fbcab7fc6541d4333a884f6038900eb94f7300104bfa"
+    }
+  },
+  "artifact": {
+    "id": 15324711615,
+    "node_id": "MDg6QXJ0aWZhY3QxNTMyNDcxMTYxNQ==",
+    "name": "desktop-development-image-generic",
+    "size_in_bytes": 4187313097,
+    "url": "https://api.github.com/repos/ThirdKeyAI/symbi-os/actions/artifacts/15324711615",
+    "archive_download_url": "https://api.github.com/repos/ThirdKeyAI/symbi-os/actions/artifacts/15324711615/zip",
+    "expired": false,
+    "digest": "sha256:f7682b6324d2f1b81b9b72bb43e71ad5a001cba267a8b6fcdd370d6e249ed239",
+    "created_at": "2026-11-29T18:51:28Z",
+    "updated_at": "2026-11-29T18:51:28Z",
+    "expires_at": "2026-12-02T18:50:36Z",
+    "workflow_run": {
+      "id": 46296722813,
+      "repository_id": 1472078858,
+      "head_repository_id": 1472078858,
+      "head_branch": "p0-03-atomic-4fdb4ca-v3",
+      "head_sha": "4fdb4ca38832e2ed62ecd4edbe9d66f3fd85d92d"
+    }
+  },
+  "verified_archive": {
+    "name": "symbiont-os-generic.oci.tar.gz",
+    "bytes": 4187312079,
+    "sha256": "fe0aaf3012a806781f693fce064d784305cdd597a36c698b7acec02282e368c9",
+    "image_id": "sha256:7a535580c0930c071b66ea8beea7663286ffe27f00b301ad10e6d896549e0a4b"
+  },
+  "cgroup_final": {
+    "memory.max": "1073741824",
+    "memory.swap.max": "0",
+    "cpu.max": "100000 100000",
+    "pids.max": "64",
+    "memory.peak": "27447296",
+    "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+    "cpu.stat": "usage_usec 7876197\nuser_usec 5464113\nsystem_usec 2412084\nnice_usec 5471983\ncore_sched.force_idle_usec 0\nnr_periods 206\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0"
+  }
+}

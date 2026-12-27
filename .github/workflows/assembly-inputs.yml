@@ -1,0 +1,61 @@
+name: Retained image assembly input compatibility
+
+on:
+  # Run expensive producers explicitly for the reviewed input selection.
+  workflow_dispatch:
+    inputs:
+      runtime_observe_only:
+        description: Record the retained runtime loader failure on the unchanged base; never passes
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: assembly-inputs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reuse:
+    # Trusted same-repository pull requests run; fork pull requests are refused.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SYMBI_RUNTIME_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.runtime_observe_only && 'runtime-observe' || 'runtime' }}
+    steps:
+      - name: Check out proposed OS revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Fetch exact retained development artifacts
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .cache
+          python3 -m image.toolchain.retained_inputs 16444154893 bluebuild-development-tool.zip
+          echo 'd400837d33dcf3ee325c1fed1b4273872f2ecddcd26090822b6c837d05f177fe  .cache/bluebuild-development-tool.zip' | sha256sum --check --strict
+          python3 -m image.toolchain.retained_inputs 16449287582 symbiont-runtime.zip
+          echo '321ab48221dc9f68e86ad8fdcc117d224fffaab2e9dfda31746835988494ed43  .cache/symbiont-runtime.zip' | sha256sum --check --strict
+          # The observe-only stage never reads the signed compatibility package artifact.
+          if [[ "$SYMBI_RUNTIME_STAGE" == runtime ]]; then
+            python3 -m image.toolchain.retained_inputs 16462162236 symbiont-runtime-rpms.zip
+            echo '0f81c1167509b2b8f7814ea7c0ec5b15ffaade81f22d7c524d8c27d440072ffe  .cache/symbiont-runtime-rpms.zip' | sha256sum --check --strict
+          fi
+      - name: Reuse retained builder on a fresh host without compiling
+        run: bash scripts/check-assembly-inputs.sh builder
+      - name: Check actual retained runtime on the authenticated original base
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: bash scripts/check-assembly-inputs.sh "$SYMBI_RUNTIME_STAGE"
+      - name: Retain public compatibility evidence including failures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: assembly-input-evidence
+          path: .cache/assembly-input-evidence/
+          retention-days: 14
+          if-no-files-found: error

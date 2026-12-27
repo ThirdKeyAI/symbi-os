@@ -1,0 +1,49 @@
+{
+  "failure": {
+    "error_class": "UnknownFailure",
+    "stage": "initialization"
+  },
+  "guest_booted": false,
+  "guest_diagnostic": {
+    "code": null,
+    "reporter": null,
+    "state": "not-applicable"
+  },
+  "highly_experimental": true,
+  "hyprland_uid_1000": false,
+  "preview_passed": false,
+  "qcow2_retained": false,
+  "qualification": {
+    "container_qualified": false,
+    "containment_qualified": false,
+    "landlock_qualified": false,
+    "os_qualified": false,
+    "release_qualified": false,
+    "rollback_qualified": false,
+    "security_qualified": false,
+    "signature_qualified": false,
+    "update_qualified": false
+  },
+  "schema": 1,
+  "scope": "HIGHLY EXPERIMENTAL offline desktop preview; no release, signature, security, containment, update, rollback, Landlock or container qualification",
+  "sddm_active": false,
+  "source_binding": {
+    "image_artifact_bytes": 4178128877,
+    "image_artifact_id": 15325470968,
+    "image_artifact_sha256": "f38ad2fcf6f06603497c56bda2ce0e1ce36604bc89e6ee5e42106233626a40a4",
+    "image_manifest_sha256": "e5f0e083868ebc413b8287af119f4ad1d2b6cd9fd74a27866c70c677173242a1",
+    "image_run_id": 46297906894,
+    "image_source_commit": "eae620c9f451318fd18dc3dfdf060fa1d6dc5d6c",
+    "oci_archive_bytes": 4178127859,
+    "oci_archive_name": "symbiont-os-generic.oci.tar.gz",
+    "oci_archive_sha256": "7bd126f709c660189b21468bac8be582b028a1640f7eaae3832e2b774af3d312",
+    "oci_image_id": "sha256:01223d38fe1ca39f2b40d63357bb356431b19d206afd87dc8a11cb032df4c8a8",
+    "repository": "ThirdKeyAI/symbi-os",
+    "source_commit": "ebdab4f72742049f9bd703ddcef91e94c3f9402c",
+    "source_tree": "7134fc20c41104a5d4c192342c5928d921af95f5"
+  },
+  "workflow": {
+    "run_attempt": 1,
+    "run_id": 46515741038
+  }
+}

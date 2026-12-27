@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "state": "selected",
+  "selected": true,
+  "qualified": false,
+  "container_qualified": false,
+  "os_qualified": false,
+  "release_qualified": false,
+  "signature_qualified": false,
+  "repository": {
+    "id": 1472078858,
+    "full_name": "ThirdKeyAI/symbi-os"
+  },
+  "workflow": {
+    "id": 430851146,
+    "path": ".github/workflows/container-fixtures.yml"
+  },
+  "producer": {
+    "run_id": 46547608569,
+    "run_attempt": 1,
+    "event": "workflow_dispatch",
+    "head_sha": "83f34b964f487d902a9484208f78063afa0567e0",
+    "head_branch": "card/P0-integration-next",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "artifact": {
+    "id": 15438833920,
+    "name": "container-native-fixture-image",
+    "bytes": 123711528,
+    "sha256": "ea28d190b01e036531e2712ac8e9ef73892d41f48009087705547467c42d0570"
+  },
+  "fixture_source": {
+    "revision": "cd4b34282ade880c8ac3d5136d31ff80cde92794",
+    "tree": "2b2379d0de4eaaf4a57cf52c96355015bb3dc25d",
+    "drivers": {
+      "test-filesystem-grants.py": "c5dc5d798c285f99e8db72b64d55749f127aa4139645425b7bd69d48dd7e9ded",
+      "test-source-broker.py": "ae2b6490cca43924e0f14aa84e71943c4684f298103db72b62eef534a16d1d2e",
+      "test-git-source.py": "82a02079c1a13799d03295e33ea4bc6f6120af7b8c4d25a840dcf023b4e0a075"
+    }
+  },
+  "manifest": {
+    "sha256": "815f8d57c1d79c2730b368f72ef09902a7287b20605177f0541e097396e3dd4d",
+    "archive": {
+      "name": "symbi-native-fixture.oci.tar.gz",
+      "bytes": 123709385,
+      "sha256": "5b86642ac618cd762963804badcd71cbae14d214c689c75ae7cc7fab889c9011"
+    }
+  },
+  "scope": "Offline native fixture selection; unavailable producer output cannot enter container qualification"
+}

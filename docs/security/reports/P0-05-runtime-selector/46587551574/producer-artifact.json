@@ -1,0 +1,20 @@
+{
+  "id": 15458215972,
+  "node_id": "MDg6QXJ0aWZhY3QxNTQ1ODIxNTk3Mg==",
+  "name": "container-runtime-development-image",
+  "size_in_bytes": 4267999586,
+  "url": "https://api.github.com/repos/ThirdKeyAI/symbi-os/actions/artifacts/15458215972",
+  "archive_download_url": "https://api.github.com/repos/ThirdKeyAI/symbi-os/actions/artifacts/15458215972/zip",
+  "expired": false,
+  "digest": "sha256:c570e9e317407d95caedbabf007c1e01fa99f1ec08455479913dfb817bd7a690",
+  "created_at": "2026-12-01T06:02:52Z",
+  "updated_at": "2026-12-01T06:02:52Z",
+  "expires_at": "2026-12-04T06:00:48Z",
+  "workflow_run": {
+    "id": 46585942177,
+    "repository_id": 1472078858,
+    "head_repository_id": 1472078858,
+    "head_branch": "card/P0-integration-next",
+    "head_sha": "e7668dae81a00b0e5be524a3420269691521c868"
+  }
+}

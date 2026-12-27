@@ -31,6 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           mkdir -p .cache/media-playback-evidence
           python3 - <<'PY'
           import json, os
@@ -40,7 +41,7 @@ jobs:
               'scope': 'Media lock and retained-image identity check before any large download'
           }, indent=2)+'\n')
           PY
-          artifact=$(python3 - <<'PY'
+          readarray -t selected < <(python3 - <<'PY'
           import json, os
           from pathlib import Path
           from image.boot.inputs import require_desktop_image
@@ -56,10 +57,15 @@ jobs:
           selected=images['images'][variant]
           require_media_image_binding(media,manifest,selected['tested_commit'])
           print(selected['artifact']['id'])
+          print(selected['run_id'])
           PY
           )
-          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact" > .cache/atomic-image-artifact.json
-          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/$artifact/zip" > .cache/atomic-development-image.zip
+          [[ ${#selected[@]} == 2 ]]
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}" > .cache/atomic-image-run.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/runs/${selected[1]}/jobs?filter=latest&per_page=100" > .cache/atomic-image-jobs.json
+          timeout 30 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}" > .cache/atomic-image-artifact.json
+          python3 -m image.boot.producer_metadata "$SYMBI_IMAGE_VARIANT"
+          timeout 900 gh api "repos/ThirdKeyAI/symbi-os/actions/artifacts/${selected[0]}/zip" > .cache/atomic-development-image.zip
       - name: Authenticate and stream the exact retained image
         run: bash scripts/check-atomic-image.sh prepare
       - name: Run bounded offline audio and video decode checks

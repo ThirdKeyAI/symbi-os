@@ -1,0 +1,35 @@
+#!/usr/bin/python3
+"""Launch the packaged Tootles preview with an empty private configuration."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def main(arguments=None):
+    arguments = list(sys.argv[1:] if arguments is None else arguments)
+    if arguments == ["--help"]:
+        print("Tootles preview: run tootles, or tootles --snapshot FILE.svg.\n"
+              "Real-account setup is pending OS credential-storage qualification.")
+        return 0
+    if arguments == ["--version"]:
+        return subprocess.run(["/usr/libexec/symbi-tootles", "--version"], check=False).returncode
+    if arguments and not (len(arguments) == 2 and arguments[0] == "--snapshot"
+                           and not arguments[1].startswith("-")):
+        print("This image provides the Tootles preview. Use tootles --help.", file=sys.stderr)
+        return 2
+    # Never read the human's existing account file, even for an offline demo.
+    with tempfile.TemporaryDirectory(prefix="symbi-tootles-") as directory:
+        root = Path(directory)
+        environment = dict(os.environ)
+        for variable, name in (("HOME", "home"), ("XDG_CONFIG_HOME", "config"),
+                               ("XDG_CACHE_HOME", "cache"), ("XDG_DATA_HOME", "data")):
+            path = root / name; path.mkdir(mode=0o700); environment[variable] = str(path)
+        return subprocess.run(["/usr/libexec/symbi-tootles", "--demo", "--config-dir",
+                               environment["XDG_CONFIG_HOME"], *arguments],
+                              env=environment, check=False).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

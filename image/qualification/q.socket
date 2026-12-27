@@ -1,0 +1,19 @@
+[Unit]
+Description=Fixed bootc status trigger for hosted runtime qualification
+ConditionPathExists=!/etc/initrd-release
+Requires=p.service u.service
+After=local-fs.target p.service u.service
+Before=l.service
+
+[Socket]
+ListenFIFO=/run/symbi-qualification/status.request
+SocketUser=symbi-qual
+SocketGroup=symbi-qual
+SocketMode=0200
+DirectoryMode=0755
+Accept=no
+Service=q.service
+FlushPending=yes
+TriggerLimitIntervalSec=115min
+TriggerLimitBurst=2
+RemoveOnStop=yes

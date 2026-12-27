@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "profile": "headless",
+  "status": "signature-verified-awaiting-hosted-compatibility",
+  "variants": {
+    "generic": {
+      "discovery_reference": "ghcr.io/secureblue/securecore-main-hardened:latest",
+      "image": "ghcr.io/secureblue/securecore-main-hardened@sha256:38214cd70e29fcf865fb39adf97501ac1c7c29617843333152252815091f76b7",
+      "public_key": "image/keys/secureblue-2026.pub",
+      "public_key_sha256": "9cbd48de48d467f86e0f31f9454c6e0bb663f3d033ecd92143f62577eb1cb5eb",
+      "discovered_at": "2026-11-28T15:09:59Z",
+      "discovery_source": "https://github.com/secureblue/secureblue/pkgs/container/securecore-main-hardened",
+      "discovery_tags": [
+        "20261128-45",
+        "20261128",
+        "353366b-45",
+        "45",
+        "latest"
+      ]
+    }
+  },
+  "signature_verified": true,
+  "compatibility_verified": false,
+  "os_qualified": false
+}

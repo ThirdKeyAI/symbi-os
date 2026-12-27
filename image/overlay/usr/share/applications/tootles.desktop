@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tootles (offline preview)
+Comment=Explore the social client with demo content
+Exec=/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py social
+TryExec=/usr/libexec/symbi-tootles
+Terminal=false
+Icon=internet-chat
+Categories=Network;

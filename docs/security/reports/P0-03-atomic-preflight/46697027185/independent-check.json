@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "passed": true,
+  "workflow_run": 46697027185,
+  "workflow": "Atomic image preflight",
+  "source_commit": "88f05e602eb08c732edfac955d5fd1d7d462ba8d",
+  "variant": "generic",
+  "image_source_commit": "60b82ca1215c0ffbdad94694e725b51990ff1131",
+  "manifest_digest": "sha256:3a0dbae7b0e9472477cc9cc8de75b3ae920ee10bfd0fb2f2798c3cce9c40e39f",
+  "desktop_images_lock_sha256": "89be3bdbc716296d9254c774ec56e21bf34a2eb8979ae0d016bfa88eadb2d699",
+  "retained_reports": {
+    "inspect.json": "53f593c691e8d7a88144f76a6f4419370dd89918e584875ae1af3e14c6d289c5",
+    "prepare.json": "e5b885d2cee95c69ec0f68b934234acfd7a3a012531454b2d83430fbdbc26f8b"
+  },
+  "evidence_artifact": {
+    "id": 15513784865,
+    "name": "atomic-image-preflight-generic",
+    "bytes": 64899,
+    "sha256": "fa028d9f107cb3ad9c93cae30b492cf4082af3aca64a440623c44a4603a94d88",
+    "expires_at": "2026-12-15T17:07:28Z"
+  },
+  "development_image_artifact": {
+    "id": 15513077566,
+    "name": "desktop-development-image-generic",
+    "bytes": 4187221464,
+    "sha256": "2daeca3e5cfccad4392bbad2c7733a58acef46ac98491c113039959a1f979faf"
+  },
+  "checks": [
+    "GitHub reports success for the exact workflow head and all workflow steps",
+    "The original evidence ZIP size and SHA-256 match authenticated artifact metadata",
+    "Both retained reports match their lock hashes and reject duplicate JSON keys",
+    "The exact complete desktop-image lock, generic artifact, image source and manifest match",
+    "Installed inputs, boot inputs and cleanup passed without swap, OOM or OOM kill"
+  ],
+  "resource_observation": {
+    "prepare_memory_peak_bytes": 27389952,
+    "inspect_memory_peak_bytes": 4294971392,
+    "inspect_memory_max_events": 32604,
+    "swap_max_bytes": 0,
+    "oom": 0,
+    "oom_kill": 0,
+    "oom_group_kill": 0
+  },
+  "os_qualified": false,
+  "release_qualified": false,
+  "scope": "Exact generic development-image preflight; no installation, boot, update, NVIDIA, desktop or release qualification"
+}

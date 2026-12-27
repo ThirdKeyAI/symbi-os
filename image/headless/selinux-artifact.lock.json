@@ -1,0 +1,30 @@
+{
+  "claims": {
+    "artifacts_produced": false,
+    "compatibility_verified": false,
+    "consumable": false,
+    "installed": false,
+    "os_qualified": false,
+    "release_qualified": false,
+    "selected": false
+  },
+  "inputs": {
+    "execution_contract": {
+      "path": "image/headless/selinux-artifact-build.json",
+      "sha256": "2e3bd928ac66f248d79ed93d97205d3d5e9a147135ff06af55ed7158321d7906"
+    },
+    "requirements": {
+      "path": "image/headless/selinux-build-requirements.json",
+      "sha256": "e6bc4af38d9704e912b0f4ec2d1faba938084aa83b7b3025a6440cba7f0608e0"
+    },
+    "rpm_lock": {
+      "path": "image/headless/selinux-build-rpms.lock.json",
+      "sha256": "31744131031f5feb0261b8fe1c9c3618cef0c4cf48fa5129b2fc72ebd1828d02"
+    }
+  },
+  "profile": "headless-selinux-artifact-selection",
+  "schema": 1,
+  "scope": "Dormant headless SELinux artifact-selection contract awaiting fresh hosted build evidence and separate review; no artifact access, image assembly, compatibility, OS or release qualification",
+  "selection": null,
+  "state": "pending-selection"
+}

@@ -1,0 +1,2 @@
+kargs = ["rhgb", "quiet", "plymouth.ignore-serial-consoles", "rd.driver.pre=virtio_gpu"]
+match-architectures = ["x86_64"]

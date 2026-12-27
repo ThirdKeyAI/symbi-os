@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "run_id": 52012775611,
+  "source_commit": "76fcae367b01658310a04a036d5c6f10f6e44356",
+  "passed": true,
+  "os_qualified": false,
+  "security_qualified": false,
+  "release_qualified": false,
+  "installed_in_image": false,
+  "source_inputs_sha256": "cc91fc05ece93c561f446111ddfac5be307f1de4ad0258ecb00616297657ee21",
+  "manifest_sha256": "6dcd20ba1914dd887a8189e6a6c9073f4d589ed0381bfa9fc1cd864a36510758",
+  "artifacts": [
+    {
+      "id": 17939100475,
+      "name": "default-app-source-build-evidence",
+      "size_in_bytes": 41779,
+      "digest": "sha256:477c56a85e88115b39264ef588f982ae4942e03d85f02207ef2c1a6fa3fa5b07"
+    },
+    {
+      "id": 17938816308,
+      "name": "default-app-source-build-candidates",
+      "size_in_bytes": 41790054,
+      "digest": "sha256:09fa46d39958009e138b479b85b55043d4b3968d8b18fab01e391de56dbf6251"
+    }
+  ],
+  "resources": {
+    "fetch": {
+      "memory.max": "2147483648",
+      "memory.swap.max": "0",
+      "cpu.max": "200000 100000",
+      "pids.max": "256",
+      "memory.peak": "1877434368",
+      "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+      "cpu.stat": "usage_usec 5277805\nuser_usec 3491242\nsystem_usec 1786563\nnice_usec 3451995\ncore_sched.force_idle_usec 0\nnr_periods 103\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0"
+    },
+    "build": {
+      "memory.max": "6442450944",
+      "memory.swap.max": "0",
+      "cpu.max": "200000 100000",
+      "pids.max": "256",
+      "memory.peak": "5270835200",
+      "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+      "cpu.stat": "usage_usec 2101983980\nuser_usec 2012834829\nsystem_usec 89149151\nnice_usec 2012016854\ncore_sched.force_idle_usec 0\nnr_periods 21049\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0"
+    }
+  },
+  "applications": {
+    "yazi": {
+      "source_revision": "8dd895c695a5950330c2623eb43debf323b60654",
+      "cargo_lock_sha256": "d0b740be4916d9ec6a1d54532e31370dfd5342cf8ed41478c7bf1532ba2162e2",
+      "version_output": "Yazi\n    Version: 26.9.1 (VERGEN_IDEMPOTENT_OUTPUT 2026-12-26)\n    Debug  : false\n    Triple : x86_64-unknown-linux-gnu (linux-x86_64)\n    Rustc  : 1.100.0 (0ef1bc38 2026-11-09)",
+      "tests_passed": 0,
+      "test_selection": "Only the selected application package; dependent workspace crates are not covered",
+      "binary": {
+        "bytes": 27374912,
+        "sha256": "c3f4cbe37bf4434933eca28d38b30597b9a2eb2edee81820a86c03aa1cf0f22a",
+        "mode": 493
+      }
+    },
+    "glum": {
+      "source_revision": "9cc45ced6ee0fc0bb5c6d90db65b453e6c2e650b",
+      "cargo_lock_sha256": "205fe28ce3c1c12434eb5180f48a61a7c725563c0fe49927a413f72e8d7c3a01",
+      "version_output": "glum 0.4.1",
+      "tests_passed": 103,
+      "test_selection": "Only the selected application package; dependent workspace crates are not covered",
+      "binary": {
+        "bytes": 4740368,
+        "sha256": "a31ca2319f0189b94c8eff1de033ab5f5e94bd837ac5c3c5e6899ac34d0090f5",
+        "mode": 493
+      }
+    },
+    "tootles": {
+      "source_revision": "40d7a63c5ec0e08cb3eb8241b50a2af6cf76c98a",
+      "cargo_lock_sha256": "32b6b97c8b3723684521b1905154176a65f7df0d5e142e1e305c14ba6cc021d7",
+      "version_output": "tootles 0.2.0",
+      "tests_passed": 184,
+      "test_selection": "Only the selected application package; dependent workspace crates are not covered",
+      "binary": {
+        "bytes": 9630120,
+        "sha256": "9141553363d779e78927bdedb835ba145bf8b5d065eee531032b2f2da3ffe312",
+        "mode": 493
+      }
+    }
+  }
+}

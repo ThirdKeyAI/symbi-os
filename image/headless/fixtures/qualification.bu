@@ -1,0 +1,62 @@
+{
+  "variant": "fcos",
+  "version": "1.6.0",
+  "passwd": {
+    "users": [
+      {
+        "name": "symbi-admin",
+        "groups": [
+          "wheel"
+        ],
+        "ssh_authorized_keys": [
+          "@SYMBI_QUALIFICATION_SSH_PUBLIC_KEY@"
+        ]
+      }
+    ]
+  },
+  "storage": {
+    "files": [
+      {
+        "path": "/etc/ssh/sshd_config.d/50-symbi-qualification-listen.conf",
+        "overwrite": true,
+        "mode": 420,
+        "contents": {
+          "inline": "AddressFamily inet\nListenAddress 10.0.2.15\n"
+        }
+      },
+      {
+        "path": "/etc/symbi/headless-provision-request",
+        "overwrite": true,
+        "mode": 384,
+        "contents": {
+          "inline": "qualification-only\n"
+        }
+      },
+      {
+        "path": "/etc/symbi/qualification-fixture",
+        "overwrite": true,
+        "mode": 384,
+        "contents": {
+          "inline": "P0-07 qualification fixture; never production\n"
+        }
+      }
+    ]
+  },
+  "systemd": {
+    "units": [
+      {
+        "name": "symbi-headless-provision.service",
+        "enabled": true
+      },
+      {
+        "name": "sshd.service",
+        "enabled": true
+      },
+      {
+        "name": "sshd.socket",
+        "enabled": false,
+        "mask": true
+      }
+    ]
+  }
+}

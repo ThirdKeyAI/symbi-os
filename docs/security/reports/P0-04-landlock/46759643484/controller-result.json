@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "card": "P0-04",
+  "passed": false,
+  "qualified": false,
+  "variant": "generic",
+  "source_commit": "900843b4ff89c87afe1ca69d2874f119f7a5e2fb",
+  "image_source_commit": "81d099c4183228ebfcb39427d8a86cc9c629c41d",
+  "scope": "Offline Landlock qualification on the exact installed development image",
+  "source_revision": "deddb9e997244d2289c217ad76b8fde0e9b0339b",
+  "source_disk": {
+    "bytes": 2147483648,
+    "sha256": "a8b87bc7afb36438f3be5356949b764a580d04f983ea7ddee2eedb76a0456a6d",
+    "filesystem": "ext4",
+    "label": "SYMBIQUAL",
+    "uuid": "d767c492-b408-4985-9245-d5f2fa407993",
+    "source_manifest": {
+      "schema": 1,
+      "source_revision": "deddb9e997244d2289c217ad76b8fde0e9b0339b",
+      "source_tree": "d22a931559cbfccdeb78b27eeb9e5008afb4d53b",
+      "cargo_lock_sha256": "d189b27d99bfc7fafeb8b6a37c0cfe36c1beb3472a6d5ae6f41dca8883fbb59d",
+      "submodules": [],
+      "inventory": {
+        "entries": 1243,
+        "bytes": 27477310
+      },
+      "scope": "Exact clean runtime source staged read-only for offline qualification"
+    },
+    "source_manifest_sha256": "9e8754da041704201055ace492fa3dabb99d3430d9687e6626c5a76c68d2879e"
+  },
+  "binary_sha256": "1e90af1fe424ec37ad716bbc1e069c0bc7a78f59c49871b7e79506bda69f49c7",
+  "image_ref": "ghcr.io/thirdkeyai/symbiont-os@sha256:4e3908707f74959f4d06e6057c4593ee08d47448b08f9d2d9949d4568ae444e6",
+  "inputs": {
+    "boot.py": "09617afdeab3ec9500dc390bd272fe8d8e2c30bde632fe431648c40031c1eb4e",
+    "guest.py": "bf4740acf6b337b2c93b0f2518317bc13dcf00458b742c5bf47c157f5ea21af8",
+    "report_relay.py": "7cd5467e12c84b8665895bf4e8efede27fd1812cca723b4265c45d32a69235df",
+    "prepare.py": "7ca0fa25d0f52d0c8b66fd68658edda31fc8cdb7abb7410e38942fb9ad0d7757",
+    "landlock.py": "9315a5a9d03a7cbe32c29ef902b8aa9d325a307eb34af13ea0c5c2f9516ee516",
+    "vertical_slice.py": "c5797ef48ad7e85bc1f1c51daff19c1bfc7c6e6e5b77509bb035e250becf591d",
+    "source_mount.py": "d3c0d7fea6788235bf05f8c0ea23513994b13ae9799ecd2bd079430c0a471ad1",
+    "symbi_mountinfo.py": "bf8a8d013bb99d379952954a527987845963138526cdfe4a5e4f4173c3b8a5f3",
+    "fstab.extra": "3f563a011ebc6563a7e94661b1f755385f43058e6e7fc5d2f019d61d8345ba27",
+    "d.service": "098068694c82261483a434f83709dc20978bc98378f0db934194fc577d07e8bd",
+    "o.service": "a792e0ed0bb8c6aa32b05cb5917eb03a17beb7500ed5e4700acd4707b5d5b835",
+    "m.service": "1afcd67c5473f72b4cde57433679c10778ec72140fff38dade2d8e2295d9a43c",
+    "p.service": "a74e3f68eadb4255f01442d1d8079601a2a8d9ef400a9950681c3aca707cb721",
+    "activate_user.py": "6b582231679537a64474331f5987c2b5c6043df8c8497515e4b13e6bd966814c",
+    "u.service": "19a181f61b16fb0de3b58b9e33078752c001f0082b4ab84f3fa9b6db21e2483e",
+    "q.socket": "2a400a0c83eb062a7ae24ed3b049dff4b6360f45c4c2ddcca2ae1e8f165c1d58",
+    "q.service": "a8b843828dcc2e7f87055a7d439c0d0d820ef24eb9d85ef4c597df7c20512934",
+    "l.service": "2d8e226194b34b3b613b434695adaedf57c9b0c4c1ac32a685b57f192dc98fb4",
+    "r.service": "17cce9127d24bfde34b3038d301727388996e30a73956679f6f832954d455afb",
+    "sysusers.conf": "a7ea3570ef69e5b470637b93d7588fe5d0cd02ee406ba7272560761cb0d7d7e1",
+    "expected.json": "d59cf724937d79856d6e2ac4da2c2c8c42c35fc8ac02c199852e34b1a1e61d19"
+  },
+  "runtime_driver_hashes": {
+    "test-containment-evidence-integrity.py": "d5cf8f62866c12b43561d446074b5862fd25dd3be40095b9f65e28f157a5f460",
+    "test-containment-evidence.py": "d8966ea51f0ad9a8392f5ec68cc60b916d09d755b77593b92af299ff5913880e",
+    "test-containment-lifecycle-integrity.py": "d256737c622776f47e1d476b35cb3a4426597b8a20c71749a95e36ccb2979807",
+    "test-containment-lifecycle.py": "51dba8e3d0618938cbf999641ffa4594e535a596d02be33deda7b392c71905f6",
+    "test-external-effect-integrity.py": "9c14036c435111c3055d2c096f715eeb13b5669fae7cadd480f432f6960ac079",
+    "test-external-effect-recovery.py": "99a65342d36296d3752471bd8e8f4772c0a5593a3f1c6d33a2ac78a547591fac",
+    "test-filesystem-grants.py": "c5dc5d798c285f99e8db72b64d55749f127aa4139645425b7bd69d48dd7e9ded",
+    "test-git-source.py": "bfc1364f9a332a6ed1a2112525d40149291aaacb991d583f98944389e6cab400",
+    "test-intake-actions.py": "195acc291301384fb78e89319139b84d6e4c0b7a4234bc9f2d5a25dc3457613f",
+    "test-landlock-managed.py": "df8bcabc1b7beb184f529e11fae29211f226b9a228c79675914dc80c73840223",
+    "test-landlock-onboarding.py": "f21e235df8578674fd9a02b761b4048886d361bba496069c351af4d67b840fc6",
+    "test-landlock-platform.py": "d7e4d67b4f6ee8450ca9d7f40a2b9ff24cf338a28fbbd132cc8b3321543b32b0",
+    "test-landlock-release.py": "cdf1156d20f0f6c1b540e3789ec9f3411fa05487b827a11d3662fd48eac19aba",
+    "test-source-broker.py": "76f496ae9423d20e1c1ab47d08779acbd656a99cf6f071883fb478cb604067f8",
+    "verify-containment-evidence.py": "87b730797af20c6d0f8e3f6d8fd37b9212793aa22931943ea24a9f35e598120d",
+    "verify-containment-lifecycle.py": "19821e13acf33126e626c855e2da3e7f9c7b1b8f72ffcb41e820f4c048aeb7d0",
+    "verify-external-effect-recovery.py": "6146cc747b693b9cc3df6b9d7227e183aa1f34ab1e2b6d7ff4a6f1638df43ab9"
+  },
+  "container_exit_code": 1,
+  "failure": "ValueError: hosted Landlock controller did not exit successfully",
+  "retention_deferred_until_outer_container_absence": false,
+  "retained_bytes": 17353,
+  "retained_public_files": {
+    "prepare-overlay.log": {
+      "bytes": 202,
+      "sha256": "a0bf0e90d45a9c2f792617934f2529a9acdeca91066fd160d87c73146e0028ff"
+    },
+    "progress.jsonl": {
+      "bytes": 8364,
+      "sha256": "0147edf36869a8e41ffe056b851bfaa554f25960f1682f135a7fca4ed1a8b95a"
+    },
+    "qemu.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "report.json": {
+      "bytes": 1049,
+      "sha256": "c30c17be97ea7fc7f6b2abd7da90b431376b5084a4db015d1797b4a8a6d1032e"
+    },
+    "result.json": {
+      "bytes": 6603,
+      "sha256": "2bc02f52c48c1b557c0b4992f86ae3a085ec36965f21c0957212e3975fb89af2"
+    },
+    "serial.log": {
+      "bytes": 1135,
+      "sha256": "57c6b3b0ff280adc7ea8f85881e9ec101e8fafdb583c767e3aca4b28a4c87069"
+    }
+  },
+  "outer_cleanup_residue": {},
+  "outer_container_absence_proven": true
+}

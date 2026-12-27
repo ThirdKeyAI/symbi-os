@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "scope": "Signed additive runtime-library candidates; actual installation and base compatibility must pass before image integration",
+  "run_id": 48643231571,
+  "head_sha": "6ef08d3f984582acef1fa6681394bd57fcd8c16e",
+  "tested_commit": "6ef08d3f984582acef1fa6681394bd57fcd8c16e",
+  "event": "workflow_dispatch",
+  "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+  "artifact": {
+    "id": 16454174044,
+    "bytes": 362098,
+    "sha256": "806797f8ca5f4dfb26388f9625709ee04dbe9cab0b6a7af8a0f514d3438f2173"
+  },
+  "manifest_sha256": "9258ce4c71f6170a99ddbc04e083a1f39054fba9c36d63861263868322e7d13a",
+  "packages": [
+    {
+      "filename": "libeis-1.6.0-3.fc45.x86_64.rpm",
+      "bytes": 59677,
+      "sha256": "44ccf3c6f99af7f0aa9522fe2080164754644a74615612ea67e3b82ca8ac9e97",
+      "nevra": "libeis-1.6.0-3.fc45.x86_64",
+      "vendor": "Fedora Project",
+      "license": "MIT",
+      "signature_verified": true,
+      "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+    },
+    {
+      "filename": "muParser-2.3.5-6.fc45.x86_64.rpm",
+      "bytes": 185483,
+      "sha256": "b86f69f9300cc8ba09662f4d196eb2a1b431c7548d21bc33c53636dfb2a5fcd2",
+      "nevra": "muParser-2.3.5-6.fc45.x86_64",
+      "vendor": "Fedora Project",
+      "license": "BSD-2-Clause",
+      "signature_verified": true,
+      "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+    },
+    {
+      "filename": "tomlplusplus-3.4.0-8.fc45.x86_64.rpm",
+      "bytes": 108860,
+      "sha256": "f3ae3af984a168fc5eb2b0c6a12b6aab057bfc9bd40f5d280a99a50324d89d17",
+      "nevra": "tomlplusplus-3.4.0-8.fc45.x86_64",
+      "vendor": "Fedora Project",
+      "license": "MIT",
+      "signature_verified": true,
+      "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+    }
+  ],
+  "key": {
+    "path": "image/hyprland/keys/fedora-45-primary.asc",
+    "sha256": "846912c73a910dab32da8ef0c0d68cb89d11ff514f598d2d1dd96d04d58b2425",
+    "fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E",
+    "identity": "Fedora (45) <fedora-45-primary@fedoraproject.org>"
+  },
+  "qualified": false,
+  "product_installation": false,
+  "requirements": {
+    "schema": 1,
+    "scope": "Candidate runtime dependencies missing from the authenticated original base; resolve and review before an additive offline packaging transaction",
+    "source_inputs": "image/hyprland/development-prefix.lock.json",
+    "hyprland_sha256": "88473d527421d47145d1a031eb685cc307047c893a3f9398bc892f9337e35651",
+    "packages": [
+      "libeis.so.1()(64bit)",
+      "libmuparser.so.2()(64bit)",
+      "libtomlplusplus.so.3()(64bit)"
+    ],
+    "notes": [
+      "All three SONAMEs were missing in the actual original-base ldd run48630089309",
+      "This runtime profile must not install the full compiler RPM set or downgrade the base Mesa stack",
+      "The compiled prefix is retained for exact reuse; discovery does not install or qualify it"
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-name: Protected image release evidence gate
+name: Protected immutable image release
 
 on:
   workflow_dispatch:
@@ -9,52 +9,76 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
   actions: read
+  packages: write
 
 concurrency:
-  group: protected-release-evidence-${{ github.ref }}
+  # The same legacy Cosign attachment can be addressed through multiple tags.
+  # Serialize every protected signing workflow across the repository.
+  group: symbi-os-protected-signing
   cancel-in-progress: false
 
 jobs:
-  verify-release-evidence:
+  publish-release-images:
     # The protected environment also limits deployments to v* tags.  Keep this
     # explicit check so a branch dispatch never becomes a release attempt.
     if: startsWith(github.ref, 'refs/tags/v')
     environment:
       name: symbi-os-release
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 120
     env:
       EVIDENCE_RUN_ID: ${{ inputs.evidence_run_id }}
+      PREPUBLICATION_ASSET: symbi-os-prepublication-evidence-${{ github.run_id }}-${{ github.run_attempt }}.tar.gz
+      RELEASE_EVIDENCE_ASSET: symbi-os-release-evidence-${{ github.run_id }}-${{ github.run_attempt }}.tar.gz
+      PUBLICATION_RECEIPT_ASSET: publication-${{ github.run_id }}-${{ github.run_attempt }}.json
+      PUBLICATION_BUNDLE_ASSET: publication-${{ github.run_id }}-${{ github.run_attempt }}.bundle.json
     steps:
       - name: Check out the exact tagged source without persisted credentials
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Bind the artifact to the reviewed candidate producer
-        # The complete bundle must come from release-candidate.yml at this exact
-        # tag and commit; this consumer never accepts an artifact it produced.
+      - name: Require exact tagged commit on protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_REF_PROTECTED" = true
+          case "$GITHUB_REF:$GITHUB_REF_NAME" in
+            refs/tags/v*:v*) ;;
+            *) echo 'An exact v* tag is required.' >&2; exit 1 ;;
+          esac
+          mkdir -p .cache/github-source
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" \
+            > .cache/github-source/main.json
+          python3 image/release/github_state.py protected-main \
+            --branch .cache/github-source/main.json \
+            --output .cache/github-source/main.sha
+          main_sha="$(cat .cache/github-source/main.sha)"
+          gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$main_sha" \
+            > .cache/github-source/compare.json
+          python3 image/release/github_state.py protected-source \
+            --branch .cache/github-source/main.json \
+            --compare .cache/github-source/compare.json \
+            --source-commit "$GITHUB_SHA"
+      - name: Fetch and hash-check the exact candidate artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           case "$EVIDENCE_RUN_ID" in
             ''|*[!0-9]*) echo 'A numeric candidate evidence run ID is required.' >&2; exit 1 ;;
           esac
-          mkdir -p .cache/release-origin
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$EVIDENCE_RUN_ID" \
-            > .cache/release-origin/run.json
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$EVIDENCE_RUN_ID/artifacts?per_page=100" \
-            > .cache/release-origin/artifacts.json
-      - name: Download the exact same-repository evidence artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: symbi-os-release-evidence
-          path: .cache/release-evidence
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: ${{ inputs.evidence_run_id }}
-      - name: Reconcile both image subjects and every release gate offline
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 image/release/candidate_artifact.py \
+            --origin .cache/release-origin \
+            --output .cache/release-evidence \
+            --run-id "$EVIDENCE_RUN_ID" \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME"
+      - name: Reconcile both unsigned subjects and every native release gate
         env:
           EXPECTED_BUILDER_REF: https://github.com/${{ github.repository }}/.github/workflows/release-candidate.yml@${{ github.ref }}
           EXPECTED_GATE_REF: https://github.com/${{ github.repository }}/.github/workflows/release-images.yml@${{ github.ref }}
@@ -62,6 +86,7 @@ jobs:
           python3 image/release/contract.py \
             --manifest .cache/release-evidence/manifest.json \
             --evidence-root .cache/release-evidence \
+            --candidate-only \
             --expected-purpose release \
             --expected-source-commit "$GITHUB_SHA" \
             --expected-tag "$GITHUB_REF_NAME" \
@@ -75,3 +100,203 @@ jobs:
             --artifact-source-ref "$GITHUB_REF" \
             --producer-workflow .github/workflows/release-candidate.yml \
             --output .cache/release-verification.json
+      - name: Re-fetch every native qualification from its authenticated origin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 image/release/fetch_inputs.py \
+            --qualifications-only \
+            --destination .cache/release-inputs \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --candidate-manifest .cache/release-evidence/manifest.json
+      - name: Require isolated private qualification packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .cache/github-packages
+          gh api /orgs/ThirdKeyAI/packages/container/symbiont-os-qualification \
+            > .cache/github-packages/generic.json
+          gh api /orgs/ThirdKeyAI/packages/container/symbiont-os-nvidia-qualification \
+            > .cache/github-packages/nvidia.json
+          python3 image/release/github_state.py packages \
+            --generic .cache/github-packages/generic.json \
+            --nvidia .cache/github-packages/nvidia.json
+      - name: Require public production packages before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api /orgs/ThirdKeyAI/packages/container/symbiont-os \
+            > .cache/github-packages/production-generic.json
+          gh api /orgs/ThirdKeyAI/packages/container/symbiont-os-nvidia \
+            > .cache/github-packages/production-nvidia.json
+          python3 image/release/github_state.py production-packages \
+            --generic .cache/github-packages/production-generic.json \
+            --nvidia .cache/github-packages/production-nvidia.json
+      - name: Reserve or reconcile the exact draft release before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          gh api --include \
+            "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+            > .cache/release-api-response.txt 2> .cache/release-api-error.txt
+          lookup_status=$?
+          set -e
+          python3 image/release/github_state.py release \
+            --response .cache/release-api-response.txt \
+            --command-status "$lookup_status" \
+            --release-tag "$GITHUB_REF_NAME" \
+            --output .cache/release-action.txt
+          if grep --quiet --line-regexp create .cache/release-action.txt; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+              --title "Symbi OS $GITHUB_REF_NAME" \
+              --notes 'Highly experimental Phase 0 foundation image. See the signed attempt-qualified publication receipt for exact immutable subjects.'
+            gh api --include \
+              "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+              > .cache/release-api-response.txt
+            python3 image/release/github_state.py release \
+              --response .cache/release-api-response.txt \
+              --command-status 0 \
+              --release-tag "$GITHUB_REF_NAME" \
+              --output .cache/release-action.txt
+            grep --quiet --line-regexp resume .cache/release-action.txt
+          fi
+      - name: Authenticate pinned Cosign
+        id: cosign
+        run: |
+          mkdir -p .cache/publisher-tool-evidence
+          python3 image/toolchain/bootstrap_cosign.py \
+            --evidence .cache/publisher-tool-evidence \
+            --scope 'Protected image signing, attestation and verification' \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Install the pinned SLSA verifier
+        uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
+      - name: Authenticate pinned Crane from its SLSA provenance
+        id: crane
+        run: |
+          python3 image/toolchain/bootstrap_crane.py \
+            --evidence .cache/publisher-tool-evidence \
+            --verifier "$(command -v slsa-verifier)" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Prepare and sign complete prepublication evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          COSIGN_BIN: ${{ steps.cosign.outputs.cosign }}
+          CRANE_BIN: ${{ steps.crane.outputs.crane }}
+        run: |
+          python3 image/release/publish.py \
+            --candidate-root .cache/release-evidence \
+            --inputs-root .cache/release-inputs \
+            --output .cache/release-complete \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --candidate-run-id "$EVIDENCE_RUN_ID" \
+            --cosign "$COSIGN_BIN" \
+            --crane "$CRANE_BIN" \
+            --tool-evidence .cache/publisher-tool-evidence
+      - name: Create durable signed prepublication assets
+        run: |
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 \
+            --numeric-owner -C .cache/release-complete \
+            -cf .cache/prepublication-evidence.tar .
+          gzip -n .cache/prepublication-evidence.tar
+          mv .cache/prepublication-evidence.tar.gz ".cache/$PREPUBLICATION_ASSET"
+          cd .cache
+          sha256sum "$PREPUBLICATION_ASSET" \
+            > "$PREPUBLICATION_ASSET.sha256"
+          cd ..
+      - name: Persist and independently re-check prepublication evidence
+        id: prepublication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            ".cache/$PREPUBLICATION_ASSET" \
+            ".cache/$PREPUBLICATION_ASSET.sha256"
+          mkdir -p .cache/prepublication-download
+          gh release download "$GITHUB_REF_NAME" \
+            --pattern "$PREPUBLICATION_ASSET" \
+            --pattern "$PREPUBLICATION_ASSET.sha256" \
+            --dir .cache/prepublication-download
+          cmp ".cache/$PREPUBLICATION_ASSET" \
+            ".cache/prepublication-download/$PREPUBLICATION_ASSET"
+          cmp ".cache/$PREPUBLICATION_ASSET.sha256" \
+            ".cache/prepublication-download/$PREPUBLICATION_ASSET.sha256"
+          cd .cache/prepublication-download
+          sha256sum --check "$PREPUBLICATION_ASSET.sha256"
+          read -r archive_sha archive_name \
+            < "$PREPUBLICATION_ASSET.sha256"
+          test "$archive_name" = "$PREPUBLICATION_ASSET"
+          case "$archive_sha" in
+            *[!a-f0-9]*|'') echo 'Malformed prepublication SHA-256.' >&2; exit 1 ;;
+          esac
+          test "${#archive_sha}" -eq 64
+          echo "sha256=$archive_sha" >> "$GITHUB_OUTPUT"
+      - name: Verify durable evidence, promote both digests and sign the receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          COSIGN_BIN: ${{ steps.cosign.outputs.cosign }}
+          CRANE_BIN: ${{ steps.crane.outputs.crane }}
+          PREPUBLICATION_SHA256: ${{ steps.prepublication.outputs.sha256 }}
+        run: |
+          python3 image/release/promote.py \
+            --prepublication-archive \
+              ".cache/prepublication-download/$PREPUBLICATION_ASSET" \
+            --output .cache/release-promoted \
+            --source-commit "$GITHUB_SHA" --release-tag "$GITHUB_REF_NAME" \
+            --candidate-run-id "$EVIDENCE_RUN_ID" \
+            --prepublication-asset "$PREPUBLICATION_ASSET" \
+            --prepublication-sha256 "$PREPUBLICATION_SHA256" \
+            --cosign "$COSIGN_BIN" --crane "$CRANE_BIN"
+      - name: Persist the signed observed publication receipt immediately
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp .cache/release-promoted/publication.json \
+            ".cache/$PUBLICATION_RECEIPT_ASSET"
+          cp .cache/release-promoted/publication.bundle.json \
+            ".cache/$PUBLICATION_BUNDLE_ASSET"
+          gh release upload "$GITHUB_REF_NAME" \
+            ".cache/$PUBLICATION_RECEIPT_ASSET" \
+            ".cache/$PUBLICATION_BUNDLE_ASSET"
+      - name: Create complete durable release evidence assets
+        run: |
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 \
+            --numeric-owner -C .cache/release-promoted \
+            -cf .cache/release-evidence.tar .
+          gzip -n .cache/release-evidence.tar
+          mv .cache/release-evidence.tar.gz ".cache/$RELEASE_EVIDENCE_ASSET"
+          cd .cache
+          sha256sum "$RELEASE_EVIDENCE_ASSET" \
+            > "$RELEASE_EVIDENCE_ASSET.sha256"
+          cd ..
+      - name: Retain the complete bundle as a workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: symbi-os-release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .cache/${{ env.RELEASE_EVIDENCE_ASSET }}
+            .cache/${{ env.RELEASE_EVIDENCE_ASSET }}.sha256
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload and independently re-check complete draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            ".cache/$RELEASE_EVIDENCE_ASSET" \
+            ".cache/$RELEASE_EVIDENCE_ASSET.sha256"
+          mkdir -p .cache/release-download
+          gh release download "$GITHUB_REF_NAME" \
+            --pattern "$RELEASE_EVIDENCE_ASSET" \
+            --pattern "$RELEASE_EVIDENCE_ASSET.sha256" \
+            --dir .cache/release-download
+          cmp ".cache/$RELEASE_EVIDENCE_ASSET" \
+            ".cache/release-download/$RELEASE_EVIDENCE_ASSET"
+          cmp ".cache/$RELEASE_EVIDENCE_ASSET.sha256" \
+            ".cache/release-download/$RELEASE_EVIDENCE_ASSET.sha256"
+          cd .cache/release-download
+          sha256sum --check "$RELEASE_EVIDENCE_ASSET.sha256"

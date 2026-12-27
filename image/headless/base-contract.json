@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "profile": "headless",
+  "platform": {
+    "os": "linux",
+    "architecture": "amd64"
+  },
+  "os_release": {
+    "ID": "secureblue",
+    "ID_LIKE_contains": [
+      "fedora"
+    ],
+    "VERSION_ID": "45",
+    "VARIANT_ID": "securecore-main-hardened",
+    "IMAGE_ID": "securecore-main-hardened"
+  },
+  "required_tools": [
+    "/usr/bin/bootc",
+    "/usr/bin/python3",
+    "/usr/bin/rpm",
+    "/usr/sbin/sshd",
+    "/usr/bin/ssh-keygen",
+    "/usr/sbin/semodule",
+    "/usr/bin/sesearch",
+    "/usr/sbin/matchpathcon"
+  ],
+  "build_only_tools": [
+    "/usr/bin/gcc",
+    "/usr/bin/make"
+  ],
+  "build_only_paths": [
+    "/usr/share/selinux/devel/Makefile"
+  ],
+  "bootc": {
+    "install_options": [
+      "--source-imgref",
+      "--target-imgref",
+      "--enforce-container-sigpolicy",
+      "--generic-image",
+      "--via-loopback",
+      "--filesystem"
+    ],
+    "default_target": "multi-user.target",
+    "target_path": "/usr/lib/systemd/system/multi-user.target"
+  },
+  "selinux": {
+    "config_path": "/etc/selinux/config",
+    "config": {
+      "SELINUX": "enforcing",
+      "SELINUXTYPE": "targeted"
+    },
+    "policy_glob": "/etc/selinux/targeted/policy/policy.*",
+    "bootc_exec_type": "install_exec_t"
+  },
+  "forbidden_desktop": {
+    "executable_names": [
+      "Hyprland",
+      "hyprctl",
+      "waybar",
+      "walker",
+      "elephant",
+      "foot"
+    ],
+    "search_directories": [
+      "/usr/bin",
+      "/usr/sbin"
+    ],
+    "session_directories": [
+      "/usr/share/wayland-sessions",
+      "/usr/share/xsessions"
+    ]
+  },
+  "ssh_host_private_key_glob": "/etc/ssh/ssh_host_*"
+}

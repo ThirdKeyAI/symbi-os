@@ -59,14 +59,14 @@ Most of the trusted core already exists in [Symbiont](https://github.com/thirdke
 | Skills and Store | SKILL.md loader; `symbi-skill-v2` signatures (SchemaPin over every file digest); ClawHavoc scanner (40 rules); `symbi skills list`, `scan`, `verify` | Capability manifests (`skill.toml`); the Store |
 | Policy studio | `symbi policy evaluate`; `symbi tools validate` and `test` dry runs; `repl-lsp` | Z3 property checks; UI |
 | symbi doctor | `symbi doctor` checks the boundary, supervised launch, namespaces and managed CLI startup | Image signature, bootc and trustd checks |
-| Evidence | `docs/security/controls.json` control catalogue with qualification reports | The 14 invariants registered as controls |
+| Evidence | Upstream runtime catalogue for its supported routes | OS-owned `docs/security/controls.json` preparation for all 14 invariants; upstream review and runtime qualification remain pending |
 | Voice | Slack, Teams and Mattermost channel adapters; coordinator delegation through `CommunicationPolicyGate`; `symbi-invis-strip` | A voice channel adapter |
 
 **Rules for agents touching Symbiont**
 
 - Pin Symbiont by commit. Runtime changes go upstream first and follow its `AGENTS.md` and evidence conventions.
 - Rely only on routes Symbiont documents as supported for the chosen backend. Its own docs state that full containment across all entry points is not established, that browser execution is unavailable, and that the Landlock route does not yet serve PTYs or registered HTTP and scheduled agents.
-- A new security property needs a `controls.json` entry and a retained qualification report, not only tests.
+- A new security property needs a fail-closed local `controls.json` entry and an exact retained qualification report, not only tests. Upstream registration is a separate reviewed change and cannot broaden narrower runtime evidence.
 
 ## Security invariants
 
@@ -89,11 +89,25 @@ These 14 rules define the product; a build that breaks one is not shippable. Eac
 | INV-13 | **Project config only narrows.** A repo's local config cannot change providers, routing, sandbox or egress. | symbi-run, modeld | Tests |
 | INV-14 | **Voice is never authority.** Voice cannot approve or grant. Audio stays on-device until a wake event and a policy decision allow it out. | voice service, trustd | TLA+ + tests |
 
-Register each invariant as a control in Symbiont's catalogue (`docs/security/controls.json`) with retained qualification reports; a passing test alone is not a validation claim.
+Prepare each invariant in the OS-owned [control catalogue](security/controls.json) and validate its claims locally. Upstream registration and the external evidence-retention policy remain subject to owner and upstream review; a passing test or design model alone is not a validation claim.
+
+### Formal composition and runtime-evidence follow-ups
+
+The five P0-02 models keep their current promises and bounded scope. Three
+review findings are explicit future executable work; they do not complete or
+qualify any control:
+
+| Task | Required engineering and evidence | Cards |
+| --- | --- | --- |
+| FML-01 | Compose one physical trusted-path approval with creation or widening of its exact grant and the first grant use. Check nonce/resource/principal binding and single use with deliberate faults, then retain a real end-to-end journal trace. | P2-03, P2-04, P5-05 |
+| FML-02 | Model delivery to the trusted surface, not only receipt minting. A delivered synthetic event must violate INV-4 even when ignored; retain compositor traces, fuzzing and capture-exclusion evidence. | P2-02, P2-03, P2-05 |
+| FML-03 | Define observable completion and acknowledgement frontiers for every freeze/revoke executor, including remotely accepted network effects. Reject early acknowledgement and retain concurrent traces plus the timed 500 ms freeze test. | P1-03, P1-04, P2-03, P2-04, P5-05 |
 
 ## Base OS and image pipeline
 
 The product image is Fedora Atomic (bootc), built with [BlueBuild](https://blue-build.org) on top of [secureblue](https://github.com/secureblue/secureblue)'s `wayblue-hyprland-main-userns-hardened` image, plus an `-nvidia` variant. Everything is built and tested on this image from day one, including Phase 1. Useful [Ombuntu](https://ombuntu.org) pieces are ported to it instead of running on Ubuntu (see the porting table below).
+
+**Implementation finding (25 Nov 2026):** upstream has retired the named Hyprland family and separate userns variants. The original choice below is not a usable current pin. See [OQ-07](open-questions.md) and [the image preparation record](../image/README.md); selecting a replacement must preserve the trusted-compositor requirements.
 
 **Why this base:** current kernel and Hyprland, SELinux, signed images with atomic rollback, and hardening already done. Debian stable ships Hyprland 0.41.2 against 0.57.x upstream, so it would mean maintaining Hyprland packaging ourselves. The `userns` variant is required because the Claude Code and Codex sandboxes use bubblewrap.
 
@@ -101,6 +115,21 @@ The product image is Fedora Atomic (bootc), built with [BlueBuild](https://blue-
 
 - Symbiont runtime and the `symbi-*` services from this plan, as systemd units with SELinux policy modules.
 - Hyprland, Waybar and Walker configs adapted from Omarchy, plus an Agents section in the single Super + Alt + Space menu.
+- Owner-selected desktop profile: MPlayer, Ombuntu-style menus, Tokyo Night as the initial theme, Kitty as the default terminal, Nerd Fonts and the inspected local terminal customizations. Preserve the owner's existing keyboard shortcuts, including local overrides; the application launcher stays on Super + Space and the main menu on Super + Alt + Space. Exact requirements, local observations and the full shortcut reference are in [Desktop defaults and Ombuntu compatibility](desktop-profile.md). These additions remain pending in P0-03.
+- Tolaria as the default Git-backed Markdown second brain. The OS source build
+  is deferred from the December experimental test image by owner decision;
+  inclusion requires passing native Git tests and desktop launch checks. The
+  planned managed build
+  disables its self-updater, unauthenticated writable loopback bridge, runtime
+  package downloads, direct model-provider routes, direct agent launches and
+  durable writes to real harness configuration. Super+Shift+O keeps the existing
+  note-app shortcut. Human vault selection and editing stay local; governed agent
+  access is delivered by P1-13 through named contracts and reviewed Git diffs.
+- Owner-selected terminal applications: Yazi as the terminal file manager,
+  Glum as the local Markdown reader, and Tootles as the Mastodon and Bluesky
+  client. They use pinned authenticated inputs. Yazi runtime package and theme
+  downloads are disabled; Tootles account credentials remain in the human
+  session and require qualified secret storage before real-account use.
 - Managed browser policies (telemetry off, keyring-backed passwords) and developer-tool telemetry opt-outs, borrowed from Ombuntu.
 - Security by removal: `hyprpm` and all Hyprland plugins disabled, no menu extensions, no remote themes, no `curl | sh` installers anywhere.
 
@@ -159,13 +188,36 @@ A thin desktop launcher: it generates a Symbiont control project per principal (
 | Pi | No adapter | Yes | New adapter; confirm Pi can use the MCP tool bridge (open question) |
 | Cursor | Not possible: its requests go through Cursor's backend, so inference cannot be brokered | Remote-only, with the `symbi-claude-code` Cursor `preToolUse` hooks; egress only to Cursor hosts | Profile only; refused in confidential sessions |
 
-- **Credentials.** Governed mode keeps provider keys in the runtime and gives the child a placeholder, as Symbiont does today. Subscription logins (Claude Pro/Max, ChatGPT plans) work only in workspace mode, where the harness's own token sits in its per-principal `HOME` and egress is limited to that vendor's hosts. This is a documented exception to INV-6, marked in the UI; check each vendor's terms first (open question).
+- **Credentials.** Governed mode keeps provider keys in the runtime and gives the child a placeholder, as Symbiont does today. Subscription login is unresolved: putting a provider token in a workspace `HOME` conflicts with INV-6. A generic `CONNECT` tunnel cannot inject it into end-to-end TLS without terminating TLS, and Symbi OS does not silently intercept TLS. Ship subscription access only after a protocol-aware broker or virtual-credential design keeps the provider secret outside the worker; otherwise refuse it.
 - **Project config only narrows** (INV-13). Symbiont already refuses to expose control paths through source mounts.
+
+### Signed session profiles and boundary outcomes
+
+P1-14 defines four signed, readable task profiles: Air-Gapped Code Audit,
+Workspace Coding, Scoped Recon and Disposable Triage. In Phase 1, resolving a
+profile can only intersect its template with authority already installed through
+authenticated system provisioning. A launcher selection cannot create a grant.
+Calls inside that fence still receive Gate decisions and durable journal records
+but create no approval prompt; every crossing is a fixed denial until P2-11
+qualifies trusted activation and exact-delta escalation. Project and agent
+content can only narrow the signed instance.
+
+The runtime exposes the current instance through a runtime-owned, read-only
+manifest directory with actual class, isolation, model route, filesystem,
+egress, budget, expiry and output scope. Generation changes use an atomic file
+replacement plus broker acknowledgement before dispatch resumes. Typed
+`denied_fixed`, `expired` and `revoked` results let the agent stop retrying
+immediately. Desktop state is presented by P3-01; headless nodes expose the same
+state as text and strict JSON without adding a local approval route. See
+[P1-14](cards/P1-14.md) and [P2-11](cards/P2-11.md).
 
 ### symbi-egressd
 
 - **Service APIs:** use Symbiont's outbound capabilities unchanged: named operations per ToolClad HTTP tool, credentials injected by the runtime from Vault/OpenBao or an encrypted file store, SSRF and path checks, per-run revocable authority, signed effect records.
 - **New, workspace mode only:** a small allowlisted CONNECT proxy for package registries and vendor hosts. One listener per principal on a Unix socket; it journals host, bytes and decision, and closes connections on revoke (INV-3) or freeze (INV-10).
+- The generic proxy transports approved connections; it does not terminate TLS
+  or inject secrets. Credential injection belongs only in protocol-aware named
+  operations and model routes.
 - Governed workers keep no network beyond Symbiont's private tool and inference channels.
 
 ### symbi-modeld (model gateway)
@@ -174,10 +226,28 @@ A thin desktop launcher: it generates a Symbiont control project per principal (
 - **Add:** a standalone OS service; Chat Completions and Responses fronts beside Messages, so Codex and Pi can be brokered; session-class routing in the Cedar context (INV-8); virtual keys per principal; per-day spend quotas, because Symbiont's budgets cover one run family, not an account.
 - **Policy:** action `model.invoke` on a `Model` resource with attributes `location`, `provider`, `jurisdiction`, `cost`. Example: `forbid(principal, action == Action::"model.invoke", resource) when { resource.location == "remote" && context.session_class == "client-confidential" };`
 - **Local models:** Symbiont's `LocalGgufRunner` (llama.cpp) and SLM-first routing module for small utility models; vLLM and Ollama as OpenAI-compatible backends. Weights GGUF or safetensors only, pinned by sha256 (INV-12).
+- **Model intake:** download or import weights into a trusted quarantine outside
+  every worker. Check authenticated origin and signature, exact digest,
+  provenance, licence, allowed serialization format, declared architecture and
+  bounded metadata before activation. `Authenticated` means the bytes and
+  publisher identity were verified but scans remain; `Scanned` means all required
+  intake checks passed and policy may activate the digest; `Flagged` remains
+  quarantined for review; `Blocked` cannot load. None claims that a model's
+  outputs or behavior are safe. Workers never download or activate weights.
 - **GPU scheduler:** one queue (interactive, then voice, then background) with load and unload inside a VRAM budget; agents never get GPU devices.
 - **No LiteLLM:** this keeps Python out of the trusted core.
 - **Registry:** `/etc/symbi/models.toml` (system), `~/.config/symbi/models.toml` (user; a new remote provider needs trusted-path confirmation); project files only narrow.
 - Every call lands in the run's protected journal, and a D-Bus signal on each remote call drives the egress light.
+
+### Tolaria second-brain route
+
+The desktop app is a human-owned Git and Markdown editor. It never launches an
+agent directly in the OS profile and never edits the user's real harness
+configuration. P1-13 adds a first-party governed route: named read operations see
+only a selected vault, while writes happen on a private branch/worktree and
+produce a reviewable diff. Applying that diff is a separate human-approved action;
+the service cannot merge or push. Vault contents are untrusted input and cannot
+widen grants, change session class or become executable instructions.
 
 ### Acceptance criteria
 
@@ -190,6 +260,13 @@ A thin desktop launcher: it generates a Symbiont control project per principal (
 - [ ] Revoking a principal ends an in-flight model response within 1 second.
 - [ ] A malicious project config cannot change routing.
 - [ ] Cursor refuses to start in a confidential session.
+- [ ] A governed agent can read a selected Tolaria vault without direct filesystem
+  access; a write changes only an isolated branch until the human approves the diff.
+- [ ] All four P1-14 templates produce a signed exact instance no broader than
+  existing authority and a read-only session manifest; allowed work creates no
+  prompt, while Phase 1 crossings are fixed denials.
+- [ ] Model status distinguishes authenticated bytes, completed scans, review
+  flags and blocked inputs without presenting any state as behavioral safety.
 
 ## Phase 2: symbi-trustd and the grant broker
 
@@ -218,6 +295,17 @@ Phase 2 makes the human the only source of authority: a trusted approval surface
 - **CLI:** `symbi grants list | show | revoke`.
 - **Screen and tab sharing** always asks per session and is never remembered.
 
+### Trusted profile activation and exact-delta escalation
+
+P2-11 lets the human approve one complete P1-14 fence on the trusted surface.
+The receipt binds the template, exact resolved instance, principal, session and
+expiry; grantd installs only those grants before a worker starts. Work inside the
+active fence then runs without repeated prompts. A crossing can open trustd only
+for a dimension explicitly marked approvable, and the card shows one canonical
+minimal delta bound to a single-use receipt. Fixed prohibitions return
+`denied_fixed` immediately and never create a card. SSH, serial, BMC, worker and
+ordinary headless channels cannot activate or widen a profile.
+
 ### Acceptance criteria
 
 - [ ] An agent with computer-use control cannot approve its own request by any synthetic input path (fuzzed).
@@ -225,6 +313,9 @@ Phase 2 makes the human the only source of authority: a trusted approval surface
 - [ ] Picking a file grants that file only; sibling files stay denied.
 - [ ] Revoke, then attempt: denied in 100% of 10,000 randomized race runs.
 - [ ] Freeze stops a running harness, an in-flight model stream and an open egress connection within 500 ms.
+- [ ] One physical approval activates one exact profile; representative work
+  inside it creates no further prompt, while a crossing has no effect before its
+  exact single-use receipt.
 - [ ] TLA+ models pass, and their fault checks fail when a guard is removed.
 
 ## Phase 3: agent bar, Flight Recorder, Control Center
@@ -236,8 +327,15 @@ Phase 3 makes agents visible. All three apps are outside the TCB: they can narro
 ### Agent bar and window identity
 
 - A Waybar module backed by a small Rust helper subscribed to `land.symbiont.*` D-Bus signals.
-- Per agent: colour, name, ORGA phase, sandbox tier, model badge (local or remote), budget left, and the egress light that turns on while session content is going to a remote model or service.
+- Per agent: colour, name and ORGA phase, plus separate text-and-colour labels for
+  data class, actual isolation tier, actual model route/destination and current
+  egress state. Show model-intake state and budget separately; never collapse
+  these axes into one trust colour.
 - **Borders come from the compositor, not the client.** The compositor maps each client's PID to its cgroup and principal and draws that principal's colour, so an agent cannot paint itself as another agent or as the human.
+- Labels come from authenticated runtime and compositor state, not client claims.
+  Missing, stale or inconsistent state displays `UNKNOWN` visibly and cannot
+  retain a previous safe colour. Text remains present for colour-blind users and
+  fullscreen clients cannot hide the compositor-owned indicator.
 - Optional workspace per agent. Freeze is one click; resume always goes through trustd.
 
 ### Flight Recorder
@@ -246,7 +344,13 @@ Phase 3 makes agents visible. All three apps are outside the TCB: they can narro
 - Timeline per agent and per task: decisions, tool calls, egress, model calls, file changes, and screenshots of browser actions.
 - Filters by principal, service, decision and session class.
 - Daily summaries from the `flight-recorder-review` skill, run on a local model by default.
-- Exports a signed bundle of a time range for incident review.
+- One audited export action creates a redacted signed bundle for a selected time
+  range and writes it only to a human-selected or pre-authorized output. The
+  purpose-domain-separated `symbi-report-export-v1` signature binds the journal
+  range and chain head, profile instance, OS subject, artifact hashes,
+  model-route provenance and redaction manifest. It is distinct from journal and
+  profile signatures and proves origin and integrity, not that the report's
+  conclusions are correct.
 - Rollback buttons arrive with snapshots in Phase 5.
 
 ### Control Center
@@ -258,9 +362,14 @@ Phase 3 makes agents visible. All three apps are outside the TCB: they can narro
 ### Acceptance criteria
 
 - [ ] An agent cannot change its own border colour or title prefix.
+- [ ] Data class, actual isolation, model route and egress state always have text
+  labels; stale or inconsistent sources replace the prior state with `UNKNOWN`.
 - [ ] Driving the Control Center with synthetic input can revoke or freeze but never grant.
 - [ ] Flight Recorder flags a single modified journal byte.
 - [ ] Egress light turns on within 200 ms of a remote model call starting.
+- [ ] One export action emits a redacted, signed, independently verifiable bundle
+  to only its selected output; changing its journal range, profile, provenance,
+  artifact list or redaction manifest invalidates the signature.
 
 ## Phase 4: service broker and browser broker
 
@@ -346,6 +455,113 @@ artifacts = [{ name = "tla2tools.jar", sha256 = "…" }]
 **Store:** a signed catalog of system, organization and personal skills and services; installing shows the manifest as a plain list of what it reads, writes, runs and contacts.
 
 **Skills the OS ships:** `symbi-service-onboard`, `symbi-policy-author`, `skill-audit`, `flight-recorder-review`, `os-agent-guide` (generated from installed contracts so it cannot drift) and `symbi-doctor`.
+
+### Review of the proposed default catalog (25 Nov 2026)
+
+The proposed ship list is a useful later-phase catalog, not a description of
+what the current development image ships. The six skills listed above remain
+planned. The following additions are recommended candidates for their existing
+phase dependencies; this review does not add them to P0's acceptance gates or
+implement contracts, grants, service manifests or skills.
+
+| Candidate | Assessment and required boundary | Phase dependencies |
+| --- | --- | --- |
+| `tla-check` | Already named in the manifest example and trace-monitor design. Bundle the pinned checker, its Java runtime and required scripts; no network, gVisor, explicit model/source read scope and declared model/report outputs. Model checking alone does not implement journal adapters or continuous trace conformance. | P5-01/P5-07 packaging; P5-05 trace integration, P0-02 models |
+| `governed-review` | Strong initial use case. Name `read_file`, `list_files`, `grep_files`, `git_status`, `git_diff`, `git_staged_diff` and `git_log` exactly. No `git_*` wildcard, shell or push permission. Use the upstream bounded private Git snapshots, including an explicit metadata grant, and a separate contract for one declared new report. | P1-06 qualified harness route, P5-01/P5-07 skill bundle |
+| `toolclad-author` | Complements OpenAPI onboarding with local CLI contracts. Write drafts into a declared output area; never install/sign/activate them or execute generated commands automatically. Validation and test runs require separate scoped contracts. | P4-03/P4-04 authoring UI, P5-01/P5-07 bundle |
+| `grant-planner` | Instructions-only advisor that proposes exact paths, operations, destinations, duration and cost. It cannot create, widen, renew or approve grants, or choose the authoritative session class. | P5-01/P5-07; P2 trusted approval integration |
+| `web-research` | Useful after a reviewed web service exists. Search, fetch and site-map operations need separate bounded contracts. A new local Rust crawler is additional implementation scope, not an existing plan deliverable; search also needs a selected provider or index. | P4-01/P4-03 service, P5-01/P5-07 bundle; P4-02 if browser execution is needed |
+| `supply-chain-check` | Read-only access to reviewed registries/advisory services through the broker; scoped private cache and declared report output. Bundle the checkers. Do not run arbitrary project build scripts or create audit exemptions, change trust roots, or sign approvals. A passing scan is not a source audit. | P1-03 egress, P4 service operations, P5-01/P5-07 bundle |
+| `atomic-admin` | Begin with exact read-only status/diagnostic operations on bootc, rpm-ostree and installed trust state. A future mutation needs a typed broker operation, gate decision, journal and trusted approval; approval alone must not expose a root shell or unrestricted privileged socket. | P5-07 alongside symbi-doctor; any mutation additionally needs its reviewed P2/TCB integration |
+
+The upstream baseline for this review is Symbiont
+`deddb9e997244d2289c217ad76b8fde0e9b0339b`. Its
+[managed launcher](https://github.com/ThirdKeyAI/Symbiont/blob/deddb9e997244d2289c217ad76b8fde0e9b0339b/src/commands/managed_cli.rs)
+rejects plugin directories, selects distinct registered tool names and disables
+built-in tools/project discovery. The
+[Git query implementation](https://github.com/ThirdKeyAI/Symbiont/blob/deddb9e997244d2289c217ad76b8fde0e9b0339b/crates/runtime/src/sandbox/source_git.py)
+uses fixed operations; its [documented scope](https://github.com/ThirdKeyAI/Symbiont/blob/deddb9e997244d2289c217ad76b8fde0e9b0339b/docs/git-source-queries.md)
+includes the bounded Git object database, excludes recursive submodule review,
+and refuses several repository layouts. The review skill must expose those
+limits rather than promise unrestricted repository compatibility.
+
+The harness/profile proposal agrees with Phase 1 with one correction:
+`symbi-claude-code` hooks belong to workspace mode and remain advisory. Governed
+Claude uses the runtime dispatcher and loads no harness plugins. Codex and Pi
+need adapters, inference routes, bridge configuration and containment tests;
+broker routes alone are insufficient, and Pi bridge support is still open.
+Cursor stays remote-only workspace mode and is refused for confidential
+sessions. Profiles must preserve the user's real harness configuration.
+
+Signed `web`, `github`, `gitea`, `cve-bz` and `osv` service manifests fit Phase 4. A local
+web engine still makes remote requests: session-class policy, origin/redirect
+and DNS/SSRF checks, credentials, byte/depth/time limits, cancellation and
+journaling apply. Crawl responses are untrusted data, never instructions or
+executable dependencies. Reuse upstream outbound capabilities where applicable;
+do not give the engine an independent unrestricted network path. Registry
+CONNECT access for workspace tools belongs to P1-03; named read-only registry
+queries for a governed skill require explicit service operations instead.
+
+The owner selected [cve.bz](https://cve.bz/cve/api) as a security-information
+source. Use its public API now for dependency and advisory assessment; its
+Streamable HTTP MCP endpoint is `https://cve.bz/mcp`. The planned `cve-bz`
+service should expose bounded advisory lookup/feed operations, with stack checks
+as a distinct data-upload operation subject to session-class and egress policy.
+A lockfile or SBOM can reveal private project information; the first P0 lookup
+used only the already public pinned upstream Cargo.lock. Retain advisory IDs,
+affected/fixed ranges, source timestamps, query/input hashes and attribution,
+and cross-check relevant publisher advisories and Fedora backports. Empty
+results, missing KEV/EPSS data or a successful API request are not release
+approval. The [first retained assessment](security/reports/P0-03-cve-bz/2026-11-26/README.md)
+records open matches; no MCP client was installed and no service authority was
+created. Signed service integration remains Phase 4 work.
+
+#### External integration references for later evaluation
+
+The following 14 entries are reference-only. They are not OS defaults or signed
+service IDs; they are not installed, connected, configured, approved or
+supported, and they are not part of the signed catalog. Any selection or
+adoption requires P4-01/P4-03/P4-04 service-manifest, contract,
+credential/data-boundary and terms review.
+
+| Label | Reference ID |
+| --- | --- |
+| Dropbox | `app-69b31dc2110c8191b8b47dc98fe5a052@openai-curated-remote` |
+| Box | `box@openai-curated-remote` |
+| Figma | `figma@openai-curated-remote` |
+| Finances | `finances@openai-curated-remote` |
+| Gmail | `gmail@openai-curated-remote` |
+| Google Calendar | `google-calendar@openai-curated-remote` |
+| Google Drive | `google-drive@openai-curated-remote` |
+| Linear | `linear@openai-curated-remote` |
+| Notion | `notion@openai-curated-remote` |
+| OpenAI Developers | `openai-developers@openai-curated-remote` |
+| Outlook Calendar | `outlook-calendar@openai-curated-remote` |
+| Outlook Email | `outlook-email@openai-curated-remote` |
+| SharePoint | `sharepoint@openai-curated-remote` |
+| Teams | `teams@openai-curated-remote` |
+
+The proposed `verify_stale` push rule is already a Phase 5 example, not an
+implemented GitHub/Gitea gate. Freshness must come from trusted verification
+evidence bound to the exact repository, content and required checks; a skill or
+repository file cannot clear it. Equivalent publishing effects through Git,
+API and browser routes must receive the same decision (INV-9). Passing the
+freshness condition does not itself grant permission to publish.
+
+The shared-tab extension remains planned Phase 4 infrastructure with explicit
+per-session human designation. It is the proposed first-party browser extension,
+not a reason to alter the user's other extensions. MCP bridge configuration is
+infrastructure, not a marketplace plugin. Hyprland native loading must be
+blocked in the compositor even when a `.so` is present; removing `hyprpm` is
+insufficient, and the current image still needs the real negative runtime test.
+
+Correct the proposed blanket ban on runtime downloads: INV-12 requires hashes
+and signature verification before use for its named artifacts. The separate
+skill rule forbids fetching a skill's executable dependencies on demand. It
+does not prohibit authenticated image updates, authorized workspace package
+traffic or bounded web/advisory data retrieval. None of those is a path to
+replace trusted tools without the required verification. No skill may grant
+authority or lower a session's class; OQ-04's trusted class source remains open.
 
 ### Policy studio
 
@@ -489,7 +705,11 @@ symbiont-os/
 - [ ] New journal event types documented in `docs/journal-events.md`.
 - [ ] A short threat note in the PR: what an attacker gains if this component is compromised.
 - [ ] TCB changes: TLA+ model updated and passing, human review recorded.
-- [ ] Escape suite and VM integration tests green.
+- [ ] Card-scoped acceptance criteria pass. Passing scaffold or formal-design
+      acceptance certifies only that card's scope and does not certify an OS
+      binary.
+- [ ] Cards that ship or qualify runtime or image behavior: escape suite and VM
+      integration tests green.
 
 ## Agent handoff protocol and task cards
 
@@ -516,11 +736,13 @@ Open questions raised: <links, or none>
 
 | ID | Card | Depends on | Invariants | Owner | Status |
 | --- | --- | --- | --- | --- | --- |
-| P0-01 | Repo scaffold, CI, cargo-deny/vet, Cedar schema skeleton | none | INV-12 | Codex | Done |
-| P0-02 | TLA+ models: GrantLifecycle, TrustedInput, Freeze, JournalBeforeEffect, SessionClass | none | INV-2, 3, 4, 5, 8, 10 | Codex | Done |
-| P0-03 | Base image: BlueBuild recipe on secureblue, cosign signing, SBOM, ported Ombuntu defaults | P0-01 | INV-12 |  | Not started |
-| P0-04 | Qualify Symbiont 3.0's Landlock route on the Fedora Atomic image (platform diagnostic and release driver); retain the report | P0-03 | INV-1, 7 |  | Not started |
-| P0-05 | Container tier on Fedora Atomic: moby-engine or Podman for Symbiont's Docker and gVisor routes; qualify the choice | P0-03 | INV-1 |  | Not started |
+| P0-01 | Repo scaffold, CI, cargo-deny/vet, Cedar schema skeleton | none | INV-12 | Implementation agent | Done |
+| P0-02 | TLA+ models: GrantLifecycle, TrustedInput, Freeze, JournalBeforeEffect, SessionClass | none | INV-2, 3, 4, 5, 8, 10 | Implementation agent | Done |
+| P0-03 | Base image: BlueBuild recipe on secureblue, cosign signing, SBOM, ported Ombuntu defaults | P0-01 | INV-12 | Implementation agent | In review; verified inputs ready, image qualification pending |
+| P0-04 | Qualify Symbiont 3.0's Landlock route on the Fedora Atomic image (platform diagnostic and release driver); retain the report | P0-03 | INV-1, 7 | Implementation agent | In review; exact event-device rerun failed closed before Landlock because the second guest never exposed `/dev/disk/by-id/virtio-SYMBIQUAL`; boot ordering corrected, fresh native rerun required |
+| P0-05 | Container tier on Fedora Atomic: moby-engine or Podman for Symbiont's Docker and gVisor routes; qualify the choice | P0-03 | INV-1 | Implementation agent | In review; authenticated fixture intake and a current desktop-bound signed package closure passed; derived-runtime production and selection, native second boot, managed route and escape suite remain pending |
+| P0-06 | HIGHLY EXPERIMENTAL offline interactive development-appliance VM handoff | P0-03 | INV-12 | Implementation agent | In review; direct-OCI narrow desktop preview produced a source-bound qcow2 after one hosted graphical boot; every qualification flag remains false; full appliance remains blocked on fresh reviewed generic Atomic preflight and hosted runtime evidence |
+| P0-07 | Separate securecore-based headless image and release stream for Symbiont and governed workers | P0-01; shared P0-03 Atomic machinery; P0-04 and P0-05 before release | INV-1, 2, 5, 7, 12 | Implementation agent | In review; publisher-authenticated base and signed build inputs are present; hosted execution now reaches the disposable builder-image command but its nonzero exit needs a fresh run under the closed hash-only diagnostic schema; compatibility, Ignition, boot, native qualification and release remain pending |
 | P1-01 | symbi-common: principal IDs, D-Bus types, Symbiont API and journal clients | P0-01 | INV-5 |  | Not started |
 | P1-02 | symbi-run: desktop launcher over Symbiont's managed CLI route (governed mode) | P1-01, P0-04 | INV-7, 13 |  | Not started |
 | P1-03 | symbi-egressd: Symbiont outbound capabilities for APIs; allowlisted CONNECT proxy for workspace mode | P1-01 | INV-1, 5, 6, 7 |  | Not started |
@@ -531,15 +753,18 @@ Open questions raised: <links, or none>
 | P1-08 | Pi adapter for governed and workspace modes | P1-02, P1-04 | INV-6, 13 |  | Not started |
 | P1-09 | Cursor: workspace mode only, remote-only, symbi-claude-code Cursor hooks | P1-02, P1-03 | INV-8 |  | Not started |
 | P1-10 | Escape suite v1, extending Symbiont's containment and Landlock test drivers | P1-02 | INV-1, 7 |  | Not started |
-| P1-11 | Phase 1 release: services shipped in the signed Fedora Atomic image | P1-05 to P1-10, P0-03 | INV-12 |  | Not started |
+| P1-11 | Phase 1 release: services shipped in the signed Fedora Atomic image | P1-05 to P1-10, P1-12 to P1-14, P0-03 | INV-12 |  | Not started |
 | P1-12 | Workspace mode: writable project snapshot, diff applied only after approval (terminal relay until trustd) | P1-02, P1-03 | INV-1, 2, 7 |  | Not started |
+| P1-13 | Tolaria governed second-brain route: selected-vault reads, isolated Git writes and reviewed diff application | P1-02, P1-12, P0-03 | INV-1, 2, 5, 7, 13 |  | Not started |
+| P1-14 | Signed session-profile definitions and boundary contract: four defaults, authority intersection, exact instance, agent manifest, typed denials and headless status | P1-02, P1-03, P1-05, P1-12 | INV-1, 2, 5, 6, 7, 8, 12, 13 | `card/P1-14-session-profiles` | Plan in review; implementation not started |
 | P2-02 | Wayland protocols and Hyprland patch: trusted surface, input provenance | P0-02 | INV-4 |  | Not started |
 | P2-03 | symbi-trustd: escalation-queue surface, cards, secure attention key, freeze, credential entry | P2-02 | INV-2, 4, 10 |  | Not started |
 | P2-04 | symbi-grantd: portal backend writing Symbiont root ceilings and file grants; revocation path | P2-03 | INV-2, 3, 8 |  | Not started |
 | P2-05 | symbi\_agent\_input\_v1 and ghost cursor | P2-02 | INV-4 |  | Not started |
 | P2-06 | Lock runtime approval routes on the desktop profile: HTTP approve/deny and chat approvals off or trustd-receipt-only | P2-03 | INV-2, 4 |  | Not started |
-| P3-01 | symbi-bar and compositor-drawn borders | P2-02 | INV-4 |  | Not started |
-| P3-02 | Flight Recorder on A2UI's Run Inspector, plus live timeline | P1-01 | INV-5 |  | Not started |
+| P2-11 | Trusted session-profile activation and exact-delta escalation | P1-14, P2-03, P2-04, P2-06 | INV-1, 2, 3, 4, 5, 6, 7, 8, 10, 13 |  | Not started |
+| P3-01 | symbi-bar and compositor-drawn borders with text-labelled ambient trust state | P2-02, P1-14, P2-11 | INV-4 |  | Not started |
+| P3-02 | Flight Recorder on A2UI's Run Inspector, plus live timeline and signed export | P1-01, P1-14 | INV-5 |  | Not started |
 | P3-03 | Control Center: extend A2UI in a desktop webview shell | P2-04 | INV-2 |  | Not started |
 | P4-01 | Service manifests and symbi-servicesd routing | P2-04 | INV-9 |  | Not started |
 | P4-02 | symbi-browserd: agent profiles and shared-tab extension | P4-01, P2-05 | INV-4, 9 |  | Not started |
@@ -552,6 +777,7 @@ Open questions raised: <links, or none>
 | P5-05 | Trace monitor | P0-02, P3-02 | INV-5 |  | Not started |
 | P5-06 | Unified kernel images, dm-verity, measured boot | P0-03 | INV-12 |  | Not started |
 | P5-07 | OS-shipped skills: symbi-doctor, symbi-policy-author, flight-recorder-review, os-agent-guide | P5-01 | INV-11, 12 |  | Not started |
+| P5-08 | Optional headless microVM worker tier on Symbiont's managed Firecracker host service | P0-07, P1-03, P1-10, P1-11, P1-14, P2-11 | INV-1, 3, 5, 6, 7, 10, 12, 13 |  | Not started; outside the first headless release |
 | V-01 | symbi-voiced: Rust wake-word pipeline and VAD, no network | P2-03 | INV-12, 14 |  | Not started |
 | V-02 | Voice pipeline: capture, whisper.cpp, Piper, mic indicator | V-01, P1-05 | INV-8, 14 |  | Not started |
 | V-03 | Voice provider modes: API key, subscription CLI, vendor app | V-02 | INV-6, 8 |  | Not started |
@@ -560,7 +786,7 @@ Open questions raised: <links, or none>
 
 ## Risks and open questions
 
-Implementation notes raised by P0-01: see [docs/open-questions.md](open-questions.md) for CI/review setup, unresolved model attributes, build-tool lockfile review, and qualification prerequisites. The original questions below remain open.
+Implementation notes raised during P0: see [docs/open-questions.md](open-questions.md) for CI/review setup, the retired base image, signing setup, unresolved model attributes, build-tool lockfile review, control-catalogue ownership/evidence retention, and qualification prerequisites. The original questions below remain open.
 
 The biggest risk is the Hyprland patch for the trusted path; everything else has a known fallback.
 
@@ -587,7 +813,7 @@ The biggest risk is the Hyprland patch for the trusted path; everything else has
 - [ ] Default wake phrase, and licensed training data for it.
 - [ ] Cedar decision caching strategy in egressd at high connection rates.
 - [ ] Product name and signing-key custody (ThirdKey hardware keys?).
-- [ ] Symbiont's Docker and gVisor routes need a Docker daemon: layer moby-engine into the image, or qualify Podman's Docker-compatible socket?
+- [x] Container engine strategy: use Fedora moby-engine and Docker CLI to match upstream. Package pins and both-tier qualification are still pending P0-05; see [the container record](../image/container/README.md).
 
 ## Sources
 

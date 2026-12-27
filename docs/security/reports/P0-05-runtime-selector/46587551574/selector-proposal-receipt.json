@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "passed": true,
+  "selected": false,
+  "qualified": false,
+  "container_qualified": false,
+  "os_qualified": false,
+  "release_qualified": false,
+  "signature_qualified": false,
+  "kind": "runtime-image",
+  "producer": {
+    "run_id": 46585942177,
+    "run_attempt": 1,
+    "head_sha": "e7668dae81a00b0e5be524a3420269691521c868",
+    "head_branch": "card/P0-integration-next"
+  },
+  "artifact": {
+    "id": 15458215972,
+    "name": "container-runtime-development-image",
+    "bytes": 4267999586,
+    "sha256": "c570e9e317407d95caedbabf007c1e01fa99f1ec08455479913dfb817bd7a690"
+  },
+  "proposal_sha256": "fd2435c27ea558b0772102f4aa7fb6b6a05ee56166fb54e9e601a96ba126e7e9",
+  "scope": "Hosted review proposal for exact producer bytes; no containment, OS, signature or release qualification"
+}
