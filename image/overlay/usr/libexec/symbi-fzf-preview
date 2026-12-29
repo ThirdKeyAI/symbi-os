@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # fzf quotes its {} placeholder; never evaluate the selected filename as code.
 set -euo pipefail
+# Bound decoding work even for a huge image selected in an ordinary terminal.
+ulimit -v 262144
+ulimit -t 2
 (( $# == 1 )) || exit 2
 [[ -f $1 && -r $1 ]] || exit 0
 if [[ ${TERM:-} == xterm-kitty && -x /usr/bin/kitten && -x /usr/bin/file ]]; then

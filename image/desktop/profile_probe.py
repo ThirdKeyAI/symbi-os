@@ -61,6 +61,12 @@ print(json.dumps({'errors': len(bad), 'font': opts.font_family.as_setting,
                      'bind -q history-search-backward; bind -q menu-complete'])
         if any(marker not in shell for marker in ("SYMBI_PROMPT=", "", "❯", "cd ..", "tmux", r"\e[A", r"\C-i")):
             raise ValueError("Bash startup did not activate prompt, aliases and Readline")
+    # A shell-looking filename remains literal data throughout the preview path.
+    fixture = home / "$(touch should-not-exist); -notes.txt"
+    fixture.write_text("Symbi literal filename preview\n")
+    preview = run(["/usr/bin/bash", "/usr/libexec/symbi-fzf-preview", str(fixture)])
+    if "Symbi literal filename preview" not in preview or (home / "should-not-exist").exists():
+        raise ValueError("File preview did not preserve the literal filename")
     # Seed-on-login must still preserve subsequent human customization.
     target = config / "kitty/kitty.conf"
     custom = target.read_bytes() + b"\n# user setting\nfont_size 12\n"
