@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -21,6 +22,28 @@ from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
+    def test_retained_media_handoff_is_private_and_rejects_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate, artifact = root/"input", root/"media"
+            candidate.mkdir()
+            names = ("symbi-os-experimental-live.iso", "SHA256SUMS", "media.json")
+            for name in names:
+                (candidate/name).write_bytes(b"fixture")
+            outside = root/"outside"
+            outside.hardlink_to(candidate/names[0])
+            with self.assertRaises(ValueError):
+                build.handoff_candidate(candidate, artifact)
+            self.assertFalse(artifact.exists())
+            outside.unlink()
+            with patch("image.live.build.os.chown", wraps=os.chown) as chown:
+                build.handoff_candidate(candidate, artifact)
+                self.assertEqual(chown.call_count, len(names)+1)
+            self.assertFalse(candidate.exists())
+            for path in (artifact, *artifact.iterdir()):
+                self.assertEqual(path.stat().st_uid, os.geteuid())
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700 if path == artifact else 0o600)
+
     def test_only_boot_probes_get_the_bound_private_display(self):
         for private in (None, Path("/case/private")):
             with patch("socket.gethostname", return_value="runner-example"):

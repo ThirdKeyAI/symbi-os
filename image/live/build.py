@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import shutil
 import socket
+import stat
 import uuid
 
 from image.atomic.contract import directory_source, installer_policy, publish_controller_inputs, unpack_oci
@@ -20,6 +21,32 @@ def commit_tools(podman, run, record):
         raise ValueError("Unexpected private packaging-tool image identity")
     record["packaging_tool_image"] = image
     return image
+
+
+def handoff_candidate(candidate, artifact):
+    """Give the capability-free boot process private read access to the intake."""
+    names = {"symbi-os-experimental-live.iso", "SHA256SUMS", "media.json"}
+    if candidate.resolve() != candidate or not candidate.is_dir() or artifact.exists() or artifact.is_symlink():
+        raise ValueError("Unexpected retained media path")
+    directory = os.open(candidate, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if set(os.listdir(directory)) != names:
+            raise ValueError("Unexpected retained media inventory")
+        os.chown(directory, os.geteuid(), os.getegid())
+        os.fchmod(directory, 0o700)
+        for name in names:
+            descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            try:
+                info = os.fstat(descriptor)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError("Retained media must be private regular files")
+                os.chown(descriptor, os.geteuid(), os.getegid())
+                os.fchmod(descriptor, 0o600)
+            finally:
+                os.close(descriptor)
+        candidate.rename(artifact)
+    finally:
+        os.close(directory)
 
 
 def build(root, group, podman, image_id, archive, storage, inputs, output, run, record):
@@ -57,7 +84,7 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
         iso = candidate/receipt["filename"]
         if iso.is_symlink() or iso.stat().st_size != receipt["bytes"] or digest(iso) != receipt["sha256"]:
             raise ValueError("Retained ISO changed after intake")
-        candidate.rename(artifact)
+        handoff_candidate(candidate, artifact)
         run("prepare-storage-tools", podman+["run", "--name=symbi-live-root", *common,
             "--memory=3g", "--memory-swap=3g", "--cpus=1", "--pids-limit=192",
             "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
