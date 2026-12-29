@@ -161,6 +161,13 @@ The product image is Fedora Atomic (bootc), built with [BlueBuild](https://blue-
 
 **Later hardening (Phase 5):** unified kernel images, dm-verity and TPM-measured boot following [ParticleOS](https://github.com/systemd/particleos), so a user can build and sign the image with their own keys.
 
+**Portable test media:** [P0-08](cards/P0-08.md) records the requested compact
+live USB for a 16 GB stick, optional encrypted user-data persistence and an
+explicit installer. Live testing is the default. The ISO and partitioned USB
+layout require their own boot and data-preservation evidence; the existing VM
+preview does not qualify them. Size targets include all installer payloads and
+must preserve the selected desktop features and hardening.
+
 **Acceptance criteria**
 
 - [ ] `bootc status` shows a signed image; rebasing to an unsigned image fails.
@@ -743,6 +750,7 @@ Open questions raised: <links, or none>
 | P0-05 | Container tier on Fedora Atomic: moby-engine or Podman for Symbiont's Docker and gVisor routes; qualify the choice | P0-03 | INV-1 | Implementation agent | In review; authenticated fixture intake and a current desktop-bound signed package closure passed; derived-runtime production and selection, native second boot, managed route and escape suite remain pending |
 | P0-06 | HIGHLY EXPERIMENTAL offline interactive development-appliance VM handoff | P0-03 | INV-12 | Implementation agent | In review; direct-OCI narrow desktop preview produced a source-bound qcow2 after one hosted graphical boot; every qualification flag remains false; full appliance remains blocked on fresh reviewed generic Atomic preflight and hosted runtime evidence |
 | P0-07 | Separate securecore-based headless image and release stream for Symbiont and governed workers | P0-01; shared P0-03 Atomic machinery; P0-04 and P0-05 before release | INV-1, 2, 5, 7, 12 | Implementation agent | In review; publisher-authenticated base and signed build inputs are present; hosted execution now reaches the disposable builder-image command but its nonzero exit needs a fresh run under the closed hash-only diagnostic schema; compatibility, Ignition, boot, native qualification and release remain pending |
+| P0-08 | Compact live USB with optional encrypted data persistence and explicit installer | Selected P0-03/P0-06 development inputs; P0-03/04/05 qualification before release | INV-1, 2, 5, 6, 12, 13 | `card/P0-08-live-usb-plan` | Requirements recorded; implementation and media tests not started |
 | P1-01 | symbi-common: principal IDs, D-Bus types, Symbiont API and journal clients | P0-01 | INV-5 |  | Not started |
 | P1-02 | symbi-run: desktop launcher over Symbiont's managed CLI route (governed mode) | P1-01, P0-04 | INV-7, 13 |  | Not started |
 | P1-03 | symbi-egressd: Symbiont outbound capabilities for APIs; allowlisted CONNECT proxy for workspace mode | P1-01 | INV-1, 5, 6, 7 |  | Not started |
@@ -787,6 +795,10 @@ Open questions raised: <links, or none>
 ## Risks and open questions
 
 Implementation notes raised during P0: see [docs/open-questions.md](open-questions.md) for CI/review setup, the retired base image, signing setup, unresolved model attributes, build-tool lockfile review, control-catalogue ownership/evidence retention, and qualification prerequisites. The original questions below remain open.
+
+Compact portable media also needs resolution of OQ-14 (installer compatibility
+and payload size) and OQ-15 (encrypted persistence and data-preserving USB
+updates). Both are tracked in [P0-08](cards/P0-08.md).
 
 The biggest risk is the Hyprland patch for the trusted path; everything else has a known fallback.
 
