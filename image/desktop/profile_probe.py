@@ -23,6 +23,9 @@ def main():
     # Testing an empty HOME alone can miss a conflicting inherited config.
     shutil.copytree("/etc/skel", home, dirs_exist_ok=True, symlinks=True)
     os.environ["XDG_CONFIG_HOME"] = str(home / ".config")
+    # The container has no PTY. Model the terminal Kitty supplies instead of
+    # Bash's implicit TERM=dumb, for which the prompt deliberately stays plain.
+    os.environ["TERM"] = "xterm-kitty"
     run(["/usr/libexec/symbi-seed-config"])
     config = home / ".config"
     defaults = Path("/usr/share/symbiont/defaults")
@@ -59,8 +62,10 @@ print(json.dumps({'errors': len(bad), 'font': opts.font_family.as_setting,
         shell = run(["/usr/bin/bash", mode,
                      'printf "SYMBI_PROMPT=%s\\n" "$PS1"; alias ..; alias t; '
                      'bind -q history-search-backward; bind -q menu-complete'])
-        if any(marker not in shell for marker in ("SYMBI_PROMPT=", "", "❯", "cd ..", "tmux", r"\e[A", r"\C-i")):
-            raise ValueError("Bash startup did not activate prompt, aliases and Readline")
+        missing = [marker for marker in ("SYMBI_PROMPT=", "", "❯", "cd ..", "tmux", r"\e[A", r"\C-i")
+                   if marker not in shell]
+        if missing:
+            raise ValueError(f"Bash {mode} profile missing markers: {missing!r}")
     # A shell-looking filename remains literal data throughout the preview path.
     fixture = home / "$(touch should-not-exist); -notes.txt"
     fixture.write_text("Symbi literal filename preview\n")
