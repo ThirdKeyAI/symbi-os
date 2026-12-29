@@ -16,6 +16,25 @@ import uuid
 
 LUKS_GUID = "ca7d7ccb-63ed-4c53-861c-1742536059cc"
 GiB = 1024**3
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def validate_receipt(receipt, device):
+    if not isinstance(receipt, dict) or receipt.get("schema") != 1:
+        raise ValueError("Unsupported recovery receipt")
+    old = receipt.get("device", {})
+    if not isinstance(old, dict) or any(old.get(key) != device[key] for key in ("serial", "model", "size")):
+        raise ValueError("Backup receipt belongs to another USB disk")
+    start, end = receipt.get("data_start_sector"), receipt.get("data_end_sector")
+    if (type(start) is not int or start not in (8*GiB//512, 12*GiB//512)
+            or type(end) is not int or end != device["size"]//512-34 or end <= start):
+        raise ValueError("Recovery receipt has invalid data boundaries")
+    guid, luks = receipt.get("data_partuuid"), receipt.get("luks_uuid")
+    if ((guid is None and luks is not None) or (guid is not None and
+            (not isinstance(guid, str) or not UUID.fullmatch(guid)
+             or not isinstance(luks, str) or not UUID.fullmatch(luks)))):
+        raise ValueError("Recovery receipt lacks valid partition and encryption identities")
+    return receipt
 
 
 def run(command, *, capture=True):
@@ -33,7 +52,7 @@ def validate_device(row):
             or not re.fullmatch(r"/dev/sd[a-z]+", row.get("path", ""))):
         raise ValueError("Select an identified USB disk with 512-byte sectors and at least 14 GiB")
     def unused(node):
-        if any(node.get("mountpoints") or []) or node.get("type") in {"crypt", "lvm", "raid", "swap"}:
+        if any(node.get("mountpoints") or []) or node.get("type") not in {"disk", "part"}:
             raise ValueError("Refusing a mounted or active USB disk")
         for child in node.get("children", []):
             unused(child)
@@ -88,7 +107,7 @@ def copy_image(iso, descriptor, expected):
 
 def main():
     parser = argparse.ArgumentParser(description="Prepare or update a Symbi OS USB; explicit confirmation required")
-    parser.add_argument("operation", choices=("prepare", "update"))
+    parser.add_argument("operation", choices=("prepare", "update", "recover"))
     parser.add_argument("iso", type=Path)
     parser.add_argument("device")
     parser.add_argument("--receipt", required=True, type=Path,
@@ -99,9 +118,10 @@ def main():
     if os.geteuid() != 0:
         raise SystemExit("Run this preparation utility as root from a different installed OS")
     args.receipt = args.receipt.absolute()
-    if (args.receipt.parent.is_symlink() or args.receipt.parent.stat().st_uid != 0
-            or args.receipt.parent.stat().st_mode & 0o022):
-        raise ValueError("Keep the recovery receipt in a root-owned private directory, such as /root/symbi-usb")
+    for parent in (args.receipt.parent, *args.receipt.parent.parents):
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("Keep the recovery receipt in a root-owned private directory, such as /root/symbi-usb")
     device = inventory(args.device)
     media = json.loads(args.iso.with_name("media.json").read_text())
     info = verify_iso(args.iso, media)
@@ -122,11 +142,24 @@ def main():
                 or receipt_info.st_nlink != 1 or receipt_info.st_mode & 0o077
                 or not 0 < receipt_info.st_size < 1024*1024):
             raise ValueError("Unsafe external recovery receipt")
-        receipt = json.loads(args.receipt.read_text())
-        old = receipt.get("device", {})
-        if any(old.get(key) != device[key] for key in ("serial", "model", "size")):
-            raise ValueError("Backup receipt belongs to another USB disk")
-        if receipt.get("data_partuuid"):
+        receipt = validate_receipt(json.loads(args.receipt.read_text()), device)
+        if receipt.get("data_partuuid") and args.operation == "recover":
+            # An interrupted boot-area write may leave an incomplete GPT. Check
+            # the preserved LUKS header at its saved byte offset, read-only,
+            # before reconstructing any partition metadata.
+            loop = run(["losetup", "--find", "--show", "--read-only", "--offset",
+                        str(receipt["data_start_sector"]*512), "--sizelimit",
+                        str((receipt["data_end_sector"]-receipt["data_start_sector"]+1)*512),
+                        args.device]).stdout.strip()
+            try:
+                if not re.fullmatch(r"/dev/loop[0-9]+", loop):
+                    raise ValueError("Unexpected read-only recovery loop device")
+                if run(["cryptsetup", "luksUUID", loop]).stdout.strip() != receipt["luks_uuid"]:
+                    raise ValueError("Saved data region does not contain the expected LUKS header")
+            finally:
+                if re.fullmatch(r"/dev/loop[0-9]+", loop):
+                    run(["losetup", "--detach", loop])
+        elif receipt.get("data_partuuid"):
             part = Path("/dev/disk/by-partuuid")/receipt["data_partuuid"]
             observed_uuid = run(["cryptsetup", "luksUUID", str(part)]).stdout.strip()
             table = json.loads(run(["sfdisk", "--json", args.device]).stdout)["partitiontable"]
@@ -148,7 +181,7 @@ def main():
         raise ValueError("This media has not passed the required boot/persistence checks; device writes are disabled")
     if not sys.stdin.isatty():
         raise ValueError("USB writes require an interactive terminal")
-    phrase = ("ERASE " if args.operation == "prepare" else "UPDATE ")+device["serial"].strip()
+    phrase = {"prepare": "ERASE ", "update": "UPDATE ", "recover": "RECOVER "}[args.operation]+device["serial"].strip()
     if input("Type '"+phrase+"' to proceed: ") != phrase:
         raise SystemExit("Cancelled; no USB data changed")
     if inventory(args.device) != device:
@@ -161,7 +194,7 @@ def main():
             json.dump(receipt, stream, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
-    descriptor = os.open(args.device, os.O_WRONLY | os.O_EXCL | os.O_NOFOLLOW)
+    descriptor = os.open(args.device, os.O_RDWR | os.O_EXCL | os.O_NOFOLLOW)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         observed = os.fstat(descriptor)
@@ -170,6 +203,16 @@ def main():
             raise ValueError("Opened disk differs from confirmed device")
         if copy_image(args.iso, descriptor, iso_identity) != media["sha256"]:
             raise ValueError("ISO changed during writing; USB system is incomplete")
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        remaining, written_hash = media["bytes"], hashlib.sha256()
+        while remaining:
+            block = os.read(descriptor, min(1024*1024, remaining))
+            if not block:
+                raise ValueError("USB readback ended before the written image")
+            written_hash.update(block)
+            remaining -= len(block)
+        if written_hash.hexdigest() != media["sha256"]:
+            raise ValueError("USB readback does not match the authenticated image")
     finally:
         os.close(descriptor)
     command = ["sgdisk", "--move-second-header"]

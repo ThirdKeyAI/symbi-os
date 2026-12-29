@@ -94,7 +94,7 @@ def main():
     if text.count(marker) != 1:
         raise ValueError("Review the selected Anaconda source verification call")
     files[0].write_text(text.replace(marker, marker+'            "--enforce-container-sigpolicy",\n'))
-    run(["systemctl", "--root=/", "--no-reload", "enable", "symbi-live-session.service", "sddm.service"])
+    run(["systemctl", "--root=/", "--no-reload", "enable", "--force", "symbi-live-session.service", "sddm.service"])
     run(["systemctl", "--root=/", "--no-reload", "set-default", "graphical.target"])
     kernels = list(Path("/usr/lib/modules").glob("*/vmlinuz"))
     if len(kernels) != 1:

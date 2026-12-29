@@ -5,7 +5,7 @@ import unittest
 from image.live.contract import validate_packages, validate_preparation
 from image.live.rootfs import brand_os_release, GRUB
 from image.live.installer import media_disk
-from image.live.usb import validate_device, data_start
+from image.live.usb import validate_device, data_start, validate_receipt
 from image.live.persistence import validate_binding
 
 
@@ -102,6 +102,9 @@ class LiveInputs(unittest.TestCase):
                 validate_device(dict(disk, **{field: value}))
         with self.assertRaises(ValueError):
             validate_device(dict(disk, children=[{"type": "part", "mountpoints": ["/home"]}]))
+        with self.assertRaises(ValueError):
+            validate_device(dict(disk, children=[{"type": "part", "children": [
+                {"type": "raid1", "mountpoints": [None]}]}]))
 
     def test_media_reservation_never_overlaps_iso(self):
         for size in (1, 5*1024**3, 8*1024**3, 11*1024**3):
@@ -129,6 +132,20 @@ class LiveInputs(unittest.TestCase):
             validate_binding(receipt, dict(disk, serial="another-stick"), [part])
         with self.assertRaises(ValueError):
             validate_binding(receipt, disk, [part, part])
+
+    def test_recovery_requires_exact_device_and_reserved_data_region(self):
+        device = {"model": "USB", "serial": "test-stick", "size": 16_000_000_000}
+        receipt = {"schema": 1, "device": device, "data_start_sector": 8*1024**3//512,
+                   "data_end_sector": device["size"]//512-34,
+                   "data_partuuid": "12345678-1234-1234-1234-123456789012",
+                   "luks_uuid": "12345678-1234-1234-1234-123456789013"}
+        validate_receipt(receipt, device)
+        for field, value in (("data_start_sector", 1), ("data_end_sector", device["size"]//512),
+                             ("data_partuuid", "../../sda"), ("luks_uuid", None)):
+            with self.assertRaises(ValueError):
+                validate_receipt(dict(receipt, **{field: value}), device)
+        with self.assertRaises(ValueError):
+            validate_receipt(receipt, dict(device, serial="another-stick"))
 
 
 if __name__ == "__main__":

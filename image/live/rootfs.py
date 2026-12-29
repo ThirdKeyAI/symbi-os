@@ -10,11 +10,14 @@ insmod gfxterm
 insmod png
 insmod part_gpt
 insmod iso9660
-terminal_output gfxterm
+search --no-floppy --set=root --label SYMBI_LIVE
+if loadfont /boot/grub/fonts/unicode.pf2; then
+  terminal_output gfxterm
+  background_image /boot/grub/symbi.png
+fi
 set gfxpayload=keep
 set color_normal=light-gray/black
 set color_highlight=white/blue
-search --no-floppy --set=root --label SYMBI_LIVE
 menuentry 'Try Symbi OS — HIGHLY EXPERIMENTAL' {
   linux /boot/vmlinuz root=live:CDLABEL=SYMBI_LIVE rd.live.image rd.live.overlay.overlayfs=1 ro quiet rhgb selinux=1 enforcing=1
   initrd /boot/initramfs.img

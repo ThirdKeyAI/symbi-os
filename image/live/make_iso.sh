@@ -5,6 +5,11 @@ set -euo pipefail
 [[ -f /output/squashfs.img && -f /output/initramfs.img ]] || exit 1
 iso=/output/iso
 mkdir -p "$iso/boot/grub" "$iso/EFI/BOOT" "$iso/EFI/fedora" "$iso/LiveOS"
+mkdir -p "$iso/boot/grub/fonts"
+font=/usr/share/grub/unicode.pf2
+[[ -f $font ]] || font=/boot/grub2/fonts/unicode.pf2
+cp -- "$font" "$iso/boot/grub/fonts/unicode.pf2"
+cp /usr/share/backgrounds/symbi-os/symbiont-tokyo-night.png "$iso/boot/grub/symbi.png"
 mapfile -t kernels < <(find /usr/lib/modules -mindepth 2 -maxdepth 2 -type f -name vmlinuz)
 [[ ${#kernels[@]} == 1 ]] || exit 1
 cp -- "${kernels[0]}" "$iso/boot/vmlinuz"
@@ -21,7 +26,7 @@ cp /usr/share/symbi/live/grub.cfg "$iso/EFI/BOOT/grub.cfg"
 cp /usr/share/symbi/live/grub.cfg "$iso/EFI/fedora/grub.cfg"
 grub2-mkimage -O i386-pc-eltorito -d /usr/lib/grub/i386-pc \
   -o "$iso/boot/eltorito.img" -p /boot/grub biosdisk iso9660 normal \
-  configfile search search_label part_gpt all_video
+  configfile search search_label part_gpt all_video linux gfxterm font png gzio
 truncate -s 32M /output/efiboot.img
 mkfs.fat -n SYMBI_EFI /output/efiboot.img
 mcopy -i /output/efiboot.img -s "$iso/EFI" ::/

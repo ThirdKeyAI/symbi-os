@@ -74,7 +74,8 @@ def main():
     tree = json.loads(run(["lsblk", "--json", "--bytes", "--output",
         "PATH,TYPE,TRAN,SERIAL,MODEL,SIZE,LOG-SEC,PARTUUID,UUID,FSTYPE,PARTTYPE,START"]).stdout)
     disks = [disk for disk in tree.get("blockdevices", [])
-             if any(p.get("path") == boot_source for p in disk.get("children", []))]
+             if disk.get("path") == boot_source
+             or any(p.get("path") == boot_source for p in disk.get("children", []))]
     if len(disks) != 1:
         raise ValueError("This boot medium has no supported persistent USB layout")
     disk = disks[0]
@@ -118,6 +119,9 @@ def main():
         devices = re.findall(r"^\s*device:\s*(\S+)\s*$", status_text, re.M)
         if len(devices) != 1 or Path(devices[0]).resolve() != Path(partition).resolve():
             raise ValueError("Open mapping belongs to another volume")
+        mounted_source = run(["findmnt", "--noheadings", "--output", "SOURCE", "--mountpoint", str(MOUNT)]).stdout.strip()
+        if Path(mounted_source).resolve() != mapper.resolve():
+            raise ValueError("The data mount belongs to another volume")
         run(["umount", str(MOUNT)])
         run(["cryptsetup", "close", MAPPING])
         print("Persistent storage locked")
