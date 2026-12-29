@@ -13,7 +13,7 @@ from unittest.mock import patch
 from image.live.contract import validate_packages, validate_preparation
 from image.live.rootfs import brand_os_release, GRUB
 from image.live import candidate_input, rootfs, pack_root
-from image.live import boot_test, build, persistence, persistence_probe, usb
+from image.live import boot_test, build, guest_probe, persistence, persistence_probe, usb
 from image.live.installer import media_disk
 from image.live.usb import validate_device, data_start, validate_receipt, save_receipt
 from image.live.persistence import validate_binding
@@ -22,6 +22,29 @@ from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
+    def test_desktop_diagnostics_are_bounded_and_read_only(self):
+        calls = []
+        def observe(args, **options):
+            calls.append(args)
+            self.assertLessEqual(options["timeout"], 30)
+            return type("Result", (), {"stdout": "x"*10000, "stderr": ""})()
+        with patch.object(guest_probe.subprocess, "run", side_effect=observe):
+            evidence = guest_probe.desktop_diagnostics()
+        self.assertLess(len(json.dumps(evidence)), 5700)
+        self.assertTrue({"journalctl", "matchpathcon", "ls"}.issubset({args[0] for args in calls}))
+        self.assertTrue(all(args[0] in {"journalctl", "matchpathcon", "ls", "systemctl", "ausearch"}
+                            for args in calls))
+        self.assertTrue(any("/usr/lib64/libssh.so.4" in args for args in calls))
+        self.assertTrue(any("avc" in " ".join(args).lower() for args in calls))
+
+    def test_font_probe_keeps_the_family_check_with_a_cold_cache(self):
+        with patch.object(guest_probe.subprocess, "run") as run:
+            run.return_value.stdout = "JetBrainsMono Nerd Font"
+            self.assertTrue(guest_probe.has_kitty_font())
+            self.assertGreater(run.call_args.kwargs["timeout"], 15)
+            run.return_value.stdout = "DejaVu Sans"
+            self.assertFalse(guest_probe.has_kitty_font())
+
     def test_retained_media_handoff_is_private_and_rejects_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -10,6 +10,10 @@ on:
       - image/live/packages.lock.json
       - image/live/hosted.py
       - image/live/build.py
+      - image/live/boot_test.py
+      - image/live/guest_probe.py
+      - image/live/installer_probe.py
+      - image/live/persistence_probe.py
       - image/live/candidate.lock.json
       - scripts/check-live-media.sh
 

@@ -211,6 +211,7 @@ def boot_command(common, image_id, inputs, artifact, output, x_socket, display, 
 
 
 def require_observation(observed, expected):
+    """A partial diagnostic from a failed desktop must never qualify the media."""
     required = {"hyprland", "uefi", "selinux_enforcing", "live_boot", "no_internal_disk_mount",
                 "kitty_font", "desktop_settings", "source_manifest", "branding"}
     phase = expected.get("persistence_phase")
