@@ -130,7 +130,7 @@ class TokyoNightDefaults(unittest.TestCase):
         ids = {node.attrib["id"] for node in layout.iter() if "id" in node.attrib}
         self.assertTrue({"Window", "Input", "List", "Placeholder", "Error"} <= ids)
 
-    def test_inactive_kitty_profile_preserves_terminal_look_and_keys_without_remote_control(self):
+    def test_kitty_profile_preserves_terminal_look_and_keys_without_remote_control(self):
         kitty = (DEFAULTS / "kitty/kitty.conf").read_text()
         expected = [
             "font_family JetBrainsMono Nerd Font",
@@ -153,7 +153,7 @@ class TokyoNightDefaults(unittest.TestCase):
             self.assertIn(line, kitty)
         self.assertNotRegex(kitty, r"(?m)^\s*(include|allow_remote_control|listen_on|shell)\b")
 
-    def test_inactive_tmux_profile_preserves_keys_without_shell_hooks(self):
+    def test_tmux_profile_preserves_keys_without_shell_hooks(self):
         tmux = (DEFAULTS / "tmux/tmux.conf").read_text()
         expected = [
             "set -g prefix C-Space",
@@ -249,10 +249,21 @@ class ShortcutCompatibility(unittest.TestCase):
             with self.subTest(chord=chord):
                 self.assertIn(chord, self.by_chord)
                 self.assertIn(handler, self.by_chord[chord])
-        for chord in ("SUPER + SHIFT + K",
-                      "SUPER + CTRL + V", "Print", "ALT + Print"):
+        for chord in ("SUPER + CTRL + V", "Print", "ALT + Print"):
             with self.subTest(reserved=chord):
                 self.assertIn("hl.dsp.no_op()", self.by_chord[chord])
+
+    def test_universal_clipboard_preserves_ombuntu_terminal_safe_keys(self):
+        # Ctrl+C would interrupt a terminal process instead of copying text.
+        for chord, modifiers, key in (("C", "CTRL", "Insert"),
+                                      ("V", "SHIFT", "Insert"),
+                                      ("X", "CTRL", "X")):
+            self.assertIn(
+                f'hl.dsp.send_shortcut({{ mods = "{modifiers}", key = "{key}", window = "activewindow" }})',
+                self.by_chord[f"SUPER + {chord}"],
+            )
+        self.assertIn("symbi-desktop-commands.py keybindings",
+                      self.by_chord["SUPER + SHIFT + K"])
 
     def test_media_actions_are_constant_packaged_commands(self):
         expected = {

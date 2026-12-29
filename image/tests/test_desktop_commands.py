@@ -69,7 +69,7 @@ class DesktopCommandTests(unittest.TestCase):
     def test_active_shortcuts_keep_reference_chords_and_help_meanings(self):
         result = validate()
         self.assertEqual(result["status_counts"], {
-            "implemented": 66, "reserved": 4, "blocked": 120,
+            "implemented": 70, "reserved": 3, "blocked": 117,
         })
         helper = "/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py"
         expected = {
@@ -99,7 +99,7 @@ class DesktopCommandTests(unittest.TestCase):
                 self.assertEqual(by_chord[chord]["status"], "implemented")
 
     def test_unavailable_application_shortcuts_remain_reserved(self):
-        for chord in ("Print", "ALT + Print", "SUPER + CTRL + V", "SUPER + SHIFT + K"):
+        for chord in ("Print", "ALT + Print", "SUPER + CTRL + V"):
             with self.subTest(chord=chord):
                 self.assertIn("hl.dsp.no_op()", self.binding_lines[chord])
 

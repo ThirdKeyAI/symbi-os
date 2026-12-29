@@ -38,11 +38,11 @@ class ShortcutCoverageTests(unittest.TestCase):
         result = validate()
         self.assertIs(result["passed"], True)
         self.assertEqual(result["reference_bindings"], 190)
-        self.assertEqual(result["shipped_bindings"], 70)
+        self.assertEqual(result["shipped_bindings"], 73)
         self.assertEqual(result["status_counts"], {
-            "implemented": 66,
-            "reserved": 4,
-            "blocked": 120,
+            "implemented": 70,
+            "reserved": 3,
+            "blocked": 117,
         })
         self.assertIs(result["runtime_tested"], False)
         self.assertIs(result["os_qualified"], False)

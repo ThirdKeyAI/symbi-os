@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# fzf quotes its {} placeholder; never evaluate the selected filename as code.
+set -euo pipefail
+(( $# == 1 )) || exit 2
+[[ -f $1 && -r $1 ]] || exit 0
+if [[ ${TERM:-} == xterm-kitty && -x /usr/bin/kitten && -x /usr/bin/file ]]; then
+    mime=$(/usr/bin/file --brief --mime-type -- "$1")
+    if [[ $mime == image/* ]]; then
+        columns=${FZF_PREVIEW_COLUMNS:-80}
+        lines=${FZF_PREVIEW_LINES:-24}
+        [[ $columns =~ ^[1-9][0-9]{0,3}$ && $lines =~ ^[1-9][0-9]{0,3}$ ]] || exit 2
+        exec /usr/bin/timeout 3 /usr/bin/kitten icat --clear --transfer-mode=memory \
+            --stdin=no --place "${columns}x${lines}@0x0" -- "$1"
+    fi
+fi
+exec /usr/bin/timeout 3 /usr/bin/bat --paging=never --style=numbers \
+    --color=always --line-range=:200 -- "$1"
