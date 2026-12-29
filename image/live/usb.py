@@ -19,6 +19,32 @@ GiB = 1024**3
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+def save_receipt(path, receipt, *, initial=False):
+    """Keep the last durable recovery coordinates if an update is interrupted."""
+    if initial:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        temporary = None
+    else:
+        descriptor, name = tempfile.mkstemp(prefix=".symbi-receipt-", dir=path.parent)
+        temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(receipt, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if temporary:
+            os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+
+
 def validate_receipt(receipt, device):
     if not isinstance(receipt, dict) or receipt.get("schema") != 1:
         raise ValueError("Unsupported recovery receipt")
@@ -189,11 +215,7 @@ def main():
     # Save recovery coordinates before any disk mutation, even for interrupted
     # creation. The receipt contains UUIDs and hashes, never encryption keys.
     if args.operation == "prepare":
-        descriptor = os.open(args.receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "w") as stream:
-            json.dump(receipt, stream, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
+        save_receipt(args.receipt, receipt, initial=True)
     descriptor = os.open(args.device, os.O_RDWR | os.O_EXCL | os.O_NOFOLLOW)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -227,6 +249,9 @@ def main():
         part = Path("/dev/disk/by-partuuid")/receipt["data_partuuid"]
         run(["cryptsetup", "luksFormat", "--type", "luks2", "--verify-passphrase", str(part)], capture=False)
         receipt["luks_uuid"] = run(["cryptsetup", "luksUUID", str(part)]).stdout.strip()
+        # Record the established encryption identity before filesystem setup.
+        # Recovery may repair boot metadata, but never formats this region.
+        save_receipt(args.receipt, receipt)
         mapping = "symbi-create-"+receipt["data_partuuid"][:8]
         run(["cryptsetup", "open", str(part), mapping], capture=False)
         try:
@@ -261,7 +286,7 @@ def main():
             run(["sync", "-f", str(target)])
         finally:
             run(["umount", mountpoint])
-    args.receipt.write_text(json.dumps(receipt, indent=2)+"\n")
+    save_receipt(args.receipt, receipt)
     print("USB prepared. Keep the external recovery receipt. Persistent storage still needs its first unlock.")
 
 

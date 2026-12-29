@@ -137,32 +137,77 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
     # transient test observer, never changes to the delivered ISO filesystem.
     boot_inputs = storage/"boot-inputs"
     boot_inputs.mkdir(mode=0o700)
-    for name in ("boot_test.py", "guest_probe.py", "l.service"):
+    for name in ("boot_test.py", "guest_probe.py", "l.service", "storage_test.py", "usb.py", "persistence_probe.py", "installer_probe.py"):
         shutil.copyfile(root/"image/live"/name, boot_inputs/name)
     from image.preview.hosted import _hosted_display
     display, x_socket, authority = _hosted_display()
     shutil.copyfile(authority, boot_inputs/"xauthority")
     (boot_inputs/"xauthority").chmod(0o600)
     expected = {"nonce": uuid.uuid4().hex, "source_commit": record["source_commit"],
-                "image_digest": manifest_digest, "iso_sha256": receipt["sha256"]}
+                "image_digest": manifest_digest, "iso_sha256": receipt["sha256"], "installer_interface": True}
     (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
     boot_output = root/".cache/live-evidence/boot"
     boot_output.mkdir(mode=0o700)
     run("boot-live-iso", podman+["run", "--rm", "--name=symbi-live-boot", *common,
         "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-        "--memory=4g", "--memory-swap=4g", "--cpus=2", "--pids-limit=128",
+        "--memory=5g", "--memory-swap=5g", "--cpus=2", "--pids-limit=128",
         "--mount", f"type=bind,src={boot_inputs},dst=/inputs,ro",
         "--mount", f"type=bind,src={artifact},dst=/media,ro",
         "--mount", f"type=bind,src={boot_output},dst=/output",
         "--mount", f"type=bind,src={x_socket},dst={x_socket},ro", "--env=DISPLAY="+display,
-        "--entrypoint=/usr/bin/python3", image_id, "/inputs/boot_test.py"], 900)
+        "--entrypoint=/usr/bin/python3", image_id, "/inputs/boot_test.py"], 1140)
     observation = unique_json((boot_output/"result.json").read_bytes())
     if (observation.get("passed") is not True or observation.get("nonce") != expected["nonce"]
             or observation.get("iso_sha256") != receipt["sha256"]
             or observation.get("internal_sentinel_unchanged") is not True):
         raise ValueError("Exact ISO boot observation incomplete")
     receipt["boot_test_passed"] = True
+    receipt["installer_interface_passed"] = True
     receipt["boot_evidence_sha256"] = digest(boot_output/"result.json")
     (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
     shutil.copyfile(boot_output/"result.json", artifact/"boot-evidence.json")
     shutil.copyfile(root/"image/live/usb.py", artifact/"symbi-usb.py")
+    private = root/".cache/live-private"
+    private.mkdir(mode=0o700)
+    mounted = Path(run("mount-storage-test-root", podman+["mount", "symbi-live-root"]).stdout.strip())
+    if not mounted.is_relative_to(storage/"root") or not mounted.is_dir():
+        raise ValueError("Storage-test root differs from private container storage")
+    try:
+        run("native-encrypted-storage", podman+root_common+[
+            "--privileged", "--mount", f"type=bind,src={boot_inputs},dst=/inputs,ro",
+            "--mount", f"type=bind,src={artifact},dst=/media,ro",
+            "--mount", f"type=bind,src={private},dst=/private",
+            "--entrypoint=/usr/bin/python3", str(mounted), "/inputs/storage_test.py"], 1800)
+    finally:
+        run("unmount-storage-test-root", podman+["unmount", "symbi-live-root"])
+        if (private/"storage-result.json").is_file():
+            shutil.copyfile(private/"storage-result.json", root/".cache/live-evidence/storage-result.json")
+    storage_result = unique_json((private/"storage-result.json").read_bytes())
+    if storage_result.get("passed") is not True or storage_result.get("iso_sha256") != receipt["sha256"]:
+        raise ValueError("Native encrypted-storage checks failed")
+    try:
+        for phase in ("first", "second"):
+            expected.update(nonce=uuid.uuid4().hex, persistence_phase=phase, installer_interface=False)
+            (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
+            phase_output = root/".cache/live-evidence"/("persistence-"+phase)
+            phase_output.mkdir(mode=0o700)
+            run("boot-persistent-usb-"+phase, podman+["run", "--rm", "--name=symbi-live-boot", *common,
+                "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                "--memory=5g", "--memory-swap=5g", "--cpus=2", "--pids-limit=128",
+                "--mount", f"type=bind,src={boot_inputs},dst=/inputs,ro",
+                "--mount", f"type=bind,src={artifact},dst=/media,ro",
+                "--mount", f"type=bind,src={private},dst=/private",
+                "--mount", f"type=bind,src={phase_output},dst=/output",
+                "--mount", f"type=bind,src={x_socket},dst={x_socket},ro", "--env=DISPLAY="+display,
+                "--entrypoint=/usr/bin/python3", image_id, "/inputs/boot_test.py"], 1140)
+            observed = unique_json((phase_output/"result.json").read_bytes())
+            if (observed.get("passed") is not True or observed.get("nonce") != expected["nonce"]
+                    or observed.get("iso_sha256") != receipt["sha256"]):
+                raise ValueError("Persistent USB boot observation incomplete")
+            shutil.copyfile(phase_output/"result.json", artifact/("persistence-"+phase+".json"))
+        receipt["persistence_test_passed"] = True
+        receipt["persistence_evidence_sha256"] = digest(artifact/"persistence-second.json")
+        (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
+        shutil.copyfile(private/"storage-result.json", artifact/"storage-evidence.json")
+    finally:
+        (private/"test-passphrase").unlink(missing_ok=True)

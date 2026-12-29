@@ -1,11 +1,15 @@
 """Live-media input gates; these tests do not qualify an ISO or real device."""
 import copy
+import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from image.live.contract import validate_packages, validate_preparation
 from image.live.rootfs import brand_os_release, GRUB
 from image.live.installer import media_disk
-from image.live.usb import validate_device, data_start, validate_receipt
+from image.live.usb import validate_device, data_start, validate_receipt, save_receipt
 from image.live.persistence import validate_binding
 
 
@@ -146,6 +150,22 @@ class LiveInputs(unittest.TestCase):
                 validate_receipt(dict(receipt, **{field: value}), device)
         with self.assertRaises(ValueError):
             validate_receipt(receipt, dict(device, serial="another-stick"))
+
+    def test_interrupted_receipt_update_keeps_previous_recovery_coordinates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"usb.json"
+            before = {"data_start_sector": 16777216, "luks_uuid": "previous"}
+            save_receipt(path, before, initial=True)
+            with self.assertRaises(FileExistsError):
+                save_receipt(path, {}, initial=True)
+            with patch("image.live.usb.os.replace", side_effect=OSError("interrupted")):
+                with self.assertRaises(OSError):
+                    save_receipt(path, {"luks_uuid": "new"})
+            self.assertEqual(json.loads(path.read_text()), before)
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+            save_receipt(path, {"luks_uuid": "new"})
+            self.assertEqual(json.loads(path.read_text()), {"luks_uuid": "new"})
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":

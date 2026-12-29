@@ -142,6 +142,7 @@ def main():
                                     max_total_bytes=64*1024**2, file_mode=0o600,
                                     directory_mode=0o700, missing_ok=not record["passed"])
         finally:
+            (cache/"live-private/test-passphrase").unlink(missing_ok=True)
             record["cgroup_final"] = {name: (group/name).read_text().strip()
                                       for name in (*limits, "memory.peak", "memory.events", "cpu.stat")}
             save()
