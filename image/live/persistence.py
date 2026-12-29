@@ -59,6 +59,17 @@ def root_directory(path):
             raise ValueError("Unsafe persistence mount directory")
 
 
+def boot_disk(boot_source):
+    tree = json.loads(run(["lsblk", "--json", "--tree", "--bytes", "--output",
+        "PATH,TYPE,TRAN,SERIAL,MODEL,SIZE,LOG-SEC,PARTUUID,UUID,FSTYPE,PARTTYPE,START"]).stdout)
+    disks = [disk for disk in tree.get("blockdevices", [])
+             if disk.get("type") == "disk" and (disk.get("path") == boot_source
+             or any(p.get("path") == boot_source for p in disk.get("children", [])))]
+    if len(disks) != 1:
+        raise ValueError("This boot medium has no supported persistent USB layout")
+    return disks[0]
+
+
 def main():
     if len(sys.argv) != 2 or sys.argv[1] not in {"unlock", "lock", "status"}:
         raise SystemExit("Choose unlock, lock or status; no devices or extra options are accepted")
@@ -71,14 +82,7 @@ def main():
     os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root", LANG="C.UTF-8")
     boot_source = run(["findmnt", "--noheadings", "--output", "SOURCE", "--target", "/run/initramfs/live"]).stdout.strip()
     boot_source = str(Path(boot_source).resolve(strict=True))
-    tree = json.loads(run(["lsblk", "--json", "--bytes", "--output",
-        "PATH,TYPE,TRAN,SERIAL,MODEL,SIZE,LOG-SEC,PARTUUID,UUID,FSTYPE,PARTTYPE,START"]).stdout)
-    disks = [disk for disk in tree.get("blockdevices", [])
-             if disk.get("path") == boot_source
-             or any(p.get("path") == boot_source for p in disk.get("children", []))]
-    if len(disks) != 1:
-        raise ValueError("This boot medium has no supported persistent USB layout")
-    disk = disks[0]
+    disk = boot_disk(boot_source)
     partitions = disk.get("children", [])
     efi = [p for p in partitions if (p.get("parttype") or "").lower() ==
            "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"]

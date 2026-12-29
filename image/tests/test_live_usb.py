@@ -12,6 +12,7 @@ from unittest.mock import patch
 from image.live.contract import validate_packages, validate_preparation
 from image.live.rootfs import brand_os_release, GRUB
 from image.live import candidate_input, rootfs, pack_root
+from image.live import boot_test, persistence, persistence_probe, usb
 from image.live.installer import media_disk
 from image.live.usb import validate_device, data_start, validate_receipt, save_receipt
 from image.live.persistence import validate_binding
@@ -20,6 +21,38 @@ from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
+    def test_usb_queries_request_partition_hierarchy(self):
+        disk = {"type": "disk", "tran": "usb", "ro": False, "serial": "SYMBI-PERSIST-TEST",
+                "model": "USB", "size": 16_000_000_000, "log-sec": 512,
+                "path": "/dev/sdb", "maj:min": "8:16", "mountpoints": [None]}
+        part = {"type": "part", "path": "/dev/sdb1", "mountpoints": [None]}
+        def check_request(command):
+            self.assertEqual(command[0], "lsblk")
+            self.assertIn("--tree", command)
+        with patch.object(usb, "run") as run:
+            run.return_value.stdout = json.dumps({"blockdevices": [dict(disk, children=[part])]})
+            self.assertEqual(usb.inventory("/dev/sdb")["serial"], disk["serial"])
+            check_request(run.call_args.args[0])
+            part["mountpoints"] = ["/boot"]
+            run.return_value.stdout = json.dumps({"blockdevices": [dict(disk, children=[part])]})
+            with self.assertRaises(ValueError):
+                usb.inventory("/dev/sdb")
+        for module, read in ((persistence, lambda: persistence.boot_disk(part["path"])),
+                             (persistence_probe, persistence_probe.fixture_disk)):
+            with patch.object(module, "run") as run:
+                run.return_value.stdout = json.dumps({"blockdevices": [dict(disk, children=[part])]})
+                self.assertEqual(read()["children"], [part])
+                check_request(run.call_args.args[0])
+
+    def test_uefi_does_not_mix_boot_order_with_usb_bootindex(self):
+        optical = boot_test.media_arguments("/media/test.iso", False)
+        self.assertIn("order=d", optical)
+        self.assertIn("readonly=on", " ".join(optical))
+        persistent = boot_test.media_arguments("/media/test.iso", True)
+        self.assertNotIn("-boot", persistent)
+        self.assertEqual(sum("bootindex=1" in arg for arg in persistent), 1)
+        self.assertIn("serial=SYMBI-PERSIST-TEST", " ".join(persistent))
+
     def setUp(self):
         self.requirements = {"schema": 1, "packages": ["dracut-live"]}
         self.result = {

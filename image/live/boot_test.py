@@ -42,6 +42,13 @@ def capture(output):
         pass
 
 
+def media_arguments(iso, persistence):
+    if persistence:
+        return ["-drive", "file=/private/usb.raw,format=raw,if=none,id=live",
+                "-device", "usb-storage,drive=live,bus=usb.0,serial=SYMBI-PERSIST-TEST,bootindex=1"]
+    return ["-drive", f"file={iso},media=cdrom,format=raw,readonly=on", "-boot", "order=d"]
+
+
 def main():
     if not Path("/run/.containerenv").exists() or os.geteuid() != 0:
         raise SystemExit("Use only the disposable hosted live-media boot container")
@@ -65,18 +72,16 @@ def main():
                    capture_output=True, timeout=60)
     before = digest(sentinel)
     persistence = expected.get("persistence_phase") in {"first", "second"}
-    boot_drive = (["-drive", "file=/private/usb.raw,format=raw,if=none,id=live"] if persistence else
-                  ["-drive", f"file={iso},media=cdrom,format=raw,readonly=on"])
     dropin = base64.b64encode(b"[Unit]\nWants=l.service\n").decode()
     command = ["qemu-system-x86_64", "-machine", "q35,dump-guest-core=off", "-accel", "tcg,thread=multi",
         "-cpu", "max", "-m", "4096M", "-smp", "2", "-nodefaults", "-no-user-config", "-no-reboot",
         "-net", "none", "-smbios", "type=1,manufacturer=Symbi-Test,product=Symbi-Live-Smoke",
         "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
         "-drive", "if=pflash,format=raw,file=/output/uefi-vars.fd",
-        *boot_drive,
         "-drive", f"file={sentinel},format=raw,if=none,id=internal",
-        "-device", "virtio-blk-pci,drive=internal", "-boot", "order=c" if persistence else "order=d",
+        "-device", "virtio-blk-pci,drive=internal",
         "-device", "virtio-vga-gl", "-device", "qemu-xhci,id=usb",
+        *media_arguments(iso, persistence),
         "-device", "usb-kbd,bus=usb.0", "-device", "usb-tablet,bus=usb.0",
         "-device", "virtio-rng-pci", "-device", "virtio-serial-pci",
         "-chardev", "file,id=report,path=/output/guest.json",
@@ -89,7 +94,6 @@ def main():
                           ("symbi-live-expected.json", "expected.json")):
         command += ["-fw_cfg", "name=opt/io.systemd.credentials/"+key+",file=/inputs/"+filename]
     if persistence:
-        command += ["-device", "usb-storage,drive=live,bus=usb.0,serial=SYMBI-PERSIST-TEST,bootindex=1"]
         for key, path in (("symbi-live-persistence.py", "/inputs/persistence_probe.py"),
                           ("symbi-live-binding.json", "/private/binding.json"),
                           ("symbi-live-test-passphrase", "/private/test-passphrase")):

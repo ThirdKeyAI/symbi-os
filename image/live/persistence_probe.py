@@ -11,18 +11,22 @@ def run(command, **options):
     return subprocess.run(command, capture_output=True, check=True, timeout=180, **options)
 
 
-def exercise(credentials, phase):
-    if Path("/sys/class/dmi/id/product_name").read_text().strip() != "Symbi-Live-Smoke":
-        raise ValueError("Persistence observer is restricted to its disposable VM")
-    checks = {}
-    binding = json.loads((credentials/"symbi-live-binding.json").read_text())
-    tree = json.loads(run(["lsblk", "--json", "--bytes", "--output",
+def fixture_disk():
+    tree = json.loads(run(["lsblk", "--json", "--tree", "--bytes", "--output",
         "PATH,TYPE,TRAN,SERIAL,MODEL,SIZE,PARTTYPE"]).stdout)
     disks = [disk for disk in tree["blockdevices"] if disk.get("type") == "disk"
              and disk.get("tran") == "usb" and disk.get("serial") == "SYMBI-PERSIST-TEST"]
     if len(disks) != 1 or disks[0].get("size") != 16_000_000_000:
         raise ValueError("Disposable USB fixture is absent or ambiguous")
-    disk = disks[0]
+    return disks[0]
+
+
+def exercise(credentials, phase):
+    if Path("/sys/class/dmi/id/product_name").read_text().strip() != "Symbi-Live-Smoke":
+        raise ValueError("Persistence observer is restricted to its disposable VM")
+    checks = {}
+    binding = json.loads((credentials/"symbi-live-binding.json").read_text())
+    disk = fixture_disk()
     efi = [p for p in disk.get("children", []) if (p.get("parttype") or "").lower()
            == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"]
     if len(efi) != 1:

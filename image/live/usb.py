@@ -87,7 +87,7 @@ def validate_device(row):
 
 
 def inventory(device):
-    result = json.loads(run(["lsblk", "--json", "--bytes", "--output",
+    result = json.loads(run(["lsblk", "--json", "--tree", "--bytes", "--output",
         "PATH,TYPE,TRAN,RO,SERIAL,MODEL,SIZE,LOG-SEC,MAJ:MIN,MOUNTPOINTS", "--", device]).stdout)
     rows = result.get("blockdevices", [])
     if len(rows) != 1:
