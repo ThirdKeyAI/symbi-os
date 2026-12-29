@@ -1,6 +1,7 @@
 """Live-only configuration; never applied to the embedded installation image."""
 from pathlib import Path
 import re
+import shutil
 
 
 GRUB = '''set default=0
@@ -51,10 +52,10 @@ LIVE_SESSION = '''#!/usr/bin/bash
 set -euo pipefail
 [[ " $(cat /proc/cmdline) " == *" rd.live.image "* ]] || exit 1
 [[ -d /run/initramfs/live ]] || exit 1
-if ! id symbi-live >/dev/null 2>&1; then
-  useradd --uid 1000 --create-home --shell /bin/bash --comment 'Symbi OS Live' symbi-live
-  passwd --lock symbi-live
-fi
+if id symbi-live >/dev/null 2>&1 || getent passwd 1000 >/dev/null; then exit 1; fi
+install -d -m 0755 /var/home
+useradd --uid 1000 --user-group --create-home --shell /bin/bash --comment 'Symbi OS Live' symbi-live
+usermod --lock symbi-live
 [[ $(id -u symbi-live) == 1000 ]] || exit 1
 install -d -m 0755 /etc/sddm.conf.d
 cat >/etc/sddm.conf.d/90-symbi-live.conf <<'EOF'
@@ -64,8 +65,24 @@ Session=symbi.desktop
 Relogin=true
 EOF
 hostnamectl hostname symbi-os-live
-restorecon -RF /home/symbi-live /etc/sddm.conf.d
+restorecon -RF /var/home /etc/sddm.conf.d
 '''
+
+
+def stage_efi(root, iso):
+    """Use the authenticated image's shim and the live-only CD variant of GRUB."""
+    vendor = root/"usr/lib/efi"
+    shim = vendor/"shim/16.1-7/EFI/fedora"
+    grub = vendor/"grub2/1:2.12-84.fc45/EFI/fedora"
+    files = {"BOOTX64.EFI": shim/"shimx64.efi", "mmx64.efi": shim/"mmx64.efi",
+             "grubx64.efi": grub/"gcdx64.efi"}
+    for source in files.values():
+        if not source.is_file() or source.resolve() != source or not source.stat().st_size:
+            raise ValueError("Missing or linked Fedora EFI input: "+str(source))
+    boot = iso/"EFI/BOOT"
+    boot.mkdir(parents=True)
+    for name, source in files.items():
+        shutil.copyfile(source, boot/name)
 
 
 def brand_os_release(text):
@@ -123,11 +140,13 @@ btrfs_compression = zstd:1
 add_dracutmodules+=" dmsquash-live plymouth "
 add_drivers+=" squashfs overlay loop virtio_gpu amdgpu "
 ''')
-    # No package/image updater operates on the temporary live root.
+    # Fedora's generic live account setup also changes the root password lock.
+    # Only the disposable Symbi session may provision a user on this root.
     systemd = root/"etc/systemd/system"
     systemd.mkdir(parents=True, exist_ok=True)
     for unit in ("rpm-ostreed-automatic.timer", "bootc-fetch-apply-updates.timer",
-                 "update-system.timer", "bootloader-update.service", "cockpit.socket"):
+                 "update-system.timer", "bootloader-update.service", "cockpit.socket",
+                 "livesys.service", "livesys-late.service"):
         target = systemd/unit
         if target.exists() or target.is_symlink():
             target.unlink()

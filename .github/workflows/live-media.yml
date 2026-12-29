@@ -10,6 +10,7 @@ on:
       - image/live/packages.lock.json
       - image/live/hosted.py
       - image/live/build.py
+      - image/live/candidate.lock.json
       - scripts/check-live-media.sh
 
 permissions:
@@ -58,6 +59,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m image.live.package_input
+      - name: Reuse an exact retained ISO when selected
+        if: steps.phase.outputs.phase == 'build'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f image/live/candidate.lock.json ]]; then
+            PYTHONDONTWRITEBYTECODE=1 python3 -m image.live.candidate_input
+          fi
       - name: Run the selected live-media phase within resource limits
         env:
           PHASE: ${{ steps.phase.outputs.phase }}

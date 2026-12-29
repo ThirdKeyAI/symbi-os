@@ -1,6 +1,7 @@
 """Assemble live media from authenticated, frozen inputs on the hosted runner."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import uuid
@@ -8,6 +9,16 @@ import uuid
 from image.atomic.contract import directory_source, installer_policy, publish_controller_inputs, unpack_oci
 from image.live.contract import validate_packages, discovery_summary
 from image.toolchain.reuse import digest, unique_json
+
+
+def commit_tools(podman, run, record):
+    image = run("snapshot-live-tools", podman+["commit", "symbi-live-root"], 600).stdout.strip()
+    if re.fullmatch(r"[a-f0-9]{64}", image):
+        image = "sha256:"+image
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
+        raise ValueError("Unexpected private packaging-tool image identity")
+    record["packaging_tool_image"] = image
+    return image
 
 
 def build(root, group, podman, image_id, archive, storage, inputs, output, run, record):
@@ -29,9 +40,31 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
         os.link(source, inputs/"rpms"/row["filename"], follow_symlinks=False)
     (inputs/"packages.lock.json").write_text(json.dumps(lock["discovery"])+"\n")
     for name in ("rootfs.py", "guest_build.py", "make_iso.sh", "installer.py", "installer.policy", "installer.desktop",
-                 "persistence.py", "persistence.policy", "persistence.desktop", "usb.py", "welcome.py"):
+                 "persistence.py", "persistence.policy", "persistence.desktop", "usb.py", "welcome.py", "pack_root.py"):
         shutil.copyfile(root/"image/live"/name, inputs/name)
     manifest_digest = record["image_digest"]
+    parent = "/"+str(group.relative_to("/sys/fs/cgroup"))
+    common = ["--pull=never", "--network=none", "--pid=private", "--cgroup-parent="+parent,
+              "--env=LANG=C.UTF-8", "--env=PYTHONDONTWRITEBYTECODE=1"]
+    artifact = root/".cache/live-artifact"
+    if (root/"image/live/candidate.lock.json").is_file():
+        from image.live.candidate_input import validate_candidate
+        candidate = root/".cache/live-candidate"
+        receipt = unique_json((candidate/"media.json").read_bytes())
+        selected = unique_json((root/"image/live/candidate.lock.json").read_bytes())
+        validate_candidate(receipt, selected, image_id, manifest_digest, digest(root/"image/live/packages.lock.json"))
+        iso = candidate/receipt["filename"]
+        if iso.is_symlink() or iso.stat().st_size != receipt["bytes"] or digest(iso) != receipt["sha256"]:
+            raise ValueError("Retained ISO changed after intake")
+        candidate.rename(artifact)
+        run("prepare-storage-tools", podman+["run", "--name=symbi-live-root", *common,
+            "--memory=3g", "--memory-swap=3g", "--cpus=1", "--pids-limit=192",
+            "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
+            "--mount", f"type=bind,src={output},dst=/output",
+            "--entrypoint=/usr/bin/python3", image_id, "/inputs/guest_build.py", "--storage-tools-only"], 1500)
+        tools_image = commit_tools(podman, run, record)
+        qualify(root, podman, image_id, storage, run, record, receipt, artifact, parent, common, tools_image)
+        return
     # Keep the original OCI blobs opaque. Signing authenticates this development
     # media's local transfer, not a ThirdKey release or a registry update.
     unpack_oci(archive, storage/"oci", manifest_digest, image_id)
@@ -47,9 +80,6 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
     signed = storage/"signer-output"
     signed.mkdir(mode=0o700)
     os.chown(signed, 10001, 10001)
-    parent = "/"+str(group.relative_to("/sys/fs/cgroup"))
-    common = ["--pull=never", "--network=none", "--pid=private", "--cgroup-parent="+parent,
-              "--env=LANG=C.UTF-8", "--env=PYTHONDONTWRITEBYTECODE=1"]
     run("sign-install-source", podman+["run", "--rm", "--name=symbi-live-signer", *common,
         "--read-only", "--user=10001:10001", "--cap-drop=ALL", "--security-opt=no-new-privileges",
         "--memory=1g", "--memory-swap=1g", "--cpus=1", "--pids-limit=64",
@@ -88,25 +118,25 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
         "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
         "--mount", f"type=bind,src={output},dst=/output",
         "--entrypoint=/usr/bin/python3", image_id, "/inputs/guest_build.py"], 2400)
+    tools_image = commit_tools(podman, run, record)
     mounted = Path(run("mount-live-root", podman+["mount", "symbi-live-root"]).stdout.strip())
     if not mounted.is_relative_to(storage/"root") or not mounted.is_dir():
         raise ValueError("Live root is outside private container storage")
     try:
         # SELinux xattrs are included in SquashFS, with the image's own policy.
-        root_common = ["run", "--rm", "--network=none", "--pid=private", "--cgroup-parent="+parent,
+        root_common = ["run", "--rm", *common,
                        "--memory=3g", "--memory-swap=3g", "--cpus=1", "--pids-limit=128",
-                       "--rootfs", "--read-only"]
+                       "--read-only"]
         run("label-live-root", podman+root_common+[
             "--privileged", "--mount", f"type=bind,src={mounted},dst=/source",
-            "--entrypoint=/usr/sbin/setfiles", str(mounted), "-F", "-r", "/source",
+            "--entrypoint=/usr/sbin/setfiles", tools_image, "-F", "-r", "/source",
             "/source/etc/selinux/targeted/contexts/files/file_contexts", "/source"], 600)
         run("compress-live-root", podman+root_common+[
-            "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            "--cap-drop=ALL", "--cap-add=DAC_READ_SEARCH", "--security-opt=no-new-privileges",
             "--mount", f"type=bind,src={mounted},dst=/source,ro",
             "--mount", f"type=bind,src={output},dst=/output",
-            "--entrypoint=/usr/bin/mksquashfs", str(mounted), "/source", "/output/squashfs.img",
-            "-comp", "xz", "-b", "1M", "-processors", "1", "-mem", "1G",
-            "-noappend", "-no-progress"], 3600)
+            "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
+            "--entrypoint=/usr/bin/python3", tools_image, "/inputs/pack_root.py"], 3600)
         install_source = output/"iso/InstallOS/source"
         install_source.parent.mkdir(parents=True)
         shutil.move(str(storage/"signed"), install_source)
@@ -114,14 +144,13 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
             "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--mount", f"type=bind,src={output},dst=/output",
             "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
-            "--entrypoint=/usr/bin/bash", str(mounted), "/inputs/make_iso.sh"], 1200)
+            "--entrypoint=/usr/bin/bash", tools_image, "/inputs/make_iso.sh"], 1200)
     finally:
         run("unmount-live-root", podman+["unmount", "symbi-live-root"])
     iso = output/"symbi-os-experimental-live.iso"
     size = iso.stat().st_size
     if iso.is_symlink() or not 0 < size < 12*1024**3:
         raise ValueError("Live media is invalid or leaves too little space on a 16 GB USB")
-    artifact = root/".cache/live-artifact"
     artifact.mkdir(mode=0o700)
     shutil.move(iso, artifact/iso.name)
     receipt = {"schema": 1, "source_commit": record["source_commit"], "image_id": image_id,
@@ -133,6 +162,19 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
     (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
     (artifact/"SHA256SUMS").write_text(receipt["sha256"]+"  "+iso.name+"\n")
     record["media"] = receipt
+    qualify(root, podman, image_id, storage, run, record, receipt, artifact, parent, common, tools_image)
+
+
+def qualify(root, podman, image_id, storage, run, record, receipt, artifact, parent, common, tools_image):
+    receipt.update(boot_test_passed=False, installer_test_passed=False, persistence_test_passed=False,
+                   installer_interface_passed=False, verification_commit=record["source_commit"])
+    for key in ("boot_evidence_sha256", "persistence_evidence_sha256"):
+        receipt.pop(key, None)
+    (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
+    record["media"] = receipt
+    root_common = ["run", "--rm", *common,
+                   "--memory=3g", "--memory-swap=3g", "--cpus=1", "--pids-limit=128",
+                   "--read-only"]
     # Observe this exact ISO under UEFI. Firmware credentials add only a
     # transient test observer, never changes to the delivered ISO filesystem.
     boot_inputs = storage/"boot-inputs"
@@ -144,7 +186,7 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
     shutil.copyfile(authority, boot_inputs/"xauthority")
     (boot_inputs/"xauthority").chmod(0o600)
     expected = {"nonce": uuid.uuid4().hex, "source_commit": record["source_commit"],
-                "image_digest": manifest_digest, "iso_sha256": receipt["sha256"], "installer_interface": True}
+                "image_digest": receipt["image_digest"], "iso_sha256": receipt["sha256"], "installer_interface": True}
     (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
     boot_output = root/".cache/live-evidence/boot"
     boot_output.mkdir(mode=0o700)
@@ -169,17 +211,13 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
     shutil.copyfile(root/"image/live/usb.py", artifact/"symbi-usb.py")
     private = root/".cache/live-private"
     private.mkdir(mode=0o700)
-    mounted = Path(run("mount-storage-test-root", podman+["mount", "symbi-live-root"]).stdout.strip())
-    if not mounted.is_relative_to(storage/"root") or not mounted.is_dir():
-        raise ValueError("Storage-test root differs from private container storage")
     try:
         run("native-encrypted-storage", podman+root_common+[
             "--privileged", "--mount", f"type=bind,src={boot_inputs},dst=/inputs,ro",
             "--mount", f"type=bind,src={artifact},dst=/media,ro",
             "--mount", f"type=bind,src={private},dst=/private",
-            "--entrypoint=/usr/bin/python3", str(mounted), "/inputs/storage_test.py"], 1800)
+            "--entrypoint=/usr/bin/python3", tools_image, "/inputs/storage_test.py"], 1800)
     finally:
-        run("unmount-storage-test-root", podman+["unmount", "symbi-live-root"])
         if (private/"storage-result.json").is_file():
             shutil.copyfile(private/"storage-result.json", root/".cache/live-evidence/storage-result.json")
     storage_result = unique_json((private/"storage-result.json").read_bytes())

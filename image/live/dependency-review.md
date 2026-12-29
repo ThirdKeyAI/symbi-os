@@ -20,6 +20,12 @@ Inspected files from the hash-verified RPM archive:
 | Anaconda `rpm_ostree/installation.py` | `4ec0f7bf8030db24ea4d09696531bc55609787b8f7b571812059d3a0115a7166` |
 | `webui-desktop` | `d63f8ef8bec003e78c32ad34aa2c435be970ebcb1c6a5e0bf7548bcc5ebbe332` |
 | `liveinst` | `99fa227f7ec0e2ae79dcf648fafa316b79c384d173c886385cb9879c890eef59` |
+| `gcdx64.efi` from grub2-efi-x64-cdboot 2.12-84.fc45 | `af233763f7f4d161f04865bfbfc6bd8dab0ffb8e0b79ef281a2a99893033003c` |
+| `livesys-main` from livesys-scripts 0.9.7-2.fc45 | `6d68881cc0da60b31707d6fa499ed5d298b4f4ec89e9ca270af665f5450391aa` |
+
+The CD variant looks for its configuration in EFI/BOOT. The live filesystem
+masks both livesys units because their generic initialization includes a
+second account and changes to the root password lock.
 
 The bootc call gets an explicit `--enforce-container-sigpolicy` argument; the
 patch requires the exact reviewed source hash. The general-purpose `liveinst`

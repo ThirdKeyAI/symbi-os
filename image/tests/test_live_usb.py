@@ -1,16 +1,22 @@
 """Live-media input gates; these tests do not qualify an ISO or real device."""
 import copy
+import hashlib
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from image.live.contract import validate_packages, validate_preparation
 from image.live.rootfs import brand_os_release, GRUB
+from image.live import candidate_input, rootfs, pack_root
 from image.live.installer import media_disk
 from image.live.usb import validate_device, data_start, validate_receipt, save_receipt
 from image.live.persistence import validate_binding
+from image.live.candidate_input import validate_candidate
+from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
@@ -166,6 +172,117 @@ class LiveInputs(unittest.TestCase):
             save_receipt(path, {"luks_uuid": "new"})
             self.assertEqual(json.loads(path.read_text()), {"luks_uuid": "new"})
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_reused_iso_stays_bound_to_its_producer_and_current_inputs(self):
+        media = {"schema": 1, "filename": "symbi-os-experimental-live.iso", "bytes": 100,
+                 "sha256": "a"*64, "source_commit": "b"*40, "image_id": "sha256:"+"c"*64,
+                 "image_digest": "sha256:"+"d"*64, "package_lock_sha256": "e"*64,
+                 "release_qualified": False}
+        selected = {"tested_commit": "b"*40, "media": media.copy()}
+        validate_candidate(media, selected, media["image_id"], media["image_digest"], "e"*64)
+        for field, value in (("source_commit", "c"*40), ("image_id", "sha256:"+"e"*64),
+                             ("package_lock_sha256", "f"*64), ("sha256", "b"*64),
+                             ("filename", "../media.iso"), ("bytes", 12*1024**3)):
+            with self.assertRaises(ValueError):
+                validate_candidate(dict(media, **{field: value}), selected,
+                                   media["image_id"], media["image_digest"], "e"*64)
+
+    def test_candidate_intake_never_republishes_previous_checks_or_tools(self):
+        payload = b"test-only ISO contents"
+        checksum = hashlib.sha256(payload).hexdigest()
+        media = {"schema": 1, "filename": "symbi-os-experimental-live.iso", "bytes": len(payload),
+                 "sha256": checksum, "source_commit": "b"*40, "image_id": "sha256:"+"c"*64,
+                 "image_digest": "sha256:"+"d"*64, "package_lock_sha256": "e"*64,
+                 "release_qualified": False, "boot_test_passed": True, "persistence_test_passed": True,
+                 "boot_evidence_sha256": "f"*64}
+        selected = {"tested_commit": media["source_commit"], "media": media}
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory)/"candidate.zip"
+            output = Path(directory)/"input"
+            with zipfile.ZipFile(archive, "w") as source:
+                source.writestr(media["filename"], payload)
+                source.writestr("media.json", json.dumps(media))
+                source.writestr("SHA256SUMS", "previous checksum file")
+                source.writestr("boot-evidence.json", "previous evidence")
+                source.writestr("symbi-usb.py", "previous writer")
+            candidate_input.unpack(archive, output, selected, "e"*64)
+            self.assertEqual({f.name for f in output.iterdir()}, {media["filename"], "media.json", "SHA256SUMS"})
+            received = json.loads((output/"media.json").read_bytes())
+            self.assertIs(received["boot_test_passed"], False)
+            self.assertIs(received["persistence_test_passed"], False)
+            self.assertNotIn("boot_evidence_sha256", received)
+            self.assertEqual((output/"SHA256SUMS").read_text(), checksum+"  "+media["filename"]+"\n")
+            with zipfile.ZipFile(archive, "a") as source:
+                source.writestr("../outside", b"untrusted")
+            with self.assertRaises(ValueError):
+                candidate_input.unpack(archive, Path(directory)/"bad", selected, "e"*64)
+            self.assertFalse((Path(directory)/"outside").exists())
+
+    def test_packaging_refuses_runtime_mounts_inside_source(self):
+        require_stopped_mounts("1 2 0:1 / /source ro - overlay overlay ro\n"
+                              "2 3 0:2 / /proc rw - proc proc rw\n")
+        for path in ("/source/proc", "/source/sys", "/source/source", "/source/etc/hosts"):
+            with self.assertRaises(ValueError):
+                require_stopped_mounts("1 2 0:1 / "+path+" ro - overlay overlay ro\n")
+        for inventory in ("", "1 2 0:1 / /source rw - overlay overlay rw\n",
+                          "1 2 0:1 / /source ro - overlay overlay ro\n"*2):
+            with self.assertRaises(ValueError):
+                require_stopped_mounts(inventory)
+
+    def test_live_root_owns_the_only_account_setup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/"usr/lib/modprobe.d").mkdir(parents=True)
+            (root/"usr/lib/os-release").write_text('NAME=Fedora\nPRETTY_NAME=Fedora\nID=fedora\n')
+            (root/"usr/lib/modprobe.d/secureblue.conf").write_text(
+                "install squashfs /bin/false\ninstall cramfs /bin/false\n")
+            rootfs.configure(root)
+            for unit in ("livesys.service", "livesys-late.service"):
+                self.assertEqual((root/"etc/systemd/system"/unit).readlink(), Path("/dev/null"))
+            self.assertIn("install cramfs /bin/false", (root/"usr/lib/modprobe.d/secureblue.conf").read_text())
+            self.assertIn("usermod --lock symbi-live", (root/"usr/libexec/symbi-live-session").read_text())
+
+    def test_live_efi_uses_only_matching_vendor_media_binaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shim = root/"usr/lib/efi/shim/16.1-7/EFI/fedora"
+            grub = root/"usr/lib/efi/grub2/1:2.12-84.fc45/EFI/fedora"
+            shim.mkdir(parents=True)
+            grub.mkdir(parents=True)
+            (shim/"shimx64.efi").write_bytes(b"shim")
+            (shim/"mmx64.efi").write_bytes(b"mok")
+            (grub/"grubx64.efi").write_bytes(b"installed")
+            with self.assertRaises(ValueError):
+                rootfs.stage_efi(root, root/"missing")
+            (grub/"gcdx64.efi").write_bytes(b"optical")
+            rootfs.stage_efi(root, root/"iso")
+            boot = root/"iso/EFI/BOOT"
+            self.assertEqual((boot/"BOOTX64.EFI").read_bytes(), b"shim")
+            self.assertEqual((boot/"grubx64.efi").read_bytes(), b"optical")
+            self.assertEqual((boot/"mmx64.efi").read_bytes(), b"mok")
+            (grub/"gcdx64.efi").unlink()
+            (grub/"gcdx64.efi").symlink_to("grubx64.efi")
+            with self.assertRaises(ValueError):
+                rootfs.stage_efi(root, root/"linked")
+
+    @unittest.skipUnless(shutil.which("mksquashfs") and shutil.which("unsquashfs"), "SquashFS tools unavailable")
+    def test_stopped_root_round_trip_and_reject_populated_api_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)/"source"
+            for name in ("proc", "sys", "dev"):
+                (root/name).mkdir(parents=True)
+            for name in ("etc/shadow", "etc/gshadow", "usr/lib/os-release", "etc/containers/policy.json",
+                         "usr/libexec/symbi-live-installer", "usr/libexec/symbi-persistence"):
+                (root/name).parent.mkdir(parents=True, exist_ok=True)
+                (root/name).write_bytes(name.encode())
+            output = Path(directory)/"squashfs.img"
+            (root/"proc/meminfo").touch()
+            with self.assertRaises(ValueError):
+                pack_root.compress(root, output)
+            self.assertFalse(output.exists())
+            (root/"proc/meminfo").unlink()
+            pack_root.compress(root, output)
+            self.assertGreater(output.stat().st_size, 0)
 
 
 if __name__ == "__main__":

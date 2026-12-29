@@ -16,12 +16,9 @@ cp -- "${kernels[0]}" "$iso/boot/vmlinuz"
 cp -- /output/initramfs.img "$iso/boot/initramfs.img"
 mv -- /output/squashfs.img "$iso/LiveOS/squashfs.img"
 cp /usr/share/symbi/live/grub.cfg "$iso/boot/grub/grub.cfg"
-efi=/boot/efi/EFI/fedora
-for name in shimx64.efi grubx64.efi mmx64.efi; do
-  [[ -f "$efi/$name" && ! -L "$efi/$name" ]] || exit 1
-  cp -- "$efi/$name" "$iso/EFI/BOOT/$name"
+for name in BOOTX64.EFI grubx64.efi mmx64.efi; do
+  [[ -s "$iso/EFI/BOOT/$name" && ! -L "$iso/EFI/BOOT/$name" ]] || exit 1
 done
-cp "$efi/shimx64.efi" "$iso/EFI/BOOT/BOOTX64.EFI"
 cp /usr/share/symbi/live/grub.cfg "$iso/EFI/BOOT/grub.cfg"
 cp /usr/share/symbi/live/grub.cfg "$iso/EFI/fedora/grub.cfg"
 grub2-mkimage -O i386-pc-eltorito -d /usr/lib/grub/i386-pc \

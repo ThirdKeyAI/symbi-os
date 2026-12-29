@@ -5,9 +5,10 @@ import os
 from pathlib import Path
 import subprocess
 import shutil
+import sys
 
 from resolve_packages import require_keyring, require_verified_rpm
-from rootfs import configure
+from rootfs import configure, stage_efi
 
 
 def digest(path):
@@ -57,7 +58,12 @@ def main():
          "--setopt=install_weak_deps=0", "--setopt=localpkg_gpgcheck=1",
          "--setopt=logdir=/output/dnf-log", "--setopt=cachedir=/output/dnf-cache",
          "install", "--", *packages], 1200)
+    if sys.argv[1:] == ["--storage-tools-only"]:
+        return
+    if sys.argv[1:]:
+        raise ValueError("Unexpected live-root preparation options")
     configure(Path("/"))
+    stage_efi(Path("/"), output/"iso")
     # Keep the source policy local to the live environment; the separately
     # embedded original OS retains its exact release/update trust configuration.
     shutil.copyfile(inputs/"install-policy.json", "/etc/containers/policy.json")
