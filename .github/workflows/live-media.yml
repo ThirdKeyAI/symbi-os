@@ -9,6 +9,7 @@ on:
       - image/live/requirements.json
       - image/live/packages.lock.json
       - image/live/hosted.py
+      - image/live/build.py
       - scripts/check-live-media.sh
 
 permissions:

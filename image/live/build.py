@@ -95,16 +95,16 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
         # SELinux xattrs are included in SquashFS, with the image's own policy.
         root_common = ["run", "--rm", "--network=none", "--pid=private", "--cgroup-parent="+parent,
                        "--memory=3g", "--memory-swap=3g", "--cpus=1", "--pids-limit=128",
-                       "--rootfs", str(mounted), "--read-only"]
+                       "--rootfs", "--read-only"]
         run("label-live-root", podman+root_common+[
             "--privileged", "--mount", f"type=bind,src={mounted},dst=/source",
-            "--entrypoint=/usr/sbin/setfiles", "-F", "-r", "/source",
+            "--entrypoint=/usr/sbin/setfiles", str(mounted), "-F", "-r", "/source",
             "/source/etc/selinux/targeted/contexts/files/file_contexts", "/source"], 600)
         run("compress-live-root", podman+root_common+[
             "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--mount", f"type=bind,src={mounted},dst=/source,ro",
             "--mount", f"type=bind,src={output},dst=/output",
-            "--entrypoint=/usr/bin/mksquashfs", "/source", "/output/squashfs.img",
+            "--entrypoint=/usr/bin/mksquashfs", str(mounted), "/source", "/output/squashfs.img",
             "-comp", "xz", "-b", "1M", "-processors", "1", "-mem", "1G",
             "-noappend", "-no-progress"], 3600)
         install_source = output/"iso/InstallOS/source"
@@ -114,7 +114,7 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
             "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--mount", f"type=bind,src={output},dst=/output",
             "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
-            "--entrypoint=/usr/bin/bash", "/inputs/make_iso.sh"], 1200)
+            "--entrypoint=/usr/bin/bash", str(mounted), "/inputs/make_iso.sh"], 1200)
     finally:
         run("unmount-live-root", podman+["unmount", "symbi-live-root"])
     iso = output/"symbi-os-experimental-live.iso"
