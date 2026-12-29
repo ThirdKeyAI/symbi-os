@@ -1,0 +1,132 @@
+"""Assemble live media from authenticated, frozen inputs on the hosted runner."""
+import json
+import os
+from pathlib import Path
+import shutil
+
+from image.atomic.contract import directory_source, installer_policy, publish_controller_inputs, unpack_oci
+from image.live.contract import validate_packages
+from image.toolchain.reuse import digest, unique_json
+
+
+def build(root, group, podman, image_id, archive, storage, inputs, output, run, record):
+    lock = unique_json((root/"image/live/packages.lock.json").read_bytes())
+    trust = unique_json((root/"image/hyprland/fedora-package-trust.json").read_bytes())
+    requirements = unique_json((root/"image/live/requirements.json").read_bytes())
+    rows = validate_packages(lock["discovery"], requirements, trust["key"]["fingerprint"])
+    if lock["image_id"] != image_id:
+        raise ValueError("Frozen live package delta belongs to another desktop image")
+    frozen = root/".cache/live-frozen-packages"
+    if unique_json((frozen/"manifest.json").read_bytes()) != lock["discovery"]:
+        raise ValueError("Live package manifest changed after intake")
+    (inputs/"rpms").mkdir()
+    for row in rows:
+        source = frozen/"rpms"/row["filename"]
+        if source.is_symlink() or source.stat().st_size != row["bytes"] or digest(source) != row["sha256"]:
+            raise ValueError("Frozen live RPM changed")
+        os.link(source, inputs/"rpms"/row["filename"], follow_symlinks=False)
+    (inputs/"packages.lock.json").write_text(json.dumps(lock["discovery"])+"\n")
+    for name in ("rootfs.py", "guest_build.py", "make_iso.sh", "installer.py", "installer.policy", "installer.desktop"):
+        shutil.copyfile(root/"image/live"/name, inputs/name)
+    manifest_digest = record["image_digest"]
+    # Keep the original OCI blobs opaque. Signing authenticates this development
+    # media's local transfer, not a ThirdKey release or a registry update.
+    unpack_oci(archive, storage/"oci", manifest_digest, image_id)
+    directory_source(storage/"oci", storage/"signed", manifest_digest)
+    signer = storage/"signer-input"
+    signer.mkdir(mode=0o755)
+    for name in ("sign.py", "contract.py"):
+        shutil.copyfile(root/"image/atomic"/name, signer/name)
+    shutil.copyfile(root/"image/launcher/probes/bounded_process.py", signer/"bounded_process.py")
+    shutil.copyfile(storage/"signed/manifest.json", signer/"manifest.json")
+    (signer/"sign.json").write_text(json.dumps({"manifest_digest": manifest_digest})+"\n")
+    publish_controller_inputs(signer, ("sign.py", "contract.py", "bounded_process.py", "manifest.json", "sign.json"))
+    signed = storage/"signer-output"
+    signed.mkdir(mode=0o700)
+    os.chown(signed, 10001, 10001)
+    parent = "/"+str(group.relative_to("/sys/fs/cgroup"))
+    common = ["--pull=never", "--network=none", "--pid=private", "--cgroup-parent="+parent,
+              "--env=LANG=C.UTF-8", "--env=PYTHONDONTWRITEBYTECODE=1"]
+    run("sign-install-source", podman+["run", "--rm", "--name=symbi-live-signer", *common,
+        "--read-only", "--user=10001:10001", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--memory=1g", "--memory-swap=1g", "--cpus=1", "--pids-limit=64",
+        "--mount", f"type=bind,src={signer},dst=/inputs,ro",
+        "--mount", f"type=bind,src={signed},dst=/output", "--env=HOME=/output",
+        "--entrypoint=/usr/bin/python3", image_id, "/inputs/sign.py"], 600)
+    auth = unique_json((signed/"evidence/result.json").read_bytes())
+    if (auth.get("passed") is not True or auth.get("release_qualified") is not False
+            or auth.get("private_keys_removed") is not True
+            or auth.get("source_manifest_digest") != manifest_digest
+            or auth.get("positive_policy_control") is not True
+            or auth.get("negative_controls") != {name: True for name in
+                ("unsigned", "wrong-key", "wrong-reference", "altered-signature")}
+            or digest(signed/"good-public.asc") != auth.get("public_key_sha256")
+            or digest(signed/"signature-1") != auth.get("signature_sha256")):
+        raise ValueError("Local installer source authentication failed")
+    record["source_authentication"] = auth
+    shutil.copyfile(signed/"signature-1", storage/"signed/signature-1")
+    # Copy the installed enforcing policy out of a stopped source container.
+    run("create-source", podman+["create", "--name=symbi-live-source", *common,
+        "--entrypoint=/usr/bin/false", image_id])
+    run("copy-source-policy", podman+["cp", "symbi-live-source:/etc/containers/policy.json",
+        str(inputs/"original-policy.json")])
+    original = unique_json((inputs/"original-policy.json").read_bytes())
+    policy = installer_policy(original, (signed/"good-public.asc").read_bytes(), manifest_digest)
+    install_path = "/run/initramfs/live/InstallOS/source"
+    policy["transports"]["dir"][install_path] = policy["transports"]["dir"].pop("/inputs/signed")
+    (inputs/"install-policy.json").write_text(json.dumps(policy)+"\n")
+    (inputs/"interactive-defaults.ks").write_text(
+        "# HIGHLY EXPERIMENTAL. Interactive storage and account choices are required.\n"
+        "bootc --stateroot=symbi --source-imgref=dir:"+install_path+
+        " --target-imgref=ghcr.io/thirdkeyai/symbiont-os@"+manifest_digest+"\n"
+        "rootpw --lock\n")
+    run("prepare-live-root", podman+["run", "--name=symbi-live-root", *common,
+        "--privileged", "--memory=3g", "--memory-swap=3g", "--cpus=1", "--pids-limit=192",
+        "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
+        "--mount", f"type=bind,src={output},dst=/output",
+        "--entrypoint=/usr/bin/python3", image_id, "/inputs/guest_build.py"], 2400)
+    mounted = Path(run("mount-live-root", podman+["mount", "symbi-live-root"]).stdout.strip())
+    if not mounted.is_relative_to(storage/"root") or not mounted.is_dir():
+        raise ValueError("Live root is outside private container storage")
+    try:
+        # SELinux xattrs are included in SquashFS, with the image's own policy.
+        root_common = ["run", "--rm", "--network=none", "--pid=private", "--cgroup-parent="+parent,
+                       "--memory=3g", "--memory-swap=3g", "--cpus=1", "--pids-limit=128",
+                       "--rootfs", str(mounted), "--read-only"]
+        run("label-live-root", podman+root_common+[
+            "--privileged", "--mount", f"type=bind,src={mounted},dst=/source",
+            "--entrypoint=/usr/sbin/setfiles", "-F", "-r", "/source",
+            "/source/etc/selinux/targeted/contexts/files/file_contexts", "/source"], 600)
+        run("compress-live-root", podman+root_common+[
+            "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            "--mount", f"type=bind,src={mounted},dst=/source,ro",
+            "--mount", f"type=bind,src={output},dst=/output",
+            "--entrypoint=/usr/bin/mksquashfs", "/source", "/output/squashfs.img",
+            "-comp", "xz", "-b", "1M", "-processors", "1", "-mem", "1G",
+            "-noappend", "-no-progress"], 3600)
+        install_source = output/"iso/InstallOS/source"
+        install_source.parent.mkdir(parents=True)
+        shutil.move(str(storage/"signed"), install_source)
+        run("assemble-live-iso", podman+root_common+[
+            "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            "--mount", f"type=bind,src={output},dst=/output",
+            "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
+            "--entrypoint=/usr/bin/bash", "/inputs/make_iso.sh"], 1200)
+    finally:
+        run("unmount-live-root", podman+["unmount", "symbi-live-root"])
+    iso = output/"symbi-os-experimental-live.iso"
+    size = iso.stat().st_size
+    if iso.is_symlink() or not 0 < size < 12*1024**3:
+        raise ValueError("Live media is invalid or leaves too little space on a 16 GB USB")
+    artifact = root/".cache/live-artifact"
+    artifact.mkdir(mode=0o700)
+    shutil.move(iso, artifact/iso.name)
+    receipt = {"schema": 1, "source_commit": record["source_commit"], "image_id": image_id,
+               "image_digest": manifest_digest, "filename": iso.name, "bytes": size,
+               "sha256": digest(artifact/iso.name), "boot_test_passed": False,
+               "installer_test_passed": False, "persistence_test_passed": False,
+               "release_qualified": False, "signature_scope": "Ephemeral development transfer only",
+               "package_lock_sha256": digest(root/"image/live/packages.lock.json")}
+    (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
+    (artifact/"SHA256SUMS").write_text(receipt["sha256"]+"  "+iso.name+"\n")
+    record["media"] = receipt

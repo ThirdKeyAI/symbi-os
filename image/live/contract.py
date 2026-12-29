@@ -26,7 +26,7 @@ def validate_packages(value, requirements, fingerprint):
         size = row.get("bytes")
         nevra = row.get("nevra")
         if (not isinstance(name, str) or PurePosixPath(name).name != name
-                or not re.fullmatch(r"[A-Za-z0-9+_.~:-]+\.rpm", name)
+                or not re.fullmatch(r"[A-Za-z0-9+_.~:^\-]+\.rpm", name)
                 or name in names or not isinstance(nevra, str) or not nevra
                 or nevra in identities or type(size) is not int or size <= 0
                 or row.get("signature_verified") is not True

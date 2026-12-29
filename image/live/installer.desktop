@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Symbi OS
+Comment=Install the highly experimental desktop to a selected disk
+Exec=/usr/libexec/symbi-live-installer
+Icon=system-software-install
+Terminal=false
+Categories=System;

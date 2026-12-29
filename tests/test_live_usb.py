@@ -3,6 +3,9 @@ import copy
 import unittest
 
 from image.live.contract import validate_packages, validate_preparation
+from image.live.rootfs import brand_os_release, GRUB
+from image.live.installer import media_disk
+from image.live.usb import validate_device, data_start
 
 
 class LiveInputs(unittest.TestCase):
@@ -19,6 +22,10 @@ class LiveInputs(unittest.TestCase):
         }
 
     def test_authenticated_candidates(self):
+        self.assertEqual(len(validate_packages(self.result, self.requirements, "B" * 40)), 1)
+
+    def test_fedora_caret_version_is_an_ordinary_filename(self):
+        self.result["packages"][0]["filename"] = "flatpak-libs-1.19.0^really1.18.6-1.fc45.x86_64.rpm"
         self.assertEqual(len(validate_packages(self.result, self.requirements, "B" * 40)), 1)
 
     def test_changed_or_unauthenticated_candidate_rejected(self):
@@ -52,6 +59,54 @@ class LiveInputs(unittest.TestCase):
             changed = dict(prepared, **{field: "changed"})
             with self.assertRaises(ValueError):
                 validate_preparation(changed, "a" * 40, "b" * 64, {"sha256": "c" * 64})
+
+    def test_branding_preserves_distribution_and_update_identity(self):
+        source = 'NAME="secureblue"\nPRETTY_NAME="secureblue"\nID=secureblue\nID_LIKE=fedora\nVERSION_ID=45\n'
+        changed = brand_os_release(source)
+        self.assertIn('NAME="Symbi OS"', changed)
+        self.assertEqual(source.splitlines()[2:], changed.splitlines()[2:])
+        with self.assertRaises(ValueError):
+            brand_os_release(source + 'NAME="ambiguous"\n')
+
+    def test_boot_defaults_to_try_and_preserves_selinux(self):
+        self.assertTrue(GRUB.startswith("set default=0\n"))
+        self.assertNotIn("inst.ks=", GRUB)
+        self.assertNotIn("rd.live.ram", GRUB)
+        commands = [line for line in GRUB.splitlines() if line.strip().startswith("linux ")]
+        self.assertEqual(len(commands), 3)
+        for line in commands:
+            self.assertIn("selinux=1 enforcing=1", line)
+            self.assertIn("rd.live.image", line)
+
+    def test_installer_excludes_actual_media_not_a_matching_label(self):
+        tree = {"blockdevices": [
+            {"name": "nvme0n1", "path": "/dev/nvme0n1", "type": "disk", "label": "SYMBI_LIVE"},
+            {"name": "sdb", "path": "/dev/sdb", "type": "disk", "children": [
+                {"name": "sdb1", "path": "/dev/sdb1", "type": "part"}]}]}
+        self.assertEqual(media_disk(tree, "/dev/sdb1"), "sdb")
+        with self.assertRaises(ValueError):
+            media_disk(tree, "/dev/missing")
+        tree["blockdevices"].append(tree["blockdevices"][1])
+        with self.assertRaises(ValueError):
+            media_disk(tree, "/dev/sdb1")
+
+    def test_usb_writer_rejects_internal_mounted_and_unidentified_devices(self):
+        disk = {"type": "disk", "tran": "usb", "ro": False, "serial": "example",
+                "model": "USB", "size": 16_000_000_000, "log-sec": 512,
+                "path": "/dev/sdb", "maj:min": "8:16", "mountpoints": [None]}
+        self.assertEqual(validate_device(disk)["serial"], "example")
+        for field, value in (("tran", "nvme"), ("serial", ""), ("ro", True),
+                             ("mountpoints", ["/"]), ("log-sec", 4096)):
+            with self.assertRaises(ValueError):
+                validate_device(dict(disk, **{field: value}))
+        with self.assertRaises(ValueError):
+            validate_device(dict(disk, children=[{"type": "part", "mountpoints": ["/home"]}]))
+
+    def test_media_reservation_never_overlaps_iso(self):
+        for size in (1, 5*1024**3, 8*1024**3, 11*1024**3):
+            self.assertGreater(data_start(size)*512, size)
+        with self.assertRaises(ValueError):
+            data_start(12*1024**3)
 
 
 if __name__ == "__main__":

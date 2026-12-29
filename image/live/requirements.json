@@ -4,6 +4,6 @@
   "packages": [
     "dracut-live", "anaconda-live", "livesys-scripts", "squashfs-tools",
     "grub2-tools-extra", "grub2-efi-x64-cdboot", "dosfstools",
-    "libblockdev-btrfs", "libblockdev-lvm", "libblockdev-dm", "fuse-overlayfs"
+    "libblockdev-btrfs", "libblockdev-lvm", "libblockdev-dm", "fuse-overlayfs", "gdisk"
   ]
 }
