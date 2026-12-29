@@ -1,9 +1,16 @@
 # Experimental live USB implementation
 
-P0-08 is in progress. No ISO, physical USB, installer or persistent-storage
-acceptance has passed yet. Do not use this unfinished code to install a system
+P0-08 is in progress. The first ISO assembled at 7.92 GiB. Live boot, physical
+USB, installer and persistent-storage acceptance are still pending. Do not use this unfinished code to install a system
 or store real data. The USB utility refuses writes without the corresponding
 media receipt's successful boot/persistence checks.
+
+`candidate.lock.json` selects one exact retained ISO for test-only changes.
+The runner checks its producing commit, artifact and ISO hashes, desktop image
+and live packages. It discards earlier test results and tools. Remove the
+selection when changing the delivered image or after artifact expiry to build
+fresh media from the authenticated inputs. A missing selected artifact fails
+closed.
 
 The hosted discovery job authenticates the existing generic desktop image,
 downloads a signed Fedora package delta without changing that image, and retains

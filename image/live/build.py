@@ -174,7 +174,7 @@ def boot_command(common, image_id, inputs, artifact, output, x_socket, display, 
                "--security-opt=no-new-privileges", "--memory=5g", "--memory-swap=5g",
                "--cpus=2", "--pids-limit=128",
                "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
-               "--mount", f"type=bind,src={artifact},dst=/media,ro",
+               "--mount", f"type=bind,src={artifact},dst=/live-media,ro",
                "--mount", f"type=bind,src={output},dst=/output",
                "--mount", f"type=bind,src={x_socket},dst={x_socket},ro",
                "--env=DISPLAY="+display, "--env=XAUTHORITY=/inputs/xauthority"]
@@ -244,7 +244,7 @@ def qualify(root, podman, image_id, storage, run, record, receipt, artifact, com
     try:
         run("native-encrypted-storage", podman+root_common+[
             "--privileged", "--mount", f"type=bind,src={boot_inputs},dst=/inputs,ro",
-            "--mount", f"type=bind,src={artifact},dst=/media,ro",
+            "--mount", f"type=bind,src={artifact},dst=/live-media,ro",
             "--mount", f"type=bind,src={private},dst=/private",
             "--entrypoint=/usr/bin/python3", tools_image, "/inputs/storage_test.py"], 1800)
     finally:

@@ -31,8 +31,8 @@ def main():
     private = Path("/private")
     if private.is_symlink() or not private.is_dir() or private.stat().st_mode & 0o077:
         raise ValueError("Storage fixtures require a private output directory")
-    iso = Path("/media/symbi-os-experimental-live.iso")
-    media = json.loads(Path("/media/media.json").read_text())
+    iso = Path("/live-media/symbi-os-experimental-live.iso")
+    media = json.loads(Path("/live-media/media.json").read_text())
     if (not iso.is_file() or iso.is_symlink() or iso.stat().st_size != media["bytes"]
             or digest(iso) != media["sha256"]):
         raise ValueError("Storage-test media changed")

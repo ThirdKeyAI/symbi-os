@@ -54,7 +54,7 @@ def main():
         raise SystemExit("Use only the disposable hosted live-media boot container")
     inputs, output = Path("/inputs"), Path("/output")
     expected = json.loads((inputs/"expected.json").read_text())
-    iso = Path("/media/symbi-os-experimental-live.iso")
+    iso = Path("/live-media/symbi-os-experimental-live.iso")
     if digest(iso) != expected["iso_sha256"]:
         raise ValueError("ISO changed before its boot test")
     firmware = Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")

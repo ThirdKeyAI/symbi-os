@@ -31,7 +31,7 @@ class LiveInputs(unittest.TestCase):
             self.assertIn("--env=DISPLAY=:33", args)
             self.assertIn("--env=XAUTHORITY=/inputs/xauthority", args)
             self.assertIn("type=bind,src=/tmp/.X11-unix/X33,dst=/tmp/.X11-unix/X33,ro", args)
-            self.assertIn("type=bind,src=/case/media,dst=/media,ro", args)
+            self.assertIn("type=bind,src=/case/media,dst=/live-media,ro", args)
             self.assertEqual("type=bind,src=/case/private,dst=/private" in args, private is not None)
             for option in ("--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges"):
                 self.assertIn(option, args)
@@ -88,10 +88,10 @@ class LiveInputs(unittest.TestCase):
                 check_request(run.call_args.args[0])
 
     def test_uefi_does_not_mix_boot_order_with_usb_bootindex(self):
-        optical = boot_test.media_arguments("/media/test.iso", False)
+        optical = boot_test.media_arguments("/live-media/test.iso", False)
         self.assertIn("order=d", optical)
         self.assertIn("readonly=on", " ".join(optical))
-        persistent = boot_test.media_arguments("/media/test.iso", True)
+        persistent = boot_test.media_arguments("/live-media/test.iso", True)
         self.assertNotIn("-boot", persistent)
         self.assertEqual(sum("bootindex=1" in arg for arg in persistent), 1)
         self.assertIn("serial=SYMBI-PERSIST-TEST", " ".join(persistent))
@@ -248,6 +248,20 @@ class LiveInputs(unittest.TestCase):
             save_receipt(path, {"luks_uuid": "new"})
             self.assertEqual(json.loads(path.read_text()), {"luks_uuid": "new"})
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_retained_iso_selection_is_bound_to_the_local_package_lock(self):
+        root = Path(__file__).resolve().parents[1]/"live"
+        selection = root/"candidate.lock.json"
+        if not selection.is_file():
+            self.skipTest("No retained ISO selected for this build")
+        lock = json.loads(selection.read_text())
+        packages = (root/"packages.lock.json").read_bytes()
+        media = lock["media"]
+        self.assertEqual(lock["artifact"]["name"], "live-media-candidate")
+        self.assertGreater(lock["artifact"]["bytes"], media["bytes"])
+        self.assertRegex(lock["artifact"]["sha256"], r"^[a-f0-9]{64}$")
+        validate_candidate(media, lock, json.loads(packages)["image_id"], media["image_digest"],
+                           hashlib.sha256(packages).hexdigest())
 
     def test_reused_iso_stays_bound_to_its_producer_and_current_inputs(self):
         media = {"schema": 1, "filename": "symbi-os-experimental-live.iso", "bytes": 100,
