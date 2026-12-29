@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/live-media.yml
       - image/live/requirements.json
+      - image/live/packages.lock.json
       - image/live/hosted.py
       - scripts/check-live-media.sh
 
@@ -19,9 +20,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  discover:
+  media:
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 180
     env:
       SYMBI_IMAGE_VARIANT: generic
     steps:
@@ -30,7 +31,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify input contracts
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_live_usb -v
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest image.tests.test_live_usb -v
+      - name: Select discovery or frozen offline build
+        id: phase
+        run: |
+          if [[ -f image/live/packages.lock.json ]]; then
+            echo 'phase=build' >> "$GITHUB_OUTPUT"
+          else
+            echo 'phase=discover' >> "$GITHUB_OUTPUT"
+          fi
       - name: Authenticate selected desktop producer
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -43,8 +52,15 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m image.preview.download
       - name: Verify image payload and source binding
         run: bash scripts/check-atomic-image.sh prepare
-      - name: Discover signed live-only packages within resource limits
-        run: bash scripts/check-live-media.sh discover
+      - name: Download the frozen live-only package closure
+        if: steps.phase.outputs.phase == 'build'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m image.live.package_input
+      - name: Run the selected live-media phase within resource limits
+        env:
+          PHASE: ${{ steps.phase.outputs.phase }}
+        run: bash scripts/check-live-media.sh "$PHASE"
       - name: Retain live-media discovery evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -53,9 +69,12 @@ jobs:
           path: |
             .cache/live-evidence/
             .cache/atomic-image-evidence/
+            !.cache/live-evidence/boot/internal-sentinel.raw
+            !.cache/live-evidence/boot/uefi-vars.fd
           if-no-files-found: error
           retention-days: 7
       - name: Retain authenticated RPM candidates for exact pinning
+        if: success() && steps.phase.outputs.phase == 'discover'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-media-package-candidates
@@ -65,3 +84,12 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Retain the experimental ISO candidate and its exact receipt
+        if: success() && steps.phase.outputs.phase == 'build'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-media-candidate
+          path: .cache/live-artifact/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

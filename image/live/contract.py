@@ -3,6 +3,12 @@ from pathlib import PurePosixPath
 import re
 
 
+def discovery_summary(value):
+    """Retain pins and trust results, not raw command transcripts, in Git."""
+    return {key: value[key] for key in ("schema", "passed", "os_qualified", "requirements",
+            "key", "packages", "installed_packages_unchanged", "negative_controls")}
+
+
 def validate_preparation(value, source, lock_hash, archive):
     if (value.get("passed") is not True or value.get("variant") != "generic"
             or value.get("source_commit") != source or value.get("lock_sha256") != lock_hash

@@ -3,9 +3,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import uuid
 
 from image.atomic.contract import directory_source, installer_policy, publish_controller_inputs, unpack_oci
-from image.live.contract import validate_packages
+from image.live.contract import validate_packages, discovery_summary
 from image.toolchain.reuse import digest, unique_json
 
 
@@ -17,7 +18,8 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
     if lock["image_id"] != image_id:
         raise ValueError("Frozen live package delta belongs to another desktop image")
     frozen = root/".cache/live-frozen-packages"
-    if unique_json((frozen/"manifest.json").read_bytes()) != lock["discovery"]:
+    if (digest(frozen/"manifest.json") != lock["manifest_sha256"]
+            or discovery_summary(unique_json((frozen/"manifest.json").read_bytes())) != lock["discovery"]):
         raise ValueError("Live package manifest changed after intake")
     (inputs/"rpms").mkdir()
     for row in rows:
@@ -26,7 +28,8 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
             raise ValueError("Frozen live RPM changed")
         os.link(source, inputs/"rpms"/row["filename"], follow_symlinks=False)
     (inputs/"packages.lock.json").write_text(json.dumps(lock["discovery"])+"\n")
-    for name in ("rootfs.py", "guest_build.py", "make_iso.sh", "installer.py", "installer.policy", "installer.desktop"):
+    for name in ("rootfs.py", "guest_build.py", "make_iso.sh", "installer.py", "installer.policy", "installer.desktop",
+                 "persistence.py", "persistence.policy", "persistence.desktop", "usb.py", "welcome.py"):
         shutil.copyfile(root/"image/live"/name, inputs/name)
     manifest_digest = record["image_digest"]
     # Keep the original OCI blobs opaque. Signing authenticates this development
@@ -130,3 +133,36 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
     (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
     (artifact/"SHA256SUMS").write_text(receipt["sha256"]+"  "+iso.name+"\n")
     record["media"] = receipt
+    # Observe this exact ISO under UEFI. Firmware credentials add only a
+    # transient test observer, never changes to the delivered ISO filesystem.
+    boot_inputs = storage/"boot-inputs"
+    boot_inputs.mkdir(mode=0o700)
+    for name in ("boot_test.py", "guest_probe.py", "l.service"):
+        shutil.copyfile(root/"image/live"/name, boot_inputs/name)
+    from image.preview.hosted import _hosted_display
+    display, x_socket, authority = _hosted_display()
+    shutil.copyfile(authority, boot_inputs/"xauthority")
+    (boot_inputs/"xauthority").chmod(0o600)
+    expected = {"nonce": uuid.uuid4().hex, "source_commit": record["source_commit"],
+                "image_digest": manifest_digest, "iso_sha256": receipt["sha256"]}
+    (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
+    boot_output = root/".cache/live-evidence/boot"
+    boot_output.mkdir(mode=0o700)
+    run("boot-live-iso", podman+["run", "--rm", "--name=symbi-live-boot", *common,
+        "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--memory=4g", "--memory-swap=4g", "--cpus=2", "--pids-limit=128",
+        "--mount", f"type=bind,src={boot_inputs},dst=/inputs,ro",
+        "--mount", f"type=bind,src={artifact},dst=/media,ro",
+        "--mount", f"type=bind,src={boot_output},dst=/output",
+        "--mount", f"type=bind,src={x_socket},dst={x_socket},ro", "--env=DISPLAY="+display,
+        "--entrypoint=/usr/bin/python3", image_id, "/inputs/boot_test.py"], 900)
+    observation = unique_json((boot_output/"result.json").read_bytes())
+    if (observation.get("passed") is not True or observation.get("nonce") != expected["nonce"]
+            or observation.get("iso_sha256") != receipt["sha256"]
+            or observation.get("internal_sentinel_unchanged") is not True):
+        raise ValueError("Exact ISO boot observation incomplete")
+    receipt["boot_test_passed"] = True
+    receipt["boot_evidence_sha256"] = digest(boot_output/"result.json")
+    (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
+    shutil.copyfile(boot_output/"result.json", artifact/"boot-evidence.json")
+    shutil.copyfile(root/"image/live/usb.py", artifact/"symbi-usb.py")

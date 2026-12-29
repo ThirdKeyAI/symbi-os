@@ -6,6 +6,7 @@ from image.live.contract import validate_packages, validate_preparation
 from image.live.rootfs import brand_os_release, GRUB
 from image.live.installer import media_disk
 from image.live.usb import validate_device, data_start
+from image.live.persistence import validate_binding
 
 
 class LiveInputs(unittest.TestCase):
@@ -107,6 +108,27 @@ class LiveInputs(unittest.TestCase):
             self.assertGreater(data_start(size)*512, size)
         with self.assertRaises(ValueError):
             data_start(12*1024**3)
+
+    def test_persistence_rejects_wrong_device_volume_and_partition_bounds(self):
+        disk = {"path": "/dev/sdb", "type": "disk", "tran": "usb", "log-sec": 512,
+                "serial": "physical-stick", "model": "USB", "size": 16_000_000_000}
+        guid = "12345678-1234-1234-1234-123456789012"
+        luks = "12345678-1234-1234-1234-123456789013"
+        start, end = 8*1024**3//512, 16_000_000_000//512-34
+        receipt = {"schema": 1, "device": disk.copy(), "data_partuuid": guid,
+                   "luks_uuid": luks, "data_start_sector": start, "data_end_sector": end}
+        part = {"path": "/dev/sdb3", "type": "part", "fstype": "crypto_LUKS",
+                "partuuid": guid, "uuid": luks, "start": start, "size": (end-start+1)*512,
+                "parttype": "ca7d7ccb-63ed-4c53-861c-1742536059cc"}
+        self.assertEqual(validate_binding(receipt, disk, [part]), "/dev/sdb3")
+        for field, value in (("path", "/dev/sda3"), ("uuid", guid), ("fstype", "ext4"),
+                             ("start", start+1), ("size", part["size"]-512), ("partuuid", None)):
+            with self.assertRaises(ValueError):
+                validate_binding(receipt, disk, [dict(part, **{field: value})])
+        with self.assertRaises(ValueError):
+            validate_binding(receipt, dict(disk, serial="another-stick"), [part])
+        with self.assertRaises(ValueError):
+            validate_binding(receipt, disk, [part, part])
 
 
 if __name__ == "__main__":

@@ -17,8 +17,12 @@ def digest(path):
 
 def run(command, timeout=120):
     print("live build:", command[0], flush=True)
-    return subprocess.run(command, stdin=subprocess.DEVNULL, check=True,
-                          capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(command, stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        print(result.stdout[-8192:]+result.stderr[-8192:], flush=True)
+    result.check_returncode()
+    return result
 
 
 def main():
@@ -62,15 +66,30 @@ def main():
     Path("/usr/libexec/symbi-live-installer").chmod(0o755)
     shutil.copyfile(inputs/"installer.policy", "/usr/share/polkit-1/actions/org.symbiont.live.install.policy")
     shutil.copyfile(inputs/"installer.desktop", "/usr/share/applications/symbi-install.desktop")
+    shutil.copyfile(inputs/"persistence.py", "/usr/libexec/symbi-persistence")
+    Path("/usr/libexec/symbi-persistence").chmod(0o755)
+    shutil.copyfile(inputs/"persistence.policy", "/usr/share/polkit-1/actions/org.symbiont.live.persistence.policy")
+    shutil.copyfile(inputs/"persistence.desktop", "/usr/share/applications/symbi-persistence.desktop")
+    shutil.copyfile(inputs/"usb.py", "/usr/share/symbi/live/usb.py")
+    shutil.copyfile(inputs/"welcome.py", "/usr/libexec/symbi-live-welcome")
+    Path("/usr/libexec/symbi-live-welcome").chmod(0o755)
+    desktop = Path("/usr/libexec/symbi-launch-desktop-services")
+    text = desktop.read_text()
+    marker = "exec /usr/bin/waybar\n"
+    if text.count(marker) != 1:
+        raise ValueError("Expected reviewed desktop service launcher")
+    desktop.write_text(text.replace(marker, "/usr/libexec/symbi-live-welcome &\n"+marker))
     # Do not expose the upstream liveinst entry point: it accepts update scripts
     # and temporarily disables SELinux. Our fixed launcher does neither.
     for path in (Path("/usr/share/polkit-1/actions/org.fedoraproject.pkexec.liveinst.policy"),
                  Path("/usr/share/applications/liveinst.desktop")):
         path.unlink(missing_ok=True)
-    files = list(Path("/usr/lib").glob("python*/site-packages/pyanaconda/modules/payloads/payload/rpm_ostree/installation.py"))
+    files = list(Path("/usr/lib64").glob("python*/site-packages/pyanaconda/modules/payloads/payload/rpm_ostree/installation.py"))
     if len(files) != 1:
         raise ValueError("Expected one maintained Anaconda bootc integration")
     text = files[0].read_text()
+    if digest(files[0]) != "4ec0f7bf8030db24ea4d09696531bc55609787b8f7b571812059d3a0115a7166":
+        raise ValueError("Anaconda integration differs from the reviewed signed RPM")
     marker = 'bootc_args = [\n            "install",\n            "to-filesystem",\n'
     if text.count(marker) != 1:
         raise ValueError("Review the selected Anaconda source verification call")

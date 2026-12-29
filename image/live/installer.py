@@ -66,6 +66,12 @@ def main():
             display[key] = value
     os.environ.update(display)
     os.environ.update(XDG_RUNTIME_DIR="/run/user/1000", XDG_SESSION_TYPE="wayland")
+    if Path("/usr/share/cockpit/anaconda-webui").is_dir():
+        # The browser remains the unprivileged live user's process. The fixed
+        # upstream frontend waits for Anaconda's backend-ready indication.
+        environment = dict(os.environ, PKEXEC_UID="1000")
+        subprocess.Popen(["/usr/libexec/anaconda/webui-desktop", "-t", "live"],
+                         env=environment, start_new_session=True)
     os.execv("/usr/sbin/anaconda", ["anaconda", "--liveinst", "--graphical", "--profile=symbi"])
 
 

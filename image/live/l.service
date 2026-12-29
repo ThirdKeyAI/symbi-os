@@ -1,0 +1,21 @@
+[Unit]
+Description=Disposable live USB boot observer
+ConditionPathExists=!/etc/initrd-release
+After=symbi-live-session.service sddm.service
+Wants=sddm.service
+OnFailure=poweroff.target
+SuccessAction=poweroff
+
+[Service]
+Type=oneshot
+ImportCredential=symbi-live-probe.py
+ImportCredential=symbi-live-expected.json
+ExecStart=/usr/bin/python3 %d/symbi-live-probe.py %d/symbi-live-expected.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=64
+TimeoutStartSec=360
+StandardOutput=journal+console
+StandardError=journal+console

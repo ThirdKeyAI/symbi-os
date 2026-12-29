@@ -124,7 +124,7 @@ add_drivers+=" squashfs overlay loop virtio_gpu amdgpu "
     systemd = root/"etc/systemd/system"
     systemd.mkdir(parents=True, exist_ok=True)
     for unit in ("rpm-ostreed-automatic.timer", "bootc-fetch-apply-updates.timer",
-                 "update-system.timer", "bootloader-update.service"):
+                 "update-system.timer", "bootloader-update.service", "cockpit.socket"):
         target = systemd/unit
         if target.exists() or target.is_symlink():
             target.unlink()

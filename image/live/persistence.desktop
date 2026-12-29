@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Unlock Persistent Storage
+Comment=Unlock this USB's encrypted documents and projects
+Exec=kitty --hold /usr/libexec/symbi-persistence unlock
+Icon=drive-removable-media
+Terminal=false
+Categories=System;
+Actions=Lock;
+
+[Desktop Action Lock]
+Name=Lock Persistent Storage
+Exec=kitty --hold /usr/libexec/symbi-persistence lock

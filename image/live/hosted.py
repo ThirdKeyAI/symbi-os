@@ -16,8 +16,9 @@ from image.toolchain.reuse import digest, unique_json
 def main():
     if (os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
-            or os.geteuid() != 0 or sys.argv[1:] != ["discover"]):
-        raise SystemExit("Use the disposable hosted live-media discovery unit")
+            or os.geteuid() != 0 or len(sys.argv) != 2 or sys.argv[1] not in {"discover", "build"}):
+        raise SystemExit("Use the disposable hosted live-media unit")
+    phase = sys.argv[1]
     root = Path.cwd().resolve()
     process = Path("/sys/fs/cgroup") / Path(
         Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]).relative_to("/")
@@ -26,7 +27,7 @@ def main():
               for name in ("memory.max", "memory.swap.max", "cpu.max", "pids.max")}
     if (process.name != "supervisor" or not group.name.startswith("symbi-live-")
             or (group/"cgroup.procs").read_text().strip()
-            or limits != {"memory.max": "4294967296", "memory.swap.max": "0",
+            or limits != {"memory.max": str((4 if phase == "discover" else 6)*1024**3), "memory.swap.max": "0",
                           "cpu.max": "200000 100000", "pids.max": "256"}):
         raise ValueError("Live-media hosted resource bounds differ")
     (group/"cgroup.subtree_control").write_text("+cpu +memory +pids")
@@ -34,7 +35,7 @@ def main():
     evidence = cache/"live-evidence"
     evidence.mkdir(parents=True, exist_ok=True)
     record = {"schema": 1, "passed": False, "os_qualified": False,
-              "source_commit": os.environ["GITHUB_SHA"], "phase": "discover",
+              "source_commit": os.environ["GITHUB_SHA"], "phase": phase,
               "limits": limits, "commands": []}
     def save():
         (evidence/"result.json").write_text(json.dumps(record, indent=2)+"\n")
@@ -51,7 +52,7 @@ def main():
             result.check_returncode()
         return result
     podman = None
-    output = cache/"live-packages"
+    output = cache/("live-packages" if phase == "discover" else "live-output")
     try:
         lock = unique_json((root/"image/desktop-images.lock.json").read_bytes())
         base = unique_json((root/"image/base-images.json").read_bytes())
@@ -64,8 +65,8 @@ def main():
                 or archive.stat().st_size != manifest["archive"]["bytes"]
                 or digest(archive) != manifest["archive"]["sha256"]):
             raise ValueError("Prepared desktop archive changed")
-        if shutil.disk_usage(cache).free < 24*1024**3:
-            raise ValueError("Live-media discovery needs 24 GiB free after download")
+        if shutil.disk_usage(cache).free < (24 if phase == "discover" else 60)*1024**3:
+            raise ValueError("Insufficient free space for the selected hosted live-media phase")
         inputs, storage = cache/"live-inputs", cache/"live-storage"
         for path in (inputs, storage, output):
             path.mkdir(mode=0o700)
@@ -102,6 +103,11 @@ def main():
             run("inspect-image", podman+["image", "inspect", image_id]).stdout), image_id)
         record.update(image_id=image_id, image_digest=loaded["Digest"],
                       image_archive=manifest["archive"], input_bindings=bindings)
+        if phase == "build":
+            from image.live.build import build
+            build(root, group, podman, image_id, archive, storage, inputs, output, run, record)
+            record["passed"] = True
+            return
         run("resolve-signed-packages", podman+[
             "run", "--rm", "--name=symbi-live-discovery", "--pull=never",
             "--read-only", "--user=0", "--network=bridge", "--cap-drop=ALL",
@@ -126,15 +132,19 @@ def main():
         record["failure"] = type(error).__name__+": "+str(error)
         raise
     finally:
-        if podman:
-            run("cleanup-container", podman+["rm", "--force", "--ignore", "symbi-live-discovery"], check=False)
-        retain_bounded_path(output/"evidence", evidence/"guest", max_files=4096,
-                            max_directories=32, max_depth=4, max_file_bytes=8*1024**2,
-                            max_total_bytes=64*1024**2, file_mode=0o600,
-                            directory_mode=0o700, missing_ok=not record["passed"])
-        record["cgroup_final"] = {name: (group/name).read_text().strip()
-                                  for name in (*limits, "memory.peak", "memory.events", "cpu.stat")}
-        save()
+        try:
+            if podman:
+                for name in ("discovery", "root", "source", "signer", "boot"):
+                    run("cleanup-"+name, podman+["rm", "--force", "--ignore", "symbi-live-"+name], check=False)
+            if phase == "discover":
+                retain_bounded_path(output/"evidence", evidence/"guest", max_files=4096,
+                                    max_directories=32, max_depth=4, max_file_bytes=8*1024**2,
+                                    max_total_bytes=64*1024**2, file_mode=0o600,
+                                    directory_mode=0o700, missing_ok=not record["passed"])
+        finally:
+            record["cgroup_final"] = {name: (group/name).read_text().strip()
+                                      for name in (*limits, "memory.peak", "memory.events", "cpu.stat")}
+            save()
 
 
 if __name__ == "__main__":

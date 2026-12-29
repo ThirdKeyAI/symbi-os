@@ -1,0 +1,890 @@
+{
+  "schema": 1,
+  "run_id": 52610997438,
+  "tested_commit": "7d49ce4109930589726f46f178fc22a29d8a3e83",
+  "image_id": "sha256:7c46a158c5d7f8245eb747e0035a2b293da5bcc3fa88e2d1c50f018a728389c2",
+  "artifact": {
+    "id": 18182459887,
+    "name": "live-media-package-candidates",
+    "bytes": 152823106,
+    "sha256": "a793cc1e6acc2ffd4294cb553de5161821194176b1a9e9a4162ca53a53875385"
+  },
+  "manifest_bytes": 95756,
+  "manifest_sha256": "525c6e3b09acd8ef664f60023db3961a35b9b2191e28ccb07c5b248ccd526784",
+  "discovery": {
+    "schema": 1,
+    "passed": true,
+    "os_qualified": false,
+    "requirements": {
+      "schema": 1,
+      "scope": "Signed live-only Fedora 45 package discovery against the selected generic desktop; no installation or qualification",
+      "packages": [
+        "dracut-live",
+        "anaconda-live",
+        "livesys-scripts",
+        "squashfs-tools",
+        "grub2-tools-extra",
+        "grub2-efi-x64-cdboot",
+        "dosfstools",
+        "libblockdev-btrfs",
+        "libblockdev-lvm",
+        "libblockdev-dm",
+        "fuse-overlayfs",
+        "gdisk"
+      ]
+    },
+    "key": {
+      "path": "image/hyprland/keys/fedora-45-primary.asc",
+      "sha256": "846912c73a910dab32da8ef0c0d68cb89d11ff514f598d2d1dd96d04d58b2425",
+      "fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E",
+      "identity": "Fedora (45) <fedora-45-primary@fedoraproject.org>"
+    },
+    "packages": [
+      {
+        "filename": "NetworkManager-1.58.1-4.fc45.x86_64.rpm",
+        "bytes": 2440572,
+        "sha256": "8ddf615874ebcf389ecd9f8f7a9b250593a2e397e97b47ba2a3dcf9fb6b93116",
+        "nevra": "NetworkManager-1:1.58.1-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "NetworkManager-adsl-1.58.1-4.fc45.x86_64.rpm",
+        "bytes": 26227,
+        "sha256": "4a30a500abcc8236a227bb520dab7a015762517912fd7ce5070662aca39cdbe6",
+        "nevra": "NetworkManager-adsl-1:1.58.1-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "NetworkManager-bluetooth-1.58.1-4.fc45.x86_64.rpm",
+        "bytes": 53847,
+        "sha256": "8ae6356cf3c3c9245870643aaeb165cda70412b47204518060a45d0e0b47c025",
+        "nevra": "NetworkManager-bluetooth-1:1.58.1-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "NetworkManager-libnm-1.58.1-4.fc45.x86_64.rpm",
+        "bytes": 2292621,
+        "sha256": "165a0d3829ac9fb16d9e52527059bcc3a5cfd14004c6d62d96977f09ecace760",
+        "nevra": "NetworkManager-libnm-1:1.58.1-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "NetworkManager-ppp-1.58.1-4.fc45.x86_64.rpm",
+        "bytes": 34374,
+        "sha256": "26647761f3b8c43d9134c1933091d8f2ac9a36e31d1d2d0bea24594942ac19a8",
+        "nevra": "NetworkManager-ppp-1:1.58.1-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "NetworkManager-team-1.58.1-4.fc45.x86_64.rpm",
+        "bytes": 31041,
+        "sha256": "d715adc75bc8bd4c7d1266133caee1e0b1e041c701b2f83c8362fdbd03478ca6",
+        "nevra": "NetworkManager-team-1:1.58.1-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "NetworkManager-wifi-1.58.1-4.fc45.x86_64.rpm",
+        "bytes": 141329,
+        "sha256": "37045689b8a60988842e80fe5bf954f07ca48a4ab756203fa4fe3c803d70ec77",
+        "nevra": "NetworkManager-wifi-1:1.58.1-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "NetworkManager-wwan-1.58.1-4.fc45.x86_64.rpm",
+        "bytes": 60002,
+        "sha256": "a0d432bc9902b9e8ea517582e22e5352f5e9060344128d293db57f1f3765a817",
+        "nevra": "NetworkManager-wwan-1:1.58.1-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "anaconda-core-45.30-1.fc45.x86_64.rpm",
+        "bytes": 3231784,
+        "sha256": "9d62c7574c80b9484c6d3ff5f5a84845a41edf550267c82ed2a7e936b1b71b4f",
+        "nevra": "anaconda-core-45.30-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND MIT",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "anaconda-live-45.30-1.fc45.noarch.rpm",
+        "bytes": 64652,
+        "sha256": "fcdede681989951e52772b84bc7d3068cd146a541408ab2ed2d001da9a77b1f3",
+        "nevra": "anaconda-live-45.30-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "anaconda-tui-45.30-1.fc45.x86_64.rpm",
+        "bytes": 201219,
+        "sha256": "bcca225d8349f116c6bf84d2033e36b80f4799d21ff929f920394bf7f29a12df",
+        "nevra": "anaconda-tui-45.30-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "anaconda-webui-90-1.fc45.noarch.rpm",
+        "bytes": 2326408,
+        "sha256": "1ffdbd30ebf59bdbe91d18e4071b103c0d27b1991a27b726284d8402ebe6ce76",
+        "nevra": "anaconda-webui-90-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later AND MIT",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "augeas-libs-1.14.2-0.13.20260408gitada6219.fc45.x86_64.rpm",
+        "bytes": 436871,
+        "sha256": "a9768e8aef53ef7561bb06175eb674494c2a493f3f43308aae13cf28769be30d",
+        "nevra": "augeas-libs-1.14.2-0.13.20260408gitada6219.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND (GPL-3.0-or-later WITH Bison-exception-2.2) AND Kazlib AND GPL-2.0-or-later AND BSD-2-Clause AND LicenseRef-Fedora-Public-Domain",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "blivet-data-3.14.2-4.fc45.noarch.rpm",
+        "bytes": 127718,
+        "sha256": "6c2d0f47fb6803654b22555fde33bee904cc3328bf9cf6078fa2fd0daa137584",
+        "nevra": "blivet-data-1:3.14.2-4.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "cockpit-bridge-375-1.fc45.noarch.rpm",
+        "bytes": 807858,
+        "sha256": "a8ef57c9f31304bc61bb040b4330a382576dfac8e0d4581a4c7b2da8e5f60d8d",
+        "nevra": "cockpit-bridge-375-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later AND GPL-3.0-or-later AND MIT AND CC-BY-SA-3.0 AND BSD-3-Clause",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "cockpit-networkmanager-375-1.fc45.noarch.rpm",
+        "bytes": 1002762,
+        "sha256": "0f0ce844fd4657424854888ffc131092e5ff494d05204869b7e6392648144219",
+        "nevra": "cockpit-networkmanager-375-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later AND GPL-3.0-or-later AND MIT AND CC-BY-SA-3.0 AND BSD-3-Clause",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "cockpit-storaged-375-1.fc45.noarch.rpm",
+        "bytes": 998196,
+        "sha256": "5e2ca3a819c2fed245b643256b293d50e3ac8003c01dc44fa57a2bb9cfeed2c6",
+        "nevra": "cockpit-storaged-375-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later AND GPL-3.0-or-later AND MIT AND CC-BY-SA-3.0 AND BSD-3-Clause",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "cockpit-system-375-1.fc45.noarch.rpm",
+        "bytes": 3524518,
+        "sha256": "87bde32bf88100b754420fdbdfc2fe214676e16a70d86a55b07ce67d65661315",
+        "nevra": "cockpit-system-375-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later AND GPL-3.0-or-later AND MIT AND CC-BY-SA-3.0 AND BSD-3-Clause",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "cockpit-ws-375-1.fc45.x86_64.rpm",
+        "bytes": 1160579,
+        "sha256": "197c1089a41d8559a479efa31e87d91a84ad73de14267862cd71b2446de509a4",
+        "nevra": "cockpit-ws-375-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later AND GPL-3.0-or-later AND MIT AND CC-BY-SA-3.0 AND BSD-3-Clause",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "cockpit-ws-selinux-375-1.fc45.noarch.rpm",
+        "bytes": 46214,
+        "sha256": "d7fbf671287c222020f0a8c46963cc246dfa6c26eaafe593034520e8a0cd3658",
+        "nevra": "cockpit-ws-selinux-375-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later AND GPL-3.0-or-later AND MIT AND CC-BY-SA-3.0 AND BSD-3-Clause",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "dracut-live-111-5.fc45.x86_64.rpm",
+        "bytes": 26400,
+        "sha256": "c6122fa8c520802409f8bb03079b6ab35d21337342711da76704f5846cd82c34",
+        "nevra": "dracut-live-111-5.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later AND GPL-2.0-only",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "dracut-network-111-5.fc45.x86_64.rpm",
+        "bytes": 56243,
+        "sha256": "479349ce451b7254815acdf6e40d14d7ea7b59e13d94fd6c4c8f9eb73cdedc64",
+        "nevra": "dracut-network-111-5.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later AND LGPL-2.1-or-later AND GPL-2.0-only",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "firefox-162.0.2-1.fc45.x86_64.rpm",
+        "bytes": 98156521,
+        "sha256": "0521ecfe8a8545a9b277f6b477e6667e48687245d2c835817a6c9777528e9fe5",
+        "nevra": "firefox-162.0.2-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LicenseRef-Callaway-MPLv1.1 OR GPL-2.0-or-later OR LicenseRef-Callaway-LGPLv2+",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "flatpak-libs-1.19.0^really1.18.6-1.fc45.x86_64.rpm",
+        "bytes": 470437,
+        "sha256": "4b5586af01a06262be29b1e98da9dd67e748fb87c0def5f77716e17c91473095",
+        "nevra": "flatpak-libs-1.19.0^really1.18.6-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "fuse-2.9.9-26.fc45.x86_64.rpm",
+        "bytes": 81759,
+        "sha256": "23105340f6ef69cafc68d2e685ed36bf208f9cff58c721bf2de59977a1c6125d",
+        "nevra": "fuse-2.9.9-26.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-1.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "gdisk-1.0.10-6.fc45.x86_64.rpm",
+        "bytes": 283783,
+        "sha256": "928834aba37df5324aee656ad47595bfb2f3aa2f2a78ae0a2bbd2975261553f8",
+        "nevra": "gdisk-1.0.10-6.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-only",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "glib2-2.90.2-1.fc45.x86_64.rpm",
+        "bytes": 3366148,
+        "sha256": "64c28b13cb2770808dc48de4843cbf782ad46b7b49c657555681c090ef0a537b",
+        "nevra": "glib2-2.90.2-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-common-2.12-84.fc45.noarch.rpm",
+        "bytes": 1050045,
+        "sha256": "9e49b81cb4133eb95b7735be0df00a8185481f22aa2656ea3be30242dc431736",
+        "nevra": "grub2-common-1:2.12-84.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-efi-ia32-2.12-84.fc45.x86_64.rpm",
+        "bytes": 2180824,
+        "sha256": "c2eb8572a7e4dd4b3b795947227d81738f5266c18dae87fbedfcbd20ae1f4236",
+        "nevra": "grub2-efi-ia32-1:2.12-84.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-efi-x64-2.12-84.fc45.x86_64.rpm",
+        "bytes": 2226484,
+        "sha256": "d2c96cf86d39ed0c8eb041bea2bd7c0373a1bc420784486120c94127c1c65a87",
+        "nevra": "grub2-efi-x64-1:2.12-84.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-efi-x64-cdboot-2.12-84.fc45.x86_64.rpm",
+        "bytes": 2223284,
+        "sha256": "13d12bbe2bd79c76a3bfb4b892bb0805fcc0afc18fca6f78edbad9c04acf8fb7",
+        "nevra": "grub2-efi-x64-cdboot-1:2.12-84.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-pc-2.12-84.fc45.x86_64.rpm",
+        "bytes": 18987,
+        "sha256": "f47577b2651fa652e2793d564dd288935e7e9e31a691de376b3d7f73ff740d5e",
+        "nevra": "grub2-pc-1:2.12-84.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-pc-modules-2.12-84.fc45.noarch.rpm",
+        "bytes": 1164488,
+        "sha256": "32598770c889fc415a09ae374f773263dda68138ac14b0e4e34466cc1bd9e1b4",
+        "nevra": "grub2-pc-modules-1:2.12-84.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-tools-2.12-84.fc45.x86_64.rpm",
+        "bytes": 1935624,
+        "sha256": "e8598213cbe141981cbe6599716c836ac7b5cf131fcb6826a6cafe13e8f5eb2f",
+        "nevra": "grub2-tools-1:2.12-84.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-tools-extra-2.12-84.fc45.x86_64.rpm",
+        "bytes": 881103,
+        "sha256": "cb24fc70c7dfec282dcb99a0f79274552df698db0754cc7577ac7a8ac3d93e09",
+        "nevra": "grub2-tools-extra-1:2.12-84.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "grub2-tools-minimal-2.12-84.fc45.x86_64.rpm",
+        "bytes": 718980,
+        "sha256": "ec5c5479fec4ec23262dd852de5ab152fd6c455703b93d5e149d910d827b2acd",
+        "nevra": "grub2-tools-minimal-1:2.12-84.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libblockdev-btrfs-3.6.0-1.fc45.x86_64.rpm",
+        "bytes": 20219,
+        "sha256": "8a26f8262cd68abd03452d0ae50880dc117fea49e151ab792be1562c37c0fb87",
+        "nevra": "libblockdev-btrfs-3.6.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libblockdev-dm-3.6.0-1.fc45.x86_64.rpm",
+        "bytes": 17554,
+        "sha256": "4adbbce79a649c15518fb484505beaa9a5ccce0b55aba49069e513c448ddb096",
+        "nevra": "libblockdev-dm-3.6.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libblockdev-lvm-3.6.0-1.fc45.x86_64.rpm",
+        "bytes": 41173,
+        "sha256": "253c1d448faf5891473abbad3642140c57313934a074bc8e733c7f7277a48dec",
+        "nevra": "libblockdev-lvm-3.6.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libnl3-cli-3.12.0-4.fc45.x86_64.rpm",
+        "bytes": 227886,
+        "sha256": "94889c028bcaf81f37c7073ffe35b3bef0e9a327448c65929a9c44b40dd7a47f",
+        "nevra": "libnl3-cli-3.12.0-4.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-only",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libreport-2.17.15-14.fc45.x86_64.rpm",
+        "bytes": 540311,
+        "sha256": "0d46152abea373d9eaefb520a1f2e0cc7d2d538759916188853104b2f249c505",
+        "nevra": "libreport-2.17.15-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libreport-anaconda-2.17.15-14.fc45.x86_64.rpm",
+        "bytes": 19604,
+        "sha256": "b231e9c90db29a54c29834f9b41c03a7b1d68531091d95bcd75c5cce06d75992",
+        "nevra": "libreport-anaconda-2.17.15-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libreport-cli-2.17.15-14.fc45.x86_64.rpm",
+        "bytes": 24472,
+        "sha256": "3e4ccfb115af09db61a650ab72f3aa1dd9ef0b969dd6043a08f370244ba959e2",
+        "nevra": "libreport-cli-2.17.15-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libreport-plugin-bugzilla-2.17.15-14.fc45.x86_64.rpm",
+        "bytes": 48185,
+        "sha256": "9be9309a335b8572390b605fcab8f9fd236b2e2c17741cdd3f55834f380321c8",
+        "nevra": "libreport-plugin-bugzilla-2.17.15-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libreport-plugin-reportuploader-2.17.15-14.fc45.x86_64.rpm",
+        "bytes": 37588,
+        "sha256": "de1437556331c751d26a0798edd98342d81198558a666908d3ff9d71fef8e65c",
+        "nevra": "libreport-plugin-reportuploader-2.17.15-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libreport-web-2.17.15-14.fc45.x86_64.rpm",
+        "bytes": 30470,
+        "sha256": "48343b26edafd90efcab520ffd6b9e57b8ba018066e4468243db1c8732f47d92",
+        "nevra": "libreport-web-2.17.15-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "libteam-1.32-14.fc45.x86_64.rpm",
+        "bytes": 49305,
+        "sha256": "725a4ebb7cc8867885a0bc7abcd2340b01d6d0c38e5e80efc66a6bddc9959f97",
+        "nevra": "libteam-1.32-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "livesys-scripts-0.9.7-2.fc45.noarch.rpm",
+        "bytes": 33269,
+        "sha256": "d9fa0721d66d2d04ee68d6a415a630f04e9791c5f424a11abda5b8db864cf93c",
+        "nevra": "livesys-scripts-0.9.7-2.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "mtools-4.0.50-1.fc45.x86_64.rpm",
+        "bytes": 233050,
+        "sha256": "e47fd1427517990f7f2a47e323f0db17416118fcb33912c99847bdc8841fa4ef",
+        "nevra": "mtools-4.0.50-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "nspr-4.41.0-2.fc45.x86_64.rpm",
+        "bytes": 148840,
+        "sha256": "3c1615f014e3e4b3173d422760a05d224e3727bf8607e2ad891de0c185ba2fa4",
+        "nevra": "nspr-4.41.0-2.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "MPL-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "nss-3.135.0-1.fc45.x86_64.rpm",
+        "bytes": 788153,
+        "sha256": "3615467f6ebfd9702e614ed906ec77f390fd1abd7c299ab2483c3f7f94ebee2f",
+        "nevra": "nss-3.135.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "MPL-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "nss-softokn-3.135.0-1.fc45.x86_64.rpm",
+        "bytes": 464953,
+        "sha256": "4598ecb02a695a319f698150a9d40bd471ef797602769c06b5f0b52c91da0535",
+        "nevra": "nss-softokn-3.135.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "MPL-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "nss-softokn-freebl-3.135.0-1.fc45.x86_64.rpm",
+        "bytes": 400719,
+        "sha256": "9d3b9e341604f484052e0837902193bdf2fa821a64df898f23842b04ade5cd0a",
+        "nevra": "nss-softokn-freebl-3.135.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "MPL-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "nss-sysinit-3.135.0-1.fc45.x86_64.rpm",
+        "bytes": 21560,
+        "sha256": "b3a9bd258887de338742b9a11708bb41a5fed9c47b3b7bc9ccd4cdd88e424baa",
+        "nevra": "nss-sysinit-3.135.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "MPL-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "nss-util-3.135.0-1.fc45.x86_64.rpm",
+        "bytes": 94153,
+        "sha256": "889b70843983dad4d9e78778ffb5fa6c2b5ad7c85df45028b5d0a6d6a34332e3",
+        "nevra": "nss-util-3.135.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "MPL-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-blivet-3.14.2-4.fc45.noarch.rpm",
+        "bytes": 1255894,
+        "sha256": "6f57aa8ae5fee771ca51bd8361ec0eae3ba1dfb4d525b285ed542230a65c62e4",
+        "nevra": "python3-blivet-1:3.14.2-4.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-blockdev-3.6.0-1.fc45.x86_64.rpm",
+        "bytes": 37315,
+        "sha256": "b812ee44662401b00d93d57d9b2a7cbd8bd7fd101ed4c6e1c71d912abefc25d4",
+        "nevra": "python3-blockdev-3.6.0-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-bugzilla-3.3.0-9.fc45.noarch.rpm",
+        "bytes": 142032,
+        "sha256": "dad0b43d83c6887e2dc32cc73d301b8cf7fa056f3256e6fc3ef757462d07f162",
+        "nevra": "python3-bugzilla-3.3.0-9.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-bytesize-2.12-5.fc45.x86_64.rpm",
+        "bytes": 23108,
+        "sha256": "cb4bceb804e71496169b5b67927691d7db3263e9bad8e1a751d681e242e2917b",
+        "nevra": "python3-bytesize-2.12-5.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-crypt-r-3.13.1-12.fc45.x86_64.rpm",
+        "bytes": 28321,
+        "sha256": "442ffd139a2f87f7f913395fe8fda0ac5c93e8631edf8c502b816e17fcf70979",
+        "nevra": "python3-crypt-r-3.13.1-12.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "Python-2.0.1",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-iso639-0.1.4-35.fc45.noarch.rpm",
+        "bytes": 22834,
+        "sha256": "49dd8041dc3d33b27cf39a758ab2dd4daf206cf36461d4b9413555752670b09f",
+        "nevra": "python3-iso639-0.1.4-35.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "MIT",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-kickstart-3.77-1.fc45.noarch.rpm",
+        "bytes": 619557,
+        "sha256": "bf18ab20883f05e47f8394ecac4788e0d3cf8022c5f61f25495532abaf699198",
+        "nevra": "python3-kickstart-3.77-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-only",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-libmount-2.42.4-1.fc45.x86_64.rpm",
+        "bytes": 46578,
+        "sha256": "dba6f14633d7633075b622c437e7867e6abe11c2d5658a63b1f9c46a5947ca0a",
+        "nevra": "python3-libmount-2.42.4-1.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-libreport-2.17.15-14.fc45.x86_64.rpm",
+        "bytes": 146266,
+        "sha256": "9381baf1eac43978ca94adaf57e50f11fcf52ed3d4694a6320786c7c9321b77b",
+        "nevra": "python3-libreport-2.17.15-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-meh-0.53-3.fc45.noarch.rpm",
+        "bytes": 111151,
+        "sha256": "3498ab9a03c8bd98d6d1c48c1ece33c8c18e2e80fba5eb144558970db09ef2bb",
+        "nevra": "python3-meh-0.53-3.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-pid-3.0.4-7.fc45.noarch.rpm",
+        "bytes": 37154,
+        "sha256": "5bdc10463c5bb00131c390a0d7cfec72a39497f04fb24d9c0354945128856e12",
+        "nevra": "python3-pid-3.0.4-7.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "Apache-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-productmd-1.50-4.fc45.noarch.rpm",
+        "bytes": 103447,
+        "sha256": "f145e268fe793fc90fa884e164341d52deeb2c79505014f5be2de6c1d83bff67",
+        "nevra": "python3-productmd-1.50-4.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-only",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-pwquality-1.4.5-18.fc45.x86_64.rpm",
+        "bytes": 16806,
+        "sha256": "ff8dec70599744484262a03a18185ba84b8aaa2b3ddbfe5115b14b80bd50cbd6",
+        "nevra": "python3-pwquality-1.4.5-18.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "BSD-3-Clause OR GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-pyparted-3.13.0-17.fc45.x86_64.rpm",
+        "bytes": 128477,
+        "sha256": "7994dd5ade38fbb5ae455084bfa34a81e4477905e4875435cc9460fce2afa72b",
+        "nevra": "python3-pyparted-1:3.13.0-17.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-requests-file-3.0.0-4.fc45.noarch.rpm",
+        "bytes": 17053,
+        "sha256": "b93606bae4a913555ce8487e3218e9d8aa1a36620a411fdd95c4450a9ce54952",
+        "nevra": "python3-requests-file-3.0.0-4.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "Apache-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-requests-ftp-0.3.1-45.fc45.noarch.rpm",
+        "bytes": 24316,
+        "sha256": "4f33179770305dcaeaa95f7e43f9f7f9c88088a702a54e58ea0bdcad8dafeceb",
+        "nevra": "python3-requests-ftp-0.3.1-45.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "Apache-2.0",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-satyr-0.43-13.fc45.x86_64.rpm",
+        "bytes": 42721,
+        "sha256": "becbd08dc411f4360a7b6015c188c8024669a30a1218f481c1625eb9fb3e4f44",
+        "nevra": "python3-satyr-0.43-13.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-simpleline-1.9.2-1.fc45.noarch.rpm",
+        "bytes": 161844,
+        "sha256": "3182f2110e7b25a96b31fcd20fbb2f9d2989ef462e1acbaab82da124a6be4cfe",
+        "nevra": "python3-simpleline-1.9.2-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "LGPL-3.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-systemd-236-5.fc45.x86_64.rpm",
+        "bytes": 111257,
+        "sha256": "1860b0c9c8c36928a97e7d834bced3997c8977381a0b622fb84d8192fea668f2",
+        "nevra": "python3-systemd-236-5.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "python3-xkbregistry-0.3-12.fc45.x86_64.rpm",
+        "bytes": 38019,
+        "sha256": "2374419bc5f2fc2de769e57d747a18b011a71e7da7cb7a73c67918d43e63d66d",
+        "nevra": "python3-xkbregistry-0.3-12.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "MIT",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "satyr-0.43-13.fc45.x86_64.rpm",
+        "bytes": 132513,
+        "sha256": "038605f3956a2b105bdc4468b959cc9811f990907e957cbf20a625ebef5f8b74",
+        "nevra": "satyr-0.43-13.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "selinux-policy-45.35-1.fc45.noarch.rpm",
+        "bytes": 49825,
+        "sha256": "be90c3b54ce9499b5c05746a392fd111d7432822ddce62cc67cb18516bb86a4e",
+        "nevra": "selinux-policy-45.35-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "selinux-policy-devel-45.35-1.fc45.noarch.rpm",
+        "bytes": 1473377,
+        "sha256": "5ba030f327c5287613bee270bf730acbc7ce66add041c606da52fb0615b336ef",
+        "nevra": "selinux-policy-devel-45.35-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "selinux-policy-targeted-45.35-1.fc45.noarch.rpm",
+        "bytes": 7168571,
+        "sha256": "9e798663eda2343528f030b597f6ada43f6957ef85fe7a77fc3d2cc10149ff0a",
+        "nevra": "selinux-policy-targeted-45.35-1.fc45.noarch",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "squashfs-tools-4.7.4-2.fc45.x86_64.rpm",
+        "bytes": 267295,
+        "sha256": "c3ba4b1a1d4fa32779a692a50770ba0d53c4063f983ecfe9c6dbb08ae94c2c39",
+        "nevra": "squashfs-tools-4.7.4-2.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "GPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "teamd-1.32-14.fc45.x86_64.rpm",
+        "bytes": 118337,
+        "sha256": "1c87801e5bae644725685534beb82035a3fcc68a4f05c7a6caaf8cfeb922e35e",
+        "nevra": "teamd-1.32-14.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.0-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "xmlrpc-c-1.60.04-7.fc45.x86_64.rpm",
+        "bytes": 195178,
+        "sha256": "db869188dd47d79c083721f03b36a58dca26812417fdb41636cfef3a0b49d4d4",
+        "nevra": "xmlrpc-c-1.60.04-7.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LicenseRef-Callaway-BSD AND LicenseRef-Callaway-MIT",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "xmlrpc-c-client-1.60.04-7.fc45.x86_64.rpm",
+        "bytes": 29442,
+        "sha256": "8c57615726e6d0ea381626d131e3fcb1872d729bca3353e1513274c05127b180",
+        "nevra": "xmlrpc-c-client-1.60.04-7.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LicenseRef-Callaway-BSD AND LicenseRef-Callaway-MIT",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      },
+      {
+        "filename": "zenity-4.2.2-5.fc45.x86_64.rpm",
+        "bytes": 3072042,
+        "sha256": "b473d0f3d41d16d9ac38b282999b8b42b51a130472b2b76e4983c5abd32ae9a4",
+        "nevra": "zenity-4.2.2-5.fc45.x86_64",
+        "vendor": "Fedora Project",
+        "license": "LGPL-2.1-or-later",
+        "signature_verified": true,
+        "key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E"
+      }
+    ],
+    "installed_packages_unchanged": true,
+    "negative_controls": {
+      "missing_key_rejected": true,
+      "tampered_package_rejected": true
+    }
+  }
+}

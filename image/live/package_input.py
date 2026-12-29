@@ -8,7 +8,7 @@ import zipfile
 from image.preview.download import (
     API_ROOT, _api_json, _download_redirect, _stream_zip, _validate_metadata,
 )
-from image.live.contract import validate_packages
+from image.live.contract import validate_packages, discovery_summary
 from image.toolchain.reuse import digest, unique_json
 
 
@@ -38,7 +38,8 @@ def unpack(archive, destination, lock, trust, requirements):
                     shutil.copyfileobj(stream, output, 1024*1024)
                 if row and digest(target) != row["sha256"]:
                     raise ValueError("Live-package payload hash differs")
-        if unique_json((destination/"manifest.json").read_bytes()) != lock["discovery"]:
+        if (digest(destination/"manifest.json") != lock["manifest_sha256"]
+                or discovery_summary(unique_json((destination/"manifest.json").read_bytes())) != lock["discovery"]):
             raise ValueError("Live-package discovery manifest differs")
     except Exception:
         shutil.rmtree(destination)
