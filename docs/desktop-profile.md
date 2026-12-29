@@ -10,7 +10,7 @@ not yet contain this full profile.
 
 ## Current image and follow-up — 29 December 2026
 
-The [selected generic image](security/reports/P0-03-desktop/52043360630/summary.json)
+The [selected generic image](security/reports/P0-03-desktop/52585153064/summary.json)
 contains Kitty 0.51.0, Walker/Elephant, Tokyo Night defaults, branded wallpaper
 and splash files, MPlayer 1.5.1, mpv 0.41.0, SPICE vdagent 0.23.0 and QEMU guest
 agent 11.1.3. Its font check scanned 98 Nerd Font files. Yazi, Glum and demo-only
@@ -23,8 +23,8 @@ incomplete terminal setup. The `card/P0-03-desktop-completeness` follow-up adds
 Super+C/V/X using the same Ctrl+Insert/Shift+Insert/Ctrl+X dispatch as Ombuntu,
 activates beginner help, and connects Bash/Readline defaults to real shell
 startup. The prompt uses Bash and the installed Nerd Font without an additional
-prompt dependency. This is source work until the replacement image and guest
-interaction are checked. Existing files remain user-owned; setup never
+prompt dependency. The replacement image passed all 40 installed checks;
+guest clipboard interaction remains to be checked. Existing files remain user-owned; setup never
 silently overwrites them. The installed-image probe now checks a skeleton-seeded
 home, Kitty's config parser, actual font resolution and glyph coverage, and
 both login and non-login shell startup.

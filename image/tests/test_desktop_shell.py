@@ -42,6 +42,14 @@ class DesktopShell(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "unset\nunset\n")
 
+    def test_dumb_terminal_keeps_prompt_plain_but_activates_navigation(self):
+        self.env["TERM"] = "dumb"
+        result = self.shell('printf "%s\\n" "$PS1"; alias ..')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("", result.stdout)
+        self.assertNotIn(r"\e[", result.stdout)
+        self.assertIn("cd ..", result.stdout)
+
     def test_user_readline_and_seeded_shell_changes_survive(self):
         own = self.home / ".inputrc"
         own.write_text('"\\C-xh": backward-char\n')
