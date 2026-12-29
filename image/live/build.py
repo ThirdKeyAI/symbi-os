@@ -4,6 +4,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import socket
 import uuid
 
 from image.atomic.contract import directory_source, installer_policy, publish_controller_inputs, unpack_oci
@@ -63,7 +64,7 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
             "--mount", f"type=bind,src={output},dst=/output",
             "--entrypoint=/usr/bin/python3", image_id, "/inputs/guest_build.py", "--storage-tools-only"], 1500)
         tools_image = commit_tools(podman, run, record)
-        qualify(root, podman, image_id, storage, run, record, receipt, artifact, parent, common, tools_image)
+        qualify(root, podman, image_id, storage, run, record, receipt, artifact, common, tools_image)
         return
     # Keep the original OCI blobs opaque. Signing authenticates this development
     # media's local transfer, not a ThirdKey release or a registry update.
@@ -162,10 +163,49 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
     (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
     (artifact/"SHA256SUMS").write_text(receipt["sha256"]+"  "+iso.name+"\n")
     record["media"] = receipt
-    qualify(root, podman, image_id, storage, run, record, receipt, artifact, parent, common, tools_image)
+    qualify(root, podman, image_id, storage, run, record, receipt, artifact, common, tools_image)
 
 
-def qualify(root, podman, image_id, storage, run, record, receipt, artifact, parent, common, tools_image):
+def boot_command(common, image_id, inputs, artifact, output, x_socket, display, private=None):
+    # The Xvfb cookie is keyed by the runner hostname. Share only its one
+    # socket, and keep each offline QEMU invocation in its own UTS namespace.
+    command = ["run", "--rm", "--name=symbi-live-boot", *common,
+               "--hostname="+socket.gethostname(), "--read-only", "--cap-drop=ALL",
+               "--security-opt=no-new-privileges", "--memory=5g", "--memory-swap=5g",
+               "--cpus=2", "--pids-limit=128",
+               "--mount", f"type=bind,src={inputs},dst=/inputs,ro",
+               "--mount", f"type=bind,src={artifact},dst=/media,ro",
+               "--mount", f"type=bind,src={output},dst=/output",
+               "--mount", f"type=bind,src={x_socket},dst={x_socket},ro",
+               "--env=DISPLAY="+display, "--env=XAUTHORITY=/inputs/xauthority"]
+    if private is not None:
+        command += ["--mount", f"type=bind,src={private},dst=/private"]
+    return command+["--entrypoint=/usr/bin/python3", image_id, "/inputs/boot_test.py"]
+
+
+def require_observation(observed, expected):
+    required = {"hyprland", "uefi", "selinux_enforcing", "live_boot", "no_internal_disk_mount",
+                "kitty_font", "desktop_settings", "source_manifest", "branding"}
+    phase = expected.get("persistence_phase")
+    if expected.get("installer_interface") is True and phase is None:
+        required.update({"installer_backend", "installer_browser_unprivileged", "installer_keeps_selinux_enforcing"})
+    elif expected.get("installer_interface") is False and phase in ("first", "second"):
+        required.update({"skipped_unlock_keeps_locked", "wrong_password_no_mapping", "data_mount_restricted",
+                         "host_fixture_data_retained", "user_file_hash", "explicit_lock_closes_mapping",
+                         "wrong_volume_binding_rejected"})
+        if phase == "second":
+            required.update({"user_file_survives_reboot", "live_system_state_not_restored"})
+    else:
+        raise ValueError("Unknown live-media observation phase")
+    checks = observed.get("checks")
+    if (observed.get("passed") is not True or observed.get("internal_sentinel_unchanged") is not True
+            or any(observed.get(key) != expected[key] for key in ("nonce", "source_commit", "iso_sha256"))
+            or not isinstance(checks, dict) or set(checks) != required
+            or any(value is not True for value in checks.values())):
+        raise ValueError("Live boot evidence incomplete or bound to a different test")
+
+
+def qualify(root, podman, image_id, storage, run, record, receipt, artifact, common, tools_image):
     receipt.update(boot_test_passed=False, installer_test_passed=False, persistence_test_passed=False,
                    installer_interface_passed=False, verification_commit=record["source_commit"])
     for key in ("boot_evidence_sha256", "persistence_evidence_sha256"):
@@ -190,19 +230,9 @@ def qualify(root, podman, image_id, storage, run, record, receipt, artifact, par
     (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
     boot_output = root/".cache/live-evidence/boot"
     boot_output.mkdir(mode=0o700)
-    run("boot-live-iso", podman+["run", "--rm", "--name=symbi-live-boot", *common,
-        "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-        "--memory=5g", "--memory-swap=5g", "--cpus=2", "--pids-limit=128",
-        "--mount", f"type=bind,src={boot_inputs},dst=/inputs,ro",
-        "--mount", f"type=bind,src={artifact},dst=/media,ro",
-        "--mount", f"type=bind,src={boot_output},dst=/output",
-        "--mount", f"type=bind,src={x_socket},dst={x_socket},ro", "--env=DISPLAY="+display,
-        "--entrypoint=/usr/bin/python3", image_id, "/inputs/boot_test.py"], 1140)
-    observation = unique_json((boot_output/"result.json").read_bytes())
-    if (observation.get("passed") is not True or observation.get("nonce") != expected["nonce"]
-            or observation.get("iso_sha256") != receipt["sha256"]
-            or observation.get("internal_sentinel_unchanged") is not True):
-        raise ValueError("Exact ISO boot observation incomplete")
+    run("boot-live-iso", podman+boot_command(common, image_id, boot_inputs, artifact,
+                                             boot_output, x_socket, display), 1140)
+    require_observation(unique_json((boot_output/"result.json").read_bytes()), expected)
     receipt["boot_test_passed"] = True
     receipt["installer_interface_passed"] = True
     receipt["boot_evidence_sha256"] = digest(boot_output/"result.json")
@@ -229,19 +259,9 @@ def qualify(root, podman, image_id, storage, run, record, receipt, artifact, par
             (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
             phase_output = root/".cache/live-evidence"/("persistence-"+phase)
             phase_output.mkdir(mode=0o700)
-            run("boot-persistent-usb-"+phase, podman+["run", "--rm", "--name=symbi-live-boot", *common,
-                "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                "--memory=5g", "--memory-swap=5g", "--cpus=2", "--pids-limit=128",
-                "--mount", f"type=bind,src={boot_inputs},dst=/inputs,ro",
-                "--mount", f"type=bind,src={artifact},dst=/media,ro",
-                "--mount", f"type=bind,src={private},dst=/private",
-                "--mount", f"type=bind,src={phase_output},dst=/output",
-                "--mount", f"type=bind,src={x_socket},dst={x_socket},ro", "--env=DISPLAY="+display,
-                "--entrypoint=/usr/bin/python3", image_id, "/inputs/boot_test.py"], 1140)
-            observed = unique_json((phase_output/"result.json").read_bytes())
-            if (observed.get("passed") is not True or observed.get("nonce") != expected["nonce"]
-                    or observed.get("iso_sha256") != receipt["sha256"]):
-                raise ValueError("Persistent USB boot observation incomplete")
+            command = boot_command(common, image_id, boot_inputs, artifact, phase_output, x_socket, display, private)
+            run("boot-persistent-usb-"+phase, podman+command, 1140)
+            require_observation(unique_json((phase_output/"result.json").read_bytes()), expected)
             shutil.copyfile(phase_output/"result.json", artifact/("persistence-"+phase+".json"))
         receipt["persistence_test_passed"] = True
         receipt["persistence_evidence_sha256"] = digest(artifact/"persistence-second.json")

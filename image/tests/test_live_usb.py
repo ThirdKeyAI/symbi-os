@@ -12,7 +12,7 @@ from unittest.mock import patch
 from image.live.contract import validate_packages, validate_preparation
 from image.live.rootfs import brand_os_release, GRUB
 from image.live import candidate_input, rootfs, pack_root
-from image.live import boot_test, persistence, persistence_probe, usb
+from image.live import boot_test, build, persistence, persistence_probe, usb
 from image.live.installer import media_disk
 from image.live.usb import validate_device, data_start, validate_receipt, save_receipt
 from image.live.persistence import validate_binding
@@ -21,6 +21,49 @@ from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
+    def test_only_boot_probes_get_the_bound_private_display(self):
+        for private in (None, Path("/case/private")):
+            with patch("socket.gethostname", return_value="runner-example"):
+                args = build.boot_command(["--pull=never", "--network=none"], "test-image",
+                                          Path("/case/inputs"), Path("/case/media"), Path("/case/out"),
+                                          Path("/tmp/.X11-unix/X33"), ":33", private)
+            self.assertIn("--hostname=runner-example", args)
+            self.assertIn("--env=DISPLAY=:33", args)
+            self.assertIn("--env=XAUTHORITY=/inputs/xauthority", args)
+            self.assertIn("type=bind,src=/tmp/.X11-unix/X33,dst=/tmp/.X11-unix/X33,ro", args)
+            self.assertIn("type=bind,src=/case/media,dst=/media,ro", args)
+            self.assertEqual("type=bind,src=/case/private,dst=/private" in args, private is not None)
+            for option in ("--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges"):
+                self.assertIn(option, args)
+            self.assertNotIn("--privileged", args)
+
+    def test_observer_must_report_checks_for_the_requested_boot(self):
+        expected = {"nonce": "1"*32, "iso_sha256": "2"*64, "source_commit": "3"*40, "installer_interface": True}
+        checks = dict.fromkeys(("hyprland", "uefi", "selinux_enforcing", "live_boot", "no_internal_disk_mount",
+                               "kitty_font", "desktop_settings", "source_manifest", "branding", "installer_backend",
+                               "installer_browser_unprivileged", "installer_keeps_selinux_enforcing"), True)
+        observation = {**expected, "checks": checks, "internal_sentinel_unchanged": True, "passed": True}
+        build.require_observation(observation, expected)
+        for key in checks:
+            with self.assertRaises(ValueError):
+                build.require_observation(dict(observation, checks={**checks, key: False}), expected)
+        for key in ("nonce", "source_commit", "iso_sha256", "checks", "internal_sentinel_unchanged"):
+            with self.assertRaises(ValueError):
+                build.require_observation(dict(observation, **{key: None}), expected)
+        data_checks = {k: v for k, v in checks.items() if not k.startswith("installer_")}
+        data_checks.update(dict.fromkeys(("skipped_unlock_keeps_locked", "wrong_password_no_mapping",
+                                          "data_mount_restricted", "host_fixture_data_retained", "user_file_hash",
+                                          "explicit_lock_closes_mapping", "wrong_volume_binding_rejected"), True))
+        for phase in ("first", "second"):
+            usb_expected = dict(expected, installer_interface=False, persistence_phase=phase)
+            with self.assertRaises(ValueError):
+                build.require_observation(observation, usb_expected)
+            if phase == "second":
+                with self.assertRaises(ValueError):
+                    build.require_observation(dict(observation, checks=data_checks), usb_expected)
+                data_checks.update(user_file_survives_reboot=True, live_system_state_not_restored=True)
+            build.require_observation(dict(observation, checks=data_checks), usb_expected)
+
     def test_usb_queries_request_partition_hierarchy(self):
         disk = {"type": "disk", "tran": "usb", "ro": False, "serial": "SYMBI-PERSIST-TEST",
                 "model": "USB", "size": 16_000_000_000, "log-sec": 512,
