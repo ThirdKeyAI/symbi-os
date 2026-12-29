@@ -8,29 +8,30 @@ integration. The
 requirements below are pending; the already-built generic and NVIDIA images do
 not yet contain this full profile.
 
-## Current image inventory — 26 December 2026
+## Current image and follow-up — 29 December 2026
 
-The [generic image build](security/reports/P0-03-desktop/52009312331/summary.json)
-passed assembly with the updated Symbiont runtime. Its installed-file checks
-cover Kitty 0.51.0, Walker/Elephant menus, the Tokyo Night defaults and branded
-wallpaper/splash files. Its RPM inventory includes MPlayer 1.5.1, mpv 0.41.0,
-SPICE vdagent 0.23.0 and QEMU guest agent 11.1.3. Font verification scanned 98
-Nerd Font files and selected JetBrainsMono Nerd Font for monospace text.
+The [selected generic image](security/reports/P0-03-desktop/52585153064/summary.json)
+contains Kitty 0.51.0, Walker/Elephant, Tokyo Night defaults, branded wallpaper
+and splash files, MPlayer 1.5.1, mpv 0.41.0, SPICE vdagent 0.23.0 and QEMU guest
+agent 11.1.3. Its font check scanned 98 Nerd Font files. Yazi, Glum and demo-only
+Tootles are included, alongside zoxide, fzf, eza, bat, fd, ripgrep, tmux, Neovim,
+btop, fastfetch and lazygit. Tolaria is excluded by owner decision. Starship and
+mise are not installed.
 
-The terminal tools include zoxide, fzf, eza, bat, fd, ripgrep, tmux, Neovim,
-btop, fastfetch and lazygit. These are installed-image observations, not claims
-that every GUI action, media device or guest integration has been exercised.
-The complete reference shortcut set is still not implemented; the coverage
-ledger below records that limitation.
+The owner's boot test exposed missing universal copy/paste shortcuts and an
+incomplete terminal setup. The `card/P0-03-desktop-completeness` follow-up adds
+Super+C/V/X using the same Ctrl+Insert/Shift+Insert/Ctrl+X dispatch as Ombuntu,
+activates beginner help, and connects Bash/Readline defaults to real shell
+startup. The prompt uses Bash and the installed Nerd Font without an additional
+prompt dependency. The replacement image passed all 40 installed checks;
+guest clipboard interaction remains to be checked. Existing files remain user-owned; setup never
+silently overwrites them. The installed-image probe now checks a skeleton-seeded
+home, Kitty's config parser, actual font resolution and glyph coverage, and
+both login and non-login shell startup.
 
-Yazi, Glum, Tootles, Tolaria, Starship and mise are **not installed** in this
-image. The owner requested that the four applications be included before the
-next test VM. The manual source-intake workflow now has an opt-in terminal-app
-build: it validates the existing pinned archives and lockfiles, fetches build
-dependencies, then compiles/tests sequentially without networking. Those
-outputs remain candidates until provenance verification and image integration
-pass. Tolaria keeps its separate patched-source and Fedora build path. No
-pending package is counted as installed just because it appears in a plan.
+These are separate from full desktop parity and OS qualification. The coverage
+ledger below records the remaining missing shortcuts rather than claiming that
+package installation completes their behavior.
 
 ## Local reference and intended defaults
 
@@ -50,7 +51,7 @@ the OS's existing Ombuntu input pin.
 | Fonts | JetBrainsMono Nerd Font, its Mono/Propo variants, Symbols Nerd Font and Omarchy icons | Package licensed, pinned font assets; use JetBrainsMono Nerd Font in Kitty and suitable Nerd Font glyphs in menus/bar |
 | Media | Both MPlayer and mpv are installed | Include the explicitly requested MPlayer; retain mpv compatibility for the Ombuntu media profile and qualify real audio/video playback |
 | Menus | Walker application launcher, Omarchy menu, capture/toggle/hardware/system/theme/background menus, keybinding help, bar menu entry | Port the familiar menu structure and shortcuts to working Fedora actions; retain the planned Agents section for the cards that implement it |
-| Notes | The recorded session maps Super+Shift+O to Obsidian | Ship the patched Tolaria desktop app, expose it through Walker and keep Super+Shift+O as the note/second-brain shortcut |
+| Notes | The recorded session maps Super+Shift+O to Obsidian | Tolaria is deferred from the current preview; keep Super+Shift+O for its future note/second-brain route |
 | Terminal file manager | Yazi was not part of the captured installed package baseline | Ship Yazi in Kitty from menus and the existing file-manager chord while preserving graphical portal file selection |
 | Markdown reader | Glum was not part of the captured installed package baseline | Ship Glum with its man page and completions; expose an explicit Read in Glum action without silently changing user MIME choices |
 | Social client | Tootles was not part of the captured installed package baseline | Ship the Tootles Mastodon and Bluesky TUI in Kitty with Tokyo Night selected, mpv media integration and human-controlled account setup |
@@ -104,9 +105,9 @@ paths and shell contents are omitted. It is reference data, not a configuration
 loader or a claim that these actions work in Symbi OS.
 
 The static [coverage ledger](../image/desktop/shortcut-coverage.json) accounts
-for every reference entry against the current source overlay: 66 have a
-non-no-op handler, 4 keep their chord as an explicit no-op reservation, and
-120 remain blocked because the overlay has no corresponding binding. Here,
+for every reference entry against the current source overlay: 70 have a
+non-no-op handler, 3 keep their chord as an explicit no-op reservation, and
+117 remain blocked because the overlay has no corresponding binding. Here,
 `implemented` means only that source code contains a reviewed handler. The
 validator makes no claim about compositor parsing, installed commands, desktop
 interaction, boot, OS qualification or security qualification. Any reference
@@ -145,8 +146,10 @@ explicitly in the acceptance report.
 
 The table is a summary; the full reference also covers grouping, scratchpads,
 monitor moves, menus, notifications, zoom, app shortcuts and optional dictation.
-The current minimal OS overlay is not this profile: it has only a few shortcuts
-and four workspaces. Replacing that subset requires actual compositor tests.
+The overlay implements the ten workspace shortcuts and the core actions listed
+in the ledger. Grouping, capture, clipboard history and many optional
+application shortcuts remain unfinished; static coverage is not interaction
+evidence.
 
 ## Terminal details to carry over
 

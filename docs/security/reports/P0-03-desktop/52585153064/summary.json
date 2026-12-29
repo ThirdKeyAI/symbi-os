@@ -1,0 +1,277 @@
+{
+  "schema": 1,
+  "image_build_passed": true,
+  "run": {
+    "id": 52585153064,
+    "head_branch": "card/P0-03-desktop-completeness",
+    "head_sha": "8866656fddee498edb2962b51d2a5d54a1645358",
+    "head_tree": "8ee941c8070a5eec069e414da61b60499ee5f384",
+    "job_id": 162712003467,
+    "job_name": "image",
+    "conclusion": "success",
+    "url": "https://github.com/ThirdKeyAI/symbi-os/actions/runs/52585153064"
+  },
+  "producer": {
+    "repository": {
+      "id": 1472078858,
+      "full_name": "ThirdKeyAI/symbi-os"
+    },
+    "head_repository": {
+      "id": 1472078858,
+      "full_name": "ThirdKeyAI/symbi-os"
+    },
+    "workflow": {
+      "id": 431169773,
+      "name": "Desktop image assembly",
+      "path": ".github/workflows/desktop-image.yml",
+      "sha256": "7270c1ac80185143399ec5479a80a45e9677edc9ac47443d06179a149d2aae87"
+    },
+    "run_id": 52585153064,
+    "event": "workflow_dispatch",
+    "run_attempt": 1,
+    "head_sha": "8866656fddee498edb2962b51d2a5d54a1645358",
+    "head_branch": "card/P0-03-desktop-completeness",
+    "head_tree": "8ee941c8070a5eec069e414da61b60499ee5f384",
+    "status": "completed",
+    "conclusion": "success",
+    "job": {
+      "id": 162712003467,
+      "name": "image",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  },
+  "artifacts": {
+    "image": {
+      "id": 18172717355,
+      "name": "desktop-development-image-generic",
+      "bytes": 4548867602,
+      "sha256": "194082aa34a14abfffb5cfdfa6c7b925d899cbe9380d5fa342874e119ec6535c"
+    },
+    "evidence": {
+      "id": 18172703622,
+      "name": "desktop-image-evidence-generic",
+      "bytes": 417312,
+      "sha256": "6a70dd78b41af36ab4673703180e317452b7244fdb3cd8690ffde1b82d3c205a"
+    }
+  },
+  "manifest": {
+    "schema": 1,
+    "built": true,
+    "os_qualified": false,
+    "source_commit": "8866656fddee498edb2962b51d2a5d54a1645358",
+    "base": "ghcr.io/secureblue/sericea-main-hardened@sha256:caa17270b07fa67fb8818ef25fdd9e5c9356d35e607b61c32daadc05ddbb8c8f",
+    "variant": "generic",
+    "archive": {
+      "name": "symbiont-os-generic.oci.tar.gz",
+      "bytes": 4548866150,
+      "sha256": "a01f5b55add0139603217763e1d153b0c7e5cc51d2d4b5f9bbc231574d10b0f5",
+      "image_id": "sha256:7c46a158c5d7f8245eb747e0035a2b293da5bcc3fa88e2d1c50f018a728389c2"
+    },
+    "preparation_sha256": "739afb76feee50e52dc169d86970f656568422055663f7cddb3fe63d1dee916e",
+    "controller_inputs_sha256": "9ad1dbf845fa4de198e0865bf36f9c082cd3b8dbc8f1f5bc8edd0f6d80597ac6",
+    "media_selection_sha256": "b3b2fd12e9880aa86458736230c0904f9496d9228e8bac15178a068350fb5429",
+    "kitty": {
+      "version": "0.51.0",
+      "selection_sha256": "9540db17536d76f71ceb550d97a53b58fd4932389fc26c92cd03075092576799",
+      "security_qualified": false,
+      "os_qualified": false,
+      "release_qualified": false
+    }
+  },
+  "checks": {
+    "installed_files_checked": 610,
+    "installed_package_count": 2219,
+    "all_base_packages_unchanged": true,
+    "base_crypto_configuration_unchanged": true,
+    "fonts_scanned": 98,
+    "runtime_checks_passed": true,
+    "runtime_checks": 40,
+    "temporary_containers": 42,
+    "all_temporary_containers_removed_and_absent": true,
+    "swap_max_bytes": 0,
+    "update_successor_marker_staged": false,
+    "tolaria_excluded": true
+  },
+  "applications": {
+    "development_included": true,
+    "selected_for_release": false,
+    "security_qualified": false,
+    "os_qualified": false,
+    "applications": {
+      "terminal": {
+        "artifact": {
+          "id": 17938816308,
+          "name": "default-app-source-build-candidates",
+          "bytes": 41790054,
+          "sha256": "09fa46d39958009e138b479b85b55043d4b3968d8b18fab01e391de56dbf6251"
+        },
+        "producer_commit": "76fcae367b01658310a04a036d5c6f10f6e44356",
+        "signature_verified": true,
+        "files": {
+          "usr/bin/yazi": {
+            "bytes": 27374912,
+            "sha256": "c3f4cbe37bf4434933eca28d38b30597b9a2eb2edee81820a86c03aa1cf0f22a",
+            "mode": 493
+          },
+          "usr/share/licenses/yazi/LICENSE": {
+            "bytes": 1065,
+            "sha256": "e66519d3d006dc76760d00d40361d24d2b97ba80ab93438885e78bc5a70bdd9c",
+            "mode": 420
+          },
+          "usr/share/licenses/yazi/LICENSE-ICONS": {
+            "bytes": 1066,
+            "sha256": "dff7f6aef077add7cab5fc8e2449770aea01bbc875058a33e9b8a884ac9fc648",
+            "mode": 420
+          },
+          "usr/share/applications/yazi.desktop": {
+            "bytes": 310,
+            "sha256": "261a2b6d6f8ff85fe0707e675737cd6fd16d7678ecc19c724b1094707c6e582d",
+            "mode": 420
+          },
+          "usr/bin/glum": {
+            "bytes": 4740368,
+            "sha256": "a31ca2319f0189b94c8eff1de033ab5f5e94bd837ac5c3c5e6899ac34d0090f5",
+            "mode": 493
+          },
+          "usr/share/licenses/glum/LICENSE": {
+            "bytes": 11305,
+            "sha256": "7b3c40ac89912496e3a3d10ba8a6714d4022d9f8b60f89797169606f86797258",
+            "mode": 420
+          },
+          "usr/share/licenses/glum/NOTICE": {
+            "bytes": 236,
+            "sha256": "04f7943c9982a2695534add74015be58fbaa501dc5ad86385a274108c2317d15",
+            "mode": 420
+          },
+          "usr/share/man/man1/glum.1": {
+            "bytes": 5392,
+            "sha256": "7143b6d65bcd3bfa5d8247b08929b5110814e86a4ad946ba94c232f934b56d71",
+            "mode": 420
+          },
+          "usr/share/bash-completion/completions/glum": {
+            "bytes": 2671,
+            "sha256": "107d60fc17f322756e5a1516c0bb97258afd20708da1c8a540eb3bb627c784fa",
+            "mode": 420
+          },
+          "usr/share/fish/vendor_completions.d/glum.fish": {
+            "bytes": 4202,
+            "sha256": "4e578542e7a284c08bab7c7fb83bd6a9307013c90d44865f2ad42770421307c7",
+            "mode": 420
+          },
+          "usr/share/zsh/site-functions/_glum": {
+            "bytes": 5384,
+            "sha256": "e58cf71d14da76c13d1ed2dbfef772c6bd19c15abd3d6d7eacaa00409e54ae4b",
+            "mode": 420
+          },
+          "usr/libexec/symbi-tootles": {
+            "bytes": 9630120,
+            "sha256": "9141553363d779e78927bdedb835ba145bf8b5d065eee531032b2f2da3ffe312",
+            "mode": 493
+          },
+          "usr/share/licenses/tootles/LICENSE": {
+            "bytes": 1077,
+            "sha256": "f456b60491eea56ec02a9c325b52a572cfde22daf701b66d9a8d84d57ad24f0c",
+            "mode": 420
+          },
+          "usr/share/symbiont/source-desktop/tootles.desktop": {
+            "bytes": 246,
+            "sha256": "be885a8b54f1d281f97e940751e6823d79679e65c6f8095dc660bb217d079bcf",
+            "mode": 420
+          },
+          "usr/share/man/man1/tootles.1": {
+            "bytes": 4041,
+            "sha256": "5ecd6d9c61dcca7e7c12103bdb89426fcdab781939476aa2c4ecfbc068673acb",
+            "mode": 420
+          }
+        },
+        "versions": {
+          "yazi": "Yazi\n    Version: 26.9.1 (VERGEN_IDEMPOTENT_OUTPUT 2026-12-26)\n    Debug  : false\n    Triple : x86_64-unknown-linux-gnu (linux-x86_64)\n    Rustc  : 1.100.0 (0ef1bc38 2026-11-09)",
+          "glum": "glum 0.4.1",
+          "tootles": "tootles 0.2.0"
+        }
+      }
+    },
+    "selection_sha256": "b1e8fd83109b03247155ef2f37176ed3e62264784dbf9587fd7e638db7de5d0f",
+    "provenance_lock_sha256": "ff256b7a5bf04d8bbe7eb00be89ae7ceeb360e1dc1f7ce4fcd8bdad6c12e1ce0"
+  },
+  "claims": {
+    "boot_qualified": false,
+    "update_qualified": false,
+    "rollback_qualified": false,
+    "os_qualified": false,
+    "signature_qualified": false,
+    "release_qualified": false
+  },
+  "next_gate": {
+    "desktop_preview_required": true,
+    "desktop_preview_requirement_satisfied": false,
+    "atomic_preflight_required": true,
+    "atomic_preflight_requirement_satisfied": false,
+    "current_preflight_lock_matches_this_image": false,
+    "landlock_ready": false,
+    "current_preflight_lock_run": 46755891276,
+    "current_preflight_lock_source_commit": "64c217d634475a3caa8a994c7b667af181110d12",
+    "preflight_evidence": "docs/security/reports/P0-03-atomic-preflight/46755891276-reconciled.json"
+  },
+  "scope": "Successful generic image assembly with the activated desktop and shell profile, authenticated terminal applications, actual font/config parsing and preserved user configuration. Graphical interaction and OS/release qualification remain pending.",
+  "first_login_profile": {
+    "passed": true,
+    "files_checked": 11,
+    "kitty": {
+      "errors": 0,
+      "font": "JetBrainsMono Nerd Font",
+      "size": 9.0,
+      "remote_control": "no",
+      "update_interval": 0.0
+    },
+    "nerd_font_matched": true,
+    "prompt_glyph_present": true,
+    "login_and_nonlogin_shells": true,
+    "user_edits_preserved": true,
+    "desktop_interaction_tested": false,
+    "os_qualified": false
+  },
+  "controller_inputs": {
+    "path": "docs/security/reports/P0-03-desktop/52585153064/controller-inputs.json",
+    "bytes": 133102,
+    "sha256": "9ad1dbf845fa4de198e0865bf36f9c082cd3b8dbc8f1f5bc8edd0f6d80597ac6",
+    "producer_bound": true,
+    "raw_inputs_committed": false,
+    "source_bytes_rederived": true,
+    "current_controller_context_matched": true,
+    "derived_from": {
+      "preparation": {
+        "bytes": 388574,
+        "sha256": "739afb76feee50e52dc169d86970f656568422055663f7cddb3fe63d1dee916e"
+      },
+      "installed_package_inventory": {
+        "bytes": 89208,
+        "sha256": "0e8a22041399569fc5cd06bbe36e03854f8778a01ffa35b73dc83cff3ecc5315",
+        "entries": 2219,
+        "unique_entries": 2219,
+        "sorted_sha256": "a361baee8b9d2c84a5de9fcf7fe96ef0d18a8b15422ec8bb63aa7287a43c9078"
+      }
+    }
+  },
+  "vm_guest_packages": {
+    "reviewed_evidence_artifact_id": 18172703622,
+    "source_member": "install/installed-after-stdout.log",
+    "inventory": {
+      "raw_sha256": "0e8a22041399569fc5cd06bbe36e03854f8778a01ffa35b73dc83cff3ecc5315",
+      "entries": 2219,
+      "unique_entries": 2219,
+      "sorted_sha256": "a361baee8b9d2c84a5de9fcf7fe96ef0d18a8b15422ec8bb63aa7287a43c9078"
+    },
+    "identities": {
+      "qemu-guest-agent": {
+        "identity": "qemu-guest-agent\t2\t11.1.3\t1.fc45\tx86_64",
+        "occurrences": 1
+      },
+      "spice-vdagent": {
+        "identity": "spice-vdagent\t0\t0.23.0\t3.fc45\tx86_64",
+        "occurrences": 1
+      }
+    }
+  }
+}

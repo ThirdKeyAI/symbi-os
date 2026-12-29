@@ -201,6 +201,7 @@ def main():
                              (root/'image/desktop/verify.py','verify.py'),
                              (root/'image/fonts/verify.py','font_verify.py'),
                              (root/'image/desktop/portal.py','portal.py'),
+                             (root/'image/desktop/profile_probe.py','profile_probe.py'),
                              (root/'image/default_apps/terminal_probe.py','terminal_probe.py'),
                              (root/'image/hyprland/guest_inventory.py','guest_inventory.py'),
                              (root/'image/hyprland/tests/qualify_session_defaults.py','qualify_session_defaults.py')]:
@@ -231,6 +232,11 @@ def main():
         result=guest('installed-files','/usr/bin/python3',['/qualification/verify.py'])
         result.check_returncode(); record['installed_files']=unique_json(result.stdout)
         if record['installed_files'].get('passed') is not True: raise ValueError('Installed file verification failed')
+        result=guest('first-login-profile','/usr/bin/python3',['/qualification/profile_probe.py'])
+        profile = unique_json(result.stdout) if result.returncode == 0 else {}
+        record['checks'].append({'name':'first-login-profile', 'exit_code':result.returncode,
+                                'passed':result.returncode == 0 and profile.get('passed') is True})
+        record['first_login_profile'] = profile
         for name in ('Hyprland','hyprctl','elephant','walker','symbi','symbi-sandbox-supervisor'):
             result=guest('ldd-'+name,'/usr/bin/ldd',['/usr/bin/'+name])
             passed=result.returncode==0 and 'not found' not in result.stdout+result.stderr

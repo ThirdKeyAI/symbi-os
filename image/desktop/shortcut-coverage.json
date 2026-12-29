@@ -8,9 +8,9 @@
   },
   "overlay": {
     "path": "image/overlay/usr/share/symbiont/defaults/hypr/bindings.lua",
-    "sha256": "44a62b5f5847f15072d9b853de67c717794e398d57a7ae2fce2aaf0ac473bbbb",
-    "binding_count": 70,
-    "bindings_sha256": "ff8f1bbd317c1177c9f33e14f8a8e66154774dfeb958b2248cf007ae9f5b60ee"
+    "sha256": "56394b6d48644b26e540a66235ab057a643c5119a26d856200727e6a1b85ac98",
+    "binding_count": 73,
+    "bindings_sha256": "e6c91c0ed22ffa2df4fbfc04379255950b11608eb5e5fc35731a0948224c26dc"
   },
   "status_meanings": {
     "implemented": "A non-no-op handler is present in the shipped source overlay; runtime behavior is untested",
@@ -18,9 +18,9 @@
     "blocked": "No binding for the recorded chord is present in the shipped source overlay"
   },
   "status_counts": {
-    "implemented": 66,
-    "reserved": 4,
-    "blocked": 120
+    "implemented": 70,
+    "blocked": 117,
+    "reserved": 3
   },
   "reference_multi_bindings": [
     {
@@ -74,9 +74,9 @@
     {"reference_index":20,"reference_sha256":"2fa2f1920c724f5dcf8809c75a9bcb9edd39631461d5edb38d92a49bd4a4e66c","reference_chord":"XF86AudioPlay","reference_intent":"Play","status":"implemented","shipped":{"chord":"XF86AudioPlay","handler":"hl.dsp.exec_cmd(\"/usr/bin/playerctl play-pause\")","description":"Play","options":{"locked":true}}},
     {"reference_index":21,"reference_sha256":"2e9869dde521f92efed01ca7de27d137629c3e66079758feec85922bb2f0cb83","reference_chord":"XF86AudioPrev","reference_intent":"Previous track","status":"implemented","shipped":{"chord":"XF86AudioPrev","handler":"hl.dsp.exec_cmd(\"/usr/bin/playerctl previous\")","description":"Previous track","options":{"locked":true}}},
     {"reference_index":22,"reference_sha256":"e1b7d625e7945221b5fce901273959f2f93b5036dfc75b62232e458b0cff7bd4","reference_chord":"SUPER + XF86AudioMute","reference_intent":"Switch audio output","status":"blocked","shipped":null},
-    {"reference_index":23,"reference_sha256":"b3b4b3f0ed75cf300ca2e410ceaf15b7e011d6ccbd595a1d07dc6b89c3430d49","reference_chord":"SUPER + C","reference_intent":"Universal copy","status":"blocked","shipped":null},
-    {"reference_index":24,"reference_sha256":"6f5c4c7d5b983fd35bb129fee056acf50835a96d78e196a51b27535a708e1f61","reference_chord":"SUPER + V","reference_intent":"Universal paste","status":"blocked","shipped":null},
-    {"reference_index":25,"reference_sha256":"f4745dde82050f8cde310907eeafb2d3bc8993ce8137d006d72d0da619f23007","reference_chord":"SUPER + X","reference_intent":"Universal cut","status":"blocked","shipped":null},
+    {"reference_index":23,"reference_sha256":"b3b4b3f0ed75cf300ca2e410ceaf15b7e011d6ccbd595a1d07dc6b89c3430d49","reference_chord":"SUPER + C","reference_intent":"Universal copy","status":"implemented","shipped":{"chord":"SUPER + C","handler":"hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"Insert\", window = \"activewindow\" })","description":"Universal copy","options":{}}},
+    {"reference_index":24,"reference_sha256":"6f5c4c7d5b983fd35bb129fee056acf50835a96d78e196a51b27535a708e1f61","reference_chord":"SUPER + V","reference_intent":"Universal paste","status":"implemented","shipped":{"chord":"SUPER + V","handler":"hl.dsp.send_shortcut({ mods = \"SHIFT\", key = \"Insert\", window = \"activewindow\" })","description":"Universal paste","options":{}}},
+    {"reference_index":25,"reference_sha256":"f4745dde82050f8cde310907eeafb2d3bc8993ce8137d006d72d0da619f23007","reference_chord":"SUPER + X","reference_intent":"Universal cut","status":"implemented","shipped":{"chord":"SUPER + X","handler":"hl.dsp.send_shortcut({ mods = \"CTRL\", key = \"X\", window = \"activewindow\" })","description":"Universal cut","options":{}}},
     {"reference_index":26,"reference_sha256":"9af4fbec7d2ce6d9c4e57370c4c3007cad2f908410c4360286a48476cc13f76a","reference_chord":"SUPER + CTRL + V","reference_intent":"Clipboard manager","status":"reserved","shipped":{"chord":"SUPER + CTRL + V","handler":"hl.dsp.no_op()","description":"Clipboard menu (reserved)","options":{}}},
     {"reference_index":27,"reference_sha256":"639d75c1dcab11090af72419f5b6e6a45ec19d5de97b23ad42e0d4d58334d086","reference_chord":"SUPER + W","reference_intent":"Close window","status":"implemented","shipped":{"chord":"SUPER + W","handler":"hl.dsp.window.close()","description":"Close window","options":{}}},
     {"reference_index":28,"reference_sha256":"517acfbd0d7206293eaafc4a3032834ae8b6d2270025bd2084542e01da4ab1e2","reference_chord":"CTRL + ALT + DELETE","reference_intent":"Close all windows","status":"blocked","shipped":null},
@@ -240,6 +240,6 @@
     {"reference_index":186,"reference_sha256":"5a11935c3049e20134351298f75be41d93deaaab07a14135df04171e7e9c6756","reference_chord":"SUPER + SHIFT + P","reference_intent":"Google Photos","status":"blocked","shipped":null},
     {"reference_index":187,"reference_sha256":"baffc1efe8b10a22267cd2e8ea630ce94af808669a31ea07152bb3dca31b03a5","reference_chord":"SUPER + SHIFT + X","reference_intent":"X","status":"blocked","shipped":null},
     {"reference_index":188,"reference_sha256":"0372cf345ce05d326344bb8a48cf0cbc903efad27693e1c7891d7fd3780ae37d","reference_chord":"SUPER + SHIFT + ALT + X","reference_intent":"X Post","status":"blocked","shipped":null},
-    {"reference_index":189,"reference_sha256":"8edf1340ed265b67c62c5974606bff39f8c6dfcace69f51ce9e2d11a8e898192","reference_chord":"SUPER + SHIFT + K","reference_intent":"Cheatsheet","status":"reserved","shipped":{"chord":"SUPER + SHIFT + K","handler":"hl.dsp.no_op()","description":"Beginner keybinding help (reserved)","options":{}}}
+    {"reference_index":189,"reference_sha256":"8edf1340ed265b67c62c5974606bff39f8c6dfcace69f51ce9e2d11a8e898192","reference_chord":"SUPER + SHIFT + K","reference_intent":"Cheatsheet","status":"implemented","shipped":{"chord":"SUPER + SHIFT + K","handler":"hl.dsp.exec_cmd(\"/usr/bin/python3 /usr/libexec/symbi-desktop-commands.py keybindings\")","description":"Beginner keybinding help","options":{}}}
   ]
 }

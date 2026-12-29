@@ -15,7 +15,8 @@
     "focus accepts directions and workspace selectors",
     "window move accepts workspace selectors and follow=false for a silent move",
     "window close, float, fullscreen and directional swap dispatchers are registered",
-    "no_op is a registered dispatcher for reserved chords"
+    "no_op is a registered dispatcher for reserved chords",
+    "send_shortcut accepts mods, key and window=activewindow; Ctrl+Insert and Shift+Insert preserve the reference copy/paste keys"
   ],
   "scope": "Primary-source API compatibility review for defaults; hosted parsing and booted interaction remain required",
   "qualified": false
