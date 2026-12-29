@@ -43,7 +43,7 @@ def main():
         save()
         print("Live media: " + name, flush=True)
         result = run_bounded(command, evidence/(name+"-stdout.log"),
-                             evidence/(name+"-stderr.log"), timeout, 2*1024**2)
+                             evidence/(name+"-stderr.log"), timeout, 1024**2)
         record["commands"].append({"name": name, "exit_code": result.returncode})
         record.pop("active_command", None)
         save()
