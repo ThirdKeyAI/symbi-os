@@ -1,0 +1,67 @@
+name: HIGHLY EXPERIMENTAL live USB media
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [card/P0-08-live-usb-plan]
+    paths:
+      - .github/workflows/live-media.yml
+      - image/live/requirements.json
+      - image/live/hosted.py
+      - scripts/check-live-media.sh
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: live-usb-media
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      SYMBI_IMAGE_VARIANT: generic
+    steps:
+      - name: Check out exact live-media controller
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Verify input contracts
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_live_usb -v
+      - name: Authenticate selected desktop producer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -m 0700 .cache
+          PYTHONDONTWRITEBYTECODE=1 python3 -m image.boot.producer_metadata generic --fetch-producer-only
+      - name: Download and authenticate the existing desktop image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m image.preview.download
+      - name: Verify image payload and source binding
+        run: bash scripts/check-atomic-image.sh prepare
+      - name: Discover signed live-only packages within resource limits
+        run: bash scripts/check-live-media.sh discover
+      - name: Retain live-media discovery evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-media-discovery-evidence
+          path: |
+            .cache/live-evidence/
+            .cache/atomic-image-evidence/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain authenticated RPM candidates for exact pinning
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-media-package-candidates
+          path: |
+            .cache/live-packages/rpms/
+            .cache/live-packages/manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
