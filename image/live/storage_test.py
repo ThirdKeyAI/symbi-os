@@ -9,7 +9,7 @@ import secrets
 import subprocess
 import uuid
 
-from usb import copy_image, data_start, LUKS_GUID
+from usb import copy_image, data_start, data_end, partition_command
 
 
 def run(command, *, check=True):
@@ -42,7 +42,7 @@ def main():
     key.write_text(secrets.token_hex(32))
     key.chmod(0o600)
     size = 16_000_000_000
-    start, end = data_start(media["bytes"]), size//512-34
+    start, end = data_start(media["bytes"]), data_end(size)
     guid = str(uuid.uuid4())
     mapping = "symbi-fixture-"+guid[:8]
     mapper = Path("/dev/mapper")/mapping
@@ -59,9 +59,7 @@ def main():
                 raise ValueError("Fixture boot source changed")
         finally:
             os.close(descriptor)
-        run(["sgdisk", "--move-second-header", f"--new=3:{start}:{end}",
-             "--typecode=3:"+LUKS_GUID, "--change-name=3:SymbiData",
-             "--partition-guid=3:"+guid, str(raw)])
+        run(partition_command(raw, start, end, guid))
     def open_data():
         run(["cryptsetup", "open", "--key-file", str(key), loop, mapping])
         run(["dmsetup", "mknodes", mapping])

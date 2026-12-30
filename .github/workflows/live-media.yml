@@ -14,6 +14,8 @@ on:
       - image/live/guest_probe.py
       - image/live/installer_probe.py
       - image/live/persistence_probe.py
+      - image/live/storage_test.py
+      - image/live/usb.py
       - image/live/candidate.lock.json
       - scripts/check-live-media.sh
 

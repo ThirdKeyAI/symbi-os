@@ -53,7 +53,7 @@ def validate_receipt(receipt, device):
         raise ValueError("Backup receipt belongs to another USB disk")
     start, end = receipt.get("data_start_sector"), receipt.get("data_end_sector")
     if (type(start) is not int or start not in (8*GiB//512, 12*GiB//512)
-            or type(end) is not int or end != device["size"]//512-34 or end <= start):
+            or type(end) is not int or end != data_end(device["size"]) or end <= start):
         raise ValueError("Recovery receipt has invalid data boundaries")
     guid, luks = receipt.get("data_partuuid"), receipt.get("luks_uuid")
     if ((guid is None and luks is not None) or (guid is not None and
@@ -99,6 +99,26 @@ def data_start(iso_bytes):
     if type(iso_bytes) is not int or not 0 < iso_bytes < 12*GiB:
         raise ValueError("ISO exceeds the supported USB media size")
     return (8 if iso_bytes < 8*GiB else 12)*GiB//512
+
+
+def data_end(device_bytes):
+    # xorriso writes 248 GPT entries (62 sectors) and a backup header.
+    # Align the exclusive end down to a whole MiB before that backup.
+    if type(device_bytes) is not int or device_bytes < 14*GiB or device_bytes % 512:
+        raise ValueError("Unsupported USB capacity")
+    return ((device_bytes//512 - 63)//2048)*2048 - 1
+
+
+def partition_command(device, start, end, guid):
+    command = ["sgdisk", "--move-second-header"]
+    if guid is not None:
+        if (not UUID.fullmatch(guid) or start not in (8*GiB//512, 12*GiB//512)
+                or type(end) is not int or end <= start or (end+1) % 2048):
+            raise ValueError("Invalid persistent partition parameters")
+        # Slots 1 through 3 are the ISO, EFI system and xorriso padding.
+        command += [f"--new=4:{start}:{end}", "--typecode=4:"+LUKS_GUID,
+                    "--change-name=4:SymbiData", "--partition-guid=4:"+guid]
+    return command+[str(device)]
 
 
 def verify_iso(path, media):
@@ -157,7 +177,7 @@ def main():
             raise ValueError("Use a new external backup receipt path")
         receipt = {"schema": 1, "device": device, "media": media,
                    "data_start_sector": data_start(media["bytes"]),
-                   "data_end_sector": device["size"]//512-34,
+                   "data_end_sector": data_end(device["size"]),
                    "data_partuuid": str(uuid.uuid4()) if args.persistence else None,
                    "luks_uuid": None}
     else:
@@ -237,12 +257,8 @@ def main():
             raise ValueError("USB readback does not match the authenticated image")
     finally:
         os.close(descriptor)
-    command = ["sgdisk", "--move-second-header"]
-    if receipt["data_partuuid"]:
-        command += [f"--new=3:{receipt['data_start_sector']}:{receipt['data_end_sector']}",
-                    "--typecode=3:"+LUKS_GUID, "--change-name=3:SymbiData",
-                    "--partition-guid=3:"+receipt["data_partuuid"]]
-    run(command+[args.device])
+    run(partition_command(args.device, receipt["data_start_sector"],
+                          receipt["data_end_sector"], receipt["data_partuuid"]))
     run(["partprobe", args.device])
     run(["udevadm", "settle", "--timeout=15"])
     if args.operation == "prepare" and receipt["data_partuuid"]:

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -22,6 +23,46 @@ from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("xorriso", "sgdisk", "sfdisk")),
+                         "Requires the ISO/GPT fixture tools")
+    def test_data_partition_preserves_xorriso_padding_and_backup_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            tree, iso, disk = base/"tree", base/"mini.iso", base/"usb.raw"
+            tree.mkdir()
+            (tree/"test").write_bytes(b"x"*1024)
+            efi = base/"efi"
+            efi.write_bytes(b"e"*65536)
+            def run(*args):
+                return subprocess.run(args, capture_output=True, check=True, timeout=20).stdout
+            run("xorriso", "-as", "mkisofs", "-V", "SYMBI_LIVE", "-partition_offset", "16",
+                "-appended_part_as_gpt", "-append_partition", "2", "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
+                efi, "-iso_mbr_part_type", "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "-o", iso, tree)
+            def table(path):
+                return json.loads(run("sfdisk", "--json", path))["partitiontable"]
+            original = table(iso)
+            self.assertEqual([p["name"] for p in original["partitions"]], ["ISO9660", "Appended2", "Gap1"])
+            size = 16_000_000_000
+            start, end = usb.data_start(iso.stat().st_size), usb.data_end(size)
+            self.assertEqual((end+1) % 2048, 0)
+            self.assertLessEqual(end, size//512-64)
+            guid = "12345678-1234-1234-1234-123456789012"
+            with disk.open("xb") as stream:
+                stream.truncate(size)
+            for attempt in range(2):
+                with disk.open("r+b") as stream:
+                    stream.write(iso.read_bytes())
+                run(*usb.partition_command(disk, start, end, guid))
+                current = table(disk)
+                self.assertEqual(len(current["partitions"]), 4)
+                for before, after in zip(original["partitions"], current["partitions"]):
+                    for key in ("start", "size", "uuid", "type", "name"):
+                        self.assertEqual(before[key], after[key])
+                row = current["partitions"][3]
+                self.assertEqual((row["start"], row["size"], row["uuid"].lower()), (start, end-start+1, guid))
+                self.assertLessEqual(end, current["lastlba"])
+                self.assertIn(b"No problems found", run("sgdisk", "--verify", disk))
+
     def test_storage_observations_cannot_release_media_if_installer_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -356,13 +397,13 @@ class LiveInputs(unittest.TestCase):
                 "serial": "physical-stick", "model": "USB", "size": 16_000_000_000}
         guid = "12345678-1234-1234-1234-123456789012"
         luks = "12345678-1234-1234-1234-123456789013"
-        start, end = 8*1024**3//512, 16_000_000_000//512-34
+        start, end = 8*1024**3//512, usb.data_end(16_000_000_000)
         receipt = {"schema": 1, "device": disk.copy(), "data_partuuid": guid,
                    "luks_uuid": luks, "data_start_sector": start, "data_end_sector": end}
-        part = {"path": "/dev/sdb3", "type": "part", "fstype": "crypto_LUKS",
+        part = {"path": "/dev/sdb4", "type": "part", "fstype": "crypto_LUKS",
                 "partuuid": guid, "uuid": luks, "start": start, "size": (end-start+1)*512,
                 "parttype": "ca7d7ccb-63ed-4c53-861c-1742536059cc"}
-        self.assertEqual(validate_binding(receipt, disk, [part]), "/dev/sdb3")
+        self.assertEqual(validate_binding(receipt, disk, [part]), "/dev/sdb4")
         for field, value in (("path", "/dev/sda3"), ("uuid", guid), ("fstype", "ext4"),
                              ("start", start+1), ("size", part["size"]-512), ("partuuid", None)):
             with self.assertRaises(ValueError):
@@ -375,10 +416,12 @@ class LiveInputs(unittest.TestCase):
     def test_recovery_requires_exact_device_and_reserved_data_region(self):
         device = {"model": "USB", "serial": "test-stick", "size": 16_000_000_000}
         receipt = {"schema": 1, "device": device, "data_start_sector": 8*1024**3//512,
-                   "data_end_sector": device["size"]//512-34,
+                   "data_end_sector": usb.data_end(device["size"]),
                    "data_partuuid": "12345678-1234-1234-1234-123456789012",
                    "luks_uuid": "12345678-1234-1234-1234-123456789013"}
         validate_receipt(receipt, device)
+        with self.assertRaises(ValueError):
+            validate_receipt(dict(receipt, data_end_sector=device["size"]//512-34), device)
         for field, value in (("data_start_sector", 1), ("data_end_sector", device["size"]//512),
                              ("data_partuuid", "../../sda"), ("luks_uuid", None)):
             with self.assertRaises(ValueError):

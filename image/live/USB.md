@@ -25,6 +25,11 @@ serial. Preparation destroys everything already on the selected stick.
 Cryptsetup asks for the passphrase directly; the utility never records it.
 Preparation is not a secure-erasure procedure for previously stored plaintext.
 
+This ISO uses three GPT entries for the system, EFI and alignment padding.
+The preparation tool keeps all three and creates encrypted storage in slot
+4. It leaves space for the 248-entry backup GPT and aligns the data region to
+whole MiB. Earlier unverified trial layouts are unsupported.
+
 The normal boot choice is **Try Symbi OS**. **Unlock Persistent Storage** is
 optional. It opens only the LUKS2 volume recorded for that same booted stick and
 mounts documents, projects, notes and reports at
