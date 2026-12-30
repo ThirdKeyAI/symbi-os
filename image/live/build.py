@@ -261,18 +261,8 @@ def qualify(root, podman, image_id, storage, run, record, receipt, artifact, com
     (boot_inputs/"xauthority").chmod(0o600)
     expected = {"nonce": uuid.uuid4().hex, "source_commit": record["source_commit"],
                 "image_digest": receipt["image_digest"], "iso_sha256": receipt["sha256"], "installer_interface": True}
-    (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
-    boot_output = root/".cache/live-evidence/boot"
-    boot_output.mkdir(mode=0o700)
-    run("boot-live-iso", podman+boot_command(common, image_id, boot_inputs, artifact,
-                                             boot_output, x_socket, display), 1680)
-    require_observation(unique_json((boot_output/"result.json").read_bytes()), expected)
-    receipt["boot_test_passed"] = True
-    receipt["installer_interface_passed"] = True
-    receipt["boot_evidence_sha256"] = digest(boot_output/"result.json")
-    (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
-    shutil.copyfile(boot_output/"result.json", artifact/"boot-evidence.json")
-    shutil.copyfile(root/"image/live/usb.py", artifact/"symbi-usb.py")
+    # Run the private storage checks independently of installer startup.
+    # The USB writer and positive receipt still require all three guest runs.
     private = root/".cache/live-private"
     private.mkdir(mode=0o700)
     try:
@@ -289,17 +279,30 @@ def qualify(root, podman, image_id, storage, run, record, receipt, artifact, com
         raise ValueError("Native encrypted-storage checks failed")
     try:
         for phase in ("first", "second"):
-            expected.update(nonce=uuid.uuid4().hex, persistence_phase=phase, installer_interface=False)
-            (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
+            usb_expected = dict(expected, nonce=uuid.uuid4().hex, persistence_phase=phase, installer_interface=False)
+            (boot_inputs/"expected.json").write_text(json.dumps(usb_expected)+"\n")
             phase_output = root/".cache/live-evidence"/("persistence-"+phase)
             phase_output.mkdir(mode=0o700)
             command = boot_command(common, image_id, boot_inputs, artifact, phase_output, x_socket, display, private)
             run("boot-persistent-usb-"+phase, podman+command, 1680)
-            require_observation(unique_json((phase_output/"result.json").read_bytes()), expected)
-            shutil.copyfile(phase_output/"result.json", artifact/("persistence-"+phase+".json"))
-        receipt["persistence_test_passed"] = True
-        receipt["persistence_evidence_sha256"] = digest(artifact/"persistence-second.json")
-        (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")
-        shutil.copyfile(private/"storage-result.json", artifact/"storage-evidence.json")
+            require_observation(unique_json((phase_output/"result.json").read_bytes()), usb_expected)
     finally:
         (private/"test-passphrase").unlink(missing_ok=True)
+    (boot_inputs/"expected.json").write_text(json.dumps(expected)+"\n")
+    boot_output = root/".cache/live-evidence/boot"
+    boot_output.mkdir(mode=0o700)
+    run("boot-live-iso", podman+boot_command(common, image_id, boot_inputs, artifact,
+                                             boot_output, x_socket, display), 1680)
+    require_observation(unique_json((boot_output/"result.json").read_bytes()), expected)
+    receipt["boot_test_passed"] = True
+    receipt["installer_interface_passed"] = True
+    receipt["boot_evidence_sha256"] = digest(boot_output/"result.json")
+    shutil.copyfile(boot_output/"result.json", artifact/"boot-evidence.json")
+    shutil.copyfile(root/"image/live/usb.py", artifact/"symbi-usb.py")
+    for phase in ("first", "second"):
+        shutil.copyfile(root/".cache/live-evidence"/("persistence-"+phase)/"result.json",
+                        artifact/("persistence-"+phase+".json"))
+    shutil.copyfile(private/"storage-result.json", artifact/"storage-evidence.json")
+    receipt["persistence_test_passed"] = True
+    receipt["persistence_evidence_sha256"] = digest(artifact/"persistence-second.json")
+    (artifact/"media.json").write_text(json.dumps(receipt, indent=2)+"\n")

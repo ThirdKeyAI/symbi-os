@@ -22,6 +22,40 @@ from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
+    def test_storage_observations_cannot_release_media_if_installer_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("image/live", ".cache/live-evidence", "storage", "artifact"):
+                (root/name).mkdir(parents=True)
+            for name in ("boot_test.py", "guest_probe.py", "l.service", "storage_test.py", "usb.py",
+                         "persistence_probe.py", "installer_probe.py"):
+                (root/"image/live"/name).write_text("fixture")
+            auth = root/"auth"
+            auth.write_bytes(b"fixture")
+            calls = []
+            media = {"sha256": "1"*64, "image_digest": "sha256:"+"2"*64}
+            def run(name, command, timeout):
+                calls.append(name)
+                if name == "boot-live-iso":
+                    raise RuntimeError("installer failed")
+                if name == "native-encrypted-storage":
+                    path = root/".cache/live-private/storage-result.json"
+                else:
+                    phase = name.split("-")[-1]
+                    path = root/".cache/live-evidence"/("persistence-"+phase)/"result.json"
+                path.write_text(json.dumps({"passed": True, "iso_sha256": media["sha256"]}))
+            with patch("image.preview.hosted._hosted_display", return_value=(":1", root/"socket", auth)), \
+                 patch.object(build, "require_observation"):
+                with self.assertRaisesRegex(RuntimeError, "installer failed"):
+                    build.qualify(root, ["podman"], "image", root/"storage", run, {"source_commit": "a"*40},
+                                  media, root/"artifact", ["--network=none"], "tools")
+            self.assertEqual(calls, ["native-encrypted-storage", "boot-persistent-usb-first",
+                                     "boot-persistent-usb-second", "boot-live-iso"])
+            receipt = json.loads((root/"artifact/media.json").read_bytes())
+            self.assertFalse(receipt["boot_test_passed"])
+            self.assertFalse(receipt["persistence_test_passed"])
+            self.assertFalse((root/"artifact/symbi-usb.py").exists())
+
     def test_live_vm_reserves_memory_for_graphics_and_emulation(self):
         args = boot_test.machine_arguments()
         self.assertEqual(args[args.index("-m")+1], "2816M")

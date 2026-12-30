@@ -22,6 +22,13 @@ none grants authority or weakens a rule.
 | OQ-14 | Can a maintained Anaconda/bootc installer use the live image's authenticated payload without duplicating the OS and exceeding the 16 GB USB profile's size budget? | P0-08, P0-03 | Prefer an offline installer with explicit target selection. Inspect the current secureblue base and pinned installer compatibility, live initramfs, SELinux labels and installed boot/update behavior. Count any second OCI copy in the size budget. Do not substitute unsigned payloads or silently require a network install. See [P0-08](cards/P0-08.md). |
 | OQ-15 | Which partitioned USB layout, optional LUKS2 unlock integration and update procedure preserve selected user data without restoring system configuration or old agent authority? | P0-08, P1-02, P2-03 | Plan an encrypted user-data volume independent of the read-only OS. USB creation requires explicit device identity and erase confirmation; normal boot never formats a volume. Runtime implementation, privileged mount review, skip/unlock tests, backup/recovery and data-preserving media updates remain pending. Existing VM autologin is not a trusted credential-entry surface. See [P0-08](cards/P0-08.md). |
 
+OQ-14 also covers the live installer's privileged browser service. The signed
+Anaconda Web UI uses a local Cockpit bridge and a session-bus handoff. The
+current live session has no reviewed isolation and human-authorization design
+for that interface. Resolve who may start and reach it, its lifetime and how
+the target disk is confirmed before making installation available. Keep the
+remote service disabled and SELinux enforcing.
+
 The supplied plan also describes subscription tokens inside workspace-mode
 sandboxes as an exception to INV-6, while the invariant itself forbids secrets
 there. This must be resolved in the relevant design review before implementing

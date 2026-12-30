@@ -796,8 +796,9 @@ Open questions raised: <links, or none>
 
 Implementation notes raised during P0: see [docs/open-questions.md](open-questions.md) for CI/review setup, the retired base image, signing setup, unresolved model attributes, build-tool lockfile review, control-catalogue ownership/evidence retention, and qualification prerequisites. The original questions below remain open.
 
-Compact portable media also needs resolution of OQ-14 (installer compatibility
-and payload size) and OQ-15 (encrypted persistence and data-preserving USB
+Compact portable media also needs resolution of [OQ-14](open-questions.md)
+(installer compatibility, local service isolation and payload size) and
+[OQ-15](open-questions.md) (encrypted persistence and data-preserving USB
 updates). Both are tracked in [P0-08](cards/P0-08.md).
 
 The biggest risk is the Hyprland patch for the trusted path; everything else has a known fallback.
