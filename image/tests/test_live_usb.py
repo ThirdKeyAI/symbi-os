@@ -22,6 +22,24 @@ from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
+    def test_live_vm_reserves_memory_for_graphics_and_emulation(self):
+        args = boot_test.machine_arguments()
+        self.assertEqual(args[args.index("-m")+1], "2816M")
+        self.assertEqual(args[args.index("-accel")+1], "tcg,thread=multi,tb-size=256")
+        self.assertEqual(args[args.index("-smp")+1], "2")
+        self.assertEqual(args[args.index("-net")+1], "none")
+        command = build.boot_command(["--network=none"], "image", "/inputs", "/media",
+                                     "/out", "/tmp/.X11-unix/X1", ":1")
+        self.assertIn("--memory=5g", command)
+        self.assertIn("--memory-swap=5g", command)
+
+    def test_failed_capture_keeps_the_last_successful_frame(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output/"boot-screen.ppm").write_bytes(b"last")
+            boot_test.capture(output)
+            self.assertEqual((output/"boot-screen.ppm").read_bytes(), b"last")
+
     def test_live_library_checks_the_link_and_target_separately(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

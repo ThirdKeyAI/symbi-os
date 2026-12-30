@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "run_id": 52642335876,
+  "tested_commit": "ca6a4edf3248a09ccddb71ad9f9bdbbfbd4d1d70",
+  "artifact": {
+    "id": 18199851030,
+    "name": "live-media-candidate",
+    "bytes": 8504886659,
+    "sha256": "c1ddfdbdf44d184b0dd786b128c68ec00fb0bc8d5edf0b0a4ef32d2f5171fdf4"
+  },
+  "media": {
+    "schema": 1,
+    "filename": "symbi-os-experimental-live.iso",
+    "bytes": 8504885248,
+    "sha256": "bda23604097dd0d5b7b0440fadebbce123fc82cfcb865fe99360b04d96e9cc66",
+    "source_commit": "ca6a4edf3248a09ccddb71ad9f9bdbbfbd4d1d70",
+    "image_id": "sha256:7c46a158c5d7f8245eb747e0035a2b293da5bcc3fa88e2d1c50f018a728389c2",
+    "image_digest": "sha256:ff33e92b13c8ba5017379d950e3886c45e18c5b1562b7d6e066d8008d2b7636f",
+    "package_lock_sha256": "d118d3af393f51b6f11039da65136061ca3852f0b1e2f2bc877d5e7f60992458",
+    "release_qualified": false
+  }
+}

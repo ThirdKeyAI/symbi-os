@@ -17,6 +17,7 @@ def digest(path):
 
 def capture(output):
     """Keep one bounded view of boot failures without altering guest input."""
+    pending = output/"boot-next.ppm"
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(5)
@@ -35,11 +36,21 @@ def capture(output):
             stream.write(b'{"execute":"qmp_capabilities"}\n')
             response()
             stream.write((json.dumps({"execute": "screendump", "arguments": {
-                "filename": str(output/"boot-screen.ppm")}})+"\n").encode())
-            response()
+                "filename": str(pending)}})+"\n").encode())
+            if "return" in response() and 0 < pending.stat().st_size <= 16*1024**2:
+                pending.replace(output/"boot-screen.ppm")
     except (OSError, ValueError):
         # A screenshot is diagnostic, never boot-success evidence.
         pass
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def machine_arguments():
+    # Reserve 2.25 GiB of the 5 GiB offline container for QEMU, GL and I/O.
+    return ["-machine", "q35,dump-guest-core=off", "-accel", "tcg,thread=multi,tb-size=256",
+            "-cpu", "max", "-m", "2816M", "-smp", "2", "-nodefaults", "-no-user-config",
+            "-no-reboot", "-net", "none"]
 
 
 def media_arguments(iso, persistence):
@@ -80,9 +91,8 @@ def main():
     before = digest(sentinel)
     persistence = expected.get("persistence_phase") in {"first", "second"}
     dropin = base64.b64encode(b"[Unit]\nWants=l.service\n").decode()
-    command = ["qemu-system-x86_64", "-machine", "q35,dump-guest-core=off", "-accel", "tcg,thread=multi",
-        "-cpu", "max", "-m", "4096M", "-smp", "2", "-nodefaults", "-no-user-config", "-no-reboot",
-        "-net", "none", "-smbios", "type=1,manufacturer=Symbi-Test,product=Symbi-Live-Smoke",
+    command = ["qemu-system-x86_64", *machine_arguments(),
+        "-smbios", "type=1,manufacturer=Symbi-Test,product=Symbi-Live-Smoke",
         "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
         "-drive", "if=pflash,format=raw,file=/output/uefi-vars.fd",
         "-drive", f"file={sentinel},format=raw,if=none,id=internal",
@@ -110,7 +120,7 @@ def main():
     environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/output", "LANG": "C.UTF-8",
                    "DISPLAY": os.environ["DISPLAY"], "XAUTHORITY": "/inputs/xauthority",
                    "SDL_VIDEODRIVER": "x11", "LIBGL_ALWAYS_SOFTWARE": "1",
-                   "GALLIUM_DRIVER": "llvmpipe", "LP_NUM_THREADS": "1"}
+                   "GALLIUM_DRIVER": "llvmpipe", "LP_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
     with (output/"qemu.log").open("xb") as log:
         child = subprocess.Popen(command, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=environment)
         deadline = time.monotonic()+27*60
@@ -128,7 +138,7 @@ def main():
             if child.poll() is None:
                 raise TimeoutError("Live ISO did not finish its UEFI boot test")
             if child.returncode != 0:
-                raise ValueError("Live ISO VM failed")
+                raise ValueError(f"Live ISO VM exited with status {child.returncode}")
         finally:
             if child.poll() is None:
                 child.kill()
