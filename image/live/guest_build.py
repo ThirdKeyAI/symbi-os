@@ -62,6 +62,11 @@ def main():
         return
     if sys.argv[1:]:
         raise ValueError("Unexpected live-root preparation options")
+    # Populate the system cache on native hardware, before the disposable
+    # session has to discover hundreds of MiB of fonts under emulation.
+    run(["fc-cache", "--system-only", "--force"], 300)
+    if "JetBrainsMono Nerd Font" not in run(["fc-match", "--format=%{family}", "monospace"]).stdout:
+        raise ValueError("Live fontconfig does not select the reviewed Nerd Font")
     configure(Path("/"))
     stage_efi(Path("/"), output/"iso")
     # Keep the source policy local to the live environment; the separately

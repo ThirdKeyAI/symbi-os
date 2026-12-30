@@ -1,11 +1,12 @@
 # Experimental live USB implementation
 
 P0-08 is in progress. The first ISO assembled at 7.92 GiB. Live boot, physical
-USB, installer and persistent-storage acceptance are still pending. Do not use this unfinished code to install a system
+USB, installer and persistent-storage acceptance are still pending. The first
+candidate failed to start the desktop. Do not use it to install a system
 or store real data. The USB utility refuses writes without the corresponding
 media receipt's successful boot/persistence checks.
 
-`candidate.lock.json` selects one exact retained ISO for test-only changes.
+When present, `candidate.lock.json` selects one exact retained ISO for test-only changes.
 The runner checks its producing commit, artifact and ISO hashes, desktop image
 and live packages. It discards earlier test results and tools. Remove the
 selection when changing the delivered image or after artifact expiry to build

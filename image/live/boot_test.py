@@ -49,6 +49,13 @@ def media_arguments(iso, persistence):
     return ["-drive", f"file={iso},media=cdrom,format=raw,readonly=on", "-boot", "order=d"]
 
 
+def verify_sentinel(output, sentinel, before):
+    after = digest(sentinel)
+    evidence = {"before_sha256": before, "after_sha256": after, "unchanged": after == before}
+    (output/"sentinel.json").write_text(json.dumps(evidence)+"\n")
+    return evidence["unchanged"]
+
+
 def main():
     if not Path("/run/.containerenv").exists() or os.geteuid() != 0:
         raise SystemExit("Use only the disposable hosted live-media boot container")
@@ -106,7 +113,7 @@ def main():
                    "GALLIUM_DRIVER": "llvmpipe", "LP_NUM_THREADS": "1"}
     with (output/"qemu.log").open("xb") as log:
         child = subprocess.Popen(command, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=environment)
-        deadline = time.monotonic()+18*60
+        deadline = time.monotonic()+27*60
         next_capture = time.monotonic()+45
         try:
             while child.poll() is None and time.monotonic() < deadline:
@@ -126,9 +133,10 @@ def main():
             if child.poll() is None:
                 child.kill()
             child.wait(timeout=15)
+            unchanged = verify_sentinel(output, sentinel, before)
     result = json.loads((output/"guest.json").read_text())
     if (result.get("passed") is not True or result.get("nonce") != expected["nonce"]
-            or result.get("source_commit") != expected["source_commit"] or digest(sentinel) != before):
+            or result.get("source_commit") != expected["source_commit"] or not unchanged):
         raise ValueError("Live ISO guest checks or internal-disk sentinel failed")
     result.update(iso_sha256=expected["iso_sha256"], internal_sentinel_unchanged=True,
                   uefi_firmware_sha256=digest(firmware), probe_sha256=digest(inputs/"guest_probe.py"))

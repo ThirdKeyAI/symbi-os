@@ -22,6 +22,61 @@ from image.live.pack_root import require_stopped_mounts
 
 
 class LiveInputs(unittest.TestCase):
+    def test_live_library_checks_the_link_and_target_separately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lib = root/"usr/lib64"
+            lib.mkdir(parents=True)
+            link = lib/"libssh.so.4"
+            target = lib/"libssh.so.4.12.0"
+            target.write_bytes(b"fixture")
+            link.symlink_to(target.name)
+            def context(path, key, *, follow_symlinks):
+                self.assertFalse(follow_symlinks)
+                self.assertEqual(key, "security.selinux")
+                return b"system_u:object_r:unlabeled_t:s0" if path == bad else b"system_u:object_r:lib_t:s0\0"
+            with patch("os.getxattr", side_effect=context):
+                bad = None
+                pack_root.verify_library_labels(root)
+                for bad in (link, target):
+                    with self.assertRaises(ValueError):
+                        pack_root.verify_library_labels(root)
+                bad = None
+                link.unlink()
+                link.symlink_to("../../outside")
+                with self.assertRaises(ValueError):
+                    pack_root.verify_library_labels(root)
+
+    def test_live_services_require_vendor_library_labels_before_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/"usr/lib/modprobe.d").mkdir(parents=True)
+            (root/"usr/lib/os-release").write_text('NAME=Fedora\nPRETTY_NAME=Fedora\n')
+            (root/"usr/lib/modprobe.d/secureblue.conf").write_text("install squashfs /bin/false\n")
+            rootfs.configure(root)
+            for consumer in ("sddm", "NetworkManager"):
+                unit = (root/f"etc/systemd/system/{consumer}.service.d/10-live-labels.conf").read_text()
+                self.assertIn("Requires=symbi-live-labels.service", unit)
+                self.assertIn("After=symbi-live-labels.service", unit)
+            service = (root/"usr/lib/systemd/system/symbi-live-labels.service").read_text()
+            self.assertIn("ConditionKernelCommandLine=rd.live.image", service)
+            self.assertIn("restorecon /usr/lib64/libssh.so.4", service)
+            self.assertIn("matchpathcon -V /usr/lib64/libssh.so.4", service)
+            self.assertNotIn("setenforce", service)
+
+    def test_boot_records_sentinel_result_even_on_desktop_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            sentinel = output/"sentinel"
+            sentinel.write_bytes(b"disk")
+            before = boot_test.digest(sentinel)
+            for changed in (False, True):
+                if changed:
+                    sentinel.write_bytes(b"different")
+                self.assertEqual(boot_test.verify_sentinel(output, sentinel, before), not changed)
+                evidence = json.loads((output/"sentinel.json").read_text())
+                self.assertEqual(evidence["unchanged"], not changed)
+
     def test_desktop_diagnostics_are_bounded_and_read_only(self):
         calls = []
         def observe(args, **options):

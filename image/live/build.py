@@ -159,6 +159,12 @@ def build(root, group, podman, image_id, archive, storage, inputs, output, run, 
             "--privileged", "--mount", f"type=bind,src={mounted},dst=/source",
             "--entrypoint=/usr/sbin/setfiles", tools_image, "-F", "-r", "/source",
             "/source/etc/selinux/targeted/contexts/files/file_contexts", "/source"], 600)
+        # Check the symlink on its own, independently of the recursive walk's
+        # inode cache. A label on the real shared library alone is insufficient.
+        run("label-live-libssh-link", podman+root_common+[
+            "--privileged", "--mount", f"type=bind,src={mounted},dst=/source",
+            "--entrypoint=/usr/sbin/setfiles", tools_image, "-F", "-r", "/source",
+            "/source/etc/selinux/targeted/contexts/files/file_contexts", "/source/usr/lib64/libssh.so.4"], 60)
         run("compress-live-root", podman+root_common+[
             "--cap-drop=ALL", "--cap-add=DAC_READ_SEARCH", "--security-opt=no-new-privileges",
             "--mount", f"type=bind,src={mounted},dst=/source,ro",
@@ -259,7 +265,7 @@ def qualify(root, podman, image_id, storage, run, record, receipt, artifact, com
     boot_output = root/".cache/live-evidence/boot"
     boot_output.mkdir(mode=0o700)
     run("boot-live-iso", podman+boot_command(common, image_id, boot_inputs, artifact,
-                                             boot_output, x_socket, display), 1140)
+                                             boot_output, x_socket, display), 1680)
     require_observation(unique_json((boot_output/"result.json").read_bytes()), expected)
     receipt["boot_test_passed"] = True
     receipt["installer_interface_passed"] = True
@@ -288,7 +294,7 @@ def qualify(root, podman, image_id, storage, run, record, receipt, artifact, com
             phase_output = root/".cache/live-evidence"/("persistence-"+phase)
             phase_output.mkdir(mode=0o700)
             command = boot_command(common, image_id, boot_inputs, artifact, phase_output, x_socket, display, private)
-            run("boot-persistent-usb-"+phase, podman+command, 1140)
+            run("boot-persistent-usb-"+phase, podman+command, 1680)
             require_observation(unique_json((phase_output/"result.json").read_bytes()), expected)
             shutil.copyfile(phase_output/"result.json", artifact/("persistence-"+phase+".json"))
         receipt["persistence_test_passed"] = True

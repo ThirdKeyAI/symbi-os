@@ -33,6 +33,18 @@ menuentry 'Try Symbi OS — boot diagnostics' {
 }
 '''
 
+LIVE_LABELS = '''[Unit]
+Description=Verify Symbi live library labels before graphical and network services
+ConditionKernelCommandLine=rd.live.image
+After=local-fs.target ldconfig.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/restorecon /usr/lib64/libssh.so.4
+ExecStart=/usr/bin/matchpathcon -V /usr/lib64/libssh.so.4 /usr/lib64/libssh.so.4.12.0
+RemainAfterExit=yes
+'''
+
 LIVE_SERVICE = '''[Unit]
 Description=Prepare the disposable Symbi OS live session
 ConditionKernelCommandLine=rd.live.image
@@ -112,6 +124,10 @@ def configure(root):
     write("etc/motd", "Symbi OS — HIGHLY EXPERIMENTAL live desktop\n"
           "Based on Fedora and secureblue. Changes are temporary unless saved to an unlocked data volume.\n")
     write("usr/lib/systemd/system/symbi-live-session.service", LIVE_SERVICE)
+    write("usr/lib/systemd/system/symbi-live-labels.service", LIVE_LABELS)
+    for consumer in ("sddm", "NetworkManager"):
+        write(f"etc/systemd/system/{consumer}.service.d/10-live-labels.conf",
+              "[Unit]\nRequires=symbi-live-labels.service\nAfter=symbi-live-labels.service\n")
     write("usr/libexec/symbi-live-session", LIVE_SESSION, 0o755)
     write("usr/share/symbi/live/grub.cfg", GRUB)
     write("etc/anaconda/profile.d/symbi.conf", '''[Profile]

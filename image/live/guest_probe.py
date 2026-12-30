@@ -22,7 +22,7 @@ def desktop_diagnostics(*, session_only=False):
     observations = {}
     for name, limit, command in (
         ("session", 1050, ["journalctl", "-b", "--no-pager", "-o", "cat", "-n", "25",
-                           "-u", "symbi-live-session", "-u", "sddm"]),
+                           "-u", "symbi-live-session", "-u", "symbi-live-labels", "-u", "sddm"]),
         ("labels", 750, ["ls", "-ldZ", *files]),
         ("expected_labels", 750, ["matchpathcon", "-V", *files]),
         ("denials", 1550, ["journalctl", "-b", "--no-pager", "-o", "cat", "-n", "12",

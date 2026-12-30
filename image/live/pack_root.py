@@ -1,4 +1,5 @@
 """Package a stopped filesystem, refusing container runtime mounts."""
+import os
 from pathlib import Path
 import subprocess
 
@@ -17,6 +18,18 @@ def require_stopped_mounts(text):
                 raise ValueError("Packaging source must be mounted read-only")
     if sources != 1:
         raise ValueError("Expected one stopped filesystem at /source")
+
+
+def verify_library_labels(source):
+    link = source/"usr/lib64/libssh.so.4"
+    target = link.with_name("libssh.so.4.12.0")
+    if not link.is_symlink() or link.resolve() != target or not target.is_file():
+        raise ValueError("Unexpected live libssh link or target")
+    for path in (link, target):
+        label = os.getxattr(path, "security.selinux", follow_symlinks=False).rstrip(b"\0")
+        if label != b"system_u:object_r:lib_t:s0":
+            raise ValueError("Unexpected live library label: "+str(path))
+    print("Verified SELinux labels on both the libssh symlink and its target", flush=True)
 
 
 def compress(source, output):
@@ -42,4 +55,5 @@ def compress(source, output):
 
 if __name__ == "__main__":
     require_stopped_mounts(Path("/proc/self/mountinfo").read_text())
+    verify_library_labels(Path("/source"))
     compress(Path("/source"), Path("/output/squashfs.img"))
